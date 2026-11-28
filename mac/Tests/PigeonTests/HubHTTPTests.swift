@@ -356,9 +356,19 @@ import Testing
         hub.pluginScriptsOverride = try fakePlugin(script: Self.recorder)
         let c = Client(port: 47415)
 
+        let meta = hub.pluginScriptsOverride!.deletingLastPathComponent().appendingPathComponent(".claude-plugin")
+        try FileManager.default.createDirectory(at: meta, withIntermediateDirectories: true)
+        try #"{"name":"pigeon","version":"9.9.9"}"#.write(to: meta.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
         let (st1, setupData) = try await c.get("/api/setup")
         #expect(st1 == 200)
         let setup = json(setupData)
+        #expect((setup["version"] as? [String: Any])?["plugin"] as? String == "9.9.9")
+        let (stv, verData) = try await c.get("/api/version")
+        #expect(stv == 200 && json(verData)["plugin"] as? String == "9.9.9")
+        // Claude Code 里装的：没写 version 用 installPath 最后一段；老写法键是 pigeon、值是对象
+        #expect(hub.versionInfo(installedPlugins: #"{"plugins":{"pigeon@pigeon":[{"installPath":"/c/pigeon/0.4.1"}]}}"#)["claudePlugin"] as? String == "0.4.1")
+        #expect(hub.versionInfo(installedPlugins: #"{"pigeon":{"version":"0.2.0"}}"#)["claudePlugin"] as? String == "0.2.0")
+        #expect(hub.versionInfo(installedPlugins: "")["claudePlugin"] as? String == "")
         #expect((setup["node"] as? [String: Any])?["ok"] as? Bool == true)
         #expect(setup["claudePlugin"] != nil && setup["codexHooks"] != nil)
 

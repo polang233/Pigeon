@@ -338,6 +338,11 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
         const ms = at(s, ['devices', 'models']); if (ms[k] && ms[k].model === m) delete ms[k];
       }).then(() => `去掉了 ${m}`);
     },
+    // 版本号：GET /api/version（打开设置时读）。读不到时留着上次的
+    loadVersion() {
+      return get('/api/version').then(r => { st.VERSION = r; st.VERSION_ERR = ''; emit('VERSION'); },
+        e => { st.VERSION_ERR = `读不到版本：${e.message}`; emit('VERSION'); });
+    },
     // 一件任务的全文：GET /api/notes/<编号>，发出去的正文和完整回信（原样的 Markdown）。
     // 记下读的时候任务是什么状态；状态变了（比如回信到了）页面会再读一次
     loadFull(band) {

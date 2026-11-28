@@ -271,6 +271,7 @@ extension Hub {
         }
 
         let payload: [String: Any] = [
+            "version": versionInfo(installedPlugins: installedPlugins),
             "node": ["ok": node.ok, "path": node.path, "version": node.version, "zstd": node.zstd],
             "claudePlugin": ["installed": pluginInstalled, "hookReceived": lastHookAt != nil],
             "codexHooks": ["installed": codex.installed, "working": codex.working, "detail": codex.detail],
@@ -279,6 +280,44 @@ extension Hub {
             "localSessions": localSessions,
         ]
         return Self.jsonData(payload)
+    }
+
+    /// 版本号：应用自己的、应用里带的插件的、Claude Code 里装着的 Pigeon 插件的。没打包（swift run、测试）时应用版本是空串
+    /// GET /api/version：只读两个小文件，打开设置时读一次，不用像 /api/setup 那样起 node
+    func versionBody() -> Data {
+        let file = Paths.home.appendingPathComponent(".claude/plugins/installed_plugins.json")
+        return Self.jsonData(versionInfo(installedPlugins: (try? String(contentsOf: file, encoding: .utf8)) ?? ""))
+    }
+
+    func versionInfo(installedPlugins: String) -> [String: Any] {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let scripts = pluginScriptsOverride ?? PluginScripts.locate()
+        var bundled = ""
+        if let dir = scripts?.deletingLastPathComponent().appendingPathComponent(".claude-plugin/plugin.json"),
+           let data = try? Data(contentsOf: dir),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            bundled = obj["version"] as? String ?? ""
+        }
+        // installed_plugins.json：{ "plugins": { "pigeon@pigeon": [ { "version": "0.3.0", "installPath": ".../0.3.0" } ] } }。
+        // 老的写法值是一个对象、键是 "pigeon"；没写 version 时用 installPath 的最后一段
+        var installed = ""
+        if let data = installedPlugins.data(using: .utf8),
+           let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let plugins = root["plugins"] as? [String: Any] ?? root
+            for (k, v) in plugins where k == "pigeon" || k.hasPrefix("pigeon@") {
+                let entry = (v as? [[String: Any]])?.first ?? (v as? [String: Any]) ?? [:]
+                let ver = entry["version"] as? String ?? ""
+                let fromPath = (entry["installPath"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
+                installed = !ver.isEmpty ? ver : fromPath.range(of: #"^\d+(\.\d+)+"#, options: .regularExpression) != nil ? fromPath : ""
+                if !installed.isEmpty { break }
+            }
+        }
+        return [
+            "app": info["CFBundleShortVersionString"] as? String ?? "",
+            "build": info["CFBundleVersion"] as? String ?? "",
+            "plugin": bundled,
+            "claudePlugin": installed,
+        ]
     }
 
     /// 设置或本机 Agent 状态变化时同步更新 `~/.pigeon/dispatch.json`，不依赖主窗口是否打开。

@@ -111,7 +111,7 @@ let hooks = { installed: true, working: true, detail: '已收到 Codex 的事件
 let usageOn = true;
 // 新装检查清单（GET /api/setup）和统一 MCP（GET/POST /api/mcp）
 let plugin = { installed: true, hookReceived: true };
-const setupOf = () => ({ node: { ok: true, path: '/usr/local/bin/node', version: 'v22.15.0', zstd: true }, claudePlugin: plugin, codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', pigeonScript: '', localSessions: 3 });
+const setupOf = () => ({ version: { app: '0.3.0', build: '3', plugin: '0.3.0', claudePlugin: '0.2.0' }, node: { ok: true, path: '/usr/local/bin/node', version: 'v22.15.0', zstd: true }, claudePlugin: plugin, codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', pigeonScript: '', localSessions: 3 });
 const mcp = { wrapper: '~/.pigeon/pigeon-mcp', script: '', nodeOk: true, clients: {
   codex: { installed: true, configPath: '~/.codex/config.toml', detail: '' },
   antigravity: { installed: false, configPath: '~/.gemini/config/mcp_config.json', detail: '' },
@@ -292,6 +292,7 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/detect') { if (M === 'POST') send({ type: 'detect', ts: Date.now(), agents: detect }); return json(res, 200, detect); }
   if (path === '/api/usage' && M === 'GET') return json(res, 200, usageOn ? usage : { day: usage.day, agents: {} });
   if (path === '/api/setup' && M === 'GET') return json(res, 200, setupOf());
+  if (path === '/api/version' && M === 'GET') return json(res, 200, setupOf().version);
   if (path === '/api/mcp') {
     if (M === 'POST') {
       if (!mcp.clients[body.client]) return json(res, 400, { error: '没有这个应用' });

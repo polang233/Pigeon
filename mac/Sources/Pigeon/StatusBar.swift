@@ -166,6 +166,9 @@ final class StatusBar: NSObject, NSMenuDelegate {
         menu.addItem(auto)
         menu.addItem(withTitle: "检测连接", action: #selector(runDetect(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
+            menu.addItem(Self.label("Pigeon v\(v)"))
+        }
         menu.addItem(withTitle: "退出 Pigeon", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     }
 

@@ -46,32 +46,67 @@ export function mountSettings(store) {
       ${auto ? html`<div class="srow"><span data-tip="${autoTip}">${auto.requiresApproval ? '登录时自动启动（需系统允许）' : '登录时自动启动'}</span><button class="sw" type="button" role="switch" aria-checked="${bool(!!auto.enabled)}" data-action="autostart-sw" aria-label="登录时自动启动" ${auto.supported ? '' : 'disabled'}></button></div>` : ''}
     </div>`;
   };
-  const draw = () => { const remote = Object.keys(st.DEV).find(d => d !== st.home); patch(pop, html`<h3>外观</h3>${seg('theme', [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']])}
+  // 分成几页，免得一长串：外观、刘海与快捷键、提醒与安全、关于。记在内存里，关掉再开回到上次那页
+  // 桌面：刘海、快捷键、登录自启这些在桌面上的；提醒：系统通知和发送前查密钥
+  const TABS = [['look', '外观'], ['notch', '桌面'], ['alert', '提醒'], ['about', '关于']];
+  const lookHTML = () => html`<h3>明暗</h3>${seg('theme', [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']])}
     <h3>配色</h3><div class="pals">${PALETTES.map(([v, l]) => html`<button type="button" class="pal ${S.palette === v ? 'on' : ''}" data-action="set" data-k="palette" data-v="${v}"><span class="sw4 sw-${v}"><i></i><i></i><i></i><i></i></span><b>${l}</b></button>`)}</div>
     <h3><span data-tip="浅色时是白天：太阳、云和路过的鸽群；深色时是夜晚：星星、月亮和偶尔的流星">场景</span></h3>${seg('scene', [['on', '白天黑夜'], ['off', '关']])}
     <h3>连线</h3>${seg('lines', [['pixel', '像素折线'], ['arc', '弧线']])}
-    <h3><span data-tip="关掉后屏幕顶上不再有刘海面板，等你的事改在菜单栏的鸽子图标里，点一下展开同样的面板">刘海</span></h3>${seg('notch', [['on', '开'], ['off', '关']])}
-    <div class="demo" role="group" aria-label="演示刘海的五种状态"><span data-tip="${live ? '刘海用内置的示例内容演示这个样子，不动真数据' : '看屏幕顶上刘海的五种样子'}">演示</span>${HUD_DEMO.map(([k, l]) => html`<button class="ghost" type="button" data-action="hud-demo" data-state="${k}">${l}</button>`)}</div>
-    ${live ? systemHTML() : ''}
-    ${live ? '' : html`<div class="demo" role="group" aria-label="演示：来一件要问你的事"><span>演示</span><button class="ghost" type="button" data-action="demo-in" data-kind="relay">来一件转派</button><button class="ghost" type="button" data-action="demo-in" data-kind="split">来一件拆活</button></div>
-    ${remote ? html`<div class="demo"><span>演示</span><button class="ghost" type="button" role="switch" aria-checked="${bool(!online(st, remote))}" data-action="demo-offline" data-dev="${remote}">${shortDev(st, remote)} 断开</button></div>` : ''}`}
     <h3><span data-tip="指挥台头像右下角的小圆盘。默认不显示，鼠标移到 agent 上时在提示里看">订阅额度</span></h3>${seg('quota', [['hover', '悬停时看'], ['always', '一直显示']])}
-    <h3><span data-tip="跨设备发送前，检查消息里有没有像密钥、token 的字符串。提醒：标红，放行时可以选打码；自动打码：对方收到的是占位符">跨设备发送前查密钥</span></h3>${seg('secrets', [['warn', '提醒'], ['mask', '自动打码'], ['off', '关']])}
-    ${live ? notifyHTML() : ''}
-    <h3>场景样式（实验）</h3><p class="hint">第一版只做简洁</p>${seg('skin', SKINS)}
-    <p class="credit">Claude Code 的动画来自 <a href="https://github.com/marciogranzotto/clawd-tank" target="_blank" rel="noopener">clawd-tank</a>，MIT 许可；DeepSeek 的鲸鱼是照它的动作换了身子；Codex 的宠物是 Codex 应用自带的，没有授权，只在本机放了那个文件时才用</p>`); };
+    <h3>场景样式（实验）</h3><p class="hint">第一版只做简洁</p>${seg('skin', SKINS)}`;
+  const notchHTML = () => html`<h3><span data-tip="关掉后屏幕顶上不再有刘海面板，等你的事改在菜单栏的鸽子图标里，点一下展开同样的面板">刘海</span></h3>${seg('notch', [['on', '开'], ['off', '关']])}
+    ${live ? systemHTML() : ''}
+    <details class="demos"><summary>演示刘海的几种样子</summary><div class="demo" role="group" aria-label="演示刘海的五种状态"><span data-tip="${live ? '刘海用内置的示例内容演示这个样子，不动真数据' : '看屏幕顶上刘海的五种样子'}">看</span>${HUD_DEMO.map(([k, l]) => html`<button class="ghost" type="button" data-action="hud-demo" data-state="${k}">${l}</button>`)}</div>
+    ${live ? '' : demoMoreHTML()}</details>`;
+  // 演示模式才有的：来一件要问你的事、那台断开
+  const demoMoreHTML = () => {
+    const remote = Object.keys(st.DEV).find(d => d !== st.home);
+    return html`<div class="demo" role="group" aria-label="演示：来一件要问你的事"><span>来</span><button class="ghost" type="button" data-action="demo-in" data-kind="relay">一件转派</button><button class="ghost" type="button" data-action="demo-in" data-kind="split">一件拆活</button>
+      ${remote ? html`<button class="ghost" type="button" role="switch" aria-checked="${bool(!online(st, remote))}" data-action="demo-offline" data-dev="${remote}">${shortDev(st, remote)} 断开</button>` : ''}</div>`;
+  };
+  const alertHTML = () => html`<h3><span data-tip="跨设备发送前，检查消息里有没有像密钥、token 的字符串。提醒：标红，放行时可以选打码；自动打码：对方收到的是占位符">跨设备发送前查密钥</span></h3>${seg('secrets', [['warn', '提醒'], ['mask', '自动打码'], ['off', '关']])}
+    ${live ? notifyHTML() : html`<p class="hint">系统通知只在应用里能设</p>`}`;
+  // 版本号比大小：1.10.0 比 1.9.0 新
+  const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
+  const aboutHTML = () => {
+    if (!live) return html`<div class="ver"><b>Pigeon</b><span class="num">演示模式</span></div>${credit}`;
+    const V = st.VERSION || st.SETUP?.version || null, inst = st.SETUP?.claudePlugin?.installed;
+    if (!V) return html`<div class="ver"><b>Pigeon</b><span class="mut">${st.VERSION_ERR || '在读版本…'}</span></div>${credit}`;
+    // 两边对不上：Claude Code 里的旧，去更新插件；应用里带的旧，应用该更新了
+    const d = V.plugin && V.claudePlugin ? cmpVer(V.claudePlugin, V.plugin) : 0;
+    const claudeTxt = V.claudePlugin ? 'v' + V.claudePlugin : inst ? '装了，读不到版本' : '没装';
+    return html`<div class="ver"><b>Pigeon</b><span class="num">${V.app ? 'v' + V.app : '没打包（从源码跑的）'}</span>${V.build ? html`<small class="num">build ${V.build}</small>` : ''}</div>
+    <div class="srows">
+      <div class="srow"><span data-tip="应用里带的 Claude Code 插件">应用里带的插件</span><span class="num mut">${V.plugin ? 'v' + V.plugin : '没找到'}</span></div>
+      <div class="srow"><span data-tip="Claude Code 现在装着、在用的 Pigeon 插件">Claude Code 里装的</span><span class="num ${d ? 'warn-t' : 'mut'}">${claudeTxt}</span></div>
+    </div>
+    ${d < 0 ? html`<p class="hint warn-t">Claude Code 里的插件比应用里带的旧：在 Claude Code 里用 <code>/plugin</code> 把 Pigeon 插件更新一下，再重开对话</p>` : ''}
+    ${d > 0 ? html`<p class="hint warn-t">Claude Code 里的插件比应用里带的新：应用该更新了，换上新版的 Pigeon.app</p>` : ''}
+    ${credit}`;
+  };
+  const credit = html`<p class="credit">Claude Code 的动画来自 <a href="https://github.com/marciogranzotto/clawd-tank" target="_blank" rel="noopener">clawd-tank</a>，MIT 许可；DeepSeek 的鲸鱼是照它的动作换了身子；Codex 的宠物是 Codex 应用自带的，没有授权，只在本机放了那个文件时才用</p>`;
+  const PAGE = { look: lookHTML, notch: notchHTML, alert: alertHTML, about: aboutHTML };
+  const draw = () => {
+    const tab = PAGE[st.ui.setTab] ? st.ui.setTab : 'look';
+    patch(pop, html`<div class="settabs seg" role="tablist" aria-label="设置">${TABS.map(([k, l]) => html`<button type="button" role="tab" id="settab-${k}" aria-controls="setbody" aria-selected="${bool(tab === k)}" tabindex="${tab === k ? '0' : '-1'}" data-action="set-tab" data-tab="${k}">${l}</button>`)}</div>
+    <div class="setbody" id="setbody" role="tabpanel" aria-labelledby="settab-${tab}">${PAGE[tab]()}</div>`);
+  };
 
   const sync = () => {
     const on = st.ui.settingsOpen;
     if (!on) recording = false;
     if (on) draw();
+    // 打开时读一次版本：在 Claude Code 里更新完插件回来就能看到
+    if (on && live && store.loadVersion) store.loadVersion();
     pop.classList.toggle('on', on); btn.setAttribute('aria-expanded', on);
   };
   store.on(['ui.settingsOpen'], sync);
-  store.on(['settings', 'DEV', 'SRV', 'AUTOSTART'], () => { if (st.ui.settingsOpen) draw(); });
+  store.on(['settings', 'DEV', 'SRV', 'AUTOSTART', 'SETUP', 'VERSION'], () => { if (st.ui.settingsOpen) draw(); });
 
   registerAll({
     settings: () => store.toggleSettings(),
+    'set-tab': ({ d }) => { st.ui.setTab = d.tab; draw(); },
     set: ({ d }) => after(store.setSetting(d.k, d.v)),
     'hud-demo': ({ d }) => after(store.notchDemo(d.state), msg => { if (msg) toast(msg); }),
     'autostart-sw': ({ el }) => after(store.setAutostart(el.getAttribute('aria-checked') !== 'true'), msg => { if (msg) toast(msg); }),

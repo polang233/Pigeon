@@ -290,6 +290,8 @@ final class Hub: @unchecked Sendable {
                     self.respondJSON(conn, self.setupStatus(node: node), keepAlive: keepAlive)
                 }
             }
+        case ("GET", "/api/version"):
+            respondJSON(conn, versionBody(), keepAlive: keepAlive)
         case (_, "/api/setup"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/queue"):

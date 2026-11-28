@@ -63,7 +63,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       // 刘海：state 五种样子，pinned 鼠标移开也不收，target 派活对象，mode new 新开对话 / msg 发给 session 那个对话，
       // auto 打字时按规则自动选对象（手动点过对象就不自动了），suggest 规则建议的对象，pick 每个对象选过的模型，q 等你的一队选中第几件
       hud: { state: 'idle', pinned: false, target: data.DEMO.target, mode: 'new', session: '', auto: true, suggest: '', draft: '', pick: {}, q: 0 },
-      settingsOpen: false,
+      settingsOpen: false, setTab: 'look',
       petBad: {},
     },
   };
