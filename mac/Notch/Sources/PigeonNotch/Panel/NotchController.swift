@@ -13,6 +13,8 @@ public final class NotchController {
     private let container: NotchContainerView
     private let host: NotchHostingView
     private var flight: FlightOverlay?
+    /// 还有活在路上时，下一只鸽子什么时候飞
+    private var repeatFlight: DispatchWorkItem?
     private var monitors: [Any] = []
     private var pollTimer: Timer?
     private var pendingHover: DispatchWorkItem?
@@ -108,6 +110,7 @@ public final class NotchController {
         let before = vm.state
         vm.queueChanged(old: old.queue, autoOpen: autoOpenOnNewQueueItem && vm.geometry.placement != .hidden)
         for f in FlightPlanner.flights(old: old.notes, new: m.notes) { flyPigeon(from: f.from, to: f.to) }
+        scheduleRepeatFlight()
         if vm.state != before { stateDidChange() }
         notifyBadge()
     }
@@ -184,6 +187,21 @@ public final class NotchController {
         vm.pulse[from] = Date()
         f.onLand = { [weak self] in self?.vm.pulse[to] = Date(); if self?.flight === f { self?.flight = nil } }
         f.start()
+    }
+
+    /// 有活还在路上时，每隔 4 到 10 秒（随机）从里面挑一件飞一只鸽子；都回来了就停。
+    /// 收起、没暂停、没减少动态效果时才真的飞（flyPigeon 里管），这里只管排下一只
+    private func scheduleRepeatFlight() {
+        guard repeatFlight == nil, !FlightPlanner.ongoing(vm.realModel.notes).isEmpty else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.repeatFlight = nil
+            guard let f = FlightPlanner.ongoing(self.vm.realModel.notes).randomElement() else { return }
+            if self.flight == nil, !self.vm.demo { self.flyPigeon(from: f.from, to: f.to) }
+            self.scheduleRepeatFlight()
+        }
+        repeatFlight = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + FlightPlanner.nextDelay(Double.random(in: 0...1)), execute: w)
     }
 
     // MARK: 键盘

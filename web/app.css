@@ -1414,3 +1414,8 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .setpop .ver b { font-size: 15px; }
 .setpop .ver small { color: var(--faint); font-size: 11px; }
 .setpop .hint code { font-size: 10.5px; }
+/* 指挥台：派出去还没交回的活，头像下面标“等谁”，小点一直跳 */
+.waitfor { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; margin-top: 3px; font-size: 10.5px; line-height: 15px; color: var(--mut); background: var(--win); padding: 0 6px; border-radius: 8px; white-space: nowrap; cursor: default; }
+.waitfor .ell { overflow: hidden; text-overflow: ellipsis; }
+.waitfor i { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--run); animation: breathe 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .waitfor i { animation: none; } }

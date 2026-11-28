@@ -103,6 +103,23 @@ export function edgeOf(st, p, k) {
   return { st: '' };
 }
 
+// 这个节点的对话派出去、还没交回的活，按接活的 agent 归：[{ a, n }]。头像下面标“等 Antigravity”，回信到了就没了
+// 你自己当指挥时（中心是“你”）算你发的。titles 是那几件的标题，悬停时列出来
+export function waitingOn(st, n) {
+  if (!n || n.kind === 'group') return [];
+  const mine = n.kind === 'you' ? id => id === 'you' : id => (n.ids || []).includes(id);
+  const out = new Map();
+  for (const t of st.T) {
+    if (!LIVE.includes(t.state) || !mine(t.from)) continue;
+    const b = by(st, t.to);
+    if (!b || mine(b.id)) continue;
+    const x = out.get(b.agent) || { a: b.agent, n: 0, titles: [] };
+    x.n++; x.titles.push(t.title);
+    out.set(b.agent, x);
+  }
+  return [...out.values()];
+}
+
 // 正在用的模型和思考强度：在干活的那个对话的，没有就第一个对话的，再没有就接入里配的默认
 export function modelOf(st, n) {
   if (n.kind === 'group' || n.kind === 'you') return null;

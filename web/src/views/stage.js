@@ -15,9 +15,9 @@ import { html, raw, bool } from '../html.js';
 import { svg, IC, icon, Brand, brand } from '../icons.js';
 import { $, $$, patch, part, reduce } from '../dom.js';
 import { whileVisible } from '../visible.js';
-import { AG, ST, TS, TH, ACT, LIVE } from '../core/labels.js';
+import { AG, ST, TS, TH, ACT, LIVE, SHORT } from '../core/labels.js';
 import { by, cross, kids, worst, shortDev, jumpLabel, isPaused, isYou, leadKey, canLead, canTake, online } from '../core/names.js';
-import { pagesOf, stateOf, parentOf, edgeOf, routesOf, routeOf, modelOf, poseOf, pageSessions, events, leadSessions } from '../core/pages.js';
+import { pagesOf, stateOf, parentOf, edgeOf, routesOf, routeOf, modelOf, poseOf, pageSessions, events, leadSessions, waitingOn } from '../core/pages.js';
 import { zoomOf, gridOf, leavesOf, placeCells, cellXY, edgePath, routePath, cellsOf, freeCell, saveCell, loadCell, nearestCell } from '../core/layout.js';
 import { qc } from '../core/quota.js';
 import { rst } from '../core/time.js';
@@ -92,9 +92,9 @@ function groupHTML(n, k) {
 }
 
 // 你自己当指挥：中心是那只灰色的像素信鸽（原来停在指挥头上的那只，偶尔低头啄一下），放进卡片里，头上不再另停一只
-const youHTML = sk => html`<button type="button" class="node k-lead k-you" data-center ${selAttrs({ t: 'you' })} aria-label="你，指挥">
+const youHTML = sk => html`<button type="button" class="node k-lead k-you" data-center ${selAttrs({ t: 'you' })} aria-label="你，指挥${waitText({ kind: 'you' })}">
     <span class="ava"><span class="youface"><i class="youpet" aria-hidden="true"></i></span></span>
-    <span class="nm">你</span><span class="mdl"><span>自己派活</span></span></button>`;
+    <span class="nm">你</span><span class="mdl"><span>自己派活</span></span>${waitTag({ kind: 'you' })}</button>`;
 function nodeHTML(n, k, sk) {
   if (n.kind === 'group') return groupHTML(n, k);
   if (n.kind === 'you') return youHTML(sk);
@@ -105,11 +105,22 @@ function nodeHTML(n, k, sk) {
   const corner = away ? html`<i class="corner" data-tip="在 ${st.DEV[n.dev].name}">${devIc(st, n.dev)}</i>` : '';
   const perch = center && !sk ? raw('<i class="perch" aria-hidden="true"></i>') : '';
   return html`<button type="button" class="node k-${n.kind} st-${s} ${n.via ? 'via' : ''} ${n.remoteOf ? 'remote' : ''}" ${center ? raw('data-center') : html`data-k="${k}"`}
-      ${selAttrs(n.sel)} aria-label="${n.label}">
+      ${selAttrs(n.sel)} aria-label="${n.label}${waitText(n)}">
       <span class="ava">${perch}${face}${flag}${corner}${st.settings.quota === 'always' ? quotaDisc(st, n.a, n.dev || st.home) : ''}</span>
-      <span class="nm">${n.label}</span>${modelTag(modelOf(st, n))}${pips(n.ids)}
+      <span class="nm">${n.label}</span>${modelTag(modelOf(st, n))}${pips(n.ids)}${waitTag(n)}
     </button>`;
 }
+// 派出去还没交回的活：头像下面标“等谁”（短名，等好几家时写家数），悬停列出是哪几件
+const nm = a => SHORT[a] || AG[a].name;
+function waitTag(n) {
+  const w = waitingOn(st, n);
+  if (!w.length) return '';
+  const text = w.length === 1 ? `等 ${nm(w[0].a)}${w[0].n > 1 ? ` · ${w[0].n}` : ''}` : w.length === 2 ? `等 ${nm(w[0].a)}、${nm(w[1].a)}` : `等 ${w.length} 家`;
+  const tip = '派出去还没交回：' + w.flatMap(x => x.titles.map(t => `${AG[x.a].name}「${String(t).slice(0, 24)}」`)).join('、');
+  return html`<span class="waitfor" data-tip="${tip}"><i></i><span class="ell">${text}</span></span>`;
+}
+// 读屏用：在等谁
+const waitText = n => { const w = waitingOn(st, n); return w.length ? `，在等 ${w.map(x => `${AG[x.a].name} ${x.n} 件`).join('、')}` : ''; };
 // 一只鸽子：会自己动的 SVG 做背景
 // k 是连到第 k 个节点的那段线；route 为真时 k 是第几条整条路线（routesOf）
 const bird = (a, cls, k, route = false) => { const p = Brand().pigeon(hex(a === 'you' ? 'accent' : a), cls === 'wait' ? 'hover' : 'fly'); return html`<i class="pg ${cls} ${route ? 'route' : ''}" ${route ? html`data-r="${k}"` : html`data-k="${k}"`} style="--sheet:${p.url};--fw:${p.w * 1.6}px;--fh:${p.h * 1.6}px"></i>`; };

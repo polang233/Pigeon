@@ -202,3 +202,26 @@ test('路线几跳首尾接成一条路径，第二跳起不再另起一笔', ()
   const pp = peerPath(A[1], A[2], 1, false, A[0]);
   assert.match(pp.d, /^M230,0 H/);
 });
+
+import { waitingOn } from '../src/core/pages.js';
+test('派出去还没交回的活：发信的节点上标等谁，回信到了就没了', () => {
+  const st = freshState();
+  const p = devicePage(st, st.home);
+  const live = st.T.filter(t => ['queued', 'flying', 'delivered'].includes(t.state) && p.center.ids.includes(t.from));
+  assert.ok(live.length, '示例里指挥有派出去的活');
+  const w = waitingOn(st, p.center);
+  assert.equal(w.reduce((n, x) => n + x.n, 0), live.filter(t => !p.center.ids.includes(t.to)).length);
+  live.forEach(t => { t.state = 'home'; });
+  assert.deepEqual(waitingOn(st, p.center), []);
+  assert.deepEqual(waitingOn(st, { kind: 'group', ids: ['s1'] }), []);
+});
+
+test('你自己派的活：中心是你时也标等谁，悬停列出是哪几件', () => {
+  const st = freshState();
+  const w = st.S.find(s => s.agent === 'codex' && !s.parent);
+  st.T.unshift({ id: 't-you', from: 'you', to: w.id, title: '我派的一件', state: 'flying' });
+  const r = waitingOn(st, { kind: 'you' });
+  assert.equal(r.length, 1);
+  assert.equal(r[0].a, 'codex');
+  assert.ok(r[0].titles.includes('我派的一件'));
+});

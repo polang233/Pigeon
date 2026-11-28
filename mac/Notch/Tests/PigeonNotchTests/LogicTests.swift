@@ -411,6 +411,20 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(f[0].from == .codex && f[0].to == .claude) // 回信往回飞
         #expect(f[1].from == .codex && f[1].to == .claude)
     }
+
+    @Test func 还在路上的一直飞() {
+        let a = Endpoint(agent: .claude), b = Endpoint(agent: .antigravity)
+        let far = Endpoint(agent: .codex, device: "x", deviceName: "X", isLocal: false)
+        let notes = [NoteInFlight(band: "1", from: a, to: b, state: .delivered, title: "", since: now),
+                     NoteInFlight(band: "2", from: a, to: b, state: .home, title: "", since: now),
+                     NoteInFlight(band: "3", from: a, to: b, state: .asking, title: "", since: now),
+                     NoteInFlight(band: "4", from: a, to: far, state: .flying, title: "", since: now),
+                     NoteInFlight(band: "5", from: Endpoint(agent: .you), to: b, state: .flying, title: "", since: now)]
+        let f = FlightPlanner.ongoing(notes)
+        #expect(f.count == 1 && f[0].from == .claude && f[0].to == .antigravity)
+        #expect(FlightPlanner.ongoing([]).isEmpty)
+        #expect(FlightPlanner.nextDelay(0) == 4 && FlightPlanner.nextDelay(1) == 10 && FlightPlanner.nextDelay(9) == 10)
+    }
 }
 
 @Suite struct SampleData {

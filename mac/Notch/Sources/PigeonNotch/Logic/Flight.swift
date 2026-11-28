@@ -149,4 +149,17 @@ enum FlightPlanner {
         }
         return out
     }
+
+    /// 还在路上的活（排着、送出、送达都算；等你确认的还没出发，不算）。只要有，刘海就每隔一阵从发信那段飞一只到收信那段，
+    /// 看得出谁还在等谁；回信到了就不在这里了
+    static func ongoing(_ notes: [NoteInFlight]) -> [(from: AgentKind, to: AgentKind)] {
+        notes.compactMap { n in
+            guard [.queued, .flying, .delivered].contains(n.state), n.from.agent != n.to.agent,
+                  n.from.agent != .you, n.to.agent != .you, n.from.isLocal, n.to.isLocal else { return nil }
+            return (n.from.agent, n.to.agent)
+        }
+    }
+
+    /// 下一只隔多久飞：r 在 0 到 1 之间，换成 4 到 10 秒
+    static func nextDelay(_ r: Double) -> TimeInterval { 4 + 6 * min(1, max(0, r)) }
 }
