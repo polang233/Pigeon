@@ -4,7 +4,7 @@
 // 几块各自就地更新（dom.js 的 mpart，滚动位置、悬停都不丢）：chlist 频道列表、chhead 频道头（带“现在”）、stream 消息流、picks 交给谁、people 成员。
 // 输入框只在换频道时重画，打字不重画。
 // agent 都在命令行里跑，人看不到它们在做什么：频道头右上的“现在”（悬停展开）按发起人列出这一场谁在做什么，
-// 消息流里一件派活一张卡片，卡片里有“过程”（接活那一方一步步做了什么）和它的回信。
+// 消息流里一件派活一张卡片：还在做时有一行“正在做什么、第几步”，详情里有进度、过程（接活那一方一步步做了什么）和全文；回信接在下面。
 // 有活在路上时每几秒读一次过程（store.loadTrail）。
 import { html, raw } from '../html.js';
 import { icon, brand } from '../icons.js';
@@ -13,24 +13,85 @@ import { AG, LIVE } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, isYou, canTake } from '../core/names.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
-import { whyChip, whyHTML, ctxHTML, stepsHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
+import { whyChip, whyHTML, ctxHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
 
 let store, st, ui, root = null, unTasks = null, CH = [], cur = null;
 const opened = new Set(); // 消息流里展开了详情的任务
-const trailPick = new Map(); // 过程是展开还是收起（点过的）：没点过时在做的展开、做完的收起
 const trailAll = new Set(); // 过程看全部的（默认只看最后几步）
-const stepFull = new Set(); // 过程里展开了全文的那几步（编号:第几步）
 const replyFull = new Set(); // 回信展开了全文的（太长的默认收着）
 let nowPin = false; // “现在”点了按钮钉住展开（不点只在悬停、键盘聚焦时展开）
-const TRAIL_TAIL = 8;
+const TRAIL_TAIL = 6;
 let poll = null;
 // 正在发的频道 → 停止等待：双击、按住 ⌘↩ 不会再发一次；“交给”也改不了（结果要和点发出那一刻的对上）。只锁正在发的那个频道
 const sending = new Map();
 const busy = (id = current()?.id) => !!id && sending.has(id);
 let composing = false; // 输入法正在组合：这时不往输入框里写草稿
 let menu = { open: false, list: [], i: 0, at: -1 }; // @ 的候选框
+// 频道列宽：拖右边那条线调，58（只剩头像）到 184（原来的宽度）；拖到只剩头像再往左，就收成频道区顶上一行（chw 记成 0）。
+// 只是这台电脑上看着顺手的设置，存在浏览器里，存不了就只在这次有效
+const CHW_KEY = 'pigeon.chw', CHW_MAX = 184, CHW_MIN = 58, CHW_SLIM = 120, CHW_TOP = 34;
+let chw = (() => { try { const v = localStorage.getItem(CHW_KEY); return v === null ? CHW_MAX : Math.min(CHW_MAX, Math.max(0, Number(v) || 0)); } catch { return CHW_MAX; } })();
+const saveChw = () => { try { localStorage.setItem(CHW_KEY, String(chw)); } catch {} };
+const chTop = () => chw === 0;
+const chSlim = () => !chTop() && chw < CHW_SLIM;
+const clampW = x => Math.min(CHW_MAX, Math.max(CHW_MIN, Math.round(x)));
+function applyChw(w = chw) {
+  const el = root && $('#chan', root);
+  if (!el) return;
+  el.style.setProperty('--chw', `${chTop() ? CHW_MIN : w}px`);
+  el.classList.toggle('top', chTop());
+  el.classList.toggle('slim', !chTop() && w < CHW_SLIM);
+}
+const chwText = () => chTop() ? '收成顶上一行' : chSlim() ? '只剩头像' : `${chw} 像素`;
+function syncGrip() { const g = root && $('.chgrip', root); if (g) { g.setAttribute('aria-valuenow', String(chw)); g.setAttribute('aria-valuetext', chwText()); } }
+function setChw(w) {
+  const was = [chTop(), chSlim()], focused = document.activeElement?.closest?.('.chgrip');
+  chw = w; saveChw(); applyChw(); syncGrip();
+  // 收成一行、只剩头像，列表的写法不一样，重画一下
+  if (root && (was[0] !== chTop() || was[1] !== chSlim())) mpart(root, 'chlist', chlistHTML());
+  // 用键盘收成一行后那条线藏起来了：焦点挪到“展开频道列”上，按一下就能回去
+  if (focused && chTop()) $('[data-action="chan-wide"]', root)?.focus();
+}
+// 拖那条线：按下后跟着鼠标走，松手才定；拖到最窄再往左（离左边不到 34）先淡一下，松手就收成一行
+function gripDown(e) {
+  const grip = e.target.closest?.('.chgrip');
+  if (!grip || e.button !== 0) return;
+  const el = $('#chan', root), left = el.getBoundingClientRect().left;
+  e.preventDefault();
+  try { grip.setPointerCapture(e.pointerId); } catch {}
+  grip.classList.add('on'); el.classList.add('dragging');
+  let x = chw || CHW_MIN, ended = false;
+  const move = ev => {
+    // 松手的消息丢了（窗口外松开、切到别的应用）：鼠标没按着就当松手
+    if (!(ev.buttons & 1)) return end();
+    x = ev.clientX - left;
+    el.classList.toggle('totop', x < CHW_TOP);
+    applyChw(clampW(x));
+  };
+  const hide = () => { if (document.hidden) end(); };
+  function end() {
+    if (ended) return; ended = true;
+    removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+    removeEventListener('blur', end); document.removeEventListener('visibilitychange', hide); grip.removeEventListener('lostpointercapture', end);
+    grip.classList.remove('on'); el.classList.remove('dragging', 'totop');
+    setChw(x < CHW_TOP ? 0 : clampW(x));
+  }
+  addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  addEventListener('blur', end); document.addEventListener('visibilitychange', hide); grip.addEventListener('lostpointercapture', end);
+}
+// 键盘：聚焦那条线后左右键调宽窄，Home 收成一行，End 回到最宽
+function gripKey(e) {
+  if (!e.target.closest?.('.chgrip')) return;
+  const step = e.shiftKey ? 40 : 16;
+  if (e.key === 'ArrowLeft') setChw(chw <= CHW_MIN ? 0 : clampW(chw - step));
+  else if (e.key === 'ArrowRight') setChw(clampW((chw || CHW_MIN - step) + step));
+  else if (e.key === 'Home') setChw(0);
+  else if (e.key === 'End') setChw(CHW_MAX);
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}
 const live = () => st.mode === 'live';
 
 const chans = () => (CH = channelsOf(st, ui.chan.extra));
@@ -58,14 +119,23 @@ function chlistHTML() {
     const b = c.boss && c.boss !== 'you' ? by(st, c.boss) : null;
     // 头像是这个频道的指挥（最近派活的那个），标题是项目名
     const face = b ? ava(b) : c.boss === 'you' ? html`<span class="g you bare">${brand('you')}</span>` : html`<span class="chic">${icon(c.key ? 'folder' : 'more')}</span>`;
-    return html`<button type="button" class="chi" id="chi-${c.id}" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} data-tip="${b ? `指挥：${AG[b.agent].name} · ${b.title}` : c.boss === 'you' ? '你自己当指挥' : ''}" aria-label="${c.name}${c.waiting ? `，${c.waiting} 件等你` : ''}${n ? `，${n} 封新回信` : ''}">
+    const tip = b ? `指挥：${AG[b.agent].name} · ${b.title}` : c.boss === 'you' ? '你自己当指挥' : '';
+    // 悬停提示总带上名字：只剩头像、窗口窄、顶上一行截断时都看得到
+    return html`<button type="button" class="chi" id="chi-${c.id}" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} data-tip="${[c.name, tip].filter(Boolean).join(' · ')}" aria-label="${c.name}${c.waiting ? `，${c.waiting} 件等你` : ''}${n ? `，${n} 封新回信` : ''}">
       <span class="chface">${face}</span><span class="chn ell">${c.name}</span>
       ${c.live || c.running ? html`<i class="chrun" data-tip="${[c.live ? `${c.live} 件活在路上` : '', c.running ? `${c.running} 个对话在干活` : ''].filter(Boolean).join('，')}"></i>` : ''}
       ${c.waiting ? html`<i class="flag wait" data-tip="${c.waiting} 件等你">${c.waiting}</i>` : n && !on ? html`<i class="chun num">${n}</i>` : ''}</button>`;
   };
+  const all = html`<button type="button" class="chi all" data-action="chan" data-id="all" ${ui.chan.id === 'all' ? raw('aria-current="page"') : ''} data-tip="全部任务 · ${st.T.length}"><span class="chic">${icon('tasks')}</span><span class="chn">全部任务</span><span class="num mut">${st.T.length}</span></button>`;
+  // 收成顶上一行：有活的频道排一排（正在看的没活频道也放进来），其余收在“+N”里，点了展开回频道列
+  if (chTop()) {
+    const row = c0 && !busy.includes(c0) && CH.includes(c0) ? [...busy, c0] : busy, rest = CH.length - row.length;
+    return html`<aside class="chlist" data-part="chlist"><button class="ghost icon-btn" type="button" data-action="chan-wide" data-tip="展开频道列" aria-label="展开频道列">${icon('unfold')}</button>
+      <div class="chis">${row.map(item)}</div>${rest > 0 ? html`<button type="button" class="chmore" data-action="chan-wide" data-tip="展开频道列，看没有任务的项目">+${rest}</button>` : ''}${all}</aside>`;
+  }
   return html`<aside class="chlist" data-part="chlist"><div class="chlist-h" data-drag><b>频道</b><span class="sp"></span>${live() ? '' : html`<button class="ghost icon-btn" type="button" data-action="chan-new" data-tip="新建频道，挑几个对话拉进来">${icon('plus')}</button>`}</div>
-    <div class="chis">${busy.map(item)}${idle.length ? html`<details class="chidle" ${idle.some(c => c0 && c0.id === c.id) ? raw('open') : ''}><summary>没有任务的项目 · ${idle.length}</summary>${idle.map(item)}</details>` : ''}</div>
-    <button type="button" class="chi all" data-action="chan" data-id="all" ${ui.chan.id === 'all' ? raw('aria-current="page"') : ''}><span class="chic">${icon('tasks')}</span><span class="chn">全部任务</span><span class="num mut">${st.T.length}</span></button></aside>`;
+    <div class="chis">${busy.map(item)}${idle.length ? html`<details class="chidle" ${idle.some(c => c0 && c0.id === c.id) ? raw('open') : ''}><summary data-tip="没有任务的项目 · ${idle.length}"><span class="lbl">没有任务的项目 · </span>${idle.length}</summary>${idle.map(item)}</details>` : ''}</div>
+    ${all}</aside>`;
 }
 
 /* ---------- 中间：频道头 ---------- */
@@ -109,32 +179,49 @@ function nowHTML(c) {
 const g_ = s => g(s.agent, 'sm bare');
 
 /* ---------- 派活卡片里的“过程” ---------- */
-const trailOpen = t => trailPick.has(t.id) ? trailPick.get(t.id) : LIVE.includes(t.state);
 const hasTrail = t => !(t.state === 'asking' || (t.state === 'refused' && !t.ended));
 const STEP_IC = { tool: '›', say: '“', think: '…' };
-function stepHTML(t, x, i) {
-  const key = `${t.id}:${i}`, long = x.k !== 'tool' && x.text.length > 160, full = stepFull.has(key);
-  return html`<li class="tstep k-${x.k} s-${x.s}"><i class="sic" aria-hidden="true">${x.s === 'run' ? '' : STEP_IC[x.k] || '›'}</i><div class="stx"><span class="${long && !full ? 'clamp' : ''}">${x.text}</span>${x.out ? html`<small class="sout">${x.out}</small>` : ''}${long ? html`<button type="button" class="linkbtn" data-action="step-more" data-k="${key}">${full ? '收起' : '展开'}</button>` : ''}</div></li>`;
+// 过程不求细：一步一行，长的截断，悬停看全的
+function stepHTML(x) {
+  return html`<li class="tstep k-${x.k} s-${x.s}"><i class="sic" aria-hidden="true">${x.s === 'run' ? '' : STEP_IC[x.k] || '›'}</i><span class="stx" ${x.text.length > 60 ? raw('tabindex="0"') : ''} data-tip="${x.text.length > 60 ? x.text.slice(0, 400) : ''}">${x.text.replace(/\s+/g, ' ')}</span>${x.out ? html`<small class="sout">${x.out}</small>` : ''}</li>`;
 }
-// 卡片底栏上的“过程”按钮；收着、还在做时旁边写正在做什么
-function trailBtn(t) {
-  if (!hasTrail(t)) return '';
-  const T = (st.TRAIL || {})[t.id], live = LIVE.includes(t.state), open = trailOpen(t);
-  const steps = T?.steps || [], n = T ? T.total || steps.length : 0, last = steps[steps.length - 1];
-  return html`<button type="button" class="act tog" data-action="trail-toggle" data-id="${t.id}" aria-expanded="${open ? 'true' : 'false'}">${live ? html`<i class="blive on"></i>` : ''}过程${n ? html`<span class="num">${n}</span>` : ''}</button>
-    ${!open && live && last ? html`<span class="now-do ell">${last.text}</span>` : ''}`;
+// 卡片上的进度条：一条彩条看出走到哪一段（放行、排队、在做、交回），在做那段一步一小格，旁边一行写现在怎样
+const TRACK = [['asking', '放行'], ['queued', '排队'], ['run', '在做'], ['home', '交回']];
+const TICKS = 40;
+function trackHTML(t, x) {
+  const T = (st.TRAIL || {})[t.id], steps = T?.steps || [], n = T ? T.total || steps.length : 0, last = steps[steps.length - 1];
+  const live = LIVE.includes(t.state), segs = TRACK.filter(([k]) => k !== 'asking' || x || t.state === 'asking');
+  const pos = { asking: 'asking', queued: 'queued', flying: 'run', delivered: 'run', home: 'home' }[t.state] || 'queued'; // 不认识的状态按排队画，不至于整条灰
+  const badAt = t.state === 'refused' ? (['blocked', 'timeout'].includes(t.reason) && segs[0][0] === 'asking' ? 'asking' : 'queued') : ['lost', 'failed'].includes(t.state) ? 'run' : '';
+  const at = segs.findIndex(([k]) => k === (badAt || pos));
+  const cls = i => i === at ? (badAt ? 'bad' : t.state === 'home' ? 'done' : 'now') : i < at ? 'done' : '';
+  const word = { done: '做完了', now: '正在这一步', bad: '停在这一步' };
+  // 在做那段：读到过程时一步一小格（最多画最后 40 步），颜色按动手、说话、想；没读到就是一整条
+  const ticks = steps.length ? steps.slice(-TICKS).map((s, i, a) => html`<i class="tk k-${s.k} s-${s.s} ${live && i === a.length - 1 ? 'cur' : ''}"></i>`) : '';
+  const seg = ([k, name], i) => html`<span class="tseg g-${k} ${cls(i)} ${k === 'run' && ticks && i <= at ? 'ticks' : ''}" data-tip="${name}${cls(i) ? '：' + word[cls(i)] : ''}">${k === 'run' && i <= at ? ticks : ''}</span>`;
+  const head = t.state === 'refused' ? '没发出去' : t.state === 'lost' ? '没等到回信' : '出错了';
+  // 这一行可能被截：字多一点就给悬停提示，也能用键盘聚焦看全
+  const ln = (text, cls = '', lead = '') => { const tip = (lead + text).length > 20; return html`<span class="tln ${cls}" ${tip ? raw('tabindex="0"') : ''} data-tip="${tip ? text.slice(0, 400) : ''}">${lead ? html`<em>${lead}</em>` : ''}${text}</span>`; };
+  const shown = last ? last.text.replace(/\s+/g, ' ') : T?.note || '交出去了，还没开始动手';
+  const line = t.state === 'asking' ? ln(t.paused ? '已放行，暂停中，继续后送出' : '等你放行')
+    : t.state === 'queued' ? ln(t.paused ? '暂停中，继续后自动送出' : '排着队，还没开始')
+    : live ? ln(shown, '', last ? '正在' : '')
+    : badAt ? ln(head + (t.error ? '：' + t.error : ''), 'bad')
+    : html`<span class="tln"></span>`;
+  const meta = [n ? (live ? `第 ${n} 步` : `${n} 步`) : '', t.dur || ''].filter(Boolean).join(' · ');
+  return html`<div class="mtrack ${live && !t.paused ? 'live' : ''} ${t.paused ? 'paused' : ''} ${badAt ? 'bad' : ''}"><span class="tbar" role="img" aria-label="${segs.map(([, name], i) => name + (cls(i) ? word[cls(i)] : '')).join('，')}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
 }
+// 详情里的“过程”：默认最后几步，可以看全部
 function trailBody(t) {
-  if (!hasTrail(t) || !trailOpen(t)) return '';
+  if (!hasTrail(t)) return '';
   const T = (st.TRAIL || {})[t.id], live = LIVE.includes(t.state);
   const steps = T?.steps || [], n = T ? T.total || steps.length : 0;
   const all = trailAll.has(t.id), from = all ? 0 : Math.max(0, steps.length - TRAIL_TAIL), hidden = from + (n - steps.length);
   const body = !T || (T.busy && !steps.length) ? html`<p class="mut">在读…</p>`
     : T.err && !steps.length ? html`<p class="note">${T.err}</p>`
     : !steps.length ? html`<p class="mut">${T.note || (live ? '还没开始动手' : '没有记下过程')}</p>`
-    : html`${hidden > 0 ? html`<button type="button" class="linkbtn more" data-action="trail-all" data-id="${t.id}">前面还有 ${hidden} 步，看全部</button>` : ''}
-      <ol class="tsteps">${steps.slice(from).map((x, i) => stepHTML(t, x, from + i))}</ol>${T.note ? html`<p class="mut">${T.note}</p>` : ''}`;
-  return html`<div class="trail ${live ? 'live' : ''}" id="tr-${t.id}">${body}</div>`;
+    : html`<ol class="tsteps">${steps.slice(from).map(stepHTML)}</ol>${hidden > 0 ? html`<button type="button" class="linkbtn more" data-action="trail-all" data-id="${t.id}">前面还有 ${hidden} 步，看全部</button>` : ''}${T.note ? html`<p class="mut">${T.note}</p>` : ''}`;
+  return html`<h4>过程${n ? html`<span class="num"> · ${n} 步</span>` : ''}</h4><div class="trail ${live ? 'live' : ''}" id="tr-${t.id}">${body}</div>`;
 }
 
 /* ---------- 中间：消息流。一件派活一张卡片：谁交给谁、要做什么、过程、回信 ---------- */
@@ -146,17 +233,18 @@ const devTag = s => s.dev !== st.home ? html`<span class="badge">${devIc(st, s.d
 const PILL = { asking: 'wait', queued: 'queue', flying: 'run', delivered: 'run', home: 'ok', refused: 'bad', lost: 'bad', failed: 'bad' };
 const pill = t => html`<span class="spill p-${PILL[t.state] || 'queue'}">${taskSt(t)}</span>`;
 // 回信太长时收着，点了才看全的
-const LONG = 700;
+const LONG = 600; // 大致宽度：汉字算 2、其余算 1；约 6 行多，超过 9em 才折
+const wide = s => { let n = 0; for (const c of String(s)) n += c.charCodeAt(0) > 0x2e7f ? 2 : 1; return n; };
 function replyBlock(t, s, text, own) {
   const F = fullOf(t.id), whole = F && F.answer;
   const cut = !whole && st.mode === 'live' && !own;
-  const key = own ? t.id : `${t.id}:r`, long = String(text).length > LONG || String(text).split('\n').length > 14, full = replyFull.has(key);
+  const key = own ? t.id : `${t.id}:r`, long = wide(text) > LONG || String(text).split('\n').length > 6, full = replyFull.has(key);
   return html`<section class="mreply" id="r-${key}">
     <header>${who(s, own)}<span class="rtag">回信</span>${modelTag(mdlOf(t, s))}${devTag(s)}<span class="sp"></span>${own ? html`<time class="num">${t.time}</time>` : ''}</header>
     <div class="rbody ${long && !full ? 'fold' : ''}">${mdBlock(text)}</div>
     <footer class="mbar">${long ? html`<button type="button" class="act tog" data-action="reply-more" data-k="${key}" aria-expanded="${full ? 'true' : 'false'}">${full ? '收起' : '展开全部'}</button>` : ''}
       ${cut ? html`<button class="act" type="button" data-action="msg-full" data-id="${t.id}">${F && F.busy ? '在读全文…' : F && F.err ? F.err + '，再试一次' : '读全文'}</button>` : ''}
-      <span class="sp"></span><button class="act" type="button" data-action="chan-ask" data-s="${s.id}">${icon('at')}接着问</button><button class="act" type="button" data-action="chan-fwd" data-id="${t.id}" data-s="${s.id}">${icon('send')}转给…</button>${s.stub && st.mode === 'live' ? '' : html`<button class="act" type="button" data-action="jump" data-s="${s.id}">${icon('jump')}${jumpLabel(st, s)}</button>`}</footer>
+      <span class="sp"></span><button class="act ic" type="button" data-action="chan-ask" data-s="${s.id}" aria-label="接着问" data-tip="接着问">${icon('at')}</button><button class="act ic" type="button" data-action="chan-fwd" data-id="${t.id}" data-s="${s.id}" aria-label="转给…" data-tip="转给…">${icon('send')}</button>${s.stub && st.mode === 'live' ? '' : html`<button class="act ic" type="button" data-action="jump" data-s="${s.id}" aria-label="${jumpLabel(st, s)}" data-tip="${jumpLabel(st, s)}">${icon('jump')}</button>`}</footer>
   </section>`;
 }
 function taskMsg(m) {
@@ -166,16 +254,18 @@ function taskMsg(m) {
   const ask = html`${leftHTML(q, store.clock())}${decideHTML(st, t, q, { pri: 'act pri', sec: 'act' })}`;
   // 接活那边的对话标题常常就是这件活的开头，重复的不写
   const bt = b.title && !String(t.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
-  const R = m.reply && by(st, m.reply.from);
+  const F = fullOf(t.id), noPrev = !m.reply && t.state === 'home' && !!store.loadFull;
+  const R = m.reply ? by(st, m.reply.from) : noPrev && F?.answer ? b : null;
+  const seeReply = noPrev && !R ? html`<button class="act" type="button" data-action="msg-full" data-id="${t.id}">${F && F.busy ? '在读回信…' : F && F.err ? F.err + '，再试一次' : F ? '没有回信' : '看回信'}</button>` : '';
   return html`<article class="msg card ${t.state} ${LIVE.includes(t.state) ? 'going' : ''}" id="m-${t.id}" data-id="${t.id}">
     <header class="mh">${who(a, a.id !== 'you')}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
       <span class="sp"></span>${pill(t)}<time class="num">${t.time}</time></header>
     <div class="mtext ${more ? '' : 'clamp'}">${t.body && asking ? secretBody(st, t.body) : t.title}</div>${t.body && asking ? secretNote(st, t.body) : ''}${cutHTML(q)}
-    <footer class="mbar">${trailBtn(t)}<button class="act tog" type="button" data-action="msg-more" data-id="${t.id}" aria-expanded="${more ? 'true' : 'false'}">详情</button>
-      <span class="sp"></span>${whyChip(t)}${modelTag(mdlOf(t, b))}${ask}${canRetry(t) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${t.id}">重发</button>` : ''}</footer>
-    ${trailBody(t)}
-    ${more ? html`<div class="mdetail">${stepsHTML(t, x)}${t.error && ['refused', 'lost', 'failed'].includes(t.state) ? html`<p class="note">${t.error}</p>` : ''}${asking ? '' : fullHTML(t, { reply: false })}${whyHTML(t)}${ctxHTML(t)}</div>` : ''}
-    ${R ? replyBlock(t, R, fullOf(t.id)?.answer || t.reply, false) : ''}
+    ${trackHTML(t, x)}
+    <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${t.id}" aria-expanded="${more ? 'true' : 'false'}">详情</button>
+      ${seeReply}<span class="sp"></span>${whyChip(t)}${modelTag(mdlOf(t, b))}${ask}${canRetry(t) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${t.id}">重发</button>` : ''}</footer>
+    ${more ? html`<div class="mdetail">${t.error && ['refused', 'lost', 'failed'].includes(t.state) ? html`<p class="note">${t.error}</p>` : ''}${trailBody(t)}${asking ? '' : fullHTML(t, { reply: false })}${whyHTML(t)}${ctxHTML(t)}</div>` : ''}
+    ${R ? replyBlock(t, R, F?.answer || t.reply, false) : ''}
   </article>`;
 }
 // 单独一条回信（本来就是回信的任务）
@@ -297,7 +387,7 @@ function wantTrails(c, tick = false) {
     if (f && f.busy) continue;
     // 读一次就知道的：经中继站、经 Antigravity 应用的读不到过程，排队的还没开始，不用每几秒再读
     const still = f && (STATIC.includes(f.source) || t.state === 'queued') && f.state === t.state;
-    if (live ? (!f || (tick && !still)) : (trailOpen(t) || boardHas(c, id)) && (!f || f.state !== t.state)) store.loadTrail(id);
+    if (live ? (!f || (tick && !still)) : (opened.has(id) || boardHas(c, id)) && (!f || f.state !== t.state)) store.loadTrail(id);
   }
 }
 const boardHas = (c, id) => boardOf(st, c, { trail: {} }).some(g => g.rows.some(r => r.t.id === id));
@@ -317,7 +407,7 @@ function flashFocus() {
 // 展开、收起这些只留还在任务列表里的那几件（键是任务编号，或者“编号:第几步”“编号:r”）
 function prune() {
   const ids = new Set(st.T.map(t => t.id)), keep = k => ids.has(k) || ids.has(String(k).slice(0, String(k).lastIndexOf(':')));
-  for (const xs of [opened, trailPick, trailAll, stepFull, replyFull]) for (const k of [...xs.keys()]) if (!keep(k)) xs.delete(k);
+  for (const xs of [opened, trailAll, replyFull]) for (const k of [...xs.keys()]) if (!keep(k)) xs.delete(k);
 }
 // 输入框跟着字数长高，最多 160；空着时回到两行。宽度还是 0（刚挂上、换页动画里）时量不准，留到下一帧再量；已经不在页面上了就不量
 const autosize = ta => {
@@ -442,7 +532,8 @@ export function mountChannels(main) {
   root = main; cur = null; menu = { open: false, list: [], i: 0, at: -1 };
   // 窗口窄、成员栏只能盖在消息上时，默认不打开
   if (main.clientWidth && main.clientWidth < 1000) ui.chan.people = false;
-  patch(main, html`<div class="chan" id="chan"><aside data-part="chlist"></aside><section class="chmain" id="chmain"></section><aside data-part="people"></aside></div>`);
+  patch(main, html`<div class="chan" id="chan"><aside data-part="chlist"></aside><div class="chgrip" role="separator" aria-orientation="vertical" aria-label="频道列宽度：拖动调整，拖到最左收成顶上一行" aria-valuemin="0" aria-valuemax="${CHW_MAX}" aria-valuenow="${chw}" aria-valuetext="${chwText()}" tabindex="0" data-tip="拖动调整宽度；拖到最左收成顶上一行"></div><section class="chmain" id="chmain"></section><aside data-part="people"></aside></div>`);
+  applyChw();
   draw();
   const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL', 'TRAIL'], draw);
   clearInterval(poll);
@@ -463,10 +554,12 @@ export function mountChannels(main) {
   };
   main.addEventListener('input', onInput); main.addEventListener('keydown', onKeydown); document.addEventListener('mousedown', blur);
   main.addEventListener('compositionstart', onCompose); main.addEventListener('compositionend', onCompose);
+  main.addEventListener('pointerdown', gripDown); main.addEventListener('keydown', gripKey, true);
   return () => {
     off(); offDraft(); offPicks(); clearInterval(poll); poll = null; composing = false;
     main.removeEventListener('input', onInput); main.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', blur);
     main.removeEventListener('compositionstart', onCompose); main.removeEventListener('compositionend', onCompose);
+    main.removeEventListener('pointerdown', gripDown); main.removeEventListener('keydown', gripKey, true);
     if (unTasks) { unTasks(); unTasks = null; }
     root = null; cur = null;
   };
@@ -476,6 +569,7 @@ export function initChannels(s) {
   store = s; st = s.state; ui = st.ui;
   registerAll({
     chan: ({ d }) => store.setChan(d.id),
+    'chan-wide': () => setChw(CHW_MAX),
     'chan-new': () => toast('手动拉群要等存得下频道（0.3b）；现在频道按项目目录自动建'),
     'chan-people': () => store.togglePeople(),
     'chan-mode': ({ d }) => { store.chanMode(d.m); $('#chan-input')?.focus(); },
@@ -518,29 +612,21 @@ export function initChannels(s) {
     // 展开或收起一件的详情：只重画消息流，滚动位置不动
     // 回信看全文：读完 FULL 话题会重画
     'msg-full': ({ d }) => { const t = st.T.find(x => x.id === d.id); if (t && store.loadFull) store.loadFull(t.id); },
-    // 过程：展开或收起、看全部、某一步看全文。只重画消息流，滚动位置不动
-    'trail-toggle': ({ d }) => {
-      const t = st.T.find(x => x.id === d.id); if (!t) return;
-      trailPick.set(t.id, !trailOpen(t)); redrawStream();
-      // 上次没读到的，点开时再读一次
-      const f = (st.TRAIL || {})[t.id];
-      if (trailOpen(t) && f && f.err && !f.busy && store.loadTrail) store.loadTrail(t.id); else wantTrails(current());
-    },
+    // 过程：看全部。只重画消息流，滚动位置不动
     'trail-all': ({ d }) => { trailAll.add(d.id); redrawStream(); },
     'reply-more': ({ d }) => { if (replyFull.has(d.k)) replyFull.delete(d.k); else replyFull.add(d.k); redrawStream(); },
     // “现在”：点按钮钉住展开，再点收起
     'now-pin': () => { nowPin = !nowPin; const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); if (!nowPin) document.activeElement?.blur(); },
-    'step-more': ({ d }) => { if (stepFull.has(d.k)) stepFull.delete(d.k); else stepFull.add(d.k); redrawStream(); },
-    // 点“现在”里的一件：展开它的过程，滚过去
+    // 点“现在”里的一件：展开它的详情（过程在里面），滚过去
     // 点完“现在”收起，免得盖着消息
     'board-go': ({ d }) => {
-      trailPick.set(d.id, true); ui.chan.focus = d.id; nowPin = false; document.activeElement?.blur();
+      opened.add(d.id); ui.chan.focus = d.id; nowPin = false; document.activeElement?.blur();
       const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c));
       redrawStream(); flashFocus(); wantTrails(c);
     },
     'msg-more': ({ d }) => {
       if (opened.has(d.id)) opened.delete(d.id); else { opened.add(d.id); wantFull(st.T.find(x => x.id === d.id)); }
-      redrawStream();
+      redrawStream(); wantTrails(current());
     },
   });
 }

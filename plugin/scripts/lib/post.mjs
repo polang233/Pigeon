@@ -499,6 +499,8 @@ export async function applyProgress(note, p) {
   if (p.rollout && !note.track?.rollout) track.rollout = p.rollout;
   if (Object.keys(track).length) patch.track = track;
   if (p.state === note.state && !patch.to && !patch.track) return note;
+  // 回信存一份到 answers/（只在本机、只有自己能读；任务记录里不放正文）：应用列任务时读开头，刷新、重启后频道卡片上照样看得到
+  if (p.state === 'home' && p.answer) saveAnswer(note.band, p.answer);
   return move(note.band, patch, p.state === 'home' ? { answer_preview: clip(p.answer, 160) } : undefined);
 }
 
@@ -645,7 +647,7 @@ async function watchExec(note, d) {
     const p = progressOf(fresh);
     if (p.state === 'home') { await applyProgress(fresh, p); return 0; }
   }
-  if (code === 0 && !timedOut && last) { await move(band, { state: 'home' }, { answer_preview: clip(last, 160) }); return 0; }
+  if (code === 0 && !timedOut && last) { saveAnswer(band, last); await move(band, { state: 'home' }, { answer_preview: clip(last, 160) }); return 0; }
   const err = timedOut ? `等了 ${fmtDur(Date.now() - note.created)} 还没完成，已经停下，没有自动重发。` : `新对话没有正常结束：${oneLine(failed || `codex 退出码 ${code}`, 160)}`;
   await move(band, { state: 'lost', error: err });
   return 0;

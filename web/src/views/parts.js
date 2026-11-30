@@ -34,7 +34,7 @@ export const icOf = x => (typeof x.ic === 'function' ? x.ic() : x.ic);
 // agent 的标记：一个小方块里放它的像素标志；state 有值时外面套一圈状态框
 export const g = (a, cls = '', state) => html`<span class="g ${cls} ${state ? 'ring ' + state : ''}" style="--c:${AG[a].c}${state ? `;--s:${ST[state][1]}` : ''}">${brand(a)}</span>`;
 // 任务的状态：没发出的写原因，暂停中的标出来
-export const taskSt = t => html`<span class="st"><i class="dot ${LIVE.includes(t.state) && !t.paused ? 'run' : ''}" style="--s:${TS[t.state][1]}"></i>${t.state === 'refused' && REASON[t.reason] ? REASON[t.reason] : TS[t.state][0]}${t.paused ? '（暂停中）' : ''}</span>`;
+export const taskSt = t => html`<span class="st"><i class="dot ${LIVE.includes(t.state) && !t.paused ? 'run' : ''}" style="--s:${(TS[t.state] || TS.queued)[1]}"></i>${t.state === 'refused' && REASON[t.reason] ? REASON[t.reason] : (TS[t.state] || TS.queued)[0]}${t.paused ? '（暂停中）' : ''}</span>`;
 // 一个状态：小圆点加文字
 export const stTag = state => html`<span class="st"><i class="dot ${state}" style="--s:${ST[state][1]}"></i>${ST[state][0]}</span>`;
 // 设备的图标（按它的系统）

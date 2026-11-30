@@ -464,8 +464,30 @@ final class Hub: @unchecked Sendable {
         func updated(_ n: [String: Any]) -> Double { (n["updated"] as? NSNumber)?.doubleValue ?? 0 }
         var notes = Array(readJournal().sorted { updated($0) > updated($1) }.prefix(100))
         for i in notes.indices where retryable.contains(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }
+        // 任务记录里不放正文；回信存在 answers/ 里，带上开头一小段，页面刷新、应用重启后频道卡片上照样看得到回信
+        for i in notes.indices where notes[i]["state"] as? String == "home" && (notes[i]["answer_preview"] as? String ?? "").isEmpty {
+            guard let band = notes[i]["band"] as? String, isBand(band),
+                  let t = answerHead(Paths.dataDir.appendingPathComponent("answers/\(band).md")) else { continue }
+            notes[i]["answer_preview"] = t
+        }
         let body: [String: Any] = ["notes": notes]
         return (try? JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes])) ?? Data(#"{"notes":[]}"#.utf8)
+    }
+
+    /// 编号只能是 b- 加 10 位十六进制，拿来拼文件名不会跑出 answers/
+    static func isBand(_ s: String) -> Bool {
+        s.count == 12 && s.hasPrefix("b-") && s.dropFirst(2).unicodeScalars.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+    /// 回信开头最多 160 个字符：只读文件前 2KB，没有这个文件、读不了、是空的都是 nil
+    static func answerHead(_ url: URL, limit: Int = 160) -> String? {
+        // 只读普通文件：符号链接、管道、设备都不碰（不跟出目录，也不会把 Hub 卡住）
+        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path), a[.type] as? FileAttributeType == .typeRegular else { return nil }
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        guard let d = try? h.read(upToCount: 2048), !d.isEmpty else { return nil }
+        let s = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        return String(String.UnicodeScalarView(s.unicodeScalars.prefix(limit)))
     }
 
     /// 扫描 `~/.pigeon/running/` 得到当前确实还活着的 `pigeon run` task_id（顺手清掉已经退出的残留锁文件）。

@@ -20,7 +20,7 @@ export function mountNav(store) {
     pill.style.cssText += `;opacity:1;width:${b.offsetWidth}px;height:${b.offsetHeight}px;transform:translate(${b.offsetLeft}px,${b.offsetTop}px)`;
     if (!placed) { void pill.offsetWidth; pill.style.transition = ''; placed = true; }
   };
-  const draw = () => { patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" aria-label="${l}${v === 'tasks' && st.Q.length ? `，${st.Q.length} 件等你` : ''}" ${st.ui.view === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}</button>`)}`); move(); };
+  const draw = () => { patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${l}${v === 'tasks' && st.Q.length ? `，${st.Q.length} 件等你` : ''}" ${st.ui.view === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}</button>`)}`); move(); };
   const foot = () => {
     const p = $('#side-note');
     p.textContent = st.mode === 'live' ? (st.link === false ? '连不上 Pigeon 应用，正在重连…' : '已连上 Pigeon 应用')

@@ -256,6 +256,9 @@ func writeIcon() throws {
 print("生成：")
 try write(colorGlyph(light), "assets/brand/pigeon-glyph.svg")
 try write(colorGlyph(dark), "assets/brand/pigeon-glyph-dark.svg")
+// 网页里代表“你”的彩色头像，和上面两个一样
+try write(colorGlyph(light), "web/assets/glyph.svg")
+try write(colorGlyph(dark), "web/assets/glyph-dark.svg")
 try write(colorGlyph(dark, background: darkBg), "assets/brand/pigeon-logo-dark.svg")
 try write(mono(fill: "currentColor"), "assets/brand/pigeon-mono.svg")
 try write(colorGlyph(light, background: "#ffffff"), "assets/brand/pigeon-app-icon.svg")

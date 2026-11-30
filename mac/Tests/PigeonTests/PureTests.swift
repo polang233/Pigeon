@@ -171,6 +171,25 @@ import Testing
         #expect(!t.hasTransition(from: t0 + 11, to: t0 + 100))
     }
 
+    @Test func answerHeadAndBand() throws {
+        #expect(Hub.isBand("b-0123abcdef"))
+        #expect(!Hub.isBand("b-../../etc1"))
+        #expect(!Hub.isBand("b-0123ABCDEF"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pg-ans-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("a.md")
+        try ("\n  改好了" + String(repeating: "长", count: 3000)).write(to: f, atomically: true, encoding: .utf8)
+        let h = Hub.answerHead(f)
+        #expect(h?.hasPrefix("改好了") == true)
+        #expect(h?.unicodeScalars.count == 160)
+        #expect(Hub.answerHead(dir.appendingPathComponent("none.md")) == nil)
+        let link = dir.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: f)
+        #expect(Hub.answerHead(link) == nil)
+        #expect(!Hub.isBand("b-０１２３abcdef"))
+    }
+
     @Test func lostThenHomeStillAlerts() {
         var w = Watch()
         let base: [String: Any] = ["hook_event_name": "PigeonNote", "band": "b-0000000c01",
