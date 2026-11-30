@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import { whyOf } from './meta.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
-import { HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome, runsDir, runningDir, codexAppRunning } from './common.mjs';
+import { HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy } from './common.mjs';
 
 const ASPECT = { square: '正方形（1:1）', landscape: '横版（3:2）', portrait: '竖版（2:3）' };
 const KINDS = ['image', 'code', 'review', 'general'];
@@ -31,18 +31,25 @@ function defaultModel() {
 function liveRuns() {
   fs.mkdirSync(runningDir(), { recursive: true });
   return fs.readdirSync(runningDir()).filter(f => {
+    if (!/^\d+\./.test(f)) return false;
     const pid = Number(f.split('.')[0]);
     try { process.kill(pid, 0); return true; } catch { fs.rmSync(path.join(runningDir(), f), { force: true }); return false; }
   });
 }
 async function waitForSlot(max, taskId, deadline) {
   let told = false;
-  while (liveRuns().length >= max) {
+  // 数空位和占位要在同一把锁里做，不然两个同时起的任务会一起挤进最后一个空位
+  // 锁一时拿不到就当这次没空位，过会儿再试；目录写不了、磁盘满这类照样报出来，别装成“排队超时”
+  const take = () => { try { return withLockSync(runningDir(), () => {
+    if (liveRuns().length >= max) return false;
+    fs.writeFileSync(path.join(runningDir(), `${process.pid}.${taskId}`), String(Date.now()));
+    return true;
+  }); } catch (e) { if (e instanceof LockBusy) return false; throw e; } };
+  while (!take()) {
     if (!told) { process.stderr.write(`已有 ${max} 个 Codex 任务在跑，排队等待…\n`); told = true; }
     if (Date.now() > deadline) return false;
     await sleep(2000);
   }
-  fs.writeFileSync(path.join(runningDir(), `${process.pid}.${taskId}`), String(Date.now()));
   return true;
 }
 function releaseSlot(taskId) { fs.rmSync(path.join(runningDir(), `${process.pid}.${taskId}`), { force: true }); }
@@ -143,6 +150,11 @@ export async function run(args) {
   if (!keep) cliArgs.push('--ephemeral');
   cliArgs.push(prompt);
 
+  let threadId = null, lastMsg = '', usage = null, timedOut = false, failed = false, buf = '';
+  const errs = [];
+  // 后面不管哪一步出错（上报、写日志失败、codex 起不来），都要把占的位放掉
+  let code;
+  try {
   // 为什么交给它：指挥写的理由，加上应用按规则给的判断（应用没开就是 lead）
   const why = await whyOf(args.reason, brief, 'codex@local');
   saveMeta({ model: model || '' });
@@ -150,11 +162,10 @@ export async function run(args) {
   if (kind === 'image') report({ phase: 'activity', task_id: taskId, activity: 'image' });
 
   const log = fs.createWriteStream(logFile);
+  log.on('error', e => errs.push('写运行记录失败：' + oneLine(e.message, 120)));
   // stdin 必须关掉，否则 codex exec 会一直等“更多输入”
   // PIGEON_TASK_ID 给 Codex 自己的 hook 认任务
   const child = spawn(bin, cliArgs, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PIGEON_TASK_ID: taskId } });
-  let threadId = null, lastMsg = '', usage = null, timedOut = false, buf = '';
-  const errs = [];
   const killer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 5000); }, timeoutMs);
 
   child.stdout.on('data', chunk => {
@@ -178,19 +189,26 @@ export async function run(args) {
       if (ev.type === 'item.started' && /image/.test(it.type || '')) report({ phase: 'activity', task_id: taskId, activity: 'image' });
       if (ev.type === 'item.completed' && it.type === 'agent_message') lastMsg = it.text || lastMsg;
       if (ev.type === 'item.completed' && it.type === 'error' && !NOISE.test(it.message || '')) errs.push(it.message);
-      if (ev.type === 'turn.completed') usage = ev.usage || null;
+      // 中途的 error 事件可能只是重连；最后一轮以 turn.failed 收尾才算失败
+      if (ev.type === 'turn.completed') { usage = ev.usage || null; failed = false; }
+      if (ev.type === 'turn.failed') failed = true;
       if (ev.type === 'turn.failed' || ev.type === 'error') errs.push(ev.error?.message || ev.message || JSON.stringify(ev));
     }
   });
   child.stderr.on('data', c => { const t = c.toString('utf8'); if (!NOISE.test(t) && /error|fatal/i.test(t) && !/rmcp/.test(t)) errs.push(oneLine(t, 200)); });
-  const code = await new Promise(r => child.on('close', r));
+  code = await new Promise(r => {
+    child.on('close', r);
+    child.on('error', e => { failed = true; errs.push('codex 没起来：' + oneLine(e.message, 160)); r(-1); });
+  });
   clearTimeout(killer);
-  log.end();
-  releaseSlot(taskId);
+  // 等日志写完再往下走，不然退出时大的记录会被截掉
+  await new Promise(r => log.end(r));
+  } finally { releaseSlot(taskId); }
 
   try { const m = fs.readFileSync(lastFile, 'utf8').trim(); if (m) lastMsg = m; } catch {}
   const files = kind === 'image' ? collectImages(threadId, cwd, s, t0) : [];
-  const ok = code === 0 && !timedOut;
+  // Codex 有时这一轮失败了还是退出码 0：看到 turn.failed / error 就算出错
+  const ok = code === 0 && !timedOut && !failed;
   const status = ok ? 'done' : 'failed';
   const summary = oneLine(timedOut ? `超时：${s.timeoutMin} 分钟内没完成` : ok ? lastMsg : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
 

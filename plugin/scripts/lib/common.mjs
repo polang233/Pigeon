@@ -169,9 +169,13 @@ export async function patchSettings(mutate) {
   }
   const files = settingsFiles();
   const target = files[0];
-  let raw = {};
-  try { raw = JSON.parse(fs.readFileSync(target, 'utf8')); } catch {}
-  if (!raw || typeof raw !== 'object') raw = {};
+  // 设置文件坏了就不写：当成空的写回去会把别的设置全冲掉
+  const f = readJsonStrict(target);
+  if (f.io) return { ok: false, where: target, error: `设置文件这会儿读不了（${f.error}），没有改动。` };
+  if (f.bad) return { ok: false, where: target, error: `设置文件读不了（${f.error}），没有改动。请先修好或删掉：${target}` };
+  let raw = f.ok && f.data && typeof f.data === 'object' && !Array.isArray(f.data) ? f.data : null;
+  if (!raw && f.ok) return { ok: false, where: target, error: `设置文件的内容不对，没有改动：${target}` };
+  raw = raw || {};
   if (raw.version == null) raw.version = 1;
   mutate(raw);
   writeJsonAtomic(target, raw);
@@ -181,11 +185,92 @@ export async function patchSettings(mutate) {
 export function writeJsonAtomic(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try { fs.writeSync(fd, JSON.stringify(obj, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, file);
 }
 export function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+
+/* ---------- 文件锁 ---------- */
+// 目录锁 <file>.lock，里面的 owner 记着谁拿着：{ pid, host, token, at }。
+// 拿锁：先在旁边的临时目录里写好 owner，再整个改名成 <file>.lock。改名是原子的，
+// 所以锁目录一出现就带着 owner，不会有“建好了还没写 pid”的空窗，也不会两个人都以为拿到了。
+// 抢锁：只抢死掉的——同一台机器上 pid 不在了；或者锁放了超过 2 分钟（临界区本来只有几毫秒，
+// 这么久多半是 pid 被别的进程复用了，或者是别的机器的锁）；没有 owner 的（旧版本留下的）超过 10 秒。
+// 放锁：只删 token 是自己这一次的锁。
+const LOCK_STALE_MS = 120000;
+const readOwner = dir => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'owner'), 'utf8')); } catch { return null; } };
+function ownerDead(dir, o) {
+  let age = 0;
+  try { age = Date.now() - fs.statSync(dir).mtimeMs; } catch { return false; }
+  if (!o) return age > 10000;
+  if (age > LOCK_STALE_MS) return true;
+  return o.host === os.hostname() && !pidAlive(o.pid);
+}
+const tmpName = lock => `${lock}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+function tryLock(lock) {
+  if (!fs.existsSync(lock)) {
+    const token = crypto.randomBytes(8).toString('hex'), tmp = tmpName(lock);
+    fs.mkdirSync(tmp);
+    try {
+      fs.writeFileSync(path.join(tmp, 'owner'), JSON.stringify({ pid: process.pid, host: os.hostname(), token, at: Date.now() }));
+      // 改名到已经存在、里面有东西的目录会失败：说明刚被别人拿走了
+      try { fs.renameSync(tmp, lock); return token; } catch (e) { if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(e.code)) throw e; }
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  const o = readOwner(lock);
+  if (ownerDead(lock, o)) {
+    // 挪走再看：挪走的确实是刚才判死的那把才删；挪错了（这期间别人刚拿到）就放回去
+    const gone = tmpName(lock) + '.stale';
+    try {
+      fs.renameSync(lock, gone);
+      const g = readOwner(gone);
+      if ((g && o && g.token === o.token) || (!g && !o)) fs.rmSync(gone, { recursive: true, force: true });
+      // 挪错了：放回去；放不回去（又有人刚拿到）也不能删——那可能是别人正在用的锁，改名留在一边，不再参与判断
+      else { try { fs.renameSync(gone, lock); } catch { try { fs.renameSync(gone, gone + '.orphan'); } catch {} } }
+    } catch {}
+  }
+  return '';
+}
+function unlock(lock, token) {
+  const o = readOwner(lock);
+  if (o && o.token === token) fs.rmSync(lock, { recursive: true, force: true });
+}
+const LOCK_TRIES = 400, LOCK_STEP = 25;
+const busyMsg = lock => '文件被别的 Pigeon 进程占用太久，没能写入：' + lock;
+// 等锁超时单独认得出来：调用方只把这一种当成“过会儿再试”，磁盘满、没权限这类照样报出来
+export class LockBusy extends Error {}
+
+export async function withLock(file, fn) {
+  const lock = file + '.lock';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let token = '';
+  for (let i = 0; !(token = tryLock(lock)); i++) { if (i > LOCK_TRIES) throw new LockBusy(busyMsg(lock)); await sleep(LOCK_STEP); }
+  try { return await fn(); } finally { unlock(lock, token); }
+}
+// 同步版：等锁时用 Atomics.wait 停住整个事件循环（最多约 10 秒）。只在没有子进程输出要接、没有定时器要跑的地方用
+export function withLockSync(file, fn) {
+  const lock = file + '.lock';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  let token = '';
+  for (let i = 0; !(token = tryLock(lock)); i++) { if (i > LOCK_TRIES) throw new LockBusy(busyMsg(lock)); Atomics.wait(nap, 0, 0, LOCK_STEP); }
+  try { return fn(); } finally { unlock(lock, token); }
+}
+
+// 读 JSON 文件，分清“没有”“坏了”和“这会儿读不了”：{ ok, data, missing, bad, io }
+// 只有内容不是 JSON 才算坏（bad）；权限、磁盘这类读错误（io）不能当成坏文件去改名重置
+export function readJsonStrict(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return e.code === 'ENOENT' ? { ok: false, missing: true } : { ok: false, io: true, error: e.message }; }
+  try { return { ok: true, data: JSON.parse(text) }; } catch (e) { return { ok: false, bad: true, error: e.message }; }
+}
+// 坏掉的文件改名留底，返回留底的路径
+export function backupBad(file) {
+  const to = `${file}.bad-${Date.now()}`;
+  try { fs.renameSync(file, to); return to; } catch { return ''; }
 }
 
 /* ---------- Codex ---------- */

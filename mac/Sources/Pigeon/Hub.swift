@@ -18,6 +18,10 @@ final class Hub: @unchecked Sendable {
     var lastHookAt: Date?
     var lastAgents: Agents?
     private var timers: [DispatchSourceTimer] = []
+    /// 收尸：正在跑就不再起；不是强制的话一分钟最多一次
+    private var reaping = false
+    private var reapAgain = false
+    private var lastReap = Date.distantPast
     private var reportedFailure = false
     private var watch = Watch()
     private var notify = NotifyPrefs.load()
@@ -152,7 +156,9 @@ final class Hub: @unchecked Sendable {
         let expire = DispatchSource.makeTimerSource(queue: queue)
         expire.schedule(deadline: .now() + 60, repeating: 60)
         expire.setEventHandler { [weak self] in
-            guard let self, self.watch.expire() else { return }
+            guard let self else { return }
+            self.reapIfNeeded()
+            guard self.watch.expire() else { return }
             self.onWatch?(self.watch.snapshot, nil)
         }
         let save = DispatchSource.makeTimerSource(queue: usage.queue)
@@ -173,7 +179,26 @@ final class Hub: @unchecked Sendable {
     func connectionClosed(_ conn: HTTPConnection) {
         connections[conn.id] = nil
         sseClients[conn.id] = nil
-        asks.connectionClosed(conn.id)
+        // 等确认的连接断了（发送命令被 Ctrl-C、被杀）：过一会儿请插件把那条记成没发出，不然会一直停在“等你确认”
+        if asks.connectionClosed(conn.id) {
+            queue.asyncAfter(deadline: .now() + 2) { [weak self] in self?.reapIfNeeded(force: true) }
+        }
+    }
+
+    /// 任务记录里有停着的消息时，请插件看看发送进程、看护进程还在不在，不在了就收掉。在 queue 上调用。
+    func reapIfNeeded(force: Bool = false) {
+        // 正在跑时来了强制的一次（等确认的连接刚断）：记下来，跑完再补一次，不能被吞掉
+        if reaping { if force { reapAgain = true }; return }
+        guard force || Date().timeIntervalSince(lastReap) > 55 else { return }
+        let live: Set<String> = ["asking", "queued", "flying", "delivered"]
+        guard Self.readJournal().contains(where: { live.contains($0["state"] as? String ?? "") }) else { return }
+        reaping = true
+        lastReap = Date()
+        performReap { [weak self] in
+            guard let self else { return }
+            self.reaping = false
+            if self.reapAgain { self.reapAgain = false; self.reapIfNeeded(force: true) }
+        }
     }
 
     // MARK: 路由

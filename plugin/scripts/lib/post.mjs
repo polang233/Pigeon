@@ -1,5 +1,6 @@
 // 送信：send / new / wait / read / log / lofts / relay，以及后台看护进程（_watch）。
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -7,12 +8,12 @@ import {
   LOCAL, LOCAL_NAME, sleep, clip, oneLine, fmtDur, fingerprint, newBand, isBand, emit, loadSettings, patchSettings,
   codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
 } from './common.mjs';
-import { addNote, getNote, patchNote, recent, TERMINAL, STATE_ZH } from './journal.mjs';
-import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand } from './rollout.mjs';
+import { addNote, getNote, patchNote, recent, readJournal, TERMINAL, STATE_ZH } from './journal.mjs';
+import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
 import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
-import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, RELAY_WARN_TOKENS } from './relays.mjs';
+import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
 import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
 import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
@@ -105,7 +106,9 @@ export function makeNote({ band, kind, replyTo, chain, count, from, to, via, tex
   return {
     band, chain: chain || band, count, kind, reply_to: replyTo || '', model, effort,
     from, to: { loft: to.loft, loft_name: to.loft_name || (to.loft === LOCAL ? LOCAL_NAME : ''), agent: to.agent || 'codex', session: to.session || '', title: to.title || '' },
-    via, state: 'queued', created: now, updated: now, fingerprint: fingerprint(text), error: '', ...extra, track,
+    // track.machine：发件和看护的进程在哪台机器上，别的机器（共用 ~/.pigeon 时）不能拿 pid 判它死活。
+    // （track.host 是中继要发到的那台设备，别混用）
+    via, state: 'queued', created: now, updated: now, fingerprint: fingerprint(text), error: '', ...extra, track: { machine: os.hostname(), ...track },
   };
 }
 
@@ -154,8 +157,13 @@ function spawnWatcher(band, body) {
     detached: true, stdio: [body == null ? 'ignore' : 'pipe', 'ignore', 'ignore'], env: process.env,
   });
   child.unref();
-  if (body == null) return Promise.resolve(child.pid);
-  return new Promise(r => child.stdin.end(body, () => r(child.pid)));
+  // 起不来（spawn 出错）或者管道断了，不能让发件的命令整个崩掉：pid 记成 0，之后由收尸那一步记成没回音
+  child.on('error', () => {});
+  if (body == null) return Promise.resolve(child.pid || 0);
+  return new Promise(r => {
+    child.stdin.on('error', () => r(0));
+    child.stdin.end(body, () => r(child.pid || 0));
+  });
 }
 
 async function readStdin() {
@@ -253,6 +261,13 @@ async function deliver(note, d, post) {
   return { ok: true };
 }
 
+// 看护进程没起来（或者没收下正文）：正文还没交出去，记成没发出
+async function noWatcher(band, paused = false) {
+  const error = '后台看护进程没起来，消息没有发送。不要自动重发，需要的话请用户决定。';
+  await move(band, { state: 'refused', reason: 'offline', ...(paused ? { paused: false } : {}), error });
+  return { ok: false, reason: 'offline', error };
+}
+
 // 排好的消息放出去：暂停中就记成 queued + paused 交给看护进程等；否则马上送。
 // 返回 { ok: true } | { ok: true, paused: true } | { ok: false, reason, error }
 async function launch(note, d, post) {
@@ -260,11 +275,13 @@ async function launch(note, d, post) {
   if (isPaused(note.to.loft)) {
     await move(band, { paused: true, track: { pause_until: Date.now() + post.pauseMaxMin * 60000 } }, undefined, true);
     const pid = await spawnWatcher(band, JSON.stringify(d));
+    if (!pid) return noWatcher(band, true);
     await patchNote(band, { track: { watcher: pid } });
     return { ok: true, paused: true };
   }
   if (OWN_WATCH.includes(d.type)) {
     const pid = await spawnWatcher(band, JSON.stringify(d));
+    if (!pid) return noWatcher(band);
     await patchNote(band, { track: { watcher: pid } });
     return { ok: true };
   }
@@ -472,7 +489,7 @@ export async function applyProgress(note, p) {
   if (!p || !p.state) return note;
   const patch = { state: p.state };
   if (p.error) patch.error = p.error;
-  if (p.state === 'refused') patch.reason = 'offline'; // 中继站说没发出去：对方那台连不上或不收
+  if (p.state === 'refused') patch.reason = p.reason || 'offline'; // 中继站说没发出去：对方不在了（no_target），或那台连不上、不收（offline）
   const to = {};
   if (note.via === 'relay' && p.threadId && !note.to.session) to.session = p.threadId;
   if (Object.keys(to).length) patch.to = to;
@@ -485,16 +502,46 @@ export async function applyProgress(note, p) {
   return move(note.band, patch, p.state === 'home' ? { answer_preview: clip(p.answer, 160) } : undefined);
 }
 
-// 发送的进程或看护进程没了，消息却还停在“等确认”“暂停排着”：正文只在那个进程的内存里，已经发不出去了，记成没发出。
-async function reapOrphan(note) {
+// 看护进程刚起来、刚写完状态的那一小会儿不收尸
+const REAP_GRACE_MS = 15000, ASKER_GRACE_MS = 120000;
+// 发送的进程或看护进程没了，消息却还停着：
+// - 停在“等确认”“暂停排着”：正文只在那个进程的内存里，已经发不出去了，记成没发出；
+// - 已经送出、还在路上：先照记录看一眼有没有结果，还没有就记成没回音（之后真等到回信，还能改成已回信）。
+export async function reapOrphan(note, now = Date.now()) {
+  note = getNote(note.band) || note; // 用最新的：看护进程可能刚登记上
   const t = note.track || {};
+  if (t.machine && t.machine !== os.hostname()) return note;
   if (note.state === 'asking' && t.asker && !pidAlive(t.asker)) {
     return move(note.band, { state: 'refused', reason: 'timeout', error: '发送的命令在用户确认之前就退出了，消息没有发送。不要自动重发。' });
   }
-  if (note.state === 'queued' && note.paused && t.watcher && !pidAlive(t.watcher)) {
+  // 暂停排着却没有看护进程：看护进程死了，或者发件的命令在“记下暂停”和“起看护进程”之间被杀了
+  const pausedKeeper = t.watcher || (now - (note.updated || note.created || 0) > ASKER_GRACE_MS ? t.asker : 0);
+  if (note.state === 'queued' && note.paused && pausedKeeper && !pidAlive(pausedKeeper)) {
     return move(note.band, { state: 'refused', reason: 'timeout', paused: false, error: '暂停期间后台进程退出了，消息没有发送。不要自动重发，需要的话请用户决定。' });
   }
+  // 看护进程会自己登记；还没登记时才看发件的命令，而且要等更久（它可能刚把看护进程起来）
+  const age = now - (note.updated || note.created || 0);
+  const keeper = t.watcher || (age > ASKER_GRACE_MS ? t.asker : 0);
+  if (['queued', 'flying', 'delivered'].includes(note.state) && !note.paused && keeper && keeper !== process.pid
+      && !pidAlive(keeper) && age > REAP_GRACE_MS) {
+    // 还在排队就没了：正文没交出去，算没发出，不算没回音
+    if (note.state === 'queued') return move(note.band, { state: 'refused', reason: 'timeout', error: '还没送出去，发送的进程就不在了，消息没有发送。不要自动重发，需要的话请用户决定。' }) || note;
+    let n = note;
+    try { n = await applyProgress(note, progressOf(note)) || note; } catch {}
+    if (TERMINAL.has(n.state)) return n;
+    return move(note.band, { state: 'lost', error: '后台跟进的进程不在了，没等到结果，没有自动重发。可以去对方那边看看，或者稍后 pigeon read 再查。' }) || n;
+  }
   return note;
+}
+// 把整本任务记录里没人管了的消息都收一遍（命令行每次读记录前、应用定时都会跑）
+export async function reapAll(now = Date.now()) {
+  let n = 0;
+  for (const note of readJournal().notes) {
+    if (TERMINAL.has(note.state)) continue;
+    const after = await reapOrphan(note, now);
+    if (after && after.state !== note.state) n++;
+  }
+  return n;
 }
 
 export async function step(band) {
@@ -524,6 +571,8 @@ async function waitResume(band) {
 export async function watch(band) {
   let note = getNote(band);
   if (!note) return 1;
+  // 一起来就自己登记：发件的命令在“起了看护进程、还没写下它的 pid”时被停掉，也不会被当成没人管
+  try { note = (await patchNote(band, { track: { watcher: process.pid } }))?.note || note; } catch {}
   try {
     const method = (note.track && note.track.method) || '';
     const needBody = note.paused || OWN_WATCH.includes(method);
@@ -879,7 +928,8 @@ const WHO_NAME = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', deepseek:
 const who = p => WHO_NAME[p.agent] || p.agent || '?';
 const where = to => `${to.title || to.session || '（新对话）'}${to.agent && to.agent !== 'codex' ? `（${AGENT_NAME[to.agent] || to.agent}）` : ''}${to.loft === LOCAL ? '' : '@' + (to.loft_name || to.loft)}`;
 const elapsed = n => ago((TERMINAL.has(n.state) ? n.updated : Date.now()) - n.created);
-const modelLabel = n => [n.model, n.effort].filter(Boolean).join(' · ');
+// 只写了思考强度时不能叫“模型 low”：模型用对方的默认，单说思考强度
+const modelLabel = n => n.model ? [n.model, n.effort].filter(Boolean).join(' · ') : n.effort ? `默认模型 · 思考 ${n.effort}` : '';
 const codexLink = n => (n.to.session && n.to.loft === LOCAL && (n.to.agent || 'codex') === 'codex' ? `codex://threads/${n.to.session}` : '');
 
 export async function readCmd(args) {
@@ -895,7 +945,7 @@ export async function readCmd(args) {
     console.log(JSON.stringify({ ok: true, band, state: note.state, body: readBody(band), answer: answer || '', error: note.error || '', progress: note.progress || '' }));
     return 0;
   }
-  const lines = [`${band}　${STATE_ZH[note.state] || note.state}${note.paused ? '（暂停中，继续后自动送出）' : ''}　${who(note.from)} → ${where(note.to)}　用时 ${elapsed(note)}${modelLabel(note) ? `　模型 ${modelLabel(note)}` : ''}`];
+  const lines = [`${band}　${STATE_ZH[note.state] || note.state}${note.paused ? '（暂停中，继续后自动送出）' : ''}　${who(note.from)} → ${where(note.to)}　用时 ${elapsed(note)}${modelLabel(note) ? `　${note.model ? '模型 ' : ''}${modelLabel(note)}` : ''}`];
   if (note.reason) lines.push(`原因：${note.reason}`);
   if (note.error) lines.push(`说明：${note.error}`);
   if (codexLink(note)) lines.push(`对话：${codexLink(note)}`);
@@ -979,6 +1029,7 @@ export async function fetchCmd(args) {
 
 export async function logCmd(args) {
   const n = Math.max(1, Number(args.n || args.limit) || 20);
+  try { await reapAll(); } catch {}
   const notes = recent(n);
   if (args.json) { console.log(JSON.stringify({ notes }, null, 2)); return 0; }
   if (!notes.length) { say('还没有任务记录。发一条：pigeon send --to <对话> "要说的话"'); return 0; }
@@ -989,6 +1040,10 @@ export async function logCmd(args) {
 }
 
 /* ---------- 设备 ---------- */
+// 换了中继站顺手更新设备缓存：更新不了只提醒一声，设置已经存好了
+function cacheLofts(opts) {
+  try { const r = saveLofts(opts); if (r.error) process.stderr.write(r.error + '\n'); } catch (e) { process.stderr.write('设备缓存没更新：' + e.message + '\n'); }
+}
 export async function loftsCmd(args) {
   const { post } = await loadSettings();
   if (args.refresh) {
@@ -1033,7 +1088,8 @@ async function refreshRemote(post) {
     if (p.state === 'home') {
       const previous = readLofts().lofts.filter(l => l.id !== LOCAL);
       const remote = remoteLofts(p, previous);
-      saveLofts({ relays: relayIds(post), remote });
+      const sv = saveLofts({ relays: relayIds(post), remote });
+      if (sv.error) process.stderr.write(sv.error + '\n');
       if (p.errors.length) process.stderr.write('部分工具调用失败：' + p.errors.join('；') + '\n');
       return { ok: true };
     }
@@ -1063,7 +1119,7 @@ export async function relayCmd(args) {
       if (!host) return o.usage(64, 'use default 只用于某台远程设备：pigeon relay use default --host <主机>');
       const w = await patchSettings(s => { s.post = useRelay({ ...POST_DEFAULTS, ...(s.post || {}) }, '', host); });
       if (!w.ok) return fail(1, '没保存成功：' + w.error);
-      saveLofts({ relays: relayIds(useRelay({ ...post }, '', host)) });
+      cacheLofts({ relays: relayIds(useRelay({ ...post }, '', host)) });
       o.say(`${host} 不再单独用中继站，跟着共用的那条。`);
       return o.done(0, { ok: true });
     }
@@ -1073,7 +1129,7 @@ export async function relayCmd(args) {
     if (t.archived) return fail(1, `对话「${t.title}」已经归档，先恢复它：pigeon relay unarchive ${t.id}`);
     const w = await patchSettings(s => { s.post = useRelay({ ...POST_DEFAULTS, ...(s.post || {}) }, t.id, host); });
     if (!w.ok) return fail(1, '没保存成功：' + w.error);
-    saveLofts({ relays: relayIds(useRelay({ ...post }, t.id, host)) });
+    cacheLofts({ relays: relayIds(useRelay({ ...post }, t.id, host)) });
     o.say(`${host ? `${host} 单独用的` : ''}中继站设为「${t.title}」（${t.id}），已保存到${w.where}。`,
       t.source === 'exec' ? '注意：这条对话是 codex exec 建的，拿不到 codex_app 工具，转发会失败。' : '远程发送时 Codex 可能会弹审批，需要你在 Codex 应用里点同意。');
     return o.done(0, { ok: true, id: t.id, title: t.title });
@@ -1128,8 +1184,13 @@ export async function relayCheck(post) {
       add(t.approval !== 'never', '审批策略不是 never', t.approval === 'never' ? HINT_RELAY_NEVER : t.approval);
       add(t.source !== 'exec', '是桌面应用里建的对话', t.source === 'exec' ? 'codex exec 建的对话拿不到 codex_app 工具' : `来源 ${t.source}`);
       const file = t.rollout || findRollout(t.id);
-      const r = file ? readFrom(file, 0) : null;
-      add(!!r, '对话记录可读', file || '没找到 rollout 文件');
+      let r = file ? readFrom(file, 0) : null, packed = false;
+      // 闲置久了 Codex 会把记录压成 .jsonl.zst，下次用这条对话时会自己解开：照样算读得到
+      if (!r && file && !fs.existsSync(file)) {
+        const tail = readTail(file, 4 << 20);
+        if (tail) { packed = true; r = { lines: parseLines(tail.slice(tail.indexOf('\n') + 1)) }; }
+      }
+      add(!!r, '对话记录可读', packed ? `${file}.zst（闲置久了被 Codex 压缩了，下次用时会自己解开）` : file || '没找到 rollout 文件');
       if (r) {
         const turns = digest(r.lines).turns;
         const lastTurn = turns.at(-1);
@@ -1148,3 +1209,11 @@ export async function relayCheck(post) {
 }
 
 export { listThreads };
+
+// 应用定时调用：把没人管了的消息收掉。只输出一行 JSON
+export async function reapCmd() {
+  let n = 0;
+  try { n = await reapAll(); } catch (e) { console.log(JSON.stringify({ ok: false, error: oneLine(e.message, 200) })); return 1; }
+  console.log(JSON.stringify({ ok: true, reaped: n }));
+  return 0;
+}

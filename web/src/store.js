@@ -31,7 +31,7 @@
 //   ui.*       界面状态：ui.view 当前页、ui.open 远程设备展开、ui.stage.page/sel、ui.tasks、ui.chan、ui.route.try/hit、
 //              ui.conn.plan/mp/ap/dp/rdel/sheet/rm/up/um（up、um 是用量看哪段时间、按什么算）、ui.hud、ui.settingsOpen；
 //              sheetText、draft 是输入框打字（不重画输入框本身），hudTarget 是打字时按规则自动换了派活对象；
-//              ui.chan.picks 是频道输入框里 @ 了谁（chanPicks），打字本身不发话题
+//              ui.chan.picks 是每个频道输入框里 @ 了谁（picksOf），打字本身不发话题；ui.chan.draft 是草稿被清掉了（发完），输入框跟着清
 //   art        有图片加载失败，要退回像素标志
 import { SETTINGS0 } from './core/labels.js';
 import { by, keyOf, agOf, levelsOf, midLevel, leadSession, isYou, validLead } from './core/names.js';
@@ -57,8 +57,8 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       stage: { page: 0, sel: null },
       tasks: { open: data.DEMO.openTask, filter: 'all' },
       // 频道：id 选中的频道（空串是还没选，'all' 是全部任务），focus 要滚到并亮一下的那件任务，
-      // picks 输入框里 @ 了谁，mode task 派活 / note 留言，draft 输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
-      chan: { id: '', focus: '', picks: [], mode: 'task', draft: '', seen: {}, extra: {}, people: true },
+      // picks 每个频道输入框里 @ 了谁，mode task 派活 / note 留言，drafts 每个频道输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
+      chan: { id: '', focus: '', picks: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
       conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all' },
       // 刘海：state 五种样子，pinned 鼠标移开也不收，target 派活对象，mode new 新开对话 / msg 发给 session 那个对话，
@@ -79,7 +79,10 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     queued = false;
     if (!dirty.size) return;
     const changed = dirty; dirty = new Set();
-    for (const s of [...subs]) if (subs.has(s) && s.topics.some(t => [...changed].some(c => matches(t, c)))) s.fn(changed);
+    // 一个订阅者出错不拦着后面的：每个都照样收到这一轮的话题，错误记到控制台
+    for (const s of [...subs]) if (subs.has(s) && s.topics.some(t => [...changed].some(c => matches(t, c)))) {
+      try { s.fn(changed); } catch (e) { console.error('重画出错', s.topics.join(','), e); }
+    }
   }
   function emit(...topics) {
     topics.forEach(t => dirty.add(t));
@@ -163,17 +166,24 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     setHit(i, to = '', fb = false) { Object.assign(ui.route, { hit: i, hitTo: to, hitFb: fb }); emit('ui.route.hit'); },
     openTask(id) { ui.tasks.open = id; emit('ui.tasks'); },
     /* ---------- 频道 ---------- */
-    setChan(id) { if (ui.chan.id !== id) { ui.chan.id = id; ui.chan.focus = ''; ui.chan.picks = []; } emit('ui.chan'); },
+    setChan(id) { if (ui.chan.id !== id) { ui.chan.id = id; ui.chan.focus = ''; } emit('ui.chan'); },
     // 从别处点开一件任务：没在看“全部”就翻到它所在的频道，滚过去亮一下
     chanFocus(taskId) {
       const t = st.T.find(x => x.id === taskId); if (!t) return;
-      if (ui.chan.id !== 'all') { const id = taskChan(st, t); if (ui.chan.id !== id) { ui.chan.id = id; ui.chan.picks = []; } }
+      if (ui.chan.id !== 'all') ui.chan.id = taskChan(st, t);
       ui.chan.focus = taskId; emit('ui.chan');
     },
-    chanPick(m) { if (!ui.chan.picks.some(x => x.k === m.k && x.session === m.session)) ui.chan.picks.push(m); ui.chan.mode = 'task'; emit('ui.chan.picks'); },
-    chanUnpick(i) { ui.chan.picks.splice(i, 1); emit('ui.chan.picks'); },
+    // 交给谁也按频道各记一份（和草稿一样）：没发出的那几个换频道再回来还在
+    picksOf(id = ui.chan.id) { return ui.chan.picks[id] || []; },
+    setPicks(list, id = ui.chan.id) { if (list.length) ui.chan.picks[id] = [...list]; else delete ui.chan.picks[id]; emit('ui.chan.picks'); },
+    chanPick(m, id = ui.chan.id) { const xs = pages.picksOf(id); if (!xs.some(x => x.k === m.k && x.session === m.session)) pages.setPicks([...xs, m], id); ui.chan.mode = 'task'; emit('ui.chan.picks'); },
+    chanUnpick(i, id = ui.chan.id) { pages.setPicks(pages.picksOf(id).filter((_, j) => j !== i), id); },
     chanMode(mode) { ui.chan.mode = mode; emit('ui.chan.picks'); },
-    chanDraft(v) { ui.chan.draft = v; },
+    // 输入框里的字按频道各记一份，换频道不带过去
+    chanDraft(v, id = ui.chan.id) { if (v) ui.chan.drafts[id] = v; else delete ui.chan.drafts[id]; },
+    draftOf(id = ui.chan.id) { return ui.chan.drafts[id] || ''; },
+    // 发完清草稿：要通知输入框跟着清（打字不发话题，这个发）
+    clearDraft(id = ui.chan.id) { delete ui.chan.drafts[id]; emit('ui.chan.draft'); },
     chanSeen(id, n) { if ((ui.chan.seen[id] || 0) !== n) { ui.chan.seen[id] = n; emit('ui.chan.seen'); } },
     togglePeople() { ui.chan.people = !ui.chan.people; emit('ui.chan'); },
     // 把一个对话拉进频道（0.3a 只记在这个页面里，刷新就没了）

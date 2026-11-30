@@ -4,32 +4,39 @@
 // 不假装成功：接口回错就把它的错误交给页面去提示（返回被拒绝的 Promise，或者调 notify）。
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
-import { mapLive, mergeNote, mergeRun, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, dispatchBody, seedRules, SEED_VERSION } from './adapt.js';
+import { mapLive, mergeNote, mergeRun, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, dispatchBody, seedRules, SEED_VERSION } from './adapt.js';
 import { settingsWriter } from './settings.js';
 import { by, tById, isPaused, validLead, cleanName, levelsOf, midLevel, removalImpact, jumpLabel, customModelsOf } from '../core/names.js';
 import { promptText, targets } from '../core/route.js';
 import { createDemo } from './demo.js';
 
 /* ---------- 发请求 ---------- */
-// 回 JSON；状态码不是 2xx、或者回的是 { ok: false } 就当失败，错误文字用接口给的 error
+// 等多久没回就算失败（毫秒，0 是不限）。派活、经中继站读远程电脑要等对方，不限；应用要跑命令的（全文、过程、模型列表、中继站、接入）给 70 秒；别的 10 秒。
+// SSE（/events）不走这里
+const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/];
+const SLOW = [/^\/api\/(notes|trail)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/];
+export const waitOf = path => (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
+const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
+const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+// 回 JSON；状态码不是 2xx、或者回的是 { ok: false } 就当失败，错误文字用接口给的 error，回的原文放在错误的 body 里
 export async function api(path, { method = 'GET', body } = {}) {
-  let r;
+  let r, j = null;
+  const wait = until(waitOf(path));
   try {
-    r = await fetch(path, { method, cache: 'no-store', ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
-  } catch (_) { throw new Error('连不上 Pigeon 应用'); }
-  let j = null;
-  try { j = await r.json(); } catch (_) { /* 有的接口只回状态码 */ }
+    r = await fetch(path, { method, cache: 'no-store', ...wait, ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  } catch (e) { throw new Error(late(e) ? 'Pigeon 应用太久没回' : '连不上 Pigeon 应用'); }
+  try { j = await r.json(); } catch (e) { if (late(e)) throw new Error('Pigeon 应用太久没回'); /* 有的接口只回状态码 */ }
   if (!r.ok || (j && j.ok === false)) {
     const e = new Error((j && j.error) || (r.status === 501 ? '应用还不支持这个' : `应用回了 ${r.status}`));
-    e.status = r.status; throw e;
+    e.status = r.status; e.body = j; throw e;
   }
   return j;
 }
 
-// 页面由应用打开的吗：GET /api/lofts 回的是 { lofts: [...] } 就是
+// 页面由应用打开的吗：GET /api/lofts 回的是 { lofts: [...] } 就是。10 秒没回当不是
 export async function probeLive() {
   try {
-    const r = await fetch('/api/lofts', { cache: 'no-store' });
+    const r = await fetch('/api/lofts', { cache: 'no-store', ...until(10000) });
     if (!r.ok) return null;
     const j = await r.json();
     return j && Array.isArray(j.lofts) ? j : null;
@@ -44,10 +51,14 @@ export const relayMsg = (action, r, host) => action === 'use'
   ? (r && r.title ? `${host ? '这台' : '共用的'}中继站换成「${r.title}」` : '这台跟着共用的中继站')
   : { archive: '归档了，在 Codex 里能恢复', unarchive: '恢复了', delete: '删掉了' }[action] || '好了';
 
-// 读一遍全部，建好后端。notify(文字) 用来说后台出的错（底部提示）
-export async function connectLive(lofts0, { notify = () => {} } = {}) {
+// 读一遍全部，建好后端。notify(文字) 用来说后台出的错（底部提示）。sendWait：频道派活一件最多等几毫秒（测试里改短）
+export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) {
   const raw = { lofts: lofts0, detect: null, settings: {}, queue: [], codexModels: [], mpModels: [], usage: null, hooks: null, setup: null, autostart: null, mcp: null };
   const notes = new Map(), runs = new Map();
+  // 每样数据推来（或者本机改了）一次记一笔：读全部的回来时，这期间推来过新的那几样不用读到的旧快照盖掉
+  const gen = { lofts: 0, detect: 0, settings: 0, queue: 0, autostart: 0, mcp: 0 };
+  let loadSeq = 0;
+  const hook = { soon: () => {} }; // 后端建好后换成它的 rebuildSoon：补读回来的要重画
   const view = () => ({ ...raw, notes: [...notes.values()], runs: [...runs.values()] });
 
   function takeNotes(list) {
@@ -83,16 +94,26 @@ export async function connectLive(lofts0, { notify = () => {} } = {}) {
     if (notes.size > MAX_NOTES) [...notes.values()].sort((a, b) => b.updated - a.updated).slice(MAX_NOTES).forEach(n => notes.delete(n.band));
     if (runs.size > MAX_RUNS) [...runs.values()].sort((a, b) => b.updated - a.updated).slice(MAX_RUNS).forEach(r => runs.delete(r.id));
   }
-  // 全部读一遍：一开始、SSE 断了又连上时。读不到的那项留着上次的
+  // 本机装了哪些 agent：读不到时留着上次的，过 3 秒再读一次；这期间推来过就不用了
+  function detectAgain() {
+    const g0 = gen.detect;
+    setTimeout(() => get('/api/detect').then(v => { if (gen.detect === g0 && v && typeof v === 'object') { raw.detect = v; gen.detect++; hook.soon(); } }, () => {}), 3000);
+  }
+  // 全部读一遍：一开始、SSE 断了又连上时、手动刷新时。读不到的那项留着上次的；任务记录读不到再读一次。
+  // 后发的先回来时，先发的那次整个不要；读的这段时间里推来过新的那几样，留着推来的
   async function loadAll() {
+    const my = ++loadSeq, g0 = { ...gen };
     const want = {
-      lofts: get('/api/lofts'), detect: get('/api/detect'), settings: get('/api/settings'), notes: get('/api/notes'), queue: get('/api/queue'),
+      lofts: get('/api/lofts'), detect: get('/api/detect'), settings: get('/api/settings'), notes: get('/api/notes').catch(() => new Promise(r => setTimeout(r, 1500)).then(() => get('/api/notes'))), queue: get('/api/queue'),
       usage: get('/api/usage'), codexModels: get('/api/codex/models'), mpModels: get('/api/magpie/models'), agentModels: get('/api/agents/models'),
       setup: get('/api/setup'), runs: get('/api/runs'), autostart: get('/api/autostart'), mcp: get('/api/mcp'),
     };
     const keys = Object.keys(want), got = await Promise.allSettled(Object.values(want)), bad = [];
+    if (my !== loadSeq) return false;
     got.forEach((g, i) => {
       const k = keys[i];
+      if (k in gen && gen[k] !== g0[k]) return;
+      if (k === 'detect' && !(g.status === 'fulfilled' && g.value && typeof g.value === 'object')) detectAgain();
       if (g.status !== 'fulfilled') { if (!['mpModels', 'usage', 'codexModels', 'agentModels', 'setup', 'runs', 'autostart', 'mcp'].includes(k)) bad.push(k); return; }
       const v = g.value;
       if (k === 'lofts' && v && Array.isArray(v.lofts)) raw.lofts = v;
@@ -110,16 +131,17 @@ export async function connectLive(lofts0, { notify = () => {} } = {}) {
       else if (k === 'mcp') raw.mcp = v && typeof v === 'object' ? v : null;
     });
     if (bad.length) notify(`有几样没读到（${bad.join('、')}），先按上次的显示`);
+    return true;
   }
   await loadAll();
 
   return {
     data: { ...mapLive(view()), SUB: {}, SRV: raw.settings, USAGE: raw.usage, HOOKS: null, link: true },
-    backend: ctx => createLive(ctx, { raw, notes, runs, view, loadAll, takeNotes, trim, notify }),
+    backend: ctx => createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes, takeRuns, trim, notify, sendWait }),
   };
 }
 
-function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
+function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes, takeRuns, trim, notify, sendWait }) {
   const { state: st, ui, emit, on, m } = ctx;
   const demo = createDemo(ctx); // 只借它改规则表的那几个方法：打字时先改界面，再由这里存
   const writer = settingsWriter(api);
@@ -129,7 +151,7 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
   const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
   const noDur = (k, v) => (k === 'dur' || k === 'time' ? undefined : v);
   let held = new Set();
-  const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpop, [data-part="rules"]')); };
+  const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpop, [data-part="rules"]')); };
   const out = topics => { if (!topics.length) return; if (holdNow()) topics.forEach(t => held.add(t)); else emit(...topics); };
   document.addEventListener('focusout', () => setTimeout(() => { if (held.size && !holdNow()) { const t = [...held]; held = new Set(); emit(...t); } }));
   function rebuild() {
@@ -142,11 +164,18 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
     for (const k of Object.keys(d.settings)) if (st.settings[k] !== d.settings[k]) { st.settings[k] = d.settings[k]; changed.push('settings.' + k); }
     const srv = JSON.stringify(raw.settings);
     if (sigs.SRV !== srv) { sigs.SRV = srv; st.SRV = raw.settings; changed.push('SRV'); }
+    prune();
     m.afterData();
     out(changed);
   }
+  // 全文、过程只留还在任务列表里的那几件
+  function prune() {
+    const ids = new Set(st.T.map(t => t.id));
+    for (const k of ['FULL', 'TRAIL']) for (const id of Object.keys(st[k] || {})) if (!ids.has(id)) delete st[k][id];
+  }
   let soon = 0;
   const rebuildSoon = () => { if (!soon) soon = setTimeout(() => { soon = 0; rebuild(); }, 40); };
+  hook.soon = rebuildSoon;
   // 第一遍：记下现在的样子，免得开头就重画一次
   for (const [topic, keys] of Object.entries(GROUPS)) sigs[topic] = JSON.stringify(keys.map(k => st[k]), topic === 'T' ? noDur : undefined);
   sigs.SRV = JSON.stringify(raw.settings);
@@ -157,10 +186,10 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
   const timers = new Map();
   function settle(saved) {
     lastWritten = JSON.stringify(saved);
-    if (!local.size && !timers.size) { raw.settings = saved; rebuild(); }
+    if (!local.size && !timers.size) { raw.settings = saved; gen.settings++; rebuild(); }
   }
   async function refetchSettings() {
-    try { raw.settings = (await get('/api/settings')) || {}; } catch (_) { /* 还是读不到就留着 */ }
+    try { raw.settings = (await get('/api/settings')) || {}; gen.settings++; } catch (_) { /* 还是读不到就留着 */ }
     local.forEach(f => f(raw.settings)); rebuild();
   }
   function write(fn) {
@@ -168,21 +197,34 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
       e => { local.delete(fn); refetchSettings(); throw new Error(`没存上：${e.message}`); });
   }
   // fn(设置) 就地改。返回写好后的 Promise
-  function patch(fn) { fn(raw.settings); local.add(fn); rebuild(); return write(fn); }
+  function patch(fn) { fn(raw.settings); local.add(fn); gen.settings++; rebuild(); return write(fn); }
   // 打字这类：本机马上改，停 600 毫秒再写；同一个 key 只写最后那次。存失败由 notify 说
   function patchSoon(key, fn) {
     const old = timers.get(key); if (old) { clearTimeout(old.t); local.delete(old.fn); }
-    fn(raw.settings); local.add(fn);
+    fn(raw.settings); local.add(fn); gen.settings++;
     timers.set(key, { fn, t: setTimeout(() => { timers.delete(key); write(fn).catch(e => notify(e.message)); }, 600) });
   }
   const bg = p => { p.catch(e => notify(e.message)); };
 
   /* ---------- SSE：/events ---------- */
-  let es = null, down = false, retry = 0;
+  let es = null, down = false, retry = 0, opened = false;
   const setLink = v => { if (st.link !== v) { st.link = v; emit('link'); } };
+  // 第一次连上：开头读全部和连上 SSE 之间推的会丢，任务记录、pigeon run、等你的一队再读一次（合并只往前走，读到旧的也不怕）
+  function catchUp() {
+    const g0 = gen.queue;
+    Promise.allSettled([get('/api/notes'), get('/api/runs'), get('/api/queue')]).then(([n, r, q]) => {
+      if (n.status === 'fulfilled') takeNotes(n.value?.notes);
+      if (r.status === 'fulfilled') takeRuns(r.value?.runs);
+      if (q.status === 'fulfilled' && gen.queue === g0) { raw.queue = Array.isArray(q.value?.items) ? q.value.items : []; gen.queue++; }
+      rebuildSoon();
+    });
+  }
   function connect() {
     es = new EventSource('/events');
-    es.onopen = () => { retry = 0; if (down) { down = false; setLink(true); loadAll().then(rebuild); } };
+    es.onopen = () => {
+      retry = 0; const first = !opened; opened = true;
+      if (down) { down = false; setLink(true); loadAll().then(ok => { if (ok) rebuild(); }); } else if (first) catchUp();
+    };
     es.onerror = () => {
       down = true; setLink(false);
       // 浏览器会自己重连；连接被关掉了（比如服务回了错误）才由这里过几秒再连
@@ -196,16 +238,16 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
   // 推来的消息：detect、hook（PigeonNote、PigeonRun）、usage、settings、queue、lofts
   function handle(msg) {
     switch (msg.type) {
-      case 'detect': if (msg.agents) { raw.detect = msg.agents; rebuildSoon(); } break;
-      case 'lofts': if (msg.lofts && Array.isArray(msg.lofts.lofts)) { raw.lofts = msg.lofts; rebuildSoon(); } break;
-      case 'queue': raw.queue = Array.isArray(msg.items) ? msg.items : []; rebuildSoon(); break;
+      case 'detect': if (msg.agents && typeof msg.agents === 'object') { raw.detect = msg.agents; gen.detect++; rebuildSoon(); } break;
+      case 'lofts': if (msg.lofts && Array.isArray(msg.lofts.lofts)) { raw.lofts = msg.lofts; gen.lofts++; rebuildSoon(); } break;
+      case 'queue': raw.queue = Array.isArray(msg.items) ? msg.items : []; gen.queue++; rebuildSoon(); break;
       case 'usage': if (msg.usage && msg.usage.agents) { st.USAGE = msg.usage; emit('USAGE'); } break;
-      case 'autostart': if (msg.autostart && typeof msg.autostart === 'object') { raw.autostart = msg.autostart; rebuildSoon(); } break;
-      case 'mcp': if (msg.mcp && typeof msg.mcp === 'object') { raw.mcp = msg.mcp; rebuildSoon(); } break;
+      case 'autostart': if (msg.autostart && typeof msg.autostart === 'object') { raw.autostart = msg.autostart; gen.autostart++; rebuildSoon(); } break;
+      case 'mcp': if (msg.mcp && typeof msg.mcp === 'object') { raw.mcp = msg.mcp; gen.mcp++; rebuildSoon(); } break;
       case 'settings': {
         const s = msg.settings;
         if (!s || typeof s !== 'object' || JSON.stringify(s) === lastWritten) break;
-        raw.settings = s; local.forEach(f => f(raw.settings)); rebuildSoon();
+        raw.settings = s; gen.settings++; local.forEach(f => f(raw.settings)); rebuildSoon();
         break;
       }
       case 'hook': {
@@ -222,13 +264,14 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
   // 加过旧版的只补新加的那几条
   if ((Number(obj0(raw.settings.dispatch).seeded) || 0) < SEED_VERSION) bg(patch(s => { seedRules(s); }));
   // 对话列表一分钟再读一次（远程电脑上的变化不一定有推送）
-  setInterval(() => { if (!down) get('/api/lofts').then(v => { if (v && Array.isArray(v.lofts)) { raw.lofts = v; rebuildSoon(); } }, () => {}); }, 60000);
+  setInterval(() => { if (down) return; const g0 = gen.lofts; get('/api/lofts').then(v => { if (gen.lofts === g0 && v && Array.isArray(v.lofts)) { raw.lofts = v; gen.lofts++; rebuildSoon(); } }, () => {}); }, 60000);
   // 时间说法（几分钟前、用了多久）跟着走
   setInterval(() => { if (!document.hidden) rebuild(); }, 30000);
 
   /* ---------- 分派规则写进指挥提示：PUT /api/dispatch { text, low, quota, alive } ---------- */
   let dTimer = 0, lastD = '', lastDErr = '';
   function putDispatch() {
+    if (!raw.detect) return; // 还不知道本机装了哪些：指挥会退回“你”，别把应用里的提示改成那样；读到了 DEV 会变，再写
     const body = dispatchBody(promptText(st) || '', st, targets(st)), sig = JSON.stringify(body);
     if (sig === lastD) return;
     api('/api/dispatch', { method: 'PUT', body }).then(() => { lastD = sig; lastDErr = ''; }, e => { if (e.message !== lastDErr) { lastDErr = e.message; notify(`分派规则没交给 Pigeon 应用：${e.message}`); } });
@@ -243,17 +286,26 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
   const rulesFn = () => s => { at(s, ['dispatch']).rules = rulesToWire(st.RULES); };
   const no = msg => Promise.reject(new Error(msg));
   const NOTCH = { confirm: 'queue' }; // 界面里叫 confirm，接口里叫 queue
+  // 发一件：POST /api/send，不抛错，回 { result, band, error? }（result 见 adapt.js 的 sendResult）
+  // 不知道发没发出（unknown）的都用同一句，不叫人重发
+  const UNSURE = '还没回音，不确定有没有发出去';
+  const sendOne = body => api('/api/send', { method: 'POST', body }).then(
+    r => { const result = sendResult(r); return { result, band: r?.band || '', ...(result === 'failed' ? { error: r?.error || '没发出' } : result === 'unknown' ? { error: UNSURE } : {}) }; },
+    e => ({ result: sendResult({ ...(e.body || {}), ok: false }), band: e.body?.band || '', error: e.message }));
+  // 频道派活一批最多等多久：比应用等你确认的时限（post.crossTimeoutSec）和应用自己等 /api/send 的 300 秒都长。
+  // 整批一个时限，不是每个各等一遍。到点还没回的记成 unknown：不当发出了，也不当没发出
+  const hardMs = () => sendWait ?? Math.max(320000, ((Number(st.settings.crossTimeoutSec) || 90) + 30) * 1000);
 
   const be = {
     /* ---------- 暂停：POST /api/pause { on } 或 { loft, on } ---------- */
     togglePause() {
       const on1 = !st.paused.all;
-      at(raw.settings, ['paused']).all = on1; rebuild();
+      at(raw.settings, ['paused']).all = on1; gen.settings++; rebuild();
       return api('/api/pause', { method: 'POST', body: { on: on1 } }).then(() => ({ paused: on1, sent: 0 }), e => { refetchSettings(); throw e; });
     },
     togglePauseDev(d) {
       const on1 = !st.paused.dev[d];
-      at(raw.settings, ['paused', 'lofts'])[d] = on1; rebuild();
+      at(raw.settings, ['paused', 'lofts'])[d] = on1; gen.settings++; rebuild();
       return api('/api/pause', { method: 'POST', body: { loft: d, on: on1 } }).then(() => ({ paused: on1, sent: 0 }), e => { refetchSettings(); throw e; });
     },
     // 指挥：设置里的 lead
@@ -297,8 +349,7 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
     // 重新读一次本机对话（零 token 成本）
     refreshLocal() {
       return api('/api/lofts/local', { method: 'POST', body: {} }).then(async () => {
-        await loadAll();
-        rebuild();
+        if (await loadAll()) rebuild();
         return '已重新扫描本机对话';
       });
     },
@@ -350,9 +401,12 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
       const f = st.FULL[band], t = st.T.find(x => x.id === band);
       if (f && f.busy) return Promise.resolve(f);
       st.FULL[band] = { ...(f || {}), busy: true, err: '', state: t ? t.state : '' }; emit('FULL');
-      return get(`/api/notes/${encodeURIComponent(band)}`).then(
-        r => { st.FULL[band] = { body: String(r.body || ''), answer: String(r.answer || ''), busy: false, err: '', state: t ? t.state : '' }; emit('FULL'); },
-        e => { st.FULL[band] = { ...(st.FULL[band] || {}), busy: false, err: `读不到全文：${e.message}` }; emit('FULL'); });
+      return get(`/api/notes/${encodeURIComponent(band)}`).then(r => {
+        if (!r || typeof r !== 'object') throw new Error('应用回的是空的');
+        if (!st.FULL[band]) return; // 读的时候这件已经不在任务列表里了
+        st.FULL[band] = { body: String(r.body || ''), answer: String(r.answer || ''), busy: false, err: '', state: t ? t.state : '' };
+      }).catch(e => { if (st.FULL[band]) st.FULL[band] = { ...st.FULL[band], err: `读不到全文：${e.message}` }; })
+        .finally(() => { if (st.FULL[band]) st.FULL[band].busy = false; emit('FULL'); });
     },
     // 一件任务的过程：GET /api/trail/<编号>，接活的 agent 一步步做了什么。还在做的频道里每几秒读一次
     loadTrail(id) {
@@ -360,9 +414,12 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
       const f = st.TRAIL[id], t = st.T.find(x => x.id === id);
       if (f && f.busy) return Promise.resolve(f);
       st.TRAIL[id] = { steps: [], total: 0, ...(f || {}), busy: true };
-      return get(`/api/trail/${encodeURIComponent(id)}`).then(
-        r => { st.TRAIL[id] = { steps: Array.isArray(r.steps) ? r.steps : [], total: Number(r.total) || 0, note: String(r.note || ''), source: String(r.source || ''), busy: false, err: '', state: t ? t.state : '', at: Date.now() }; emit('TRAIL'); },
-        e => { st.TRAIL[id] = { ...(st.TRAIL[id] || {}), busy: false, err: `读不到过程：${e.message}`, state: t ? t.state : '', at: Date.now() }; emit('TRAIL'); });
+      return get(`/api/trail/${encodeURIComponent(id)}`).then(r => {
+        if (!r || typeof r !== 'object') throw new Error('应用回的是空的');
+        if (!st.TRAIL[id]) return;
+        st.TRAIL[id] = { steps: Array.isArray(r.steps) ? r.steps : [], total: Number(r.total) || 0, note: String(r.note || ''), source: String(r.source || ''), busy: false, err: '', state: t ? t.state : '', at: Date.now() };
+      }).catch(e => { if (st.TRAIL[id]) st.TRAIL[id] = { ...st.TRAIL[id], err: `读不到过程：${e.message}`, state: t ? t.state : '', at: Date.now() }; })
+        .finally(() => { if (st.TRAIL[id]) st.TRAIL[id].busy = false; emit('TRAIL'); });
     },
     // 中继站：GET /api/relay 读在用的和用过的；POST /api/relay 换、归档、恢复、删除。改完再读一次
     loadRelay() {
@@ -406,13 +463,13 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
     setServer(path, v) { return patch(s => setAt(s, path, v)); },
     setAutostart(enable) {
       return api('/api/autostart', { method: 'POST', body: { enable: !!enable } }).then(a => {
-        if (a && typeof a === 'object') { raw.autostart = a; rebuild(); }
+        if (a && typeof a === 'object') { raw.autostart = a; gen.autostart++; rebuild(); }
         return a?.enabled ? '已开启登录时自动启动' : '已关闭登录时自动启动';
       });
     },
     setMcp(client, enable) {
       return api('/api/mcp', { method: 'POST', body: { client, enable: !!enable } }).then(m => {
-        if (m && typeof m === 'object') { raw.mcp = m; rebuild(); }
+        if (m && typeof m === 'object') { raw.mcp = m; gen.mcp++; rebuild(); }
         const name = { codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor' }[client] || client;
         return enable ? `已接入 ${name} 的 Pigeon MCP，重开对话即可使用` : `已从 ${name} 移除 Pigeon MCP`;
       });
@@ -420,17 +477,24 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
 
     /* ---------- 任务 ---------- */
     // 重发：只有应用自己发的（retryable）才有原文。POST /api/send { to, text, title, retry_of }，原文由应用按 retry_of 从内存里取
+    // 结果照应用回的说：等你确认、暂停中排着、那台连不上、对方不在了；别的没发出的把应用的错误交给页面
     retryTask(id) {
       const t = tById(st, id); if (!t) return null;
       if (!t.retryable) return no('这件不是在 Pigeon 里发的，Pigeon 没留原文，不能重发');
-      const to = by(st, t.to);
-      return api('/api/send', { method: 'POST', body: { to: wireEnd(to), text: '', title: t.title, project: '', model: '', effort: '', retry_of: id } })
-        .then(r => { if (r?.band) { ui.tasks.open = r.band; emit('ui.tasks'); } return { result: 'sent', task: { id: r?.band || '' } }; });
+      const to = by(st, t.to); if (!to) return Promise.resolve({ result: 'no_target', task: { id: '' } });
+      return sendOne({ to: wireEnd(to), text: '', title: t.title, project: '', model: '', effort: '', retry_of: id }).then(r => {
+        if (r.result === 'failed') throw new Error(r.error);
+        if (r.band) { ui.tasks.open = r.band; emit('ui.tasks'); }
+        return { result: r.result, task: { id: r.band } };
+      });
     },
     send() { return no('在刘海上派活'); },
     // 频道里直接派活：走 POST /api/send，本机新开对话带上频道目录，远程新开带上默认项目
-    async chanSend({ targets, text, chan }) {
-      const takeable = (targets || []).filter(m => ['codex', 'deepseek', 'antigravity'].includes(toWire(m.agent)));
+    // targets 先抄一份：发的这段时间页面上的“交给”变了，也按点发出那一刻的发，结果和这份一一对应
+    // stop：可选的 Promise，兑现时不再等（页面上的“停止等待”）
+    async chanSend({ targets, text, chan, stop }) {
+      const list = [...(targets || [])];
+      const takeable = list.filter(m => ['codex', 'deepseek', 'antigravity'].includes(toWire(m.agent)));
       if (!takeable.length) return no('请先 @ 一个能接活的 agent（Codex、DeepSeek Harness 或 Antigravity）');
       const localCwd = (chan?.paths || []).find(p => p.dev === st.home)?.path || '';
       const defProj = dev => {
@@ -440,18 +504,24 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
         const hit = (l?.sessions || []).slice().sort((a, b) => (b.updated || 0) - (a.updated || 0)).find(s => s.projectId && ps.includes(s.projectId));
         return hit?.projectId || ps[0] || '';
       };
-      const results = [];
-      for (const m of takeable) {
+      // 一起发，每个各记各的结果（和 list 一一对应）：一个没发出、出了错都不影响别的，页面只留下没发出的那几个。
+      // 整批到点、或者页面点了“停止等待”（stop 兑现）时，还没回的都记成 unknown
+      const one = async m => {
+        if (!takeable.includes(m)) return { result: 'skip' };
         const w = toWire(m.agent), isNew = m.fresh || !m.session;
         const c = (st.CONN[m.dev] || []).find(x => x.a === m.agent);
         const project = isNew ? defProj(m.dev) : '';
         const body = isNew
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(c?.model ? { model: c.model } : {}), ...(c?.think ? { effort: c.think } : {}), ...(project ? { project } : {}), ...(localCwd && m.dev === st.home ? { cwd: localCwd } : {}), why: { reason: '你在频道里派的' } }
           : { to: { loft: m.dev, agent: w, session: m.session }, text, why: { reason: '你在频道里派的' } };
-        const r = await api('/api/send', { method: 'POST', body });
-        results.push({ result: r?.state === 'asking' ? 'asking' : 'sent', band: r?.band || '' });
-      }
-      return { results };
+        return sendOne(body);
+      };
+      let t;
+      const late = new Promise(r => { t = setTimeout(r, hardMs()); });
+      const cut = (stop ? Promise.race([late, stop]) : late).then(() => ({ result: 'unknown', band: '', error: UNSURE }));
+      const rs = await Promise.allSettled(list.map(m => Promise.race([one(m), cut])));
+      clearTimeout(t);
+      return { results: rs.map(x => x.status === 'fulfilled' ? x.value : { result: 'failed', band: '', error: x.reason?.message || String(x.reason) }) };
     },
 
     /* ---------- 等你的一队：POST /api/queue/<id> { action: release | block | release_masked } ---------- */
@@ -460,7 +530,7 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
       const masked = ok && q.secrets?.length && (st.settings.secrets === 'mask' || opt.mask);
       const action = !ok ? 'block' : masked ? 'release_masked' : 'release';
       return api(`/api/queue/${encodeURIComponent(q.id)}`, { method: 'POST', body: { action } }).then(() => {
-        raw.queue = (raw.queue || []).filter(x => x.id !== q.id); rebuild();
+        raw.queue = (raw.queue || []).filter(x => x.id !== q.id); gen.queue++; rebuild();
         if (!ok) return { msg: '已拦下，没有发出，也不会重发' };
         const d = q.to?.dev;
         if (d && isPaused(st, d)) return { msg: '已放行：暂停中，继续后再送出' };

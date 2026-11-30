@@ -130,7 +130,8 @@ struct Watch {
     private var replies: [Reply] = []
     static let keepReplies = 10
     /// 已经收尾的编号，防止乱序到达的旧事件把消息"复活"，也防止重复提醒
-    private var endedBands: [String: Date] = [:]
+    /// 收过尾的编号：什么时候、收在哪个状态（没回音的之后补取到回信，还要能再收一次“已回信”）
+    private var endedBands: [String: (at: Date, state: String, since: Date)] = [:]
 
     var snapshot: Snapshot {
         Snapshot(running: running.values.sorted { $0.since < $1.since },
@@ -290,8 +291,11 @@ struct Watch {
             ?? Note(band: band, state: state, from: from, to: to, since: now, updated: now, preview: "")
         n.from.merge(from)
         n.to.merge(to)
-        guard endedBands[band] == nil else { return nil }
-        endedBands[band] = now
+        if let ended = endedBands[band] {
+            guard ended.state == "lost" && state == "home" else { return nil }
+            n.since = ended.since // 补取到的回信：用时从最初发出算，不是 0 秒
+        }
+        endedBands[band] = (now, state, n.since)
         let route = "\(n.from.label) → \(n.to.label)"
         let took = now.timeIntervalSince(n.since)
         switch state {
@@ -389,7 +393,7 @@ struct Watch {
         waiting = waiting.filter { now.timeIntervalSince($0.value.since) < 6 * 3600 }
         turnStart = turnStart.filter { now.timeIntervalSince($0.value) < 6 * 3600 }
         notes = notes.filter { now.timeIntervalSince($0.value.updated) < Self.noteStaleAfter }
-        endedBands = endedBands.filter { now.timeIntervalSince($0.value) < 3600 }
+        endedBands = endedBands.filter { now.timeIntervalSince($0.value.at) < 3600 }
     }
 
     // MARK: 文案

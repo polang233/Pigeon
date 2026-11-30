@@ -325,6 +325,18 @@ extension Hub {
         }
     }
 
+    /// 请插件把没人管了的消息收掉（`pigeon _reap`）：发送命令在确认前退出了的“等你确认”、
+    /// 后台看护进程不在了的“进行中”。任务记录归插件写，应用只读，所以交给插件做。完成后在 queue 上回调。
+    func performReap(completion: @escaping @Sendable () -> Void) {
+        guard let node = Detector.which("node"), let scripts = scriptsDir() else { return completion() }
+        let env = childEnvironment(nodePath: node), queue = self.queue
+        let args = [scripts.appendingPathComponent("pigeon.mjs").path, "_reap"]
+        DispatchQueue.global(qos: .utility).async {
+            _ = Runner.run(executable: node, arguments: args, stdin: nil, environment: env, cwd: Paths.home, timeout: 30)
+            queue.async { completion() }
+        }
+    }
+
     /// GET /api/trail/<编号或 run 的 id>：接活的 agent 一步步做了什么（`pigeon trail <id> --json`）
     static let runIdPattern = try! NSRegularExpression(pattern: #"^pg-[a-z0-9]{6,24}$"#)
     func performTrail(id: String, completion: @escaping @Sendable (Int, Data) -> Void) {

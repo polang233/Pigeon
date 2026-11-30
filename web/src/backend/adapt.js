@@ -34,8 +34,30 @@ const endpoint = (o, old = {}) => {
   out.loft = out.loft || HOME; out.agent = out.agent || ''; out.session = out.session || ''; out.title = out.title || '';
   return out;
 };
-// 一条纸条的新消息合进已有的那条。已经回信、没发出、没回音的不会再回到路上；迟到的旧消息只补字段
+// 状态只往前走（插件 journal 的 canMove）：asking < queued < flying < delivered < home、refused、lost；到了后三种就不再动，只有 lost 能补成 home。
+// 页面看到的是隔一阵的样子，可能跳过中间几步（比如断线时 asking 一路走到了 delivered），所以只比先后，不要求一步一步走
+const RANK = { asking: 0, queued: 1, flying: 2, delivered: 3, home: 4, refused: 4, lost: 4 };
+export const canMove = (a, b) => a === b || (TERMINAL.has(a) ? a === 'lost' && b === 'home' : RANK[b] > RANK[a]);
+// 一条纸条的新消息合进已有的那条。让状态往回走的整条不要；比手上这份旧（updated 更早）的也不要，
+// 除非它让状态往前走了：那只拿它的状态（和暂停），对话、回信预览、进度这些留着手上新的，错误和原因只补空的；
+// 从 lost 补成 home 的例外：错误和原因清掉，回信预览拿它的（手上那份是没回音时的，没有回信）
 export function mergeNote(prev, p, ts = Date.now()) {
+  const at1 = Number(p.updated || p.ts) || ts, s = NOTE_STATES.includes(p.state) ? p.state : null;
+  if (prev && s && !canMove(prev.state, s)) return prev;
+  if (prev && at1 < (Number(prev.updated) || 0)) {
+    if (!s || s === prev.state) return prev;
+    const n = { ...prev, state: s };
+    if ('paused' in p) n.paused = !!p.paused;
+    if (prev.state === 'lost' && s === 'home') {
+      n.error = ''; delete n.reason;
+      if (p.answer_preview) n.answer_preview = oneLine(p.answer_preview, 160);
+    } else {
+      if (!n.error && p.error) n.error = String(p.error);
+      if (!n.reason && p.reason) n.reason = String(p.reason);
+    }
+    if (!['queued', 'asking'].includes(n.state)) delete n.paused;
+    return n;
+  }
   const n = prev ? { ...prev } : { band: p.band, chain: p.band, count: 1, kind: 'send', via: '', state: 'queued', from: endpoint(), to: endpoint(), preview: '', answer_preview: '', error: '', created: ts, updated: ts };
   for (const k of ['chain', 'kind', 'via', 'reply_to', 'retry_of', 'reason', 'model', 'effort']) if (p[k]) n[k] = String(p[k]);
   if (Number(p.count) > 0) n.count = Number(p.count);
@@ -51,9 +73,8 @@ export function mergeNote(prev, p, ts = Date.now()) {
   if ('retryable' in p) n.retryable = !!p.retryable;
   if (p.created) n.created = Number(p.created);
   if (!prev && !p.created) n.created = Number(p.ts) || ts;
-  n.updated = Math.max(Number(p.updated || p.ts) || ts, prev ? prev.updated : 0);
-  const s = NOTE_STATES.includes(p.state) ? p.state : null;
-  if (s && !(prev && TERMINAL.has(prev.state) && !TERMINAL.has(s))) n.state = s;
+  n.updated = Math.max(at1, prev ? Number(prev.updated) || 0 : 0);
+  if (s) n.state = s;
   // 暂停只叠在排队和等你确认上
   if (!['queued', 'asking'].includes(n.state)) delete n.paused;
   return n;
@@ -162,21 +183,20 @@ function osOf(l) {
 const effortOk = e => (TH[e] ? e : '');
 const modelOf = (models, k) => { const m = obj(obj(models)[keyToWire(k)]); return { model: String(m.model || ''), think: m.model && String(m.model).startsWith('group/') ? '' : effortOk(m.effort) }; };
 
-// 本机：检测到装了的才列。Claude Code 能发出、还不能接收；Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 接入 MCP 后能作为指挥发出。
+// 本机：检测到装了的才列；还不知道检测结果（detect 是 null）就一个都不列。Claude Code 能发出、还不能接收；Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 接入 MCP 后能作为指挥发出。
 function localConn(detect, off, models, agyCli = false, mcp = null) {
-  const d = detect ? obj(detect) : null, has = a => !d || !!obj(d[toWire(a)]).installed, out = [];
-  const det = a => (d ? obj(d[toWire(a)]) : {});
+  const d = obj(detect), det = a => obj(d[toWire(a)]), has = a => !!det(a).installed, out = [];
   const isOff = a => (Array.isArray(off) ? off : []).includes(toWire(a));
   const hasMcp = a => !!obj(obj(mcp).clients)[a]?.installed;
   if (has('claude')) out.push({ a: 'claude', how: ['plugin', 'hook'], out: 'yes', inn: 'nope', on: !isOff('claude'), model: '', think: '', det: det('claude') });
   if (has('codex')) out.push({ a: 'codex', how: hasMcp('codex') ? ['codexapp', 'mcp'] : ['codexapp'], out: hasMcp('codex') ? 'yes' : 'nope', inn: 'yes', on: !isOff('codex'), ...modelOf(models, `codex@${HOME}`), det: det('codex') });
   // DeepSeek Harness 经它的命令行、Antigravity 经 agentapi/命令行：能收活、能回信
-  if (d && det('dsh').installed) out.push({ a: 'dsh', how: ['cli'], out: 'nope', inn: 'yes', on: !isOff('dsh'), ...modelOf(models, `dsh@${HOME}`), det: det('dsh') });
-  if (d && det('antigravity').installed) {
+  if (has('dsh')) out.push({ a: 'dsh', how: ['cli'], out: 'nope', inn: 'yes', on: !isOff('dsh'), ...modelOf(models, `dsh@${HOME}`), det: det('dsh') });
+  if (has('antigravity')) {
     const base = agyCli ? ['cli', 'agentapi'] : ['agentapi'];
     out.push({ a: 'antigravity', how: hasMcp('antigravity') ? [...base, 'mcp'] : base, out: hasMcp('antigravity') ? 'yes' : 'nope', inn: 'yes', on: !isOff('antigravity'), ...modelOf(models, `antigravity@${HOME}`), det: det('antigravity') });
   }
-  if (d && det('cursor').installed) {
+  if (has('cursor')) {
     if (hasMcp('cursor')) out.push({ a: 'cursor', how: ['mcp'], out: 'yes', inn: 'nope', on: !isOff('cursor'), model: '', think: '', det: det('cursor') });
     else out.push({ a: 'cursor', how: [], out: 'nope', inn: 'nope', on: false, na: true, det: det('cursor') });
   }
@@ -196,6 +216,18 @@ function sessionOf(s, dev) {
     // Antigravity 命令行 agy 里的对话：Antigravity 应用里看不到，在终端里用 agy -r 接着看
     ...(agent === 'antigravity' && s.via === 'cli' ? { cli: true } : {}),
   };
+}
+
+/* ---------- POST /api/send 回的样子 → 界面认的结果 ---------- */
+// asking 先在刘海上确认、paused 暂停中排着、flying 发出了、sent 交出去了还不知道状态；没发出的是 offline、no_target，别的原因是 failed
+// 回的不是对象（2xx 但不是 JSON、空的）：不知道发没发出，记成 unknown，不当交出去了，也不当没发出（免得叫人重发）
+export function sendResult(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return 'unknown';
+  const o = r;
+  if (o.ok === false || o.state === 'refused') return ['offline', 'no_target'].includes(o.reason) ? o.reason : 'failed';
+  if (o.state === 'asking') return 'asking';
+  if (o.paused) return 'paused';
+  return ['flying', 'delivered', 'home'].includes(o.state) ? 'flying' : 'sent';
 }
 
 /* ---------- 全部换一遍 ---------- */
@@ -297,7 +329,9 @@ export function mapLive(raw, now = Date.now()) {
       ...(q.chars ? { chars: Number(q.chars) } : {}), ...(Array.isArray(q.files) ? { files: q.files.map(String) } : {}), ...(q.paused ? { paused: true } : {}) });
   }
 
-  const L = obj(S0.lead), lead = L.kind === 'you' ? { kind: 'you' } : { kind: 'agent', agent: fromWire(L.agent || 'claude'), dev: L.loft || HOME };
+  // 指挥：设置里写的那台不在了（移除、隐藏）、不认识的 agent、或者那台没接这个 agent，都退回你自己当指挥
+  const L = obj(S0.lead), want = L.kind === 'you' ? null : { agent: fromWire(L.agent || 'claude'), dev: String(L.loft || HOME) };
+  const lead = want && AG[want.agent] && DEV[want.dev] && (CONN[want.dev] || []).some(c => c.a === want.agent) ? { kind: 'agent', ...want } : { kind: 'you' };
   const P = obj(S0.paused), q0 = obj(S0.quota), mpModels = Array.isArray(raw.mpModels) ? raw.mpModels : [];
   const efforts = m => (Array.isArray(m.efforts) ? m.efforts : []).filter(e => TH[e]).join(' ');
   const groups = mpModels.filter(m => String(m.id || '').startsWith('group/'));

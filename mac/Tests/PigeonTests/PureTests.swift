@@ -171,6 +171,21 @@ import Testing
         #expect(!t.hasTransition(from: t0 + 11, to: t0 + 100))
     }
 
+    @Test func lostThenHomeStillAlerts() {
+        var w = Watch()
+        let base: [String: Any] = ["hook_event_name": "PigeonNote", "band": "b-0000000c01",
+                                   "from": ["agent": "claude"], "to": ["agent": "codex", "title": "构建"]]
+        func ev(_ state: String, _ extra: [String: Any] = [:]) -> [String: Any] { base.merging(["state": state].merging(extra) { $1 }) { $1 } }
+        _ = w.ingest(ev("flying"), notify: NotifyPrefs(), watching: false)
+        #expect(w.ingest(ev("lost"), notify: NotifyPrefs(), watching: false)?.title != nil)
+        // 同一个终态不重复提醒
+        #expect(w.ingest(ev("lost"), notify: NotifyPrefs(), watching: false) == nil)
+        // 没回音之后补取到了回信：照样提醒，回信也收进列表
+        let home = w.ingest(ev("home", ["answer_preview": "好了"]), notify: NotifyPrefs(), watching: false)
+        #expect(home?.title == "回信到了")
+        #expect(w.ingest(ev("home"), notify: NotifyPrefs(), watching: false) == nil)
+    }
+
     @Test func subagentChild() {
         var t = SessionTracker()
         t.ingest(ev("UserPromptSubmit", ["prompt": "x"]), now: t0)

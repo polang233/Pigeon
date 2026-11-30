@@ -223,3 +223,19 @@ export function targetsOf(st, ch, picks) {
   const s = ch.lead && ch.lead !== 'you' ? by(st, ch.lead) : null;
   return s ? [{ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false }] : [];
 }
+
+// 输入框要不要换成草稿，换成什么（null 是不动）：输入法正在组合时不动；只在新挂上（fresh）、草稿被明确清掉（cleared）时换，
+// 平时打字两边本来就一样，每次重画都去比会把组合中的字盖掉
+export const draftSync = ({ value, draft, fresh = false, cleared = false, composing = false }) => !composing && (fresh || cleared) && value !== draft ? draft : null;
+// 发完要不要清输入框：框里还是发出去的那段字才清，发的时候又改过的留着
+export const clearsSent = (value, text) => !!text && String(value).trim() === text;
+
+// 一次发给几个对象之后：results 和 targets（点发出那一刻抄下的那份）一一对应。没发出的（failed、offline、no_target）记进 bad；
+// 太久没回、不知道发没发出的（unknown）记进 unsure，不算发出了。
+// “交给”里去掉发出了的（和接不了活被跳过的），只剩 bad 和 unsure；都发出了才清输入框
+const NOT_SENT = ['failed', 'offline', 'no_target'];
+export function afterSend(picks, targets, results) {
+  const bad = targets.filter((m, i) => !results[i] || NOT_SENT.includes(results[i].result));
+  const unsure = targets.filter((m, i) => results[i]?.result === 'unknown');
+  return { bad, unsure, picks: picks.filter(p => !targets.includes(p) || bad.includes(p) || unsure.includes(p)), clear: !bad.length && !unsure.length };
+}

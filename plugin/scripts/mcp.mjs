@@ -11,7 +11,7 @@ import {
 } from './lib/common.mjs';
 import { recent, STATE_ZH } from './lib/journal.mjs';
 import { relayIds } from './lib/relays.mjs';
-import { saveLofts, readLofts } from './lib/lofts.mjs';
+import { buildLofts, readLofts } from './lib/lofts.mjs';
 import { agyModelsCached, agyCliBin } from './lib/agents.mjs';
 import { ruleHits, hitLine, leadKeyOf } from './lib/hint.mjs';
 
@@ -269,7 +269,7 @@ export function createMcpHandler({ client = '', cliRunner = runPigeonCli } = {})
       data = parsed;
     } else {
       const { post } = await loadSettings();
-      const saved = saveLofts({ relays: relayIds(post) });
+      const saved = buildLofts({ relays: relayIds(post) });
       data = saved.lofts;
       error = saved.error || '';
     }
@@ -540,5 +540,5 @@ const isMain = () => {
   try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return import.meta.url === pathToFileURL(process.argv[1]).href; }
 };
 if (isMain()) {
-  startStdioServer(process.argv.slice(2)).then(code => process.exit(code));
+  startStdioServer(process.argv.slice(2)).then(async code => { await new Promise(r => process.stdout.write('', r)); process.exit(code); });
 }

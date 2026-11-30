@@ -15,12 +15,13 @@ export function leadSessions(st) {
 }
 
 // 一台设备那一页。st.ui.open[设备] 为真时，那台远程设备在指挥那页上是展开的
+// 指挥那台不在了、或者是不认识的 agent（读进来的设置不对）：这一页按你自己当指挥画，不报错
 export function devicePage(st, d) {
-  const L = leadSession(st), you = isYou(st), LD = leadDev(st), D = st.DEV[d], here = d === LD, nodes = [], at = {};
+  const you = isYou(st) || !st.DEV[st.lead.dev] || !AG[st.lead.agent], L = you ? null : leadSession(st), LD = you ? st.home : leadDev(st), D = st.DEV[d], here = d === LD, nodes = [], at = {};
   const LA = you ? null : st.lead.agent;
   const add = n => nodes.push(n) - 1;
   const sess = (dv, a) => st.S.filter(s => s.dev === dv && s.agent === a && !s.parent);
-  const on = st.CONN[d].filter(c => c.on), gate = on.find(c => c.role === 'gate');
+  const on = (st.CONN[d] || []).filter(c => c.on), gate = on.find(c => c.role === 'gate');
   // 指挥不在这台：指挥那台整台收成一张卡片放在最左边（和指挥那页上收起的远程设备一样），线从卡片出去
   const root = -1;
   for (const c of on.filter(c => c.role !== 'via')) {
@@ -31,7 +32,7 @@ export function devicePage(st, d) {
     add({ kind: 'agent', key: `v:${c.a}`, via: gate ? gate.a : '', a: c.a, dev: d, label: AG[c.a].name, ids: family(st, sess(d, c.a)), from: gate ? at[gate.a] : root, sel: { t: 'agent', a: c.a, d } });
   // 别的设备：经 Codex 连的，线从本机的 Codex 出去；SSH 从指挥直接出去。默认收成一张卡片
   if (here) for (const od of Object.keys(st.DEV)) if (od !== d) {
-    const R = st.DEV[od], ron = st.CONN[od].filter(c => c.on), from = R.link === 'codex' && at.codex != null ? at.codex : -1;
+    const R = st.DEV[od], ron = (st.CONN[od] || []).filter(c => c.on), from = R.link === 'codex' && at.codex != null ? at.codex : -1;
     if (!st.ui.open[od]) { add({ kind: 'group', key: `g:${od}`, dev: od, label: R.name, link: R.link, from, ids: family(st, st.S.filter(s => s.dev === od && !s.parent)), agents: ron.map(c => c.a), go: od }); continue; }
     const rg = ron.find(c => c.role === 'gate'), rat = {};
     for (const c of ron.filter(c => c.role !== 'via'))
@@ -39,7 +40,7 @@ export function devicePage(st, d) {
     for (const c of ron.filter(c => c.role === 'via'))
       add({ kind: 'agent', key: `r:${od}:${c.a}`, via: rg ? rg.a : '', a: c.a, dev: od, label: AG[c.a].name, ids: family(st, sess(od, c.a)), from: rg ? rat[rg.a] : from, remoteOf: od, sel: { t: 'agent', a: c.a, d: od } });
   }
-  const H = st.DEV[LD], hon = st.CONN[LD].filter(c => c.on).map(c => c.a);
+  const H = st.DEV[LD] || { name: LD, link: 'local' }, hon = (st.CONN[LD] || []).filter(c => c.on).map(c => c.a);
   const center = !here
     ? { kind: 'group', host: true, key: 'host', dev: LD, label: H.name, link: H.link, go: LD, via: D.link === 'codex' && hon.includes('codex') ? 'codex' : '',
       ids: family(st, st.S.filter(s => s.dev === LD && !s.parent)), agents: LA ? [LA, ...hon.filter(a => a !== LA)] : hon }

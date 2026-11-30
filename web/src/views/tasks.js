@@ -133,7 +133,7 @@ export function mountTasks(main) {
 
 export function initTasks(s) {
   store = s; st = s.state; ui = st.ui;
-  const RETRIED = { asking: '重发了，跨设备的先在刘海上确认一次', flying: '重发了', paused: '重发了，暂停中先排着', offline: '那台还是连不上，没发出', no_target: '对方不在了，没发出', sent: '重发了，跨设备的会先在刘海上问你' };
+  const RETRIED = { asking: '重发了，跨设备的先在刘海上确认一次', flying: '重发了', paused: '重发了，暂停中先排着', offline: '那台还是连不上，没发出', no_target: '对方不在了，没发出', sent: '重发了，跨设备的会先在刘海上问你', unknown: '还没回音，不确定有没有重发出去，先在任务里看看' };
   registerAll({
     // 点开一件任务：在看“全部”就展开它，在看某个频道就翻到它所在的频道、滚过去
     'open-task': ({ d }) => { store.openTask(d.id); store.chanFocus(d.id); if (ui.view !== 'tasks') store.setView('tasks'); },

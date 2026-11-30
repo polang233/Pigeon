@@ -1,5 +1,5 @@
 // 设备（电脑）和上面的对话。本机现读 sqlite，远程的来自上一次经中继站刷新的缓存 ~/.pigeon/lofts.json。
-import { loftsFile, readJson, writeJsonAtomic, LOCAL, LOCAL_NAME } from './common.mjs';
+import { loftsFile, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLockSync, LockBusy, LOCAL, LOCAL_NAME } from './common.mjs';
 import { listThreads, listProjects, searchThreads, getThread } from './codex-state.mjs';
 import { DSH, AGY, dshSessions, agySessions, agyHub, agyCliSessions } from './agents.mjs';
 import { recent } from './journal.mjs';
@@ -35,16 +35,34 @@ export function localLoft(relays = []) {
   };
 }
 
-// 写缓存：本机部分每次重建，远程部分用传进来的（没传就沿用旧缓存）
-export function saveLofts({ relays = [], remote = null } = {}, file = loftsFile()) {
-  const old = readLofts(file);
-  const { loft, error } = localLoft(relays);
-  const remotes = remote || old.lofts.filter(l => l.id !== LOCAL);
-  const out = { version: 1, updated: Date.now(), lofts: [loft, ...remotes] };
+const merge = (old, loft, remote) => {
+  const out = { version: 1, updated: Date.now(), lofts: [loft, ...(remote || old.lofts.filter(l => l.id !== LOCAL))] };
   if (remote) out.remoteUpdated = Date.now();
   else if (old.remoteUpdated) out.remoteUpdated = old.remoteUpdated;
-  writeJsonAtomic(file, out);
-  return { lofts: out, error };
+  return out;
+};
+// 只读：本机部分现读，远程部分用缓存，不写文件
+export function buildLofts({ relays = [] } = {}, file = loftsFile()) {
+  const { loft, error } = localLoft(relays);
+  return { lofts: merge(readLofts(file), loft, null), error };
+}
+// 写缓存：本机部分每次重建，远程部分用传进来的（没传就沿用旧缓存）。
+// 读旧缓存和写回放在同一把锁里，免得刷新远程和别处顺手更新本机时互相盖掉
+export function saveLofts({ relays = [], remote = null } = {}, file = loftsFile()) {
+  const { loft, error } = localLoft(relays);
+  // 锁一时拿不到不让命令崩掉：这次只用内存里的结果，说一声没存上（刚经中继站读回来的远程列表也一样，别为存不上丢掉）；
+  // 别的错误（磁盘满、没权限、坏文件留不了底）照样报出来
+  let out, err = '';
+  try {
+  out = withLockSync(file, () => {
+    // 缓存坏了先改名留底（远程部分要经中继站才能重建，别直接盖掉）；这会儿读不了就不写
+    const r = readJsonStrict(file);
+    if (r.io) throw new Error('读不了设备缓存，这次没有写入：' + r.error);
+    if (r.bad && !backupBad(file)) throw new Error('设备缓存坏了，也没能改名留底，这次没有写入');
+    const o = merge(readLofts(file), loft, remote); writeJsonAtomic(file, o); return o;
+  });
+  } catch (e) { if (!(e instanceof LockBusy) && !remote) throw e; out = merge(readLofts(file), loft, remote); err = '设备缓存没存上：' + e.message; }
+  return { lofts: out, error: [error, err].filter(Boolean).join('；') };
 }
 
 export function findLoft(lofts, term) {

@@ -254,8 +254,29 @@ function paintBg(sk) {
 }
 
 /* ---------- 拖动节点：显出网格，松手吸附到最近的空格 ---------- */
-let drag = null, swallowClick = false;
+let drag = null, swallowClick = false, redrawLater = false; // 按着节点时数据变了：先不重画（会换掉正按着的节点），松手后画一次
+let laterT = 0;
 const DRAG_START = 5; // 按下后挪过这么多像素才算拖，不然是点击
+const STUCK = 10000; // 按着这么久没动、数据又在等着重画：当成松手那一下丢了
+// 按着节点时要重画：记下来，松手后画；松手那一下丢了也不会一直不画（定时看一眼）
+function deferDraw() {
+  redrawLater = true;
+  if (!laterT) laterT = setTimeout(checkLater, STUCK);
+}
+function checkLater() {
+  laterT = 0;
+  if (!redrawLater) return;
+  if (drag && performance.now() - drag.t < STUCK) { laterT = setTimeout(checkLater, STUCK); return; }
+  if (drag) dragLost(true); else undefer();
+}
+// 收不到松手（窗口外松开、切走、系统打断）：拖开了的放回原处（cancel）或落到目标格；还没拖开的就当没按
+function dragLost(cancel) {
+  if (!drag) return;
+  const on = drag.on;
+  if (on) dragEnd(cancel); // 滑到位后自己会补画
+  drag = null;
+  if (!on) setTimeout(undefer, 0);
+}
 function takenBy(G, skip) {
   const t = new Set();
   G.b.forEach((o, k) => { if (k !== skip) cellsOf(o.c, o.span).forEach(q => t.add(q)); });
@@ -301,7 +322,7 @@ function dragEnd(cancel) {
   const c = cancel ? home : dragTarget(), [x, y] = cellXY(G, c, o.span);
   o.c = c;
   layer.remove(); G.orbit.classList.remove('dragging');
-  glide(G, i, k, x, y, () => node.classList.remove('lifting'));
+  glide(G, i, k, x, y, () => { node.classList.remove('lifting'); undefer(); });
   if (cancel) return;
   const n = k === 0 ? p.center : p.nodes[k - 1];
   (PINS[p.key] ??= {})[n.key] = saveCell(G, c);
@@ -309,16 +330,19 @@ function dragEnd(cancel) {
   $(`.page[data-i="${i}"] .relayout`, root)?.removeAttribute('hidden');
 }
 function dragDown(e) {
-  if (e.button !== 0 || drag) return;
+  if (e.button !== 0) return;
+  if (drag) { dragLost(true); return; } // 上一次的松手没收到
   const node = e.target.closest('.orbit .node');
   if (!node || e.target.closest('.gx')) return;
   const i = +node.closest('.page').dataset.i, G = GEO[i];
   if (!G || i !== ui.stage.page) return;
   const k = node.hasAttribute('data-center') ? 0 : +node.dataset.k + 1, o = G.b[k], r = G.orbit.getBoundingClientRect();
-  drag = { i, k, G, o, node, id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: o.x - (e.clientX - r.left), oy: o.y - (e.clientY - r.top), r, on: false, home: o.c };
+  drag = { i, k, G, o, node, id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: o.x - (e.clientX - r.left), oy: o.y - (e.clientY - r.top), r, on: false, home: o.c, t: performance.now() };
 }
 function dragMove(e) {
   if (!drag || e.pointerId !== drag.id) return;
+  if (e.buttons === 0) { dragLost(false); return; } // 已经松开了，松手那一下没收到：落到目标格
+  drag.t = performance.now();
   if (!drag.on) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < DRAG_START) return; dragBegin(); }
   const { G, o, r } = drag;
   o.x = Math.max(o.w / 2, Math.min(G.W - o.w / 2, e.clientX - r.left + drag.ox));
@@ -329,8 +353,10 @@ function dragMove(e) {
 function dragUp(e) {
   if (!drag || e.pointerId !== drag.id) return;
   if (drag.on) { dragEnd(e.type === 'pointercancel'); swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); }
+  else setTimeout(undefer, 0); // 没拖开的是点击：等点击处理完再重画
   drag = null;
 }
+const undefer = () => { if (redrawLater && !drag) { redrawLater = false; clearTimeout(laterT); laterT = 0; drawView(); } };
 
 /* ---------- 底部轮播：一次一件正在发生的事，对应的连线跟着亮起来 ---------- */
 let tkI = 0, tkTimer, hot = { i: -1, ks: [] }, tkHold = false;
@@ -478,6 +504,7 @@ function slide() {
 // 舞台整个重画：页、节点、连线、场景
 function drawView() {
   if (!root) return;
+  if (drag) { deferDraw(); return; } // 按着节点（拖开了或者还没拖开）：松手后再画
   const sk = skinNow();
   if (sk === undefined) return; // 实验样式还在加载，加载完会再叫一次
   PAGES = pagesOf(st);
@@ -489,7 +516,7 @@ function drawView() {
 }
 // 舞台大小变了（窗口缩放、暂停横幅出现或收起）：节点重新排、连线重画，不重建
 function relayout() {
-  if (drag?.on) return;
+  if (drag) { deferDraw(); return; }
   const sk = skinNow();
   if (sk === undefined || !$('#track', root)) return;
   paintScene(sk); layout(); paintBg(sk);
@@ -509,7 +536,7 @@ function drawPause() {
 const VIEW_TOPICS = ['DEV', 'lead', 'S', 'T', 'ui.open', 'art', 'settings.theme', 'settings.palette', 'settings.scene', 'settings.lines', 'settings.skin', 'settings.quota'];
 
 export function mountStage(main) {
-  root = main;
+  root = main; redrawLater = false;
   patch(main, html`${headHTML()}
     <div class="stage-wrap" id="stage-wrap"><div class="stage-col">
       ${pausebarHTML()}
@@ -545,15 +572,19 @@ export function mountStage(main) {
   // 拖节点：拖完松手的那一下不算点击；Esc 放回原处
   const noClick = e => { if (swallowClick) { swallowClick = false; e.stopPropagation(); e.preventDefault(); } };
   const esc = e => { if (e.key === 'Escape' && drag?.on) { dragEnd(true); drag = null; e.stopPropagation(); } };
+  // 窗口失焦、切到后台：收不到松手了，拖着的放回原处
+  const lost = e => { if (e.type === 'blur' ? e.target === window : document.hidden) dragLost(true); };
   main.addEventListener('pointerdown', dragDown); addEventListener('pointermove', dragMove); addEventListener('pointerup', dragUp); addEventListener('pointercancel', dragUp);
+  addEventListener('blur', lost); document.addEventListener('visibilitychange', lost);
   main.addEventListener('click', noClick, true); addEventListener('keydown', esc, true);
   return () => {
     offs.forEach(f => f());
     main.removeEventListener('mouseover', over); main.removeEventListener('focusin', fin); main.removeEventListener('focusout', fout);
     removeEventListener('resize', resize);
     main.removeEventListener('pointerdown', dragDown); removeEventListener('pointermove', dragMove); removeEventListener('pointerup', dragUp); removeEventListener('pointercancel', dragUp);
+    removeEventListener('blur', lost); document.removeEventListener('visibilitychange', lost);
     main.removeEventListener('click', noClick, true); removeEventListener('keydown', esc, true);
-    drag = null;
+    drag = null; redrawLater = false; clearTimeout(laterT); laterT = 0;
     clearTimeout(tkTimer); anim = []; root = null; tipFor = null;
   };
 }

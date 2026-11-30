@@ -1,7 +1,8 @@
 // 应用模式的适配层：接口给的数据（docs/CONTRACT.md）→ 界面的状态；纸条合并；规则命中次数；设置的读、改、写
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mapLive, mergeNote, mergeRun, ruleHits, rulesToWire, rulesFromWire, keyFromWire, keyToWire, rules2Of, dispatchBody } from '../src/backend/adapt.js';
+import { mapLive, mergeNote, mergeRun, ruleHits, rulesToWire, rulesFromWire, keyFromWire, keyToWire, rules2Of, dispatchBody, canMove, sendResult } from '../src/backend/adapt.js';
+import { pagesOf } from '../src/core/pages.js';
 import { settingsWriter, diff } from '../src/backend/settings.js';
 import { targets, promptText } from '../src/core/route.js';
 import { leadOptions, canLead } from '../src/core/names.js';
@@ -161,6 +162,74 @@ test('纸条合并：已经回信的不会回到路上；暂停只叠在排队�
   assert.equal(n.state, 'home');
   assert.equal(n.preview, '第一条');
   assert.equal(n.answer_preview, '好');
+});
+
+test('纸条合并：状态只往前走（可以跳过中间几步），到了头不再动，只有 lost 能补成 home；比手上旧的不要', () => {
+  let n = mergeNote(null, { band: 'b-9', state: 'asking', from: ME, to: { loft: 'local', agent: 'codex' }, updated: 10 }, 10);
+  n = mergeNote(n, { band: 'b-9', state: 'delivered', progress: '在改', updated: 30 }, 30);
+  assert.equal(n.state, 'delivered', '断线时错过了 queued、flying，照样往前走');
+  assert.equal(mergeNote(n, { band: 'b-9', state: 'flying', updated: 20 }, 20), n, '旧快照里的 flying 不要');
+  assert.equal(mergeNote(n, { band: 'b-9', state: 'flying', updated: 40 }, 40).state, 'delivered', '新的也不能往回走');
+  assert.equal(mergeNote(n, { band: 'b-9', progress: '旧的', updated: 20 }, 20).progress, '在改', '旧的不带状态的也不要');
+  assert.equal(mergeNote(n, { band: 'b-9', progress: '新的', updated: 35 }, 35).progress, '新的');
+  const home = mergeNote(n, { band: 'b-9', state: 'home', answer_preview: '好了', updated: 50 }, 50);
+  const back = mergeNote(home, { band: 'b-9', state: 'lost', error: '没回音', updated: 60 }, 60);
+  assert.equal(back.state, 'home'); assert.equal(back.error, ''); assert.equal(back.updated, 50);
+  const lost = mergeNote(n, { band: 'b-9', state: 'lost', updated: 50 }, 50);
+  assert.equal(mergeNote(lost, { band: 'b-9', state: 'home', answer_preview: '补取到了', updated: 70 }, 70).state, 'home');
+  assert.equal(mergeNote(lost, { band: 'b-9', state: 'refused', updated: 70 }, 70).state, 'lost');
+  assert.ok(canMove('asking', 'refused') && canMove('asking', 'queued') && canMove('queued', 'flying'));
+  assert.ok(!canMove('refused', 'home') && !canMove('home', 'lost') && !canMove('delivered', 'queued'));
+});
+
+test('派活的结果：等你确认、暂停中排着、发出了、连不上、对方不在了、别的没发出', () => {
+  assert.equal(sendResult({ ok: true, band: 'b-1', state: 'asking' }), 'asking');
+  assert.equal(sendResult({ ok: true, band: 'b-1', state: 'queued', paused: true }), 'paused');
+  assert.equal(sendResult({ ok: true, band: 'b-1', state: 'flying' }), 'flying');
+  assert.equal(sendResult({ ok: true, band: 'b-1' }), 'sent');
+  assert.equal(sendResult({ ok: false, state: 'refused', reason: 'offline', error: '连不上' }), 'offline');
+  assert.equal(sendResult({ ok: false, state: 'refused', reason: 'no_target' }), 'no_target');
+  assert.equal(sendResult({ ok: false, state: 'refused', reason: 'blocked' }), 'failed');
+  assert.equal(sendResult({ ok: false, error: '没有要发的内容' }), 'failed');
+  // 2xx 但不是 JSON（api() 回 null）、或者回的不是对象：不知道发没发出，不当成交出去了，也不当没发出（免得叫人重发）
+  for (const v of [null, undefined, 'ok', 1, []]) assert.equal(sendResult(v), 'unknown', JSON.stringify(v));
+});
+
+test('纸条合并：比手上旧的快照把 lost 补成 home，错误和原因清掉，回信预览拿它的', () => {
+  let n = mergeNote(null, { band: 'b-7', state: 'flying', from: ME, to: { loft: 'win', agent: 'codex' }, updated: 10 }, 10);
+  n = mergeNote(n, { band: 'b-7', state: 'lost', error: '没回音', reason: 'timeout', updated: 60 }, 60);
+  assert.equal(n.error, '没回音');
+  const h = mergeNote(n, { band: 'b-7', state: 'home', answer_preview: '做完了', error: '', updated: 40 }, 40);
+  assert.equal(h.state, 'home');
+  assert.equal(h.error, '');
+  assert.equal(h.reason, undefined);
+  assert.equal(h.answer_preview, '做完了');
+  assert.equal(h.updated, 60, '时间还是手上新的');
+  // 别的往前走（旧快照）还是只补空的错误
+  const d = mergeNote(mergeNote(null, { band: 'b-8', state: 'flying', error: '先前的', updated: 30 }, 30), { band: 'b-8', state: 'delivered', error: '旧的', updated: 20 }, 20);
+  assert.equal(d.state, 'delivered'); assert.equal(d.error, '先前的');
+});
+
+test('还不知道装了哪些（detect 是 null）：本机一个都不列，不当成全都装了', () => {
+  const st = mapLive({ ...raw(), detect: null }, NOW);
+  assert.deepEqual(st.CONN.local, []);
+  assert.deepEqual(st.lead, { kind: 'you' }, '指挥 Claude Code 也没检测到，先当你自己是指挥');
+  assert.deepEqual(st.CONN[R].map(c => c.a), ['codex'], '远程照旧');
+});
+
+test('设置里的指挥不对（那台隐藏了、不在了、没接这个 agent、不认识的 agent）：退回你自己当指挥，指挥台照样画得出来', () => {
+  for (const lead of [{ kind: 'agent', agent: 'codex', loft: 'remote-control:env_hidden' }, { kind: 'agent', agent: 'codex', loft: 'gone' }, { kind: 'agent', agent: 'claude', loft: R }, { kind: 'agent', agent: 'gemini', loft: 'local' }]) {
+    const r = raw(); r.settings.lead = lead;
+    const st = mapLive(r, NOW);
+    assert.deepEqual(st.lead, { kind: 'you' }, JSON.stringify(lead));
+    assert.doesNotThrow(() => pagesOf({ ...st, ui: { open: {} } }));
+  }
+  const ok = raw(); ok.settings.lead = { kind: 'agent', agent: 'codex', loft: R };
+  assert.deepEqual(mapLive(ok, NOW).lead, { kind: 'agent', agent: 'codex', dev: R });
+  // 指挥台自己也挡一下：状态里的指挥那台不在了
+  const st = mapLive(raw(), NOW);
+  const ps = pagesOf({ ...st, lead: { kind: 'agent', agent: 'codex', dev: 'gone' }, ui: { open: {} } });
+  assert.equal(ps[0].center.kind, 'you');
 });
 
 test('pigeon run 的活也记成任务：在跑、做完、出错', () => {
@@ -348,4 +417,22 @@ test('统一 MCP 已接入时：codex、antigravity 双向可发可收，cursor 
   assert.ok(leadOptions(st).includes('codex@local'));
   assert.ok(leadOptions(st).includes('antigravity@local'));
   assert.ok(leadOptions(st).includes('cursor@local'));
+});
+
+test('纸条：比手上旧、但让状态往前走了的，只拿它的状态，别的字段不拿旧的盖', () => {
+  const to = { loft: 'local', agent: 'codex', session: 'th-1' };
+  let n = mergeNote(null, { band: 'b-1', state: 'delivered', from: { loft: 'local', agent: 'you' }, to, progress: '在改第二个文件', answer_preview: '', created: 100, updated: 200 });
+  n = mergeNote(n, { band: 'b-1', state: 'home', to: { loft: 'local', agent: 'codex', session: 'th-old' }, progress: '旧的进度', answer_preview: '旧的回信', error: '旧的错', updated: 150 });
+  assert.equal(n.state, 'home');
+  assert.equal(n.to.session, 'th-1');
+  assert.equal(n.progress, '在改第二个文件');
+  assert.equal(n.answer_preview, '');
+  assert.equal(n.updated, 200);
+  assert.equal(n.error, '旧的错', '手上没有错误时补上');
+  // 手上有错误的不盖；排队里暂停的状态跟着它走
+  let q = mergeNote(null, { band: 'b-2', state: 'asking', error: '新的', updated: 300 });
+  q = mergeNote(q, { band: 'b-2', state: 'queued', paused: true, error: '旧的', updated: 250 });
+  assert.equal(q.state, 'queued'); assert.equal(q.paused, true); assert.equal(q.error, '新的');
+  // 旧的、状态也没变的整条不要
+  assert.equal(mergeNote(q, { band: 'b-2', state: 'queued', progress: 'x', updated: 100 }), q);
 });

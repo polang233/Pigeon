@@ -2,7 +2,7 @@
 // 发件的命令、后台看护进程、wait 可能同时写，所以写之前先拿一把目录锁，写临时文件再改名。
 import fs from 'node:fs';
 import path from 'node:path';
-import { journalFile, pigeonDir, readJson, writeJsonAtomic, sleep } from './common.mjs';
+import { journalFile, pigeonDir, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLock } from './common.mjs';
 
 // 原来的六个状态不变，前面加一个 asking（等用户确认）。asking 只能走到 queued、flying、refused。
 export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost'];
@@ -33,20 +33,6 @@ export function prune(notes, now = Date.now()) {
   return notes.filter(n => now - (n.updated || n.created || 0) < KEEP_MS);
 }
 
-async function withLock(file, fn) {
-  const lock = file + '.lock';
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  for (let i = 0; ; i++) {
-    try { fs.mkdirSync(lock); break; } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) { fs.rmSync(lock, { recursive: true, force: true }); continue; } } catch {}
-      if (i > 400) throw new Error('任务记录被占用太久，没能写入：' + lock);
-      await sleep(25);
-    }
-  }
-  try { return await fn(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
-}
-
 let lastPruned = 0;
 // 清理超过 7 天的临时正文、回信、过程和 run 日志（~/.pigeon/{bodies,answers,trails,runs}）
 export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = false } = {}) {
@@ -69,15 +55,30 @@ export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = fa
 }
 
 // mutate(notes) 可以原地改；返回值透传给调用方
-export function updateJournal(mutate, file = journalFile()) {
-  return withLock(file, async () => {
-    const j = readJournal(file);
-    const out = await mutate(j.notes);
+// 读改写都在锁里；清理旧文件要扫好几个目录，放到锁外面做，免得把锁占太久。
+// 任务记录坏了（不是 JSON）不能当成空的直接覆盖：先改名留底，再从空记录开始，并在标准错误里说一声。
+export async function updateJournal(mutate, file = journalFile()) {
+  const out = await withLock(file, async () => {
+    const r = readJsonStrict(file);
+    // 这会儿读不了（权限、磁盘、句柄不够）不是文件坏了：不改名、不重置，这次写不进去就报错
+    if (r.io) throw new Error('读不了任务记录，这次没有写入：' + r.error);
+    let notes = r.ok && r.data && Array.isArray(r.data.notes) ? r.data.notes : null;
+    if (!notes) {
+      if (!r.missing) {
+        const kept = backupBad(file);
+        if (!kept) throw new Error('任务记录坏了，也没能改名留底，这次没有写入：' + file);
+        process.stderr.write(`Pigeon 任务记录读不了，${kept ? `已经改名留底：${kept}，` : ''}从空记录开始。\n`);
+      }
+      notes = [];
+    }
+    const j = { version: 1, notes };
+    const res = await mutate(j.notes);
     j.notes = prune(j.notes);
     writeJsonAtomic(file, j);
-    if (file === journalFile()) pruneArtifacts(path.dirname(file));
-    return out;
+    return res;
   });
+  if (file === journalFile()) pruneArtifacts(path.dirname(file));
+  return out;
 }
 
 export const addNote = (note, file) => updateJournal(notes => { notes.push(note); return note; }, file);

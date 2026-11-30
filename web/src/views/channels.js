@@ -11,7 +11,7 @@ import { icon, brand } from '../icons.js';
 import { $, part, patch, mpart, reduce } from '../dom.js';
 import { AG, LIVE } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, isYou, canTake } from '../core/names.js';
-import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine } from '../core/channels.js';
+import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { whyChip, whyHTML, ctxHTML, stepsHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
 import { registerAll } from '../actions.js';
@@ -26,6 +26,10 @@ const replyFull = new Set(); // 回信展开了全文的（太长的默认收着
 let nowPin = false; // “现在”点了按钮钉住展开（不点只在悬停、键盘聚焦时展开）
 const TRAIL_TAIL = 8;
 let poll = null;
+// 正在发的频道 → 停止等待：双击、按住 ⌘↩ 不会再发一次；“交给”也改不了（结果要和点发出那一刻的对上）。只锁正在发的那个频道
+const sending = new Map();
+const busy = (id = current()?.id) => !!id && sending.has(id);
+let composing = false; // 输入法正在组合：这时不往输入框里写草稿
 let menu = { open: false, list: [], i: 0, at: -1 }; // @ 的候选框
 const live = () => st.mode === 'live';
 
@@ -199,10 +203,10 @@ function streamHTML(c) {
 
 /* ---------- 中间：输入框 ---------- */
 function picksHTML(c) {
-  const picks = ui.chan.picks, note = !live() && ui.chan.mode === 'note';
+  const picks = store.picksOf(c.id), note = !live() && ui.chan.mode === 'note';
   const auto = targetsOf(st, c, []);
   const autoCanTake = auto.length && canTake((st.CONN[auto[0].dev] || []).find(x => x.a === auto[0].agent));
-  const chip = (m, i) => html`<span class="pick">${g(m.agent, 'sm')}<b>${m.label}</b><small>${m.fresh ? '新开对话' : m.sub}${m.dev !== st.home ? ` · ${devShort(m.dev)}` : ''}</small><button type="button" class="px" data-action="chan-unpick" data-i="${i}" aria-label="不交给 ${m.label}">${icon('x')}</button></span>`;
+  const chip = (m, i) => html`<span class="pick">${g(m.agent, 'sm')}<b>${m.label}</b><small>${m.fresh ? '新开对话' : m.sub}${m.dev !== st.home ? ` · ${devShort(m.dev)}` : ''}</small><button type="button" class="px" data-action="chan-unpick" data-i="${i}" ${busy(c.id) ? raw('disabled') : ''} aria-label="不交给 ${m.label}">${icon('x')}</button></span>`;
   const who = note ? html`<span class="mut">只记在频道里，不送给任何 agent</span>`
     : picks.length ? picks.map(chip)
     : live() && !autoCanTake ? html`<span class="mut">输入 <code>@</code> 或点右下角 @ 选一个能接活的 agent</span>`
@@ -214,7 +218,7 @@ function picksHTML(c) {
 const composerHTML = c => html`<div class="composer" data-part="composer">${picksHTML(c)}
   <div class="cmp-box"><textarea id="chan-input" data-focus="chan-input" rows="2" placeholder="${!live() && ui.chan.mode === 'note' ? '写一句留言，只记在频道里' : live() ? '@ 选一个能接活的 agent，在这个项目里派活' : '@ 交给谁，写下要做的事；不 @ 就交给指挥'}" aria-label="在 ${c.name} 里发消息"></textarea>
     <div class="mention" id="mention" role="listbox" hidden></div>
-    <div class="cmp-act"><span class="mut kbd">⌘↩ 发出</span><button class="ghost icon-btn" type="button" data-action="chan-at" data-tip="@ 交给谁">${icon('at')}</button><button class="btn" type="button" data-action="chan-send">${icon('send')}发出</button></div></div></div>`;
+    <div class="cmp-act"><span class="mut kbd">⌘↩ 发出</span><button class="ghost icon-btn" type="button" data-action="chan-at" data-tip="@ 交给谁">${icon('at')}</button><button class="ghost" type="button" data-action="chan-stop" data-tip="不再等应用回话；还没回的记成不确定，字留着" hidden>停止等待</button><button class="btn" type="button" data-action="chan-send">${icon('send')}发出</button></div></div></div>`;
 
 /* ---------- 右边：成员 ---------- */
 function peopleHTML(c) {
@@ -259,10 +263,10 @@ function draw(changed) {
   const fresh = !cur || cur !== c.id || !$('[data-part="stream"]', main);
   if (fresh) {
     main.className = 'chmain';
-    nowPin = false;
+    nowPin = false; composing = false;
     patch(main, html`${chheadHTML(c)}${streamHTML(c)}${composerHTML(c)}`);
     cur = c.id;
-    const ta = $('#chan-input', main); ta.value = ui.chan.draft || ''; autosize(ta);
+    busyBtn();
     toBottom(true);
   } else {
     // 就地改，不整块换掉：换掉的话新的那块从顶上开始，看着像整页又滚了一遍。贴着底的，有新内容时直接留在底上
@@ -272,7 +276,11 @@ function draw(changed) {
     part(main, 'picks', picksHTML(c));
     if (near && sv.scrollHeight !== h) sv.scrollTop = sv.scrollHeight;
   }
+  // 输入框里的字就是这个频道的草稿：打字时一直相同；重挂载、换频道回来由这里换上（发完清草稿走 ui.chan.draft）
+  const ta = $('#chan-input', main), v = ta && draftSync({ value: ta.value, draft: store.draftOf(c.id), fresh, composing });
+  if (v != null) { ta.value = v; autosize(ta); }
   mpart(root, 'people', peopleHTML(c));
+  prune();
   store.chanSeen(c.id, replyCount(streamOf(st, c, [])));
   flashFocus();
   wantTrails(c);
@@ -306,8 +314,14 @@ function flashFocus() {
   if (!el) return;
   requestAnimationFrame(() => { el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); });
 }
-// 输入框跟着字数长高，最多 160；空着时回到两行。宽度还是 0（刚挂上、换页动画里）时量不准，留到下一帧再量
+// 展开、收起这些只留还在任务列表里的那几件（键是任务编号，或者“编号:第几步”“编号:r”）
+function prune() {
+  const ids = new Set(st.T.map(t => t.id)), keep = k => ids.has(k) || ids.has(String(k).slice(0, String(k).lastIndexOf(':')));
+  for (const xs of [opened, trailPick, trailAll, stepFull, replyFull]) for (const k of [...xs.keys()]) if (!keep(k)) xs.delete(k);
+}
+// 输入框跟着字数长高，最多 160；空着时回到两行。宽度还是 0（刚挂上、换页动画里）时量不准，留到下一帧再量；已经不在页面上了就不量
 const autosize = ta => {
+  if (!ta.isConnected) return;
   if (!ta.value) { ta.style.height = ''; return; }
   if (!ta.clientWidth) { requestAnimationFrame(() => autosize(ta)); return; }
   ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight) + 'px';
@@ -328,15 +342,21 @@ function showMenu(list, at, i = 0) {
 const hideMenu = () => { menu.open = false; const b = $('#mention', root); if (b) b.hidden = true; };
 function onInput(e) {
   const ta = e.target; if (ta.id !== 'chan-input') return;
-  store.chanDraft(ta.value); autosize(ta);
-  const c = current(), hit = c && mentionAt(ta.value, ta.selectionStart);
+  const c = current(); store.chanDraft(ta.value, c?.id); autosize(ta);
+  const hit = c && !busy(c.id) && mentionAt(ta.value, ta.selectionStart);
   if (hit) showMenu(mentionsOf(st, c, hit.q).slice(0, 12), hit.at); else hideMenu();
+}
+// 输入法组合开始、结束：结束时把定下来的字记进草稿（有的浏览器组合结束后不再发 input）
+function onCompose(e) {
+  if (e.target.id !== 'chan-input') return;
+  composing = e.type === 'compositionstart';
+  if (!composing) store.chanDraft(e.target.value, current()?.id);
 }
 function choose(i) {
   const m = menu.list[i], ta = $('#chan-input', root);
-  if (!m || !ta) return;
+  if (!m || !ta || locked()) return;
   // 把打了一半的 @xxx 从输入框里去掉，换成上面的一个标签
-  if (menu.at >= 0) { const end = ta.selectionStart; ta.value = ta.value.slice(0, menu.at) + ta.value.slice(end).replace(/^\s/, ''); ta.setSelectionRange(menu.at, menu.at); store.chanDraft(ta.value); }
+  if (menu.at >= 0) { const end = ta.selectionStart; ta.value = ta.value.slice(0, menu.at) + ta.value.slice(end).replace(/^\s/, ''); ta.setSelectionRange(menu.at, menu.at); store.chanDraft(ta.value, current()?.id); }
   hideMenu();
   store.chanPick({ ...m, picked: true });
   ta.focus();
@@ -349,33 +369,73 @@ function onKeydown(e) {
     if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(menu.i); return; }
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hideMenu(); return; }
   }
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); return; }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); send(); return; }
   // 输入框空着时按退格，去掉最后一个 @ 的标签
-  if (e.key === 'Backspace' && !e.target.value && ui.chan.picks.length) { e.preventDefault(); store.chanUnpick(ui.chan.picks.length - 1); }
+  const n = store.picksOf(current()?.id).length;
+  if (e.key === 'Backspace' && !e.target.value && n && !busy()) { e.preventDefault(); store.chanUnpick(n - 1, current().id); }
 }
 
 /* ---------- 发出 ---------- */
+// 发出按钮、@ 按钮：这个频道正在发时按不了，换成可以点“停止等待”
+const busyBtn = () => {
+  const on = busy(), r = root || document;
+  const b = $('[data-action="chan-send"]', r); if (b) { b.disabled = on; b.setAttribute('aria-busy', on ? 'true' : 'false'); }
+  const a = $('[data-action="chan-at"]', r); if (a) a.disabled = on;
+  const x = $('[data-action="chan-stop"]', r); if (x) x.hidden = !on;
+};
+// 这个频道正在发：改“交给”的地方都先拦下
+const locked = () => { const on = busy(); if (on) toast('正在发，发完再改交给谁'); return on; };
+// stop 是停止等待的函数，给了就是锁上，不给就是解开。别的频道照常能发
+const lock = (cid, stop) => {
+  if (stop) sending.set(cid, stop); else sending.delete(cid);
+  const c = current();
+  if (!root || c?.id !== cid) return;
+  busyBtn(); if (stop) hideMenu();
+  part($('#chmain', root), 'picks', picksHTML(c));
+};
+const toName = x => x.lead && !x.picked ? `指挥 ${x.label}` : `${x.label}（${x.fresh ? `${x.dev !== st.home ? devShort(x.dev) + ' 上' : ''}新开的对话` : x.sub}）`;
+const WHY_NOT = { offline: '那台连不上', no_target: '对方不在了', unknown: '还没回音，不确定有没有发出去' };
 function send() {
   const c = current(), ta = $('#chan-input', root);
-  if (!c || !ta) return;
-  const text = ta.value.trim();
+  if (!c || !ta || busy(c.id)) return;
+  const text = ta.value.trim(), cid = c.id;
   if (!text) { ta.focus(); return; }
-  const done = () => { ta.value = ''; store.chanDraft(''); autosize(ta); ui.chan.picks = []; store.emit('ui.chan.picks'); };
-  if (!live() && ui.chan.mode === 'note') { store.chanNote(c.id, text); done(); return; }
-  const targets = targetsOf(st, c, ui.chan.picks);
+  // 发完：草稿和“交给”都记在 store 里（按频道），清草稿发 ui.chan.draft，输入框跟着清；发的时候又改过字的不清。
+  // 还在这个频道、框里还是发出去的那段字：马上清掉，免得再按 ⌘↩ 又发一遍
+  const done = () => {
+    if (store.draftOf(cid).trim() === text) store.clearDraft(cid);
+    store.setPicks([], cid);
+    const ta = root && current()?.id === cid ? $('#chan-input', root) : null;
+    if (ta && !composing && clearsSent(ta.value, text)) { ta.value = ''; autosize(ta); }
+  };
+  if (!live() && ui.chan.mode === 'note') { store.chanNote(cid, text); done(); return; }
+  // 抄一份：发的这段时间“交给”变了，结果也和这一份对上
+  const targets = [...targetsOf(st, c, store.picksOf(cid))];
   if (!targets.length || (live() && !targets.some(m => canTake((st.CONN[m.dev] || []).find(x => x.a === m.agent))))) {
     toast(live() ? '请先 @ 一个能接活的 agent（Codex、DeepSeek Harness 或 Antigravity）' : '你自己当指挥时，要 @ 一个接活的');
     ta.focus();
     return;
   }
-  after(store.chanSend({ targets, text, chan: c }), r => {
+  // 每个对象各算各的：发出了的从“交给”里去掉；有没发出的、不知道发没发出的，字留着，“交给”里只剩它们
+  const got = r => {
     if (!r || r.empty) return;
-    done();
-    const rs = r.results || [], asking = rs.filter(x => x.result === 'asking').length, off = rs.filter(x => ['offline', 'no_target'].includes(x.result)).length;
-    const names = targets.map(x => x.lead && !x.picked ? `指挥 ${x.label}` : `${x.label}（${x.fresh ? `${x.dev !== st.home ? devShort(x.dev) + ' 上' : ''}新开的对话` : x.sub}）`).join('、');
-    toast(off ? `有 ${off} 件没发出：那台连不上` : asking ? `交给 ${names}；跨设备的 ${asking} 件先在刘海上确认` : `交给 ${names} 了`);
+    const rs = r.results || [], { bad, unsure, picks, clear } = afterSend(store.picksOf(cid), targets, rs);
+    if (clear) done(); else store.setPicks(picks, cid);
+    const ok = targets.filter((x, i) => rs[i] && !bad.includes(x) && !unsure.includes(x) && rs[i].result !== 'skip'), asking = rs.filter(x => x.result === 'asking').length;
+    const sent = ok.length ? `交给 ${ok.map(toName).join('、')}${asking ? `；跨设备的 ${asking} 件先在刘海上确认` : ' 了'}` : '';
+    const why = x => { const e = rs[targets.indexOf(x)] || {}; return `${toName(x)}：${WHY_NOT[e.result] || e.error || '没发出'}`; };
+    const msg = [sent, bad.length ? `没发给 ${bad.map(why).join('；')}` : '', unsure.length ? `${unsure.map(why).join('；')}，先在任务里看看再决定要不要重发` : ''].filter(Boolean).join('。');
+    toast(bad.length ? `${msg}。字留着，再点发出只发给没发出的` : unsure.length ? `${msg}。字留着` : msg || '没有能接活的对象');
     if (asking) store.hud('confirm');
-  });
+  };
+  // 点“停止等待”：不再等，还没回的记成不确定（不当发出了），字留着
+  let stopIt;
+  const stop = new Promise(r => { stopIt = r; });
+  lock(cid, () => stopIt());
+  const unlock = () => lock(cid, null);
+  let res;
+  try { res = after(store.chanSend({ targets: [...targets], text, chan: c, stop }), got); } finally { if (!res?.then) unlock(); }
+  if (res?.then) res.then(unlock, unlock);
 }
 
 export function mountChannels(main) {
@@ -387,6 +447,12 @@ export function mountChannels(main) {
   const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL', 'TRAIL'], draw);
   clearInterval(poll);
   poll = setInterval(() => { if (root && !document.hidden) wantTrails(current(), true); }, POLL);
+  // 草稿被清掉了（发完）：输入框跟着清。输入法正在组合时不动
+  const offDraft = store.on(['ui.chan.draft'], () => {
+    const c = current(), ta = root && $('#chan-input', root);
+    const v = c && ta && draftSync({ value: ta.value, draft: store.draftOf(c.id), cleared: true, composing });
+    if (v != null) { ta.value = v; autosize(ta); }
+  });
   const offPicks = store.on(['ui.chan.picks'], () => { const c = current(); if (c) { part($('#chmain', root), 'picks', picksHTML(c)); const ta = $('#chan-input', root); if (ta) ta.placeholder = ui.chan.mode === 'note' ? '写一句留言，只记在频道里' : '@ 交给谁，写下要做的事；不 @ 就交给指挥'; } });
   const blur = e => {
     if (!e.target.closest?.('#mention, #chan-input')) hideMenu();
@@ -396,9 +462,11 @@ export function mountChannels(main) {
     if (pp && getComputedStyle(pp).position === 'absolute' && !e.target.closest?.('.people, [data-action="chan-people"]')) store.togglePeople();
   };
   main.addEventListener('input', onInput); main.addEventListener('keydown', onKeydown); document.addEventListener('mousedown', blur);
+  main.addEventListener('compositionstart', onCompose); main.addEventListener('compositionend', onCompose);
   return () => {
-    off(); offPicks(); clearInterval(poll); poll = null;
+    off(); offDraft(); offPicks(); clearInterval(poll); poll = null; composing = false;
     main.removeEventListener('input', onInput); main.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', blur);
+    main.removeEventListener('compositionstart', onCompose); main.removeEventListener('compositionend', onCompose);
     if (unTasks) { unTasks(); unTasks = null; }
     root = null; cur = null;
   };
@@ -411,36 +479,39 @@ export function initChannels(s) {
     'chan-new': () => toast('手动拉群要等存得下频道（0.3b）；现在频道按项目目录自动建'),
     'chan-people': () => store.togglePeople(),
     'chan-mode': ({ d }) => { store.chanMode(d.m); $('#chan-input')?.focus(); },
-    'chan-unpick': ({ d }) => store.chanUnpick(+d.i),
+    'chan-unpick': ({ d }) => { if (!locked()) store.chanUnpick(+d.i, current()?.id); },
     'chan-pick': ({ d }) => choose(+d.i),
     'chan-send': () => send(),
+    'chan-stop': () => sending.get(current()?.id)?.(),
     // 点 @ 按钮：在光标处插一个 @，弹出候选
     'chan-at': () => {
-      const ta = $('#chan-input'); if (!ta) return;
+      const ta = $('#chan-input'); if (!ta || locked()) return;
       const p = ta.selectionStart ?? ta.value.length, pre = p > 0 && !/\s/.test(ta.value[p - 1]) ? ' @' : '@';
       ta.value = ta.value.slice(0, p) + pre + ta.value.slice(p); ta.focus(); ta.setSelectionRange(p + pre.length, p + pre.length);
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     },
     // 成员栏里点一个对话：@ 它
     'chan-mention': ({ d }) => {
+      if (locked()) return;
       const c = current(), m = c && mentionsOf(st, c).find(x => x.session === d.s);
-      if (m) store.chanPick({ ...m, picked: true }); else toast('它现在接不了活');
+      if (m) store.chanPick({ ...m, picked: true }, c.id); else toast('它现在接不了活');
       $('#chan-input')?.focus();
     },
     'chan-ask': ({ d }) => {
+      if (locked()) return;
       const c = current(), m = c && mentionsOf(st, c).find(x => x.session === d.s);
       if (!m) { toast('它现在接不了活'); return; }
-      ui.chan.picks = [{ ...m, picked: true }]; ui.chan.mode = 'task'; store.emit('ui.chan.picks');
+      ui.chan.mode = 'task'; store.setPicks([{ ...m, picked: true }], c.id);
       $('#chan-input')?.focus();
     },
     // 转给…：把回信引在输入框里，弹出 @ 候选选给谁
     'chan-fwd': ({ d }) => {
       const t = st.T.find(x => x.id === d.id), s = by(st, d.s), ta = $('#chan-input');
-      if (!t || !ta) return;
+      if (!t || !ta || locked()) return;
       const quote = (t.reply || t.title).split('\n').map(l => '> ' + l).join('\n');
-      ui.chan.picks = []; ui.chan.mode = 'task'; store.emit('ui.chan.picks');
+      ui.chan.mode = 'task'; store.setPicks([], current()?.id);
       ta.value = `${AG[s?.agent]?.name || '它'}的回信，你接着处理：\n${quote}\n@`;
-      store.chanDraft(ta.value); autosize(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+      store.chanDraft(ta.value, current()?.id); autosize(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     },
     'chan-pull': ({ d }) => { const c = current(); if (c) { store.chanPull(c.id, d.s); toast('拉进来了（原型里只记在这个页面，刷新就没了）'); } },

@@ -36,6 +36,61 @@ test('取消订阅后不再通知；flush() 马上通知', () => {
   assert.equal(n, 1);
 });
 
+test('一个订阅者出错不拦着后面的：后面的照样收到这一轮的话题，错误记到控制台', () => {
+  const s = fresh(), got = [], errs = [], err0 = console.error;
+  console.error = (...a) => errs.push(a);
+  try {
+    s.on(['RULES'], () => { throw new Error('画坏了'); });
+    s.on(['RULES', 'T'], ch => got.push([...ch].sort().join(',')));
+    s.toggleRule('r1'); s.emit('T'); s.flush();
+    s.toggleRule('r1'); s.flush();
+  } finally { console.error = err0; }
+  assert.deepEqual(got, ['RULES,T', 'RULES']);
+  assert.equal(errs.length, 2);
+});
+
+test('频道输入框里的字按频道各记一份，换频道不带过去', () => {
+  const s = fresh();
+  s.setChan('a'); s.chanDraft('给 A 的半句');
+  s.setChan('b');
+  assert.equal(s.draftOf(), '');
+  s.chanDraft('给 B 的');
+  s.setChan('a');
+  assert.equal(s.draftOf(), '给 A 的半句');
+  assert.equal(s.draftOf('b'), '给 B 的');
+  s.chanDraft('', 'b');
+  assert.equal(s.draftOf('b'), '');
+  assert.deepEqual(Object.keys(s.state.ui.chan.drafts), ['a']);
+});
+
+test('发完清草稿：发 ui.chan.draft，输入框跟着清；打字记草稿不发话题', async () => {
+  const s = fresh(), got = [];
+  s.on(['ui.chan.draft'], ch => got.push([...ch]));
+  s.chanDraft('打字', 'a');
+  await Promise.resolve();
+  assert.equal(got.length, 0);
+  s.clearDraft('a');
+  await Promise.resolve();
+  assert.equal(s.draftOf('a'), '');
+  assert.deepEqual(got, [['ui.chan.draft']]);
+});
+
+test('频道里 @ 了谁也按频道各记一份：换频道不丢，也不带过去', () => {
+  const s = fresh(), A = { k: 'codex@mac', session: '' }, B = { k: 'dsh@mac', session: '' };
+  s.setChan('a'); s.chanPick(A); s.chanPick(B); s.chanPick(A);
+  assert.deepEqual(s.picksOf(), [A, B]);
+  s.setChan('b');
+  assert.deepEqual(s.picksOf(), []);
+  s.chanPick(B);
+  s.setChan('a');
+  assert.deepEqual(s.picksOf(), [A, B]);
+  s.chanUnpick(0);
+  assert.deepEqual(s.picksOf(), [B]);
+  assert.deepEqual(s.picksOf('b'), [B]);
+  s.setPicks([], 'b');
+  assert.deepEqual(Object.keys(s.state.ui.chan.picks), ['a']);
+});
+
 test('读进来的设置、设备名、指挥；默认场景样式是简洁；不能发出的 agent 不认', () => {
   const s = fresh({ settings: { theme: 'light', face: 'old' }, names: { win: '书房' }, lead: { kind: 'you' } });
   assert.equal(s.state.settings.theme, 'light');

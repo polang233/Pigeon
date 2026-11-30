@@ -184,7 +184,7 @@ export function relayProgress(events, band, { fetched = false } = {}) {
   const f = toolFacts(t.tools);
   if (fetched && f.sent == null) f.sent = true;
   const base = { relayTurn: t.id, threadId: f.threadId, hostId: f.hostId };
-  if (f.sent === false) return { ...base, state: 'refused', error: refusedReason(f.sendError) };
+  if (f.sent === false) return { ...base, state: 'refused', reason: refusedCode(f.sendError), error: refusedReason(f.sendError) };
   if (!t.done && !t.aborted) return { ...base, state: f.sent ? 'delivered' : 'flying' };
   if (t.aborted) return { ...base, state: 'lost', error: `中继站这一轮被中断了（${t.reason || '原因不明'}）${f.sent ? '，消息已经发出，但没取回回信' : ''}` };
   // 中继站这一轮结束了
@@ -192,7 +192,10 @@ export function relayProgress(events, band, { fetched = false } = {}) {
   const sent = f.sent ?? (j.sent === true ? true : j.sent === false ? false : null);
   const threadId = f.threadId || j.thread_id || '';
   const hostId = f.hostId || j.host_id || '';
-  if (sent === false) return { ...base, threadId, hostId, state: 'refused', error: refusedReason(j.error || f.sendError || '中继站说没发出去') };
+  if (sent === false) {
+    const why = [f.sendError, j.error].filter(Boolean).join('；') || '中继站说没发出去';
+    return { ...base, threadId, hostId, state: 'refused', reason: refusedCode(why), error: refusedReason(f.sendError || j.error || '中继站说没发出去') };
+  }
   if (sent == null) return { ...base, state: 'lost', error: '中继站结束了这一轮，但看不出消息有没有发出去，没有自动重发' };
   const timedOut = f.timedOut ?? !!j.timed_out;
   const answer = f.reply || (typeof j.reply === 'string' ? j.reply : '');
@@ -205,10 +208,13 @@ export function relayProgress(events, band, { fetched = false } = {}) {
 function refusedReason(msg) {
   const m = String(msg || '');
   if (/approval policy is never/i.test(m)) return '中继站对话的审批策略是 never，不能替你发。请在 Codex 应用里手动新建一条对话，再运行 pigeon relay use <对话id>';
+  if (/archived|已归档/i.test(m)) return '对方那条对话已经归档了，没有发送。要发的话先在那台电脑的 Codex 里取消归档，或者 pigeon lofts --refresh 后换一条对话。原话：' + m;
   if (/not found|未找到|没有找到/i.test(m)) return '对方不存在或主机没连上：' + m;
   if (/denied|rejected|拒绝/i.test(m)) return '发送被拒（审批没通过）：' + m;
   return m;
 }
+// 没发出的原因：对方对话归档了、不存在了算 no_target（对方不在了），其余算 offline（那边连不上或不收）
+export const refusedCode = msg => /archived|已归档|not found|未找到|没有找到|no such thread|unknown thread/i.test(String(msg || '')) ? 'no_target' : 'offline';
 
 // 刷新设备：从中继站那一轮里取 list_projects / list_threads 的原始返回
 export function loftsProgress(events, band) {

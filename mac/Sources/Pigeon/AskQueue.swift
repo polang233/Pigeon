@@ -135,8 +135,9 @@ final class AskQueue: @unchecked Sendable {
         return true
     }
 
-    /// 挂着的连接断了：没人等了的就拿掉
-    func connectionClosed(_ connID: ObjectIdentifier) {
+    /// 挂着的连接断了：没人等了的就拿掉。拿掉了返回 true
+    @discardableResult
+    func connectionClosed(_ connID: ObjectIdentifier) -> Bool {
         var removed = false
         var kept: [Item] = []
         for var item in items {
@@ -148,8 +149,9 @@ final class AskQueue: @unchecked Sendable {
                 kept.append(item)
             }
         }
-        guard removed else { return }
+        guard removed else { return false }
         items = kept
         onChange?()
+        return true
     }
 }

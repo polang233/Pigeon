@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from './lib/common.mjs';
 import { run, settingsCmd, doctor } from './lib/run.mjs';
-import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch } from './lib/post.mjs';
+import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
 
 const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。
@@ -63,6 +63,7 @@ export async function main(argv) {
     case 'models': return modelsCmd(args);
     case 'mcp': return startStdioServer(rest);
     case '_watch': return watch(args._[0]);
+    case '_reap': return reapCmd();
     case undefined: case 'help': case '--help': case '-h':
       console.log(HELP); return 0;
     default:
@@ -70,4 +71,7 @@ export async function main(argv) {
   }
 }
 
-process.exit(await main(process.argv.slice(2)));
+// 先等标准输出、标准错误写完再退出：输出接到管道时是异步写的，直接 process.exit 会把 64 KB 以后的截掉（--json 变成半截）
+const code = await main(process.argv.slice(2));
+await Promise.all([process.stdout, process.stderr].map(s => new Promise(r => s.write('', r))));
+process.exit(code);

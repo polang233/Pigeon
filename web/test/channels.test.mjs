@@ -1,7 +1,7 @@
 // 项目频道：按目录名把对话和任务归成频道、消息流的先后、@ 的候选、没 @ 时交给谁
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { baseName, projectKey, channelsOf, streamOf, mentionsOf, mentionAt, targetsOf, taskChan, LOOSE } from '../src/core/channels.js';
+import { baseName, projectKey, channelsOf, streamOf, mentionsOf, mentionAt, targetsOf, taskChan, LOOSE, afterSend, draftSync, clearsSent } from '../src/core/channels.js';
 import { freshState, rehome } from './helpers.mjs';
 import { by } from '../src/core/names.js';
 
@@ -164,4 +164,43 @@ test('频道的指挥是最近一次派活的那个；回信不算派活', () =>
     assert.ok(c.boss, `${c.name} 有指挥`);
     assert.ok(c.boss === 'you' || by(st, c.boss), `${c.name} 的指挥是个对话或你`);
   }
+});
+
+test('一次发给几个：发出了的从“交给”里去掉，没发出的留着；都发出了才清输入框', () => {
+  const a = { k: 'codex@mac' }, b = { k: 'codex@win' }, c = { k: 'claude@mac' }, later = { k: 'dsh@mac' };
+  let r = afterSend([a, b, c, later], [a, b, c], [{ result: 'sent' }, { result: 'offline' }, { result: 'skip' }]);
+  assert.deepEqual(r.bad, [b]);
+  assert.deepEqual(r.picks, [b, later], '发的时候又 @ 的那个也留着');
+  assert.equal(r.clear, false);
+  r = afterSend([a, b], [a, b], [{ result: 'asking' }, { result: 'failed', error: '应用回了 500' }]);
+  assert.deepEqual(r.picks, [b]);
+  r = afterSend([a, b], [a, b], [{ result: 'sent' }, { result: 'paused' }]);
+  assert.deepEqual(r, { bad: [], unsure: [], picks: [], clear: true });
+  // 没 @ 谁、交给指挥：picks 是空的，没发出时下次照样交给指挥
+  const lead = { k: 'claude@mac', lead: true };
+  assert.deepEqual(afterSend([], [lead], [{ result: 'no_target' }]), { bad: [lead], unsure: [], picks: [], clear: false });
+  assert.equal(afterSend([a], [a], []).clear, false, '没有结果的当没发出');
+});
+
+test('太久没回的：不算发出了，也不算没发出；留在“交给”里，字不清', () => {
+  const a = { k: 'codex@mac' }, b = { k: 'codex@win' };
+  const r = afterSend([a, b], [a, b], [{ result: 'flying' }, { result: 'unknown', error: '还没回音，不确定有没有发出去' }]);
+  assert.deepEqual(r.bad, []);
+  assert.deepEqual(r.unsure, [b]);
+  assert.deepEqual(r.picks, [b]);
+  assert.equal(r.clear, false);
+});
+
+test('输入框和草稿：只在新挂上、草稿被清掉时换；输入法组合中不动；平时重画不去盖', () => {
+  assert.equal(draftSync({ value: '旧的', draft: '草稿', fresh: true }), '草稿');
+  assert.equal(draftSync({ value: '发出去的', draft: '', cleared: true }), '');
+  assert.equal(draftSync({ value: 'ni', draft: '', cleared: true, composing: true }), null, '组合中不清');
+  assert.equal(draftSync({ value: '你h', draft: '你' }), null, '平时重画不比');
+  assert.equal(draftSync({ value: '一样', draft: '一样', fresh: true }), null);
+});
+
+test('发完清输入框：框里还是发出去的那段字才清，又改过的留着', () => {
+  assert.ok(clearsSent('  跑一下\n', '跑一下'));
+  assert.ok(!clearsSent('跑一下，再看看', '跑一下'));
+  assert.ok(!clearsSent('', ''));
 });
