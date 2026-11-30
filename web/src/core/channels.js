@@ -1,7 +1,7 @@
 // 项目频道（设计见 docs/CHANNELS.md）。纯逻辑，不碰 DOM（测试见 test/channels.test.mjs）。
 // 0.3a 不存新数据：频道从对话的项目目录推出来。目录名相同的算同一个项目（本机的 ~/Code/pigeon 和 Windows 上的
 // F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。手动拉进来的成员按频道记在 extra 里。
-import { AG } from './labels.js';
+import { AG, ST, LIVE } from './labels.js';
 import { by, leadSession, keyOf, isYou, canTake } from './names.js';
 
 // 目录的最后一段，Windows 路径也认
@@ -46,12 +46,14 @@ export const seqOf = (st, t, i) => t.created || st.T.length - i;
 export const seqNow = (st, now) => (st.mode === 'live' ? now : st.T.length + 0.5);
 
 // 全部频道，最近有动静的在前。extra：{ 频道 id: [手动拉进来的对话 id] }
-// 每个：{ id, key, name, paths: [{ dev, path }], lead（指挥那个对话的 id，你当指挥是 'you'）, members（不含指挥）, tasks, waiting, running, last }
+// 每个：{ id, key, name, paths: [{ dev, path }], lead（指挥那个对话的 id，你当指挥是 'you'）, members（不含指挥）, tasks, waiting, running, live（在路上的活）, last,
+//   boss（这个频道里最近一次派活的是谁：对话 id，你派的是 'you'；没派过活就是 lead） }
+// 有活在路上的排最前面
 export function channelsOf(st, extra = {}) {
   const map = new Map(), L = leadSession(st);
   const get = (key, path) => {
     const id = chanIdOf(key);
-    if (!map.has(id)) map.set(id, { id, key, name: key ? baseName(path) : '没有项目目录', paths: [], lead: isYou(st) ? 'you' : L?.id || '', members: [], tasks: [], waiting: 0, running: 0, last: 0 });
+    if (!map.has(id)) map.set(id, { id, key, name: key ? baseName(path) : '没有项目目录', paths: [], lead: isYou(st) ? 'you' : L?.id || '', members: [], tasks: [], waiting: 0, running: 0, live: 0, last: 0, boss: '', bossAt: -Infinity });
     return map.get(id);
   };
   const join = (c, s) => {
@@ -71,9 +73,13 @@ export function channelsOf(st, extra = {}) {
     const w = workerOf(st, t), cwd = taskCwd(st, t), key = projectKey(cwd);
     const c = get(key, cwd);
     c.tasks.push(t.id);
-    c.last = Math.max(c.last, seqOf(st, t, i));
+    const seq = seqOf(st, t, i);
+    c.last = Math.max(c.last, seq);
+    // 回信（kind 回信、没有 why）是接活的那方发回来的，不算派活
+    if (!(t.kind === '回信' && !t.why) && seq > c.bossAt) { const f = by(st, t.from); if (f) { c.boss = f.id === 'you' ? 'you' : topOf(st, f).id; c.bossAt = seq; } }
     join(c, w);
     if (t.state === 'asking') c.waiting++;
+    if (LIVE.includes(t.state)) c.live++;
   });
   for (const [id, ids] of Object.entries(extra)) {
     const c = map.get(id);
@@ -86,8 +92,81 @@ export function channelsOf(st, extra = {}) {
     if (c) c.waiting++;
   }
   const out = [...map.values()].filter(c => c.key || c.tasks.length);
-  out.forEach(c => { c.running = c.members.filter(id => by(st, id)?.state === 'run').length + (c.lead && by(st, c.lead)?.state === 'run' ? 1 : 0); });
-  return out.sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
+  out.forEach(c => { c.boss ||= c.lead; delete c.bossAt; c.running = c.members.filter(id => by(st, id)?.state === 'run').length + (c.lead && by(st, c.lead)?.state === 'run' ? 1 : 0); });
+  return out.sort((a, b) => (b.live > 0) - (a.live > 0) || b.last - a.last || a.name.localeCompare(b.name));
+}
+
+/* ---------- 频道顶上的“现在” ---------- */
+// 这一场协作里谁在做什么：按发起人分组，每组下面是它派出去的活。都在命令行里跑，这里是人能看到的地方。
+// 只放还没收尾的组：有活在路上或等你确认；都交回了以后，发起人还在接着做、或者刚交回不久（RECENT），也留着
+export const RECENT = 15 * 60e3;
+// 每件活在哪一步：排队、在做（送出、送达都算，对方在干活）、等你放行、已交回、没做完。fail 再分 why：没发出、没回音、出错
+const PHASE = { asking: 'ask', queued: 'queue', flying: 'run', delivered: 'run', home: 'back' };
+const FAIL = { refused: '没发出', lost: '没回音', failed: '出错了' };
+const MAX_ROWS = 8;
+// trail：{ 编号: { steps } }，有就拿最后一步当“在做什么”
+// 返回一组组：{ boss, rows: [{ t, w, phase, why?, doing, sub? }], going, back, done, lastBack, at }。
+// 接活的又往下派了活（Claude → Codex → DSH），下一层那组挂在派给它的那一行的 sub 上，不单独成组
+export function boardOf(st, ch, { now = Date.now(), trail = {} } = {}) {
+  if (!ch) return [];
+  const ids = new Set(ch.tasks), groups = new Map();
+  st.T.forEach(t => {
+    if (!ids.has(t.id) || (t.kind === '回信' && !t.why)) return;
+    const f = by(st, t.from), boss = f && f.id !== 'you' ? topOf(st, f) : null, key = boss ? boss.id : 'you';
+    if (!groups.has(key)) groups.set(key, { key, boss, tasks: [] });
+    groups.get(key).tasks.push(t);
+  });
+  const order = (a, b) => (a.created || 0) - (b.created || 0) || st.T.indexOf(b) - st.T.indexOf(a);
+  const built = [];
+  for (const g of groups.values()) {
+    const open = g.tasks.filter(t => t.state === 'asking' || LIVE.includes(t.state)).sort(order);
+    // 交回了的：应用里看它什么时候交回的；演示里没有时间，只在这组还有活在路上时带上
+    const recent = t => (t.ended ? now - t.ended < RECENT : st.mode !== 'live' && open.length > 0);
+    const fresh = g.tasks.filter(t => !open.includes(t) && recent(t)).sort(order);
+    if (!open.length && !fresh.length) continue;
+    // 在路上的一件都不能少；交回了的只留最近几件
+    const keep = fresh.slice(-Math.max(2, MAX_ROWS - open.length));
+    const rows = [...open, ...keep].sort(order).map(t => {
+      const w = by(st, t.to), steps = trail[t.id]?.steps || [], last = steps[steps.length - 1];
+      const phase = PHASE[t.state] || 'fail';
+      const doing = phase === 'run' ? (last ? last.text : t.doing || (w && w.state === 'run' ? doingOf(w) : '') || '') : phase === 'fail' ? t.error || '' : '';
+      return { t, w, phase, ...(phase === 'fail' ? { why: FAIL[t.state] || '没做完' } : {}), doing: String(doing).replace(/\s+/g, ' ').trim() };
+    });
+    const back = rows.filter(r => r.phase === 'back');
+    built.push({ key: g.key, boss: g.boss, rows, going: open.length, back: back.length, done: !open.length,
+      lastBack: back.length ? back[back.length - 1] : null, at: Math.max(...g.tasks.map(t => t.created || 0)) });
+  }
+  // 挂到上一层：这组的发起人，正是别的组里某件还在做的活的接活方
+  const nested = new Set();
+  for (const g of built) {
+    if (!g.boss) continue;
+    for (const h of built) {
+      if (h === g || nested.has(h)) continue;
+      const r = h.rows.find(r => r.w && topOf(st, r.w) === g.boss && !r.sub);
+      if (r) { r.sub = g; nested.add(g); break; }
+    }
+  }
+  return built.filter(g => !nested.has(g)).sort((a, b) => (a.done - b.done) || b.at - a.at);
+}
+// 发起人那一行写什么：在执行、在等几件、收到谁的结果在接着做
+// 对话在做什么：Claude Code 报来的是工具名（Bash、mcp__xx__yy）时换成“在跑命令”“在用 yy”这种
+const TOOL_ZH = { Bash: '在跑命令', Read: '在读文件', Edit: '在改文件', Write: '在写文件', Grep: '在搜', Glob: '在找文件', Agent: '在派子代理', Task: '在派子代理', WebFetch: '在读网页', WebSearch: '在搜网页' };
+export function doingOf(s) {
+  const n = String(s?.note || '').trim();
+  if (!n || n === ST.run[0]) return '';
+  if (TOOL_ZH[n]) return TOOL_ZH[n];
+  if (/^mcp__/.test(n)) return `在用 ${n.split('__').pop().replace(/_/g, ' ')}`;
+  return n;
+}
+export function bossLine(st, g) {
+  const s = g.boss, run = s && s.state === 'run', note = doingOf(s);
+  const name = r => (r.w ? AG[r.w.agent].name : '');
+  if (!s) return g.going ? `等 ${g.going} 件交回` : '这一轮都交回了';
+  if (s.state === 'wait') return '在等你回话';
+  if (run && g.lastBack) return `收到 ${name(g.lastBack)} 的结果，在接着做${note ? ' · ' + note : ''}`;
+  if (run) return `在执行${note ? ' · ' + note : ''}${g.going ? ` · 还有 ${g.going} 件在外面` : ''}`;
+  if (g.going) return `在等 ${g.going} 件交回`;
+  return '这一轮做完了';
 }
 
 export const chanById = (st, id, extra) => channelsOf(st, extra).find(c => c.id === id) || null;

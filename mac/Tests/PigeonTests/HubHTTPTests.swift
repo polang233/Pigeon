@@ -376,6 +376,15 @@ import Testing
         #expect(st2 == 200 && json(localData)["ok"] as? Bool == true)
         let rec = json(try Data(contentsOf: Paths.dataDir.appendingPathComponent("fake-call.json")))
         #expect(rec["args"] as? [String] == ["lofts"])
+
+        // 过程：编号或 run 的 id 交给 pigeon trail；别的不认
+        let (st3, _) = try await c.get("/api/trail/b-12345678")
+        #expect(st3 == 200)
+        #expect(json(try Data(contentsOf: Paths.dataDir.appendingPathComponent("fake-call.json")))["args"] as? [String] == ["trail", "b-12345678", "--json"])
+        let (st4, _) = try await c.get("/api/trail/pg-mx00dcu3nzqw")
+        #expect(st4 == 200)
+        let (st5, _) = try await c.get("/api/trail/..%2Fx")
+        #expect(st5 == 400)
     }
 
     @Test(.enabled(if: Detector.which("node") != nil)) func refreshRunsLoftsCommand() async throws {

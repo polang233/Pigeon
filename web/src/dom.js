@@ -32,3 +32,38 @@ export function patch(el, markup, outer = false) {
 }
 // 换掉 root 里 data-part="name" 的那块（新标记的根也要带 data-part="name"）
 export const part = (root, name, markup) => patch(root.querySelector(`[data-part="${name}"]`), markup, true);
+
+// 就地改：把 from 改得和 to 一样，能留的元素都留着（滚动位置、悬停、焦点、展开的 details 都不丢）。
+// 带 id 的子元素按 id 对上，其余按位置。details 的 open 是人点出来的，不动它。
+export function morph(from, to) {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to); return to; }
+  if (from.nodeType !== 1) { if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue; return from; }
+  const keep = from.nodeName === 'DETAILS' ? 'open' : '';
+  for (const a of [...from.attributes]) if (a.name !== keep && !to.hasAttribute(a.name)) from.removeAttribute(a.name);
+  for (const a of [...to.attributes]) if (a.name !== keep && from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+  const ids = new Map();
+  for (const c of from.children) if (c.id) ids.set(c.id, c);
+  let cur = from.firstChild;
+  for (const n of [...to.childNodes]) {
+    const hit = n.nodeType === 1 && n.id ? ids.get(n.id) : null;
+    if (hit) {
+      if (hit === cur) cur = cur.nextSibling; else from.insertBefore(hit, cur);
+      ids.delete(n.id); morph(hit, n); continue;
+    }
+    // 位置上的这个是别处要用的带 id 元素，或者种类不同：新插一个
+    if (cur && !(cur.nodeType === 1 && cur.id && ids.has(cur.id)) && cur.nodeType === n.nodeType && cur.nodeName === n.nodeName) {
+      const x = cur; cur = cur.nextSibling; morph(x, n); continue;
+    }
+    from.insertBefore(n, cur);
+  }
+  while (cur) { const x = cur; cur = cur.nextSibling; x.remove(); }
+  return from;
+}
+// 像 part，但是就地改，不换掉整块
+export function mpart(root, name, markup) {
+  const el = root.querySelector(`[data-part="${name}"]`);
+  if (!el) return null;
+  const tpl = document.createElement('template'); tpl.innerHTML = String(markup).trim();
+  const to = tpl.content.firstElementChild;
+  return to ? morph(el, to) : el;
+}

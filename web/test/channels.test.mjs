@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { baseName, projectKey, channelsOf, streamOf, mentionsOf, mentionAt, targetsOf, taskChan, LOOSE } from '../src/core/channels.js';
 import { freshState, rehome } from './helpers.mjs';
+import { by } from '../src/core/names.js';
 
 test('目录名：Mac 和 Windows 路径都取最后一段，大小写不分', () => {
   assert.equal(baseName('/Users/demo/Code/pigeon/'), 'pigeon');
@@ -42,7 +43,11 @@ test('没有目录的任务放进“没有项目目录”；没任务时这个�
   st.T.unshift({ id: 't-x', from: 'you', to: 'sx', title: '随手一件', state: 'home' }); // 两头都没有目录
   const c = channelsOf(st).find(c => c.id === LOOSE);
   assert.ok(c && c.tasks.includes('t-x') && c.members.includes('sx'));
-  assert.equal(channelsOf(st)[0].id, LOOSE, '最新的一件在这里，排最前');
+  const list = channelsOf(st), at = list.findIndex(x => x.id === LOOSE);
+  assert.ok(list.slice(0, at).every(x => x.live > 0), '有活在路上的频道排在前面');
+  assert.ok(list.slice(at + 1).every(x => !x.live), '没活在路上的里面，最新的一件在这里，排最前');
+  st.T[0].state = 'flying';
+  assert.equal(channelsOf(st)[0].id, LOOSE, '在路上又是最新的，排最前');
 });
 
 test('消息流从旧到新，回信紧跟在它的派活后面，留言按 seq 插进去', () => {
@@ -103,4 +108,60 @@ test('接活那一方没有目录时，按派活那一方的目录归', () => {
   st.T.unshift({ id: 't-run', from: 's1', to: 'stub1', title: '生图', state: 'flying' });
   assert.equal(taskChan(st, st.T[0]), 'p:pigeon');
   assert.ok(channelsOf(st).find(c => c.key === 'pigeon').members.includes('stub1'));
+});
+
+import { boardOf, bossLine } from '../src/core/channels.js';
+test('频道顶上的“现在”：按发起人分组，在路上的、刚交回的都在；发起人那行写它在做什么', () => {
+  const st = freshState(), p = channelsOf(st).find(c => c.key === 'pigeon');
+  const gs = boardOf(st, p);
+  assert.ok(gs.length, '示例里有活在路上');
+  const g = gs[0];
+  assert.ok(g.boss && g.going > 0);
+  assert.ok(g.rows.every(r => r.t && ['ask', 'queue', 'run', 'back', 'fail'].includes(r.phase)));
+  // 在做的那件：有过程就拿最后一步当“在做什么”
+  const r = g.rows.find(x => x.phase === 'run');
+  const withTrail = boardOf(st, p, { trail: { [r.t.id]: { steps: [{ k: 'tool', text: '跑命令 npm test', s: 'run' }] } } });
+  assert.equal(withTrail[0].rows.find(x => x.t.id === r.t.id).doing, '跑命令 npm test');
+  // 发起人在干活又刚收到结果：写“收到谁的结果，在接着做”
+  g.boss.state = 'run';
+  assert.match(bossLine(st, { ...g, lastBack: { w: { agent: 'codex' } } }), /^收到 Codex 的结果，在接着做/);
+  g.boss.state = 'idle';
+  assert.match(bossLine(st, { ...g, lastBack: null }), /^在等 \d+ 件交回$/);
+  // 应用模式里，都交回超过一阵、发起人也停了的组不再放
+  const live = { ...st, mode: 'live', T: st.T.filter(t => p.tasks.includes(t.id)).map(t => ({ ...t, state: 'home', ended: Date.now() - 3600e3 })) };
+  live.S.forEach(s => { if (s.state === 'run') s.state = 'idle'; });
+  assert.deepEqual(boardOf(live, p), []);
+});
+
+test('复审补的：在路上的活不会因为交回的太多被挤掉；接活的再往下派，挂在那一行下面', () => {
+  const st = freshState(), p = channelsOf(st).find(c => c.key === 'pigeon');
+  const boss = by(st, 's1'), w = st.S.find(s => s.id !== 's1' && !s.parent && s.agent === 'codex');
+  const now = Date.now(), T0 = [];
+  for (let i = 0; i < 9; i++) T0.push({ id: `h${i}`, from: 's1', to: w.id, title: `交回 ${i}`, state: 'home', created: now - 1000 * (9 - i), ended: now - 500 });
+  T0.push({ id: 'old', from: 's1', to: w.id, title: '跑了很久', state: 'delivered', created: now - 3600e3 });
+  const dsh = st.S.find(s => s.agent === 'dsh' && !s.parent);
+  T0.push({ id: 'sub', from: w.id, to: dsh.id, title: '再往下派', state: 'flying', created: now - 100 });
+  const lv = { ...st, mode: 'live', T: T0 };
+  const ch = { ...p, tasks: T0.map(t => t.id) };
+  const gs = boardOf(lv, ch, { now });
+  assert.equal(gs.length, 1, '下一层挂进去了，不单独成组');
+  const g = gs[0];
+  assert.equal(g.boss, boss);
+  assert.ok(g.rows.some(r => r.t.id === 'old'), '跑了很久的那件还在');
+  assert.equal(g.going, 1);
+  assert.ok(g.rows.length <= 8);
+  assert.ok(g.rows.some(r => r.sub && r.sub.rows.some(x => x.t.id === 'sub')));
+  lv.T.find(t => t.id === 'old').state = 'lost';
+  const f = boardOf(lv, ch, { now })[0].rows.find(r => r.t.id === 'h8');
+  assert.equal(f.phase, 'back');
+});
+
+test('频道的指挥是最近一次派活的那个；回信不算派活', () => {
+  const st = freshState(), chs = channelsOf(st);
+  for (const c of chs) {
+    const sent = st.T.map((t, i) => ({ t, i })).filter(({ t }) => c.tasks.includes(t.id) && !(t.kind === '回信' && !t.why));
+    if (!sent.length) { assert.equal(c.boss, c.lead, `${c.name} 没派过活，指挥就是 lead`); continue; }
+    assert.ok(c.boss, `${c.name} 有指挥`);
+    assert.ok(c.boss === 'you' || by(st, c.boss), `${c.name} 的指挥是个对话或你`);
+  }
 });

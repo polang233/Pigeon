@@ -48,12 +48,12 @@ async function withLock(file, fn) {
 }
 
 let lastPruned = 0;
-// 清理超过 7 天的临时正文、回信和 run 日志（~/.pigeon/{bodies,answers,runs}）
+// 清理超过 7 天的临时正文、回信、过程和 run 日志（~/.pigeon/{bodies,answers,trails,runs}）
 export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = false } = {}) {
   if (!force && now - lastPruned < 10 * 60 * 1000) return 0;
   lastPruned = now;
   let removed = 0;
-  for (const sub of ['bodies', 'answers', 'runs']) {
+  for (const sub of ['bodies', 'answers', 'trails', 'runs']) {
     const full = path.join(dir, sub);
     let names;
     try { names = fs.readdirSync(full); } catch { continue; }

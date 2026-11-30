@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from './lib/common.mjs';
 import { run, settingsCmd, doctor } from './lib/run.mjs';
-import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, watch } from './lib/post.mjs';
+import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
 
 const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。
@@ -28,6 +28,7 @@ const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也�
   pigeon read <编号>                      读回信
   pigeon fetch <编号> [--wait-min 分钟]   远程消息送到了但没回音（没等到回信）时，请中继站再等一次、补取回信（只读）
   pigeon log [-n 20] [--json]             最近的任务记录
+  pigeon trail <编号> [--json]            接活的 agent 一步步做了什么（读了什么、跑了什么、改了哪些文件）
   pigeon relay [use <对话id|latest> [--host <主机>] | list | check]   查看、设置或检查中继站；--host 只给那台远程设备换
   pigeon relay archive|unarchive|delete <对话id>   归档、恢复、删除用过的中继站对话
 
@@ -57,6 +58,7 @@ export async function main(argv) {
     case 'read': return readCmd(args);
     case 'fetch': return fetchCmd(args);
     case 'log': return logCmd(args);
+    case 'trail': return trailCmd(args);
     case 'relay': return relayCmd(args);
     case 'models': return modelsCmd(args);
     case 'mcp': return startStdioServer(rest);

@@ -242,6 +242,8 @@ final class Hub: @unchecked Sendable {
             performNoteFull(band: String(path.dropFirst("/api/notes/".count))) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         case (_, "/api/notes"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("GET", _) where path.hasPrefix("/api/trail/"):
+            performTrail(id: String(path.dropFirst("/api/trail/".count))) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         case ("GET", "/api/runs"):
             respondJSON(conn, Self.runsBody(), keepAlive: keepAlive)
         case (_, "/api/runs"):

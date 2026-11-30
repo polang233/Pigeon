@@ -354,6 +354,16 @@ function createLive(ctx, { raw, notes, runs, view, loadAll, trim, notify }) {
         r => { st.FULL[band] = { body: String(r.body || ''), answer: String(r.answer || ''), busy: false, err: '', state: t ? t.state : '' }; emit('FULL'); },
         e => { st.FULL[band] = { ...(st.FULL[band] || {}), busy: false, err: `读不到全文：${e.message}` }; emit('FULL'); });
     },
+    // 一件任务的过程：GET /api/trail/<编号>，接活的 agent 一步步做了什么。还在做的频道里每几秒读一次
+    loadTrail(id) {
+      st.TRAIL ??= {};
+      const f = st.TRAIL[id], t = st.T.find(x => x.id === id);
+      if (f && f.busy) return Promise.resolve(f);
+      st.TRAIL[id] = { steps: [], total: 0, ...(f || {}), busy: true };
+      return get(`/api/trail/${encodeURIComponent(id)}`).then(
+        r => { st.TRAIL[id] = { steps: Array.isArray(r.steps) ? r.steps : [], total: Number(r.total) || 0, note: String(r.note || ''), source: String(r.source || ''), busy: false, err: '', state: t ? t.state : '', at: Date.now() }; emit('TRAIL'); },
+        e => { st.TRAIL[id] = { ...(st.TRAIL[id] || {}), busy: false, err: `读不到过程：${e.message}`, state: t ? t.state : '', at: Date.now() }; emit('TRAIL'); });
+    },
     // 中继站：GET /api/relay 读在用的和用过的；POST /api/relay 换、归档、恢复、删除。改完再读一次
     loadRelay() {
       st.RELAY = { ...(st.RELAY || {}), busy: true, err: '' }; emit('RELAY');

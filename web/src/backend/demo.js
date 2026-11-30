@@ -184,6 +184,14 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     setCodexHooks(enable) { st.HOOKS = { ...(st.HOOKS || {}), installed: !!enable, working: !!enable, detail: enable ? '已收到 Codex 的事件（示例）' : '没装（示例）' }; emit('HOOKS'); return st.HOOKS; },
     // 中继站（演示）：示例数据在 mock 里，换、归档、删除只改页面上的
     loadRelay() { emit('RELAY'); },
+    // 一件任务的过程（演示）：照任务内容编几步，在做的最后一步是“在做”
+    loadTrail(id) {
+      st.TRAIL ??= {};
+      const t = st.T.find(x => x.id === id);
+      if (!t) return;
+      st.TRAIL[id] = { ...demoTrail(t), busy: false, err: '', state: t.state, at: Date.now() };
+      emit('TRAIL');
+    },
     // 一件任务的全文：演示里正文就是要发的内容或标题，回信就是 reply
     loadFull(band) {
       st.FULL ??= {};
@@ -369,4 +377,26 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
   };
   return be;
+}
+
+// 演示里的过程：几步读、跑、改，加一两句话。在做的停在中间某一步
+function demoTrail(t) {
+  const all = [
+    { k: 'say', text: `收到：${t.title}。我先看一下现在的代码是怎么写的。`, s: 'ok' },
+    { k: 'tool', text: '读 src/views/settings.js', s: 'ok' },
+    { k: 'tool', text: '搜 secrets.mode', s: 'ok' },
+    { k: 'think', text: '设置文件里已经有 secrets 这一节，开关加在它旁边，默认关。', s: 'ok' },
+    { k: 'tool', text: '改文件 views/settings.js、core/labels.js', s: 'ok' },
+    { k: 'tool', text: '跑命令 node --test web/test', s: 'err', out: '1 个没过：settings.test.mjs 第 42 行' },
+    { k: 'say', text: '有一个测试没过，是默认值没跟着改，我改一下再跑。', s: 'ok' },
+    { k: 'tool', text: '改文件 test/settings.test.mjs', s: 'ok' },
+    { k: 'tool', text: '跑命令 node --test web/test', s: 'ok' },
+    { k: 'say', text: t.reply || '改完了，测试都过了。', s: 'ok' },
+  ];
+  const live = ['queued', 'flying', 'delivered'].includes(t.state), bad = ['lost', 'failed'].includes(t.state);
+  const n = ['queued', 'asking', 'refused'].includes(t.state) ? 0 : live || bad ? 3 + (t.id.charCodeAt(t.id.length - 1) % 5) : all.length;
+  // 在做的停在最后一步；没回音的最后一步没做完
+  const steps = all.slice(0, n).map((s, i) => (i === n - 1 && (live || bad) ? { ...s, s: live ? 'run' : 'err' } : s));
+  const note = n ? (bad ? '做到这里就没了动静' : '') : t.state === 'refused' ? '没发出去，没有过程' : '还没开始';
+  return { steps, total: steps.length, source: 'demo', note };
 }

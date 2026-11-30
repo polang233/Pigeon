@@ -253,7 +253,7 @@ export function mapLive(raw, now = Date.now()) {
     T.push({
       id: n.band, time: whenZh(created, now), created, from, to, kind: n.reply_to ? '回信' : n.kind === 'new' ? '新开对话' : '发消息',
       // 任务记录里不存正文，预览只在应用开着时经事件送到；应用重启后只剩对话标题，再没有就照实说
-      title: n.preview || n.to?.title || '（内容没保存）', state, dur: durZh(ended - created),
+      title: n.preview || n.to?.title || '（内容没保存）', state, dur: durZh(ended - created), ...(live(state) ? {} : { ended }),
       ...(state === 'refused' && n.reason ? { reason: n.reason } : {}),
       ...(w && !n.reply_to ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
       ...(c && Number(c.tokens) >= 0 ? { ctx: { tokens: Number(c.tokens) || 0, window: Number(c.window) || 0, files: Array.isArray(c.files) ? c.files.map(String) : [] } } : {}),
@@ -281,7 +281,7 @@ export function mapLive(raw, now = Date.now()) {
     const to = r.thread && find(HOME, r.thread) ? r.thread : party({ loft: HOME, agent: 'codex', session: '' }, `run:${r.id}`, { title: r.title, state: sstate });
     if (!from || !to) continue;
     const ss = S.find(s => s.id === to); if (ss?.stub) { ss.state = sstate; ss.note = r.status === 'running' ? (r.detail || '经 pigeon run 在跑') : r.summary || '跑完了'; if (r.model) ss.model = r.model; if (r.cwd && !ss.cwd) ss.cwd = r.cwd; }
-    T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title: r.title, dur: durZh((r.ended || now) - r.started),
+    T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title: r.title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
       state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : 'failed', ...(r.summary ? { reply: r.summary } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}) });
   }
   T.sort((a, b) => b.created - a.created);

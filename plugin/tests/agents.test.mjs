@@ -74,7 +74,9 @@ import fs from 'node:fs';
 const argv = process.argv.slice(2), i = argv.indexOf('--session-id'), sid = i >= 0 ? argv[i + 1] : 'session-fake-0001';
 fs.appendFileSync(process.env.FAKE_DSH_LOG, JSON.stringify({ argv, cwd: process.cwd() }) + '\\n');
 const input = fs.readFileSync(0, 'utf8');
-const out = [{ type: 'session', sessionId: sid, cwd: process.cwd() }, { type: 'text', text: '收到：' + input.split('\\n')[0] },
+const out = [{ type: 'session', sessionId: sid, cwd: process.cwd() }, { type: 'status', phase: 'step_start', turn: 1, step: 1 },
+  { type: 'tool_call', callId: 'c1', tool: 'read', input: { file_path: process.cwd() + '/src/a.js' } }, { type: 'tool_result', callId: 'c1', status: 'completed', result: 'x' },
+  { type: 'text', text: '收到：' + input.split('\\n')[0] },
   { type: 'final', sessionId: sid, reason: { kind: process.env.FAKE_DSH_FAIL ? 'aborted' : 'completed' }, text: '收到：' + input.split('\\n')[0] }];
 for (const o of out) console.log(JSON.stringify(o));
 `, { mode: 0o755 });
@@ -99,6 +101,11 @@ test('新开 DSH 对话、接着已有对话说：回信存下来能读；--sand
     assert.equal(fs.realpathSync(call.cwd), fs.realpathSync(e.root));
     r = await pigeon(['read', band], e.env);
     assert.match(r.stdout, /收到：复审一下这个改动/);
+    // 过程：读了哪个文件、说了什么
+    r = await pigeon(['trail', band, '--json'], e.env);
+    const tr = JSON.parse(r.stdout.trim().split('\n').at(-1));
+    assert.equal(tr.source, 'dsh');
+    assert.deepEqual(tr.steps.map(x => [x.k, x.text, x.s]), [['tool', '读 src/a.js', 'ok'], ['say', '收到：复审一下这个改动', 'ok']]);
     assert.ok(!/codex:\/\//.test(r.stdout), '不是 Codex 的对话，不给 codex:// 链接');
     // 参数不对的不发
     r = await pigeon(['new', '--agent', 'dsh', '--model', 'x', 'hi'], e.env);
@@ -288,6 +295,13 @@ test('装了 agy 就经命令行：新开、接着说、模型 + 强度拼成 id
     assert.equal(full.state, 'home');
     assert.equal(full.body, '听一下 a.wav');
     assert.match(full.answer, /^收到：听一下 a.wav/);
+    // 过程：另存的输出里没有开头那行 init；读出来是写了哪个文件
+    const tee = fs.readFileSync(path.join(e.env.PIGEON_HOME, 'trails', band + '.jsonl'), 'utf8');
+    assert.ok(!tee.includes('"init"') && tee.includes('step_update'));
+    r = await pigeon(['trail', band, '--json'], e.env);
+    const tr = JSON.parse(r.stdout.trim().split('\n').at(-1));
+    assert.equal(tr.source, 'agycli');
+    assert.equal(tr.steps[0].text, '写 sfx/hit.wav');
     // 命令行的对话概况库里有它：按标题接着说，走 --conversation，目录用它原来的
     const home = e.env.PIGEON_AGY_CLI_HOME; fs.mkdirSync(home, { recursive: true });
     execFileSync('sqlite3', [path.join(home, 'conversation_summaries.db'), `CREATE TABLE conversation_summaries (conversation_id text, title text, preview text, status text, workspace_uris text, last_modified_time datetime, nesting_depth integer); INSERT INTO conversation_summaries VALUES ('cli-conv-1', '听音频', '', 'IDLE', '["file://${e.root}"]', '2026-11-24T10:00:00Z', 0);`]);

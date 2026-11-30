@@ -1,13 +1,17 @@
 // 频道：按项目分的群聊（设计见 docs/CHANNELS.md，现在是 0.3a 的原型）。
 // 左边频道列表，中间消息流和输入框，右边成员。列表最下面的“全部任务”就是原来的任务页（views/tasks.js），嵌在中间那一栏。
 // 在输入框里 @ 谁就是派活给谁，回信回到频道；没 @ 谁交给指挥；切成“留言”只记在频道里，不送给任何 agent。
-// 几块各自重画：chlist 频道列表、chhead 频道头、stream 消息流、picks 交给谁、people 成员。输入框只在换频道时重画，打字不重画。
+// 几块各自就地更新（dom.js 的 mpart，滚动位置、悬停都不丢）：chlist 频道列表、chhead 频道头（带“现在”）、stream 消息流、picks 交给谁、people 成员。
+// 输入框只在换频道时重画，打字不重画。
+// agent 都在命令行里跑，人看不到它们在做什么：频道头右上的“现在”（悬停展开）按发起人列出这一场谁在做什么，
+// 消息流里一件派活一张卡片，卡片里有“过程”（接活那一方一步步做了什么）和它的回信。
+// 有活在路上时每几秒读一次过程（store.loadTrail）。
 import { html, raw } from '../html.js';
 import { icon, brand } from '../icons.js';
-import { $, part, patch, reduce } from '../dom.js';
-import { AG } from '../core/labels.js';
+import { $, part, patch, mpart, reduce } from '../dom.js';
+import { AG, LIVE } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, isYou, canTake } from '../core/names.js';
-import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf } from '../core/channels.js';
+import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag } from './parts.js';
 import { whyChip, whyHTML, ctxHTML, stepsHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
 import { registerAll } from '../actions.js';
@@ -15,16 +19,25 @@ import { toast, after } from './toast.js';
 
 let store, st, ui, root = null, unTasks = null, CH = [], cur = null;
 const opened = new Set(); // 消息流里展开了详情的任务
+const trailPick = new Map(); // 过程是展开还是收起（点过的）：没点过时在做的展开、做完的收起
+const trailAll = new Set(); // 过程看全部的（默认只看最后几步）
+const stepFull = new Set(); // 过程里展开了全文的那几步（编号:第几步）
+const replyFull = new Set(); // 回信展开了全文的（太长的默认收着）
+let nowPin = false; // “现在”点了按钮钉住展开（不点只在悬停、键盘聚焦时展开）
+const TRAIL_TAIL = 8;
+let poll = null;
 let menu = { open: false, list: [], i: 0, at: -1 }; // @ 的候选框
 const live = () => st.mode === 'live';
 
 const chans = () => (CH = channelsOf(st, ui.chan.extra));
-const current = () => ui.chan.id === 'all' ? null : CH.find(c => c.id === ui.chan.id) || CH.find(c => c.tasks.length) || CH[0] || null;
+// 没选过频道时进有活在路上的那个
+const current = () => ui.chan.id === 'all' ? null : CH.find(c => c.id === ui.chan.id) || CH.find(c => c.live) || CH.find(c => c.tasks.length) || CH[0] || null;
 const notesOf = c => (c && st.NOTES[c.id]) || [];
 const unreadOf = c => Math.max(0, replyCount(streamOf(st, c, [])) - (ui.chan.seen[c.id] ?? 0));
 
 // 头像：agent 用它的像素标志，你用信鸽
-const ava = (s, state) => s.id === 'you' ? html`<span class="g you">${brand('you')}</span>` : g(s.agent, '', state);
+// 频道里的头像只画 logo，不加底色、细边和状态外环（状态看右边的点和标签）
+const ava = s => s.id === 'you' ? html`<span class="g you bare">${brand('you')}</span>` : g(s.agent, 'bare');
 const devShort = d => st.DEV[d] ? shortDev(st, d) : d;
 // 用的模型和思考强度：这件任务新开对话时指定的优先，没有就用接活那个对话自己的；都不知道就不画
 const mdlOf = (t, s) => t && t.model ? { m: t.model, t: t.think } : s && s.model ? { m: s.model, t: s.think, run: s.state === 'run' } : null;
@@ -38,9 +51,12 @@ function chlistHTML() {
   const busy = CH.filter(active), idle = CH.filter(c => !active(c));
   const item = c => {
     const n = unreadOf(c), on = c0 && c0.id === c.id;
-    return html`<button type="button" class="chi" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} aria-label="${c.name}${c.waiting ? `，${c.waiting} 件等你` : ''}${n ? `，${n} 封新回信` : ''}">
-      <span class="chic">${icon(c.key ? 'folder' : 'more')}</span><span class="chn ell">${c.name}</span>
-      ${c.running ? html`<i class="chrun" data-tip="${c.running} 个在干活"></i>` : ''}
+    const b = c.boss && c.boss !== 'you' ? by(st, c.boss) : null;
+    // 头像是这个频道的指挥（最近派活的那个），标题是项目名
+    const face = b ? ava(b) : c.boss === 'you' ? html`<span class="g you bare">${brand('you')}</span>` : html`<span class="chic">${icon(c.key ? 'folder' : 'more')}</span>`;
+    return html`<button type="button" class="chi" id="chi-${c.id}" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} data-tip="${b ? `指挥：${AG[b.agent].name} · ${b.title}` : c.boss === 'you' ? '你自己当指挥' : ''}" aria-label="${c.name}${c.waiting ? `，${c.waiting} 件等你` : ''}${n ? `，${n} 封新回信` : ''}">
+      <span class="chface">${face}</span><span class="chn ell">${c.name}</span>
+      ${c.live || c.running ? html`<i class="chrun" data-tip="${[c.live ? `${c.live} 件活在路上` : '', c.running ? `${c.running} 个对话在干活` : ''].filter(Boolean).join('，')}"></i>` : ''}
       ${c.waiting ? html`<i class="flag wait" data-tip="${c.waiting} 件等你">${c.waiting}</i>` : n && !on ? html`<i class="chun num">${n}</i>` : ''}</button>`;
   };
   return html`<aside class="chlist" data-part="chlist"><div class="chlist-h" data-drag><b>频道</b><span class="sp"></span>${live() ? '' : html`<button class="ghost icon-btn" type="button" data-action="chan-new" data-tip="新建频道，挑几个对话拉进来">${icon('plus')}</button>`}</div>
@@ -53,50 +69,133 @@ function chheadHTML(c) {
   const n = c.members.length + (c.lead ? 1 : 0);
   return html`<div class="head chhead" data-part="chhead"><span class="chic big">${icon('folder')}</span><div class="chtitle"><h1>${c.name}</h1>
       <p>${c.paths.length ? c.paths.map(p => html`<span class="chpath" data-tip="${st.DEV[p.dev]?.name || p.dev}：${p.path}">${devIc(st, p.dev)}<span class="mono">${shortPath(p.path)}</span></span>`) : html`<span class="mut">这些任务的对话没有项目目录</span>`}</p></div>
-    <span class="sp"></span><button class="ghost" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}">${icon('users')}成员 <span class="num">${n}</span></button></div>`;
+    <span class="sp"></span>${nowHTML(c)}<button class="ghost" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}">${icon('users')}成员 <span class="num">${n}</span></button></div>`;
 }
 
-/* ---------- 中间：消息流 ---------- */
+/* ---------- 频道头右上的“现在”：一个小按钮，悬停（或点一下钉住）展开成一张卡 ---------- */
+const PHASE_ZH = { ask: '等你放行', queue: '排队', run: '在做', back: '已交回', fail: '没做完' }; // 没做完的写 why：没发出、没回音、出错了
+const agName = a => (a === 'dsh' ? 'DSH' : AG[a]?.name || a);
+function nowHTML(c) {
+  const gs = boardOf(st, c, { trail: st.TRAIL || {} });
+  if (!gs.length) { nowPin = false; return html`<div class="now" id="now" hidden></div>`; }
+  const going = gs.reduce((n, g) => n + g.going, 0);
+  // 按钮上带几个正在做的头像
+  const rows = [], walk = r => { rows.push(r); r.sub?.rows.forEach(walk); };
+  gs.forEach(g => g.rows.forEach(walk));
+  const faces = rows.filter(r => r.w && ['run', 'ask', 'queue'].includes(r.phase)).slice(0, 3);
+  const boss = g => g.boss ? html`${ava(g.boss)}<b>${agName(g.boss.agent)}</b><small class="ell">${g.boss.title}</small>`
+    : html`<span class="g you bare">${brand('you')}</span><b>你</b>`;
+  // 一件活一行；接活的又往下派了活，下一层缩进挂在它下面
+  const row = (r, depth) => html`<button type="button" class="brow kid ph-${r.phase}" id="b-${r.t.id}" style="--d:${depth}" data-action="board-go" data-id="${r.t.id}" data-tip="看 ${r.w ? agName(r.w.agent) : '它'} 一步步做了什么">
+      <span class="tree" aria-hidden="true"></span>${r.w ? g_(r.w) : ''}<b>${r.w ? agName(r.w.agent) : ''}</b>${r.w && r.w.dev !== st.home ? html`<span class="badge">${devIc(st, r.w.dev)}${devShort(r.w.dev)}</span>` : ''}
+      <span class="btitle ell">${r.t.title}</span><span class="bphase">${r.why || PHASE_ZH[r.phase]}</span><span class="bdo ell">${r.doing}</span><time class="num">${r.t.dur || ''}</time></button>
+    ${r.sub ? r.sub.rows.map(x => row(x, depth + 1)) : ''}`;
+  const label = going ? `${going} 件在外面` : '都交回了';
+  return html`<div class="now ${nowPin ? 'pin' : ''} ${going ? 'on' : ''}" id="now">
+    <button type="button" class="nowbtn" data-action="now-pin" aria-expanded="${nowPin ? 'true' : 'false'}" aria-controls="board" aria-label="现在：${label}">
+      <i class="blive ${going ? 'on' : ''}"></i><b>现在</b>${faces.length ? html`<span class="faces">${faces.map(r => g_(r.w))}</span>` : ''}<span class="num">${label}</span></button>
+    <section class="board" id="board" aria-label="现在谁在做什么">
+      <header><b>现在谁在做什么</b><span class="mut">${going ? `${going} 件在外面 · 点一件看它的过程` : '这一轮都交回了'}</span></header>
+      ${gs.map(g => html`<div class="bgroup ${g.done ? 'done' : ''}">
+        <div class="brow boss">${boss(g)}<i class="role">发起</i><span class="bdo ell ${g.boss?.state === 'run' ? 'on' : ''}">${bossLine(st, g)}</span></div>
+        ${g.rows.map(r => row(r, 0))}
+      </div>`)}
+    </section></div>`;
+}
+const g_ = s => g(s.agent, 'sm bare');
+
+/* ---------- 派活卡片里的“过程” ---------- */
+const trailOpen = t => trailPick.has(t.id) ? trailPick.get(t.id) : LIVE.includes(t.state);
+const hasTrail = t => !(t.state === 'asking' || (t.state === 'refused' && !t.ended));
+const STEP_IC = { tool: '›', say: '“', think: '…' };
+function stepHTML(t, x, i) {
+  const key = `${t.id}:${i}`, long = x.k !== 'tool' && x.text.length > 160, full = stepFull.has(key);
+  return html`<li class="tstep k-${x.k} s-${x.s}"><i class="sic" aria-hidden="true">${x.s === 'run' ? '' : STEP_IC[x.k] || '›'}</i><div class="stx"><span class="${long && !full ? 'clamp' : ''}">${x.text}</span>${x.out ? html`<small class="sout">${x.out}</small>` : ''}${long ? html`<button type="button" class="linkbtn" data-action="step-more" data-k="${key}">${full ? '收起' : '展开'}</button>` : ''}</div></li>`;
+}
+// 卡片底栏上的“过程”按钮；收着、还在做时旁边写正在做什么
+function trailBtn(t) {
+  if (!hasTrail(t)) return '';
+  const T = (st.TRAIL || {})[t.id], live = LIVE.includes(t.state), open = trailOpen(t);
+  const steps = T?.steps || [], n = T ? T.total || steps.length : 0, last = steps[steps.length - 1];
+  return html`<button type="button" class="act tog" data-action="trail-toggle" data-id="${t.id}" aria-expanded="${open ? 'true' : 'false'}">${live ? html`<i class="blive on"></i>` : ''}过程${n ? html`<span class="num">${n}</span>` : ''}</button>
+    ${!open && live && last ? html`<span class="now-do ell">${last.text}</span>` : ''}`;
+}
+function trailBody(t) {
+  if (!hasTrail(t) || !trailOpen(t)) return '';
+  const T = (st.TRAIL || {})[t.id], live = LIVE.includes(t.state);
+  const steps = T?.steps || [], n = T ? T.total || steps.length : 0;
+  const all = trailAll.has(t.id), from = all ? 0 : Math.max(0, steps.length - TRAIL_TAIL), hidden = from + (n - steps.length);
+  const body = !T || (T.busy && !steps.length) ? html`<p class="mut">在读…</p>`
+    : T.err && !steps.length ? html`<p class="note">${T.err}</p>`
+    : !steps.length ? html`<p class="mut">${T.note || (live ? '还没开始动手' : '没有记下过程')}</p>`
+    : html`${hidden > 0 ? html`<button type="button" class="linkbtn more" data-action="trail-all" data-id="${t.id}">前面还有 ${hidden} 步，看全部</button>` : ''}
+      <ol class="tsteps">${steps.slice(from).map((x, i) => stepHTML(t, x, from + i))}</ol>${T.note ? html`<p class="mut">${T.note}</p>` : ''}`;
+  return html`<div class="trail ${live ? 'live' : ''}" id="tr-${t.id}">${body}</div>`;
+}
+
+/* ---------- 中间：消息流。一件派活一张卡片：谁交给谁、要做什么、过程、回信 ---------- */
+// 谁：头像、名字，对话标题小字跟在后面（悬停看全的）
+const who = (s, title) => s.id === 'you' ? html`<span class="who"><span class="g you sm bare">${brand('you')}</span><b>你</b></span>`
+  : html`<span class="who">${g_(s)}<b>${AG[s.agent].name}</b>${title ? html`<small class="ell" data-tip="${s.title}">${s.title}</small>` : ''}</span>`;
+const devTag = s => s.dev !== st.home ? html`<span class="badge">${devIc(st, s.dev)}${devShort(s.dev)}</span>` : '';
+// 状态做成小牌子：颜色跟着状态
+const PILL = { asking: 'wait', queued: 'queue', flying: 'run', delivered: 'run', home: 'ok', refused: 'bad', lost: 'bad', failed: 'bad' };
+const pill = t => html`<span class="spill p-${PILL[t.state] || 'queue'}">${taskSt(t)}</span>`;
+// 回信太长时收着，点了才看全的
+const LONG = 700;
+function replyBlock(t, s, text, own) {
+  const F = fullOf(t.id), whole = F && F.answer;
+  const cut = !whole && st.mode === 'live' && !own;
+  const key = own ? t.id : `${t.id}:r`, long = String(text).length > LONG || String(text).split('\n').length > 14, full = replyFull.has(key);
+  return html`<section class="mreply" id="r-${key}">
+    <header>${who(s, own)}<span class="rtag">回信</span>${modelTag(mdlOf(t, s))}${devTag(s)}<span class="sp"></span>${own ? html`<time class="num">${t.time}</time>` : ''}</header>
+    <div class="rbody ${long && !full ? 'fold' : ''}">${mdBlock(text)}</div>
+    <footer class="mbar">${long ? html`<button type="button" class="act tog" data-action="reply-more" data-k="${key}" aria-expanded="${full ? 'true' : 'false'}">${full ? '收起' : '展开全部'}</button>` : ''}
+      ${cut ? html`<button class="act" type="button" data-action="msg-full" data-id="${t.id}">${F && F.busy ? '在读全文…' : F && F.err ? F.err + '，再试一次' : '读全文'}</button>` : ''}
+      <span class="sp"></span><button class="act" type="button" data-action="chan-ask" data-s="${s.id}">${icon('at')}接着问</button><button class="act" type="button" data-action="chan-fwd" data-id="${t.id}" data-s="${s.id}">${icon('send')}转给…</button>${s.stub && st.mode === 'live' ? '' : html`<button class="act" type="button" data-action="jump" data-s="${s.id}">${icon('jump')}${jumpLabel(st, s)}</button>`}</footer>
+  </section>`;
+}
 function taskMsg(m) {
   const t = m.t, a = by(st, t.from), b = by(st, t.to);
   if (!a || !b) return '';
-  const x = cross(st, t), q = st.Q.find(q => q.band === t.id), more = opened.has(t.id);
-  const ask = t.state === 'asking' && q && !q.paused
-    ? html`<button class="btn sm" type="button" data-action="release" data-id="${t.id}">放行</button><button class="ghost sm" type="button" data-action="block" data-id="${t.id}">拦下</button>` : '';
-  return html`<article class="msg task ${t.state}" id="m-${t.id}" data-id="${t.id}">${ava(a)}
-    <div class="mb"><header><b>${a.id === 'you' ? '你' : AG[a.agent].name}</b>${a.id === 'you' ? '' : html`<small class="ell">${a.title}</small>`}
-      <span class="to"><span class="arrowto">→</span>${g(b.agent, 'sm')}<b>${AG[b.agent].name}</b>${x ? html`<span class="badge">${devIc(st, b.dev)}${devShort(b.dev)}</span>` : ''}<small class="ell">${b.title}</small>${modelTag(mdlOf(t, b))}</span><time class="num">${t.time}</time></header>
-      <div class="bubble">${t.body && t.state === 'asking' ? secretBody(st, t.body) : t.title}</div>${t.body && t.state === 'asking' ? secretNote(st, t.body) : ''}
-      <footer>${taskSt(t)}${whyChip(t)}<span class="sp"></span>${ask}${canRetry(t) ? html`<button class="btn sm" type="button" data-action="retry-task" data-id="${t.id}">重发</button>` : ''}
-        <button class="linkbtn" type="button" data-action="msg-more" data-id="${t.id}" aria-expanded="${more ? 'true' : 'false'}">${more ? '收起' : '详情'}</button></footer>
-      ${more ? html`<div class="mdetail">${stepsHTML(t, x)}${t.error && ['refused', 'lost', 'failed'].includes(t.state) ? html`<p class="note">${t.error}</p>` : ''}${t.state === 'asking' ? '' : fullHTML(t, { reply: false })}${whyHTML(t)}${ctxHTML(t)}</div>` : ''}
-    </div></article>`;
+  const x = cross(st, t), q = st.Q.find(q => q.band === t.id), more = opened.has(t.id), asking = t.state === 'asking';
+  const ask = asking && q && !q.paused
+    ? html`<button class="act pri" type="button" data-action="release" data-id="${t.id}">放行</button><button class="act" type="button" data-action="block" data-id="${t.id}">拦下</button>` : '';
+  // 接活那边的对话标题常常就是这件活的开头，重复的不写
+  const bt = b.title && !String(t.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
+  const R = m.reply && by(st, m.reply.from);
+  return html`<article class="msg card ${t.state} ${LIVE.includes(t.state) ? 'going' : ''}" id="m-${t.id}" data-id="${t.id}">
+    <header class="mh">${who(a, a.id !== 'you')}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
+      <span class="sp"></span>${pill(t)}<time class="num">${t.time}</time></header>
+    <div class="mtext ${more ? '' : 'clamp'}">${t.body && asking ? secretBody(st, t.body) : t.title}</div>${t.body && asking ? secretNote(st, t.body) : ''}
+    <footer class="mbar">${trailBtn(t)}<button class="act tog" type="button" data-action="msg-more" data-id="${t.id}" aria-expanded="${more ? 'true' : 'false'}">详情</button>
+      <span class="sp"></span>${whyChip(t)}${modelTag(mdlOf(t, b))}${ask}${canRetry(t) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${t.id}">重发</button>` : ''}</footer>
+    ${trailBody(t)}
+    ${more ? html`<div class="mdetail">${stepsHTML(t, x)}${t.error && ['refused', 'lost', 'failed'].includes(t.state) ? html`<p class="note">${t.error}</p>` : ''}${asking ? '' : fullHTML(t, { reply: false })}${whyHTML(t)}${ctxHTML(t)}</div>` : ''}
+    ${R ? replyBlock(t, R, fullOf(t.id)?.answer || t.reply, false) : ''}
+  </article>`;
 }
+// 单独一条回信（本来就是回信的任务）
 function replyMsg(m) {
   const t = m.t, s = by(st, m.from);
   if (!s) return '';
-  // 回信：读过全文就按 Markdown 画全文；没读过先画预览，预览可能被截短，给一个“看全文”
-  const F = fullOf(t.id), whole = F && F.answer;
-  const text = whole || (m.own ? (t.reply ? `${t.title}\n${t.reply}` : t.title) : t.reply);
-  const cut = !whole && st.mode === 'live' && !m.own;
-  return html`<article class="msg reply ${m.thread ? 'threaded' : ''}" id="m-${m.id}">${ava(s, s.state)}
-    <div class="mb"><header><b>${AG[s.agent].name}</b><small class="ell">${s.title}</small><span class="rtag">回信</span>${modelTag(mdlOf(t, s))}${s.dev !== st.home ? html`<span class="badge">${devIc(st, s.dev)}${devShort(s.dev)}</span>` : ''}<time class="num">${t.time}</time></header>
-      <div class="bubble">${mdBlock(text)}${cut ? html`<button class="linkbtn" type="button" data-action="msg-full" data-id="${t.id}">${F && F.busy ? '在读全文…' : F && F.err ? F.err + '，再试一次' : '看全文'}</button>` : ''}</div>
-      <footer class="ract"><button class="ghost sm" type="button" data-action="chan-ask" data-s="${s.id}">接着问</button><button class="ghost sm" type="button" data-action="chan-fwd" data-id="${t.id}" data-s="${s.id}">转给…</button>${s.stub && st.mode === 'live' ? '' : html`<button class="ghost sm" type="button" data-action="jump" data-s="${s.id}">${icon('jump')}${jumpLabel(st, s)}</button>`}</footer>
-    </div></article>`;
+  const text = fullOf(t.id)?.answer || (t.reply ? `${t.title}\n${t.reply}` : t.title);
+  return html`<article class="msg card solo" id="m-${m.id}">${replyBlock(t, s, text, true)}</article>`;
 }
-const noteMsg = m => html`<article class="msg note" id="m-${m.id}"><span class="g you">${brand('you')}</span>
-  <div class="mb"><header><b>你</b><span class="rtag">留言</span><time class="num">${m.time}</time></header><div class="bubble">${m.text}</div></div></article>`;
+const noteMsg = m => html`<article class="msg card note" id="m-${m.id}"><header class="mh">${who({ id: 'you' }, false)}<span class="rtag">留言</span><span class="sp"></span><time class="num">${m.time}</time></header><div class="mtext">${m.text}</div></article>`;
 
 function streamHTML(c) {
-  const msgs = streamOf(st, c, notesOf(c));
+  const all = streamOf(st, c, notesOf(c));
+  // 派活的回信放进派活那张卡片里
+  const replies = new Map(all.filter(m => m.thread).map(m => [m.thread, m]));
+  const msgs = all.filter(m => !m.thread).map(m => m.kind === 'task' && replies.has(m.id) ? { ...m, reply: replies.get(m.id) } : m);
   const hint = live()
     ? (c.key ? `按项目目录“${c.name}”自动归集往来；在下面 @ 一个能接活的 agent，可直接在这个项目目录里派活。` : '这些任务的对话没有项目目录，先放在这里。在下面 @ 一个能接活的 agent 派活。')
     : `${c.key ? `按项目目录“${c.name}”自动建的频道：目录名一样的对话都在这里，跨电脑也算。` : '这些任务的对话没有项目目录，先放在这里。'}没 @ 谁的消息交给指挥。`;
-  const intro = html`<div class="sysline">${icon('folder')}<span>${hint}</span></div>`;
+  const intro = html`<div class="sysline" id="intro">${icon('folder')}<span>${hint}</span></div>`;
   const body = msgs.length ? msgs.map(m => m.kind === 'task' ? taskMsg(m) : m.kind === 'reply' ? replyMsg(m) : noteMsg(m))
-    : html`<div class="empty pad"><p>这个频道还没有消息。在下面 @ 一个 agent 派活，或者写一句留言。</p></div>`;
-  return html`<div class="stream" data-part="stream" role="log" aria-label="${c.name} 的消息">${intro}<div class="dayline"><span>今天</span></div>${body}</div>`;
+    : html`<div class="empty pad" id="empty"><p>这个频道还没有消息。在下面 @ 一个 agent 派活，或者写一句留言。</p></div>`;
+  return html`<div class="stream" data-part="stream" role="log" aria-label="${c.name} 的消息">${intro}<div class="dayline" id="day"><span>今天</span></div>${body}</div>`;
 }
 
 /* ---------- 中间：输入框 ---------- */
@@ -139,39 +238,62 @@ function peopleHTML(c) {
     </details>`}</aside>`;
 }
 
+// 就地改消息流：元素都留着，滚动位置不动
+function redrawStream() {
+  const c = current(); if (c && root) mpart($('#chmain', root), 'stream', streamHTML(c));
+}
+
 /* ---------- 画 ---------- */
 function draw(changed) {
   if (!root) return;
   chans();
   const c = current();
   if (c && ui.chan.id !== c.id && ui.chan.id !== 'all') ui.chan.id = c.id;
-  part(root, 'chlist', chlistHTML());
+  mpart(root, 'chlist', chlistHTML());
   const main = $('#chmain', root);
   if (!c) { // 全部任务
-    if (!unTasks) { main.className = 'chmain all'; main.innerHTML = ''; unTasks = mountTasks(main); cur = null; }
-    part(root, 'people', peopleHTML(null));
+    if (!unTasks) { main.className = 'chmain all'; main.innerHTML = ''; unTasks = mountTasks(main); cur = null; nowPin = false; }
+    mpart(root, 'people', peopleHTML(null));
     return;
   }
   if (unTasks) { unTasks(); unTasks = null; }
   const fresh = !cur || cur !== c.id || !$('[data-part="stream"]', main);
   if (fresh) {
     main.className = 'chmain';
+    nowPin = false;
     patch(main, html`${chheadHTML(c)}${streamHTML(c)}${composerHTML(c)}`);
     cur = c.id;
     const ta = $('#chan-input', main); ta.value = ui.chan.draft || ''; autosize(ta);
     toBottom(true);
   } else {
-    const sv = $('[data-part="stream"]', main), near = sv.scrollHeight - sv.scrollTop - sv.clientHeight < 80, top = sv.scrollTop;
-    part(main, 'chhead', chheadHTML(c));
-    part(main, 'stream', streamHTML(c));
+    // 就地改，不整块换掉：换掉的话新的那块从顶上开始，看着像整页又滚了一遍。贴着底的，有新内容时直接留在底上
+    const sv = $('[data-part="stream"]', main), near = sv.scrollHeight - sv.scrollTop - sv.clientHeight < 80, h = sv.scrollHeight;
+    mpart(main, 'chhead', chheadHTML(c));
+    mpart(main, 'stream', streamHTML(c));
     part(main, 'picks', picksHTML(c));
-    const s2 = $('[data-part="stream"]', main);
-    if (near) toBottom(false); else s2.scrollTop = top;
+    if (near && sv.scrollHeight !== h) sv.scrollTop = sv.scrollHeight;
   }
-  part(root, 'people', peopleHTML(c));
+  mpart(root, 'people', peopleHTML(c));
   store.chanSeen(c.id, replyCount(streamOf(st, c, [])));
   flashFocus();
+  wantTrails(c);
 }
+// 要读过程的：在路上的活每隔 POLL 读一次；展开了的、做完的读一次（状态变了再读一次）
+const POLL = 3000;
+const STATIC = ['relay', 'agy'];
+function wantTrails(c, tick = false) {
+  if (!c || !store.loadTrail) return;
+  const T = st.TRAIL || {};
+  for (const id of c.tasks) {
+    const t = st.T.find(x => x.id === id); if (!t || t.state === 'asking') continue;
+    const f = T[id], live = LIVE.includes(t.state);
+    if (f && f.busy) continue;
+    // 读一次就知道的：经中继站、经 Antigravity 应用的读不到过程，排队的还没开始，不用每几秒再读
+    const still = f && (STATIC.includes(f.source) || t.state === 'queued') && f.state === t.state;
+    if (live ? (!f || (tick && !still)) : (trailOpen(t) || boardHas(c, id)) && (!f || f.state !== t.state)) store.loadTrail(id);
+  }
+}
+const boardHas = (c, id) => boardOf(st, c, { trail: {} }).some(g => g.rows.some(r => r.t.id === id));
 function toBottom(instant) {
   const sv = $('[data-part="stream"]', root);
   if (sv) sv.scrollTo({ top: sv.scrollHeight, behavior: instant || reduce ? 'auto' : 'smooth' });
@@ -221,6 +343,7 @@ function choose(i) {
   ta.focus();
 }
 function onKeydown(e) {
+  if (e.key === 'Escape' && e.target.closest?.('#now')) { e.preventDefault(); nowPin = false; e.target.blur(); const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); return; }
   if (e.target.id !== 'chan-input') return;
   if (menu.open) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); showMenu(menu.list, menu.at, (menu.i + (e.key === 'ArrowDown' ? 1 : -1) + menu.list.length) % menu.list.length); return; }
@@ -262,17 +385,20 @@ export function mountChannels(main) {
   if (main.clientWidth && main.clientWidth < 1000) ui.chan.people = false;
   patch(main, html`<div class="chan" id="chan"><aside data-part="chlist"></aside><section class="chmain" id="chmain"></section><aside data-part="people"></aside></div>`);
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL', 'TRAIL'], draw);
+  clearInterval(poll);
+  poll = setInterval(() => { if (root && !document.hidden) wantTrails(current(), true); }, POLL);
   const offPicks = store.on(['ui.chan.picks'], () => { const c = current(); if (c) { part($('#chmain', root), 'picks', picksHTML(c)); const ta = $('#chan-input', root); if (ta) ta.placeholder = ui.chan.mode === 'note' ? '写一句留言，只记在频道里' : '@ 交给谁，写下要做的事；不 @ 就交给指挥'; } });
   const blur = e => {
     if (!e.target.closest?.('#mention, #chan-input')) hideMenu();
+    if (nowPin && !e.target.closest?.('#now')) { nowPin = false; const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); }
     // 成员栏盖在消息上（窗口窄）时，点外面收起
     const pp = $('.chan > .people:not([hidden])', root);
     if (pp && getComputedStyle(pp).position === 'absolute' && !e.target.closest?.('.people, [data-action="chan-people"]')) store.togglePeople();
   };
   main.addEventListener('input', onInput); main.addEventListener('keydown', onKeydown); document.addEventListener('mousedown', blur);
   return () => {
-    off(); offPicks();
+    off(); offPicks(); clearInterval(poll); poll = null;
     main.removeEventListener('input', onInput); main.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', blur);
     if (unTasks) { unTasks(); unTasks = null; }
     root = null; cur = null;
@@ -322,10 +448,29 @@ export function initChannels(s) {
     // 展开或收起一件的详情：只重画消息流，滚动位置不动
     // 回信看全文：读完 FULL 话题会重画
     'msg-full': ({ d }) => { const t = st.T.find(x => x.id === d.id); if (t && store.loadFull) store.loadFull(t.id); },
+    // 过程：展开或收起、看全部、某一步看全文。只重画消息流，滚动位置不动
+    'trail-toggle': ({ d }) => {
+      const t = st.T.find(x => x.id === d.id); if (!t) return;
+      trailPick.set(t.id, !trailOpen(t)); redrawStream();
+      // 上次没读到的，点开时再读一次
+      const f = (st.TRAIL || {})[t.id];
+      if (trailOpen(t) && f && f.err && !f.busy && store.loadTrail) store.loadTrail(t.id); else wantTrails(current());
+    },
+    'trail-all': ({ d }) => { trailAll.add(d.id); redrawStream(); },
+    'reply-more': ({ d }) => { if (replyFull.has(d.k)) replyFull.delete(d.k); else replyFull.add(d.k); redrawStream(); },
+    // “现在”：点按钮钉住展开，再点收起
+    'now-pin': () => { nowPin = !nowPin; const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); if (!nowPin) document.activeElement?.blur(); },
+    'step-more': ({ d }) => { if (stepFull.has(d.k)) stepFull.delete(d.k); else stepFull.add(d.k); redrawStream(); },
+    // 点“现在”里的一件：展开它的过程，滚过去
+    // 点完“现在”收起，免得盖着消息
+    'board-go': ({ d }) => {
+      trailPick.set(d.id, true); ui.chan.focus = d.id; nowPin = false; document.activeElement?.blur();
+      const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c));
+      redrawStream(); flashFocus(); wantTrails(c);
+    },
     'msg-more': ({ d }) => {
       if (opened.has(d.id)) opened.delete(d.id); else { opened.add(d.id); wantFull(st.T.find(x => x.id === d.id)); }
-      const c = current(), sv = $('[data-part="stream"]', root); if (!c || !sv) return;
-      const top = sv.scrollTop; part($('#chmain', root), 'stream', streamHTML(c)); $('[data-part="stream"]', root).scrollTop = top;
+      redrawStream();
     },
   });
 }

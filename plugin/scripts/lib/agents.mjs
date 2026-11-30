@@ -122,7 +122,7 @@ export function agyCliArgs({ session = '', model = '', mode = '', timeoutMin = 0
     '--print-timeout', Number(timeoutMin) > 0 ? `${Math.max(1, Math.round(timeoutMin))}m` : '0'];
 }
 // 一步在做什么，写成一句给人看的话（任务上的“正在”）。工具名照 agy 的叫法；不认识的照原样
-const AGY_TOOL = { read_file: '读', view_file: '读', list_dir: '看目录', write_file: '写', write_to_file: '写', edit_file: '改', replace_file_content: '改', multi_replace_file_content: '改',
+export const AGY_TOOL = { read_file: '读', view_file: '读', list_dir: '看目录', write_file: '写', write_to_file: '写', edit_file: '改', replace_file_content: '改', multi_replace_file_content: '改',
   run_command: '跑命令', grep_search: '搜', find_by_name: '找文件', search_web: '搜网页', read_url_content: '读网页', generate_image: '生图' };
 export function agyStepText(p) {
   if (!p || p.state !== 'ACTIVE') return '';

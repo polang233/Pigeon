@@ -325,6 +325,23 @@ extension Hub {
         }
     }
 
+    /// GET /api/trail/<编号或 run 的 id>：接活的 agent 一步步做了什么（`pigeon trail <id> --json`）
+    static let runIdPattern = try! NSRegularExpression(pattern: #"^pg-[a-z0-9]{6,24}$"#)
+    func performTrail(id: String, completion: @escaping @Sendable (Int, Data) -> Void) {
+        let range = NSRange(id.startIndex..., in: id)
+        guard Self.bandPattern.firstMatch(in: id, range: range) != nil || Self.runIdPattern.firstMatch(in: id, range: range) != nil
+        else { return completion(400, fail(400, "编号不对").1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, "没找到 node").1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, "没找到 pigeon.mjs").1) }
+        let env = childEnvironment(nodePath: node), queue = self.queue
+        let full = [scripts.appendingPathComponent("pigeon.mjs").path, "trail", id, "--json"]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: 20)
+            let (status, out) = Self.interpretRelay(r)
+            queue.async { completion(status == 409 ? 404 : status, out) }
+        }
+    }
+
     // MARK: 中继站
 
     static let relayTimeout: TimeInterval = 60

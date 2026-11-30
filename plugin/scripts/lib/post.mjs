@@ -9,6 +9,7 @@ import {
 } from './common.mjs';
 import { addNote, getNote, patchNote, recent, TERMINAL, STATE_ZH } from './journal.mjs';
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand } from './rollout.mjs';
+import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, RELAY_WARN_TOKENS } from './relays.mjs';
@@ -695,13 +696,15 @@ async function watchDsh(note, d) {
   const child = spawn(bin, dshArgs({ session: d.session || '', mode: d.mode || '' }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PIGEON_BAND: band } });
   child.stdin.end(message);
   await move(band, { state: 'flying' });
+  const tee = trailTee(band);
   let buf = '', last = '', final = null, failed = '', timedOut = false, pending = Promise.resolve();
   const killer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 5000); }, Math.max(1000, t.deadline - Date.now()));
   child.stdout.on('data', chunk => {
     buf += chunk.toString('utf8');
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
-      const e = dshEvent(buf.slice(0, nl)); buf = buf.slice(nl + 1);
+      const raw = buf.slice(0, nl), e = dshEvent(raw); buf = buf.slice(nl + 1);
+      tee.line(raw);
       if (!e) continue;
       if (e.session && !note.to.session) { const id = e.session; note.to.session = id; pending = pending.then(() => move(band, { state: 'delivered', to: { session: id } })); }
       if (e.text) last = e.text;
@@ -713,6 +716,7 @@ async function watchDsh(note, d) {
   child.stderr.on('data', c => { err = (err + c.toString('utf8')).slice(-2000); });
   const code = await new Promise(r => child.on('close', r));
   clearTimeout(killer);
+  tee.close();
   await pending;
   const answer = final != null && final !== '' ? final : last;
   if (code === 0 && !timedOut && !failed && answer) { await finishOther(band, answer); return 0; }
@@ -733,6 +737,7 @@ async function watchAgyCli(note, d) {
   const mins = t.limit ? Math.max(1, Math.ceil((t.deadline - Date.now()) / 60000)) : 0;
   const child = spawn(bin, agyCliArgs({ session: d.session || '', model: d.model || '', mode: d.mode || '', timeoutMin: mins }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PIGEON_BAND: band } });
   const prog = progressReporter(band);
+  const tee = trailTee(band, { skip: l => /^\{"event":"init"/.test(l) });
   let steps = 0;
   child.stdin.end(agyCliInput(message));
   await move(band, { state: 'flying' });
@@ -743,7 +748,8 @@ async function watchAgyCli(note, d) {
     buf += chunk.toString('utf8');
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
-      const e = agyCliEvent(buf.slice(0, nl)); buf = buf.slice(nl + 1);
+      const raw = buf.slice(0, nl), e = agyCliEvent(raw); buf = buf.slice(nl + 1);
+      tee.line(raw);
       if (!e) continue;
       if (e.conversation && !note.to.session) { const id = e.conversation; note.to.session = id; pending = pending.then(() => move(band, { state: 'delivered', to: { session: id } })); }
       if (e.step) { steps++; prog.set(`${e.step}（第 ${steps} 步）`); }
@@ -753,6 +759,7 @@ async function watchAgyCli(note, d) {
   child.stderr.on('data', c => { err = (err + c.toString('utf8')).slice(-8000); });
   const code = await new Promise(r => child.on('close', r));
   clearTimeout(killer);
+  tee.close();
   await prog.done();
   await pending;
   if (getNote(band)?.progress) await patchNote(band, { progress: '' });
@@ -805,6 +812,26 @@ async function watchAgy(note, d) {
     if (++quiet > 30) break;
   }
   await move(band, { state: 'lost', error: Date.now() >= t.deadline ? timedOutMsg(note) + '可以去 Antigravity 里看看。' : 'Antigravity 停下了，但没读到回复。去 Antigravity 里看看。' });
+  return 0;
+}
+
+/* ---------- 过程 ---------- */
+// pigeon trail <编号|run 的 id> [--json]：接活的 agent 一步步做了什么（应用的频道里用）
+export async function trailCmd(args) {
+  const id = String(args._[0] || '');
+  if (!id) { console.error('用法：pigeon trail <编号> [--json]'); return 64; }
+  let out;
+  if (/^pg-/.test(id)) out = runTrailOf(id);
+  else {
+    const note = getNote(id);
+    if (!note) { if (args.json) console.log(JSON.stringify({ ok: false, error: `任务记录里没有 ${id}` })); else console.error(`任务记录里没有 ${id}`); return 1; }
+    out = { ...trailOf(note), state: note.state };
+  }
+  // 过程可能有几百 KB：等写完再返回，不然 process.exit 会把管道里没写完的截掉（应用读到的就是半行）
+  if (args.json) { await new Promise(r => process.stdout.write(JSON.stringify({ ok: true, id, ...out }) + '\n', r)); return 0; }
+  if (out.note) say(out.note);
+  const mark = { run: '…', ok: '·', err: '✗' };
+  for (const s of out.steps) say(`${mark[s.s] || '·'} ${s.k === 'tool' ? s.text : (s.k === 'think' ? '（想）' : '') + s.text.replace(/\s+/g, ' ').slice(0, 200)}${s.out ? `　${s.out}` : ''}`);
   return 0;
 }
 
