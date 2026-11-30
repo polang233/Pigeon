@@ -176,6 +176,11 @@ struct QueueDetail: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.well))
         .padding(.top, 7).padding(.bottom, 8)
         .accessibilityLabel("原文：\(mode == .off ? body : Secrets.masked(body))")
+        if QueueLogic.isCut(item) {
+            Label("共 \(item.chars) 字，这里只收到前 \(item.text.unicodeScalars.count) 字。看不全，不能放行", systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.red)
+                .padding(.bottom, 6)
+        }
     }
 
     @ViewBuilder private func buttons(_ mode: SecretsMode) -> some View {

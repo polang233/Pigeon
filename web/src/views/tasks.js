@@ -5,8 +5,8 @@ import { html } from '../html.js';
 import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
 import { AG, REASON, LIVE } from '../core/labels.js';
-import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById, secsLeft } from '../core/names.js';
-import { g, taskSt, secretBody, secretNote } from './parts.js';
+import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
+import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
@@ -100,14 +100,12 @@ export function fullHTML(t, { body = true, reply = true } = {}) {
 function drawerHTML(t) {
   if (!t) return html`<div data-part="drawer" hidden></div>`;
   const a = by(st, t.from), b = by(st, t.to), x = cross(st, t), q = st.Q.find(q => q.band === t.id);
-  const warn = q && q.secrets?.length && st.settings.secrets === 'warn';
-  const ask = t.state === 'asking' && q && !q.paused
-    ? html`${warn ? html`<button class="btn" type="button" data-action="release" data-id="${t.id}" data-mask="1">打码后放行</button><button class="ghost" type="button" data-action="release" data-id="${t.id}">原样放行</button>` : html`<button class="btn" type="button" data-action="release" data-id="${t.id}">放行</button>`}<button class="ghost" type="button" data-action="block" data-id="${t.id}">拦下</button>` : '';
+  const ask = decideHTML(st, t, q);
   const body = t.body || (q && q.text) || '';
   return html`<div class="panel drawer" data-part="drawer"><h3>${t.title}</h3><p class="meta"><span class="mono">${t.id}</span> · ${AG[a.agent].name}${a.id === 'you' ? '' : `（${a.title}）`} → ${AG[b.agent].name}（${b.title}）${x ? ' · 跨设备到 ' + st.DEV[b.dev].name : ''}${t.via === 'run' ? ' · 经 pigeon run 交给 Codex' : ''}${t.retry_of ? html` · 重发自 <button class="linkbtn mono" type="button" data-action="open-task" data-id="${t.retry_of}">${t.retry_of}</button>` : ''}</p>
     ${stepsHTML(t, x)}
-    ${t.state === 'asking' && q ? html`<p class="note">${q.paused ? '已放行，暂停中，继续后送出' : html`<span data-deadline="${q.deadline}" data-long="1">还剩 ${secsLeft(q, store.clock())} 秒，不点就不发</span>`}</p>` : ''}
-    ${body && t.state === 'asking' ? html`<h4>要发的内容</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}` : t.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>发送前查到像 ${q.secrets.join('、')} 的字符串</span></p>` : ''}
+    ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
+    ${body && t.state === 'asking' ? html`<h4>要发的内容</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : t.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>发送前查到像 ${q.secrets.join('、')} 的字符串</span></p>` : ''}
     ${t.error && ['refused', 'lost', 'failed'].includes(t.state) ? html`<p class="note">${t.error}</p>` : t.stale ? html`<p class="note">两个多小时没有新消息，当成没回音</p>` : ''}
     ${LIVE.includes(t.state) && t.error ? html`<p class="note warn">${t.error}</p>` : ''}${LIVE.includes(t.state) && t.doing ? html`<p class="note">正在：${t.doing}</p>` : ''}
     ${t.state === 'asking' ? (t.reply ? html`<h4>回信</h4>${mdBlock(t.reply)}` : '') : fullHTML(t)}

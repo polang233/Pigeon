@@ -509,12 +509,13 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 - `POST /api/ask` 的请求体：
 
 ```json
-{ "kind": "cross", "band": "b-…", "from": {…}, "to": {…}, "preview": "最多 80 字", "text": "原文，最多 4000 字",
+{ "kind": "cross", "band": "b-…", "from": {…}, "to": {…}, "preview": "最多 80 字", "text": "原文，最多 100000 字",
   "chars": 1234, "files": [], "project": "", "rule": "r3", "secrets": ["npm token"], "timeoutSec": 90 }
 ```
 
 - 连接一直挂着，直到有结果，回 `{ "action": "release" | "release_masked" | "block" | "timeout" }`。`timeout` 是到点没人理。同一个 `band` 再问一次，接着等原来那条。
 - 队列里的每一条比上一节多 `text`、`chars`、`files`、`project`，都只在内存里。
+- `text`、`chars` 都按 Unicode 码点计。`text` 最多 100000 个码点，插件超过就只带前面这些；`chars` 是全长（应用按 `max(chars, text 的码点数)` 记）。`chars` 大于 `text` 的码点数就是“截过”：面板里看不全，只给“拦下”，`POST /api/queue/<id>` 放行回 `409`，“以后直接转”也不动。插件这边对超过上限的正文，应用回放行也按拦下处理（旧版应用可能只显示前 4000 字）。
 - 暂停时点放行：照样回 `release`，由插件按 `paused` 把消息排着。
 - 应用退出、连接断了、回的不是 `200` 或看不懂，插件都当成"弹不出来"，退回系统对话框。所以想拦下时要回 `200` 和 `block`，不能回 404 或 5xx。
 - 请求体里的 `to` 还带 `loft_name` 和 `title`，给界面显示用。

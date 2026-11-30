@@ -7,12 +7,21 @@
 import { spawnSync } from 'node:child_process';
 
 export const CONFIRM_WAIT_S = 90; // 比 Claude Code 的 Bash 默认超时（120 秒）短，免得命令先被杀掉
-const SHOW_CHARS = 600;
+export const SHOW_CHARS = 600; // 系统框装得下的长度；更长的看不全，只给“拦下”
 
 const SCRIPT = [
   'on run argv',
   'tell me to activate',
   'set r to display dialog (item 1 of argv) with title "Pigeon 信鸽" buttons {"拦下", "放行"} default button "拦下" cancel button "拦下" giving up after ((item 2 of argv) as integer) with icon note',
+  'if gave up of r then return "timeout"',
+  'return "ok"',
+  'end run',
+];
+// 正文太长、系统框显示不全时用：只有“拦下”，要放行得打开 Pigeon 应用在面板里看全文
+const SCRIPT_BLOCK = [
+  'on run argv',
+  'tell me to activate',
+  'set r to display dialog (item 1 of argv) with title "Pigeon 信鸽" buttons {"拦下"} default button "拦下" cancel button "拦下" giving up after ((item 2 of argv) as integer) with icon note',
   'if gave up of r then return "timeout"',
   'return "ok"',
   'end run',
@@ -26,9 +35,11 @@ const TO_AGENT = { codex: 'Codex', deepseek: 'DeepSeek Harness', antigravity: 'A
 export function confirmText({ band, from, kind, ask = 'cross', to, project, text, secrets }, waitS = CONFIRM_WAIT_S) {
   const who = from && from.agent === 'claude' ? `Claude Code（对话 ${String(from.session || '').slice(0, 8) || '未知'}）`
     : WHO[from && from.agent] || (ask === 'relay' ? '一个经 Pigeon MCP 接入的 agent' : '终端里的命令');
-  const body = String(text || '').trim();
-  const shown = body.length > SHOW_CHARS ? body.slice(0, SHOW_CHARS) + '…' : body;
-  const more = body.length > SHOW_CHARS ? `\n（共 ${body.length} 字，这里只显示前 ${SHOW_CHARS} 字）` : '';
+  // 按码点数、按码点截（和 meta.mjs 一个口径），不会把 emoji 截成半个
+  const body = String(text || '').trim(), cps = Array.from(body);
+  const cut = cps.length > SHOW_CHARS;
+  const shown = cut ? cps.slice(0, SHOW_CHARS).join('') + '…' : body;
+  const more = cut ? `\n（共 ${cps.length} 字，这里只显示得下前 ${SHOW_CHARS} 字。看不全不能放行：打开 Pigeon 应用，在它的面板里看全文再放行）` : '';
   // 跨设备的收件人都是 Codex，不写；转派要写清交给哪家
   const agentName = ask === 'relay' ? ` ${TO_AGENT[to.agent] || 'Codex'} ` : '';
   const dest = kind === 'new'
@@ -44,7 +55,7 @@ export function confirmText({ band, from, kind, ask = 'cross', to, project, text
     '内容：',
     shown + more,
     '',
-    `${waitS} 秒内不点，就当作拦下。`,
+    cut ? `${waitS} 秒内不点，也当作拦下。` : `${waitS} 秒内不点，就当作拦下。`,
   ].join('\n');
 }
 
@@ -56,15 +67,18 @@ export const timeoutError = (waitS, where = '确认框') => `${where}等了 ${wa
 export function confirmRemote(info, waitS = CONFIRM_WAIT_S) {
   const text = confirmText(info, waitS);
   const wait = String(waitS);
+  const cut = Array.from(String(info.text || '').trim()).length > SHOW_CHARS;
+  const script = cut ? SCRIPT_BLOCK : SCRIPT;
   const custom = process.env.PIGEON_CONFIRM_BIN; // 只给测试用
   if (!custom && process.platform !== 'darwin') {
     return { ok: false, reason: 'unavailable', error: '这台电脑上弹不出确认框，跨电脑的消息没有发送。' };
   }
   const r = custom
     ? spawnSync(custom, [text, wait], { encoding: 'utf8', timeout: (waitS + 15) * 1000 })
-    : spawnSync('/usr/bin/osascript', [...SCRIPT.flatMap(l => ['-e', l]), text, wait], { encoding: 'utf8', timeout: (waitS + 15) * 1000 });
+    : spawnSync('/usr/bin/osascript', [...script.flatMap(l => ['-e', l]), text, wait], { encoding: 'utf8', timeout: (waitS + 15) * 1000 });
   const out = String(r.stdout || '').trim();
-  if (r.status === 0 && out === 'ok') return { ok: true };
+  // 看不全的那种框没有放行按钮；万一回了 ok（测试替身、改过的脚本）也不算数
+  if (r.status === 0 && out === 'ok') return cut ? { ok: false, reason: 'denied', error: deniedError() } : { ok: true };
   if (r.status === 0 && out === 'timeout') {
     return { ok: false, reason: 'timeout', error: timeoutError(waitS) };
   }

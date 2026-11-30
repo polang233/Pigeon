@@ -1218,6 +1218,8 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .act.tog[aria-expanded="true"]::after { transform: translateY(1px) rotate(-135deg); }
 .act.pri { background: var(--accent); color: var(--accent-ink); font-weight: 550; }
 .act.pri:hover { background: color-mix(in srgb, var(--accent) 86%, var(--text)); color: var(--accent-ink); }
+.mbar .qleft { color: color-mix(in srgb, var(--wait) 70%, var(--text)); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0 4px; }
+.mbar .qleft.held, .note .qleft.held { color: var(--mut); }
 .mbar .why, .mbar .mdl { margin: 0 4px; }
 .now-do { min-width: 0; flex: 0 1 46ch; color: var(--faint); font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 回信：卡片里一块浅底，和上面要做的事分开 */

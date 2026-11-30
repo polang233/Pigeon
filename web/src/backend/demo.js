@@ -2,7 +2,7 @@
 // 应用模式换成 backend/live.js，方法名和返回的样子一样（那边返回 Promise）。
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
 import { AGENTS, AG } from '../core/labels.js';
-import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, askOn, isPaused, online, endOf, removalImpact, validLead, cleanName, customModelsOf } from '../core/names.js';
+import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, askOn, isPaused, online, endOf, removalImpact, validLead, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
 import { targets, routeOf } from '../core/route.js';
 import { kindsIn } from '../core/secrets.js';
 import { APP } from '../core/labels.js';
@@ -335,6 +335,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     // 返回 { msg 提示, fly [从谁, 到谁] 刘海上飞一只鸽子 }
     qDo(i, ok, opt = {}) {
       const q = st.Q[i]; if (!q) return null;
+      if (ok && isCut(q)) return { msg: cutNote(q) };
       if (ok && q.paused) return { msg: '这件已经放行了，暂停中，继续后送出' };
       if (ok && qDevs(q).some(d => isPaused(st, d))) {
         q.paused = true; q.opt = opt;

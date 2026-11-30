@@ -122,6 +122,9 @@ final class NotchViewModel {
     func step(_ d: Int) { cursor.step(d, in: model.queue) }
 
     func press(_ b: QueueButton, on item: QueueItem) {
+        // 只认这件现在给得出的按钮（焦点可能还停在刚才那件的按钮上）
+        let set = QueueLogic.buttons(for: item, mode: model.settings.secrets, now: Date())
+        guard set.leading.contains(b) || set.trailing.contains(b) else { return }
         switch b {
         case .jump: jump(item.from)
         case .autoRelay:

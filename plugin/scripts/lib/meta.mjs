@@ -44,6 +44,8 @@ export const toKeyOf = to => `${to.agent || 'codex'}@${to.loft}`;
 
 /* ---------- 问应用：等用户在 Pigeon 自己的面板里决定 ---------- */
 export const ASK_ACTIONS = ['release', 'release_masked', 'block', 'timeout'];
+// 交给应用确认时带上的正文上限。确认面板要能看到要发出去的全部内容：超过这个长度，面板只收到前面一截，只给“拦下”
+export const ASK_MAX_CHARS = 100000;
 const chars = (s, n) => Array.from(String(s || '')).slice(0, n).join('');
 
 // 连接一直挂着，直到用户决定。客户端的等待上限是 timeoutSec + 15 秒。
@@ -52,7 +54,7 @@ export async function askApp({ kind = 'cross', band, from, to, preview, text, fi
   const body = {
     kind, band, from,
     to: { loft: to.loft, loft_name: to.loft_name, agent: to.agent || 'codex', session: to.session || '', title: to.title || '' },
-    preview, text: chars(text, 4000), chars: Array.from(String(text || '')).length,
+    preview, text: chars(text, ASK_MAX_CHARS), chars: Array.from(String(text || '')).length,
     files: files || [], project: project || '', rule: rule || '', secrets: secrets || [], timeoutSec,
   };
   // 应用自己派的活（POST /api/send）给子进程带了这个号：应用认出来后先回界面“已排进等你的一队”，不用等到你点确认

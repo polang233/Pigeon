@@ -139,7 +139,7 @@ public struct QueueItem: Sendable, Hashable, Identifiable, Codable {
     public var to: Endpoint
     /// 一句话，最多 80 字
     public var preview: String
-    /// 要发的原文（最多 4000 字，只在内存里）
+    /// 要发的原文（最多 10 万字，只在内存里；比 chars 短就是被截了，见 QueueLogic.isCut）
     public var text: String
     /// 原文总字数（原文被截断时比 text 长）
     public var chars: Int

@@ -51,19 +51,19 @@ if (cmd === 'queue') {
   const tid = 't-' + Date.now();
   let text;
   if (mode === 'relay-ok') {
-    const target = (/threadId: ([^，,）)]+)/.exec(message) || [])[1] || 'remote-thread';
+    const target = (/"threadId":"([^"]+)"/.exec(message) || [])[1] || 'remote-thread';
     text = turn(thread, tid, message, [
       ['send_message_to_thread', { threadId: target, hostId: HOST, prompt: '…' }, { threadId: target }],
       ['wait_threads', { targets: [{ threadId: target, hostId: HOST }] }, { timedOut: false, polls: [{ thread: { id: target }, latestTurn: { status: 'completed' }, latestAssistantMessage: { phase: 'final_answer', text: '远程收到了' } }] }],
     ], '```json\n' + JSON.stringify({ pigeon: band, sent: true, thread_id: target, host_id: HOST, timed_out: false, reply: '远程收到了', error: '' }) + '\n```');
   } else if (mode === 'relay-lost') {
-    const target = (/threadId: ([^，,）)]+)/.exec(message) || [])[1] || 'remote-thread';
+    const target = (/"threadId":"([^"]+)"/.exec(message) || [])[1] || 'remote-thread';
     text = turn(thread, tid, message, [
       ['send_message_to_thread', { threadId: target, hostId: HOST, prompt: '…' }, { threadId: target }],
       ['wait_threads', { targets: [{ threadId: target, hostId: HOST }] }, { timedOut: true, polls: [] }],
     ], '```json\n' + JSON.stringify({ pigeon: band, sent: true, thread_id: target, host_id: HOST, timed_out: true, reply: '', error: '' }) + '\n```');
   } else if (mode === 'relay-fetch') {
-    const target = (/threadId: ([^，,）)]+)/.exec(message) || [])[1] || 'remote-thread';
+    const target = (/"threadId":"([^"]+)"/.exec(message) || [])[1] || 'remote-thread';
     text = turn(thread, tid, message, [
       ['wait_threads', { targets: [{ threadId: target, hostId: HOST }] }, { timedOut: false, polls: [{ thread: { id: target }, latestTurn: { status: 'completed' } }] }],
       ['read_thread', { threadId: target, hostId: HOST, turnLimit: 1 }, { turns: [{ status: 'completed', items: [{ type: 'agentMessage', text: '第二阶段做完了：' + target, phase: 'final_answer' }] }] }],

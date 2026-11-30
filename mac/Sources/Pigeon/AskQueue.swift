@@ -5,7 +5,8 @@ import Foundation
 final class AskQueue: @unchecked Sendable {
     static let kinds: Set<String> = ["cross", "relay", "split"]
     static let actions: Set<String> = ["release", "release_masked", "block"]
-    static let maxText = 4000
+    /// 和插件 meta.mjs 的 ASK_MAX_CHARS 一样。超过的只留前面这些，chars 记全长，面板据此只给“拦下”
+    static let maxText = 100_000
     static let maxPreview = 80
 
     struct Waiter {
@@ -75,7 +76,12 @@ final class AskQueue: @unchecked Sendable {
             return nil
         }
         let fullText = body["text"] as? String ?? ""
-        let text = String(fullText.prefix(Self.maxText))
+        // 按 Unicode 码点截、按码点数，和插件（Array.from）一个口径。chars 是插件说的全长：
+        // 不能比收到的还短；没给时按收到的算（收到的本身超过上限，就会被认成截过）
+        let fullScalars = fullText.unicodeScalars.count
+        var text = String(String.UnicodeScalarView(fullText.unicodeScalars.prefix(Self.maxText)))
+        if text.unicodeScalars.count == fullScalars { text = fullText }
+        let chars = max((body["chars"] as? NSNumber)?.intValue ?? 0, fullScalars)
         var preview = String((body["preview"] as? String ?? "").prefix(Self.maxPreview))
         if preview.isEmpty {
             let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
@@ -88,7 +94,7 @@ final class AskQueue: @unchecked Sendable {
             to: body["to"] as? [String: Any] ?? [String: Any](),
             preview: preview, rule: body["rule"] as? String ?? "", created: now, deadline: nil,
             secrets: (body["secrets"] as? [Any])?.compactMap { $0 as? String } ?? [],
-            text: text, chars: (body["chars"] as? NSNumber)?.intValue ?? fullText.count,
+            text: text, chars: chars,
             files: (body["files"] as? [Any])?.compactMap { $0 as? String } ?? [],
             project: body["project"] as? String ?? "",
             parts: kind == "split" ? body["parts"] as? [Any] : nil,
@@ -106,6 +112,12 @@ final class AskQueue: @unchecked Sendable {
         items.append(item)
         onChange?()
         return nil
+    }
+
+    /// 正文被截过（面板里看到的比要发出去的短）：不能放行，只能拦下。chars 是插件按码点数的全长
+    func isCut(id: String) -> Bool {
+        guard let item = items.first(where: { $0.id == id }) else { return false }
+        return item.kind != "split" && item.chars > item.text.unicodeScalars.count
     }
 
     /// 给所有挂着的连接回话，并把这一条拿掉。没有这个 id 返回 false。

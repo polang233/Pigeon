@@ -17,7 +17,7 @@ import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, ag
 import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
 import { detectSecrets, maskSecrets } from './secrets.mjs';
-import { askApp, whyOf, ctxOf, toKeyOf } from './meta.mjs';
+import { askApp, whyOf, ctxOf, toKeyOf, ASK_MAX_CHARS } from './meta.mjs';
 
 export const PIGEON_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pigeon.mjs');
 const pollMs = () => Number(process.env.PIGEON_POLL_MS) || 2000;
@@ -80,7 +80,7 @@ export function saveAnswer(band, text) {
   try { fs.mkdirSync(answersDir(), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(answersDir(), band + '.md'), String(text), { mode: 0o600 }); } catch {}
 }
 export const readAnswer = band => { try { return fs.readFileSync(path.join(answersDir(), band + '.md'), 'utf8'); } catch { return ''; } };
-// 发出去的正文也存一份（打码以后的样子），应用里的任务详情、频道能看全文。只在本机、只有自己能读，和回信放在一起
+// 发出去的正文也存一份（打码以后的样子，送出去以后才存），应用里的任务详情、频道能看全文。只在本机、只有自己能读，和回信放在一起
 export const bodiesDir = () => path.join(pigeonDir(), 'bodies');
 export function saveBody(band, text) {
   try { fs.mkdirSync(bodiesDir(), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(bodiesDir(), band + '.md'), String(text), { mode: 0o600 }); } catch {}
@@ -203,6 +203,10 @@ async function askUser(note, post, sc, text, project, o, kind = 'cross') {
     kind, band: note.band, from: note.from, to: note.to, preview, text: sc.text, files: (note.ctx && note.ctx.files) || [],
     project, rule: (note.why && note.why.rule) || '', secrets: sc.kinds, timeoutSec: post.crossTimeoutSec,
   });
+  // 正文超过交给应用的上限：面板里只看得到前面一截。新版应用这时只给拦下；旧版应用可能照样回放行，这里也不认
+  if ((act === 'release' || act === 'release_masked') && Array.from(sc.text).length > ASK_MAX_CHARS) {
+    return { ok: false, reason: 'blocked', error: `正文有 ${Array.from(sc.text).length} 字，超过确认面板能显示的 ${ASK_MAX_CHARS} 字，看不全不能放行，没有发送。拆短一些再发。` };
+  }
   if (act === 'release') return { ok: true, text: sc.text };
   if (act === 'release_masked') return { ok: true, text: maskSecrets(sc.text).text };
   if (act === 'block') return { ok: false, reason: 'blocked', error: deniedError() };
@@ -325,7 +329,6 @@ export async function sendCmd(args) {
   const needAsk = !!askKind;
   note.state = needAsk ? 'asking' : 'queued';
   await addNote(note);
-  saveBody(note.band, sc.text);
   await report(note, { preview: clip(sc.text, 80) });
   if (sc.masked.length) o.err(`已按设置自动打码：${sc.masked.join('、')}。`);
 
@@ -343,6 +346,7 @@ export async function sendCmd(args) {
 
   const r = await launch(note, d, post);
   if (!r.ok) return o.refused(note, r.error, r.reason);
+  saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
   const warnApp = via === 'queue' && !codexAppRunning() ? '\n提示：Codex 桌面应用没开，消息会一直排着队，打开应用后才会被接手。' : '';
   o.say(`消息已发出，编号 ${band}`,
@@ -417,7 +421,6 @@ export async function newCmd(args) {
   const needAsk = !!askKind;
   note.state = needAsk ? 'asking' : 'queued';
   await addNote(note);
-  saveBody(note.band, sc.text);
   await report(note, { preview: clip(sc.text, 80) });
   if (sc.masked.length) o.err(`已按设置自动打码：${sc.masked.join('、')}。`);
 
@@ -435,6 +438,7 @@ export async function newCmd(args) {
 
   const r = await launch(note, d, post);
   if (!r.ok) return o.refused(note, r.error, r.reason);
+  saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
   o.say(`消息已发出，编号 ${band}（新开对话「${title}」）`,
     `设备：${loft.name}${via === 'relay' ? '（经中继站转发，会跑一轮模型，有 token 成本）' : ''}`,
@@ -646,7 +650,6 @@ async function launchOther(o, note, d, post, args, text) {
   const askKind = askKindOf('queue', note.from, raw, post);
   note.state = askKind ? 'asking' : 'queued';
   await addNote(note);
-  saveBody(note.band, text);
   await report(note, { preview: clip(text, 80) });
   if (askKind) {
     const a = await askUser(note, post, { text, kinds: [], masked: [] }, text, d.cwd ? path.basename(d.cwd) : '', o, askKind);
@@ -657,6 +660,7 @@ async function launchOther(o, note, d, post, args, text) {
   const message = text.trimEnd() + footer(band, note.from);
   const r = await launch(note, { ...d, type: note.track.method, message }, post);
   if (!r.ok) return o.refused(note, r.error, r.reason);
+  saveBody(note.band, text); // 同上：送出去以后才存
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
   o.say(...[`消息已发出，编号 ${band}（${d.session ? `给 ${name} 的「${note.to.title || d.session}」` : `新开 ${name} 对话「${note.to.title}」`}）`,
     d.agent === AGY && !d.session && d.via === 'app' ? 'Antigravity 新开的对话不绑项目目录：要它看文件，消息里写清文件的完整路径。' : '',

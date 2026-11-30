@@ -1,7 +1,7 @@
 // 几个页面都用的动作：切页、全部暂停、跳回对话、派活、给它发消息、放行和拦下等你的那件。
 // 方法来自 store 的后端（演示马上有结果，应用返回 Promise），用 after() 一样处理，出错就提示。
 import { registerAll } from '../actions.js';
-import { by, keyOf, secsLeft } from '../core/names.js';
+import { by, keyOf, secsLeft, isCut, cutNote } from '../core/names.js';
 import { $$ } from '../dom.js';
 import { toast, after } from './toast.js';
 
@@ -11,6 +11,9 @@ export const setFly = fn => { fly = fn; };
 
 // 放行或拦下等你的第 i 件，顺带提示
 export function doQ(store, i, ok, opt) {
+  // 正文看不全的只能拦下：按钮已经藏了，这里再挡住回车和别的入口
+  const q = store.state.Q[i];
+  if (ok && isCut(q)) { toast(cutNote(q)); return; }
   return after(store.qDo(i, ok, opt), r => {
     if (!r) return;
     if (r.fly && fly) setTimeout(() => fly(...r.fly), 380);

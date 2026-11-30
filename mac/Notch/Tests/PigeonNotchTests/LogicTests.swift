@@ -91,6 +91,21 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(QueueLogic.title(.release, kind: .cross) == "放行")
     }
 
+    @Test func 正文被截过的只能拦下() {
+        let full = QueueItem(id: "c", kind: .cross, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: "c",
+                             text: "😀前面", chars: 3, created: now, deadline: now.addingTimeInterval(30), secrets: ["npm token"])
+        #expect(!QueueLogic.isCut(full), "按码点比，emoji 不算截")
+        #expect(QueueLogic.buttons(for: full, mode: .warn, now: now).trailing == [.block, .releaseRaw, .releaseMasked])
+        let cut = QueueItem(id: "c", kind: .cross, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: "c",
+                            text: "前面", chars: 100_001, created: now, deadline: now.addingTimeInterval(30), secrets: ["npm token"])
+        #expect(QueueLogic.isCut(cut))
+        #expect(QueueLogic.buttons(for: cut, mode: .warn, now: now).trailing == [.block])
+        #expect(QueueLogic.enterDecision(cut, mode: .warn, now: now) == nil)
+        let cutRelay = QueueItem(id: "r", kind: .relay, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: "r",
+                                 text: "前面", chars: 100_001, created: now)
+        #expect(QueueLogic.buttons(for: cutRelay, mode: .warn, now: now) == ([.jump], [.block]), "以后直接转也会放行这件，看不全的不给")
+    }
+
     @Test func 过了点的不能放行() {
         let late = item("x", .cross, deadline: now.addingTimeInterval(-1))
         #expect(QueueLogic.isExpired(late, now: now))

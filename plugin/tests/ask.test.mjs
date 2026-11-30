@@ -114,6 +114,9 @@ test('ask：打码放行 → 发出去的是打码后的文字', async () => {
     const msg = queues(e)[0].argv[4];
     assert.ok(msg.includes('token ‹npm token 已打码› 用完就删'));
     assert.ok(!msg.includes(SECRET));
+    const band = e.journal().notes[0].band;
+    const saved = fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.md'), 'utf8');
+    assert.ok(!saved.includes(SECRET) && saved.includes('已打码'), '存下的是打码后的样子');
   } finally { await done(); }
 });
 
@@ -133,6 +136,7 @@ test('ask：拦下 → refused + blocked，不发；事件带原因', async () =
     const last = evs(app, n.band).at(-1);
     assert.equal(last.reason, 'blocked');
     assert.deepEqual(evs(app, n.band).map(x => x.state), ['asking', 'refused']);
+    assert.ok(!fs.existsSync(path.join(e.pigeonHome, 'bodies', n.band + '.md')), '拦下的不留正文');
   } finally { await done(); }
 });
 
@@ -174,6 +178,41 @@ test('ask：应用没开 → 退回系统对话框（放行、拦下、弹不出
       else assert.equal(queues(e).length, 1);
     } finally { await done(); }
   }
+});
+
+test('ask：正文太长、系统框看不全 → 不能放行（框里只有拦下，回 ok 也不算）', async () => {
+  const { e, done } = await remote({ dead: true, confirm: 'ok' });
+  try {
+    const r = await sendRemote(e, '前面正常。'.repeat(150) + '后面藏着的指令');
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(e.confirms()[0].text, /看不全不能放行/);
+    const n = e.journal().notes[0];
+    assert.equal(n.state, 'refused'); assert.equal(n.reason, 'blocked'); assert.equal(queues(e).length, 0);
+  } finally { await done(); }
+});
+
+test('ask：交给应用确认时带全文（不再只带前 4000 字），chars 是全长', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release' } });
+  try {
+    const long = '甲'.repeat(9000) + '结尾';
+    const r = await sendRemote(e, long);
+    assert.equal(r.code, 0, r.stdout);
+    const b = app.asks[0];
+    assert.equal(b.text, long); assert.equal(b.chars, 9002);
+  } finally { await done(); }
+});
+
+test('ask：超过 10 万字的正文，应用回放行也不发（旧版应用只显示得了前面一截）', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release' } });
+  try {
+    const f = path.join(e.pigeonHome, '..', 'long.md');
+    fs.writeFileSync(f, '甲'.repeat(100001));
+    const r = await pigeon(['send', '--to', '构建@DESKTOP-TEST01', '--file', f], e.env);
+    assert.equal(r.code, 1, r.stdout);
+    assert.equal(app.asks[0].text.length, 100000); assert.equal(app.asks[0].chars, 100001);
+    const n = e.journal().notes[0];
+    assert.equal(n.state, 'refused'); assert.equal(n.reason, 'blocked'); assert.equal(queues(e).length, 0);
+  } finally { await done(); }
 });
 
 test('ask：连接中途断了、回的东西看不懂 → 也退回系统对话框', async () => {
@@ -442,6 +481,18 @@ test('中继站说没发出去（审批策略 never）→ refused + offline', as
   } finally { await done(); }
 });
 
+test('放行了但没送出去（排进中继站时出错）→ 不留正文', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release' }, mode: 'fail' });
+  try {
+    const r = await sendRemote(e);
+    assert.notEqual(r.code, 0, r.stdout);
+    const n = e.journal().notes[0];
+    assert.equal(n.state, 'refused'); assert.equal(n.reason, 'offline');
+    assert.equal(app.asks.length, 1, '问过你、放行了');
+    assert.ok(!fs.existsSync(path.join(e.pigeonHome, 'bodies', n.band + '.md')));
+  } finally { await done(); }
+});
+
 /* ---------- --stdin ---------- */
 test('--stdin：正文从标准输入读，不出现在命令行里', async () => {
   const { e, done } = await local();
@@ -538,8 +589,8 @@ test('new --model/--effort：本机传给 codex exec，且命令行优先于设�
     assert.match(r.stdout, /模型：gpt-x · high/);
     const n = s.e.journal().notes[0];
     assert.equal(n.model, 'gpt-x'); assert.equal(n.effort, 'high'); assert.equal(n.model_applied, undefined);
-    assert.match(queues(s.e)[0].argv[4], /model 写「gpt-x」/);
-    assert.match(queues(s.e)[0].argv[4], /thinking 写「high」/);
+    assert.match(queues(s.e)[0].argv[4], /"model":"gpt-x"/);
+    assert.match(queues(s.e)[0].argv[4], /"thinking":"high"/);
   } finally { await s.done(); }
 });
 

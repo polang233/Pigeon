@@ -159,8 +159,9 @@ function fly(band) {
   setTimeout(() => { if (noteBy(band)?.state === 'flying') setNote(band, { state: 'delivered' }); }, 3000);
   setTimeout(() => { if (noteBy(band)?.state === 'delivered') setNote(band, { state: 'home', answer_preview: '做完了：一切正常（假服务的回信）' }); }, 9000);
 }
-function ask(n, text) {
-  const q = { id: 'q-' + hex().slice(0, 6), kind: 'cross', band: n.band, from: n.from, to: n.to, preview: n.preview, created: Date.now(), deadline: Date.now() + (settings.post?.crossTimeoutSec || 90) * 1000, text, chars: text.length, files: [], project: '' };
+// chars 比 text 长：模拟正文被截过（面板里看不全）
+function ask(n, text, chars = 0) {
+  const q = { id: 'q-' + hex().slice(0, 6), kind: 'cross', band: n.band, from: n.from, to: n.to, preview: n.preview, created: Date.now(), deadline: Date.now() + (settings.post?.crossTimeoutSec || 90) * 1000, text, chars: chars || Array.from(text).length, files: [], project: '' };
   if (/npm_[A-Za-z0-9]{20,}/.test(text)) q.secrets = ['npm token'];
   queue.push(q); pushQueue();
 }
@@ -228,7 +229,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/__fake/drop') { for (const c of clients) c.end(); clients.clear(); return json(res, 200, { ok: true }); }
     if (path === '/__fake/run') { runDemo(); return json(res, 200, { ok: true }); }
     if (path === '/__fake/state') return json(res, 200, { settings, lastDispatch, notchLog: notchLog.slice(-10), queue });
-    if (path === '/__fake/ask') { const n = { band: 'b-' + hex(), kind: 'send', via: 'relay', state: 'asking', from: ME, to: P(REMOTE, 'codex', 'th-win-hello-02', '问候', { loft_name: 'STUDIO-WIN' }), preview: '帮我看一下那台的磁盘还剩多少', created: Date.now(), updated: Date.now(), why: { kind: 'lead', reason: '只有那台能看' } }; notes.push(n); pushNote(n); ask(n, n.preview); return json(res, 200, { ok: true, band: n.band }); }
+    if (path === '/__fake/ask') { const n = { band: 'b-' + hex(), kind: 'send', via: 'relay', state: 'asking', from: ME, to: P(REMOTE, 'codex', 'th-win-hello-02', '问候', { loft_name: 'STUDIO-WIN' }), preview: '帮我看一下那台的磁盘还剩多少', created: Date.now(), updated: Date.now(), why: { kind: 'lead', reason: '只有那台能看' } }; notes.push(n); pushNote(n); ask(n, url.searchParams.get('text') || n.preview, Number(url.searchParams.get('chars')) || 0); return json(res, 200, { ok: true, band: n.band }); }
     return json(res, 404, { error: '没有这个调试地址' });
   }
   if (!path.startsWith('/api/') && path !== '/events') return serveFile(res, path === '/' ? '/index.html' : path);

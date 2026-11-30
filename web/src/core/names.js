@@ -85,13 +85,16 @@ export function qInfo(st, q) {
     const t = q.band && tById(st, q.band);
     return { from, to: keyOfEnd(q.to), text: t ? (t.body || t.title) : q.preview, title: t ? t.title : q.preview, t };
   }
-  if (q.kind === 'relay') return { from, to: keyOfEnd(q.to), text: q.preview, title: q.preview };
+  if (q.kind === 'relay') return { from, to: keyOfEnd(q.to), text: q.text || q.preview, title: q.preview };
   return { from, parts: q.parts.map(p => [keyOfEnd(p.to), p.preview]), title: `把「${from.title}」拆成 ${q.parts.length} 件` };
 }
 // 这件事要送到的几台设备
 export const qDevs = q => (q.kind === 'split' ? q.parts.map(p => p.to.dev) : [q.to.dev]);
 // 跨设备那件还剩几秒
-export const secsLeft = (q, now) => Math.max(0, Math.ceil((q.deadline - now) / 1000));
+// 正文被截过：面板里看到的比要发出去的短（chars 是插件按码点数的全长）。看不全就只能拦下，应用那边也会拒绝放行
+export const isCut = q => !!q && q.kind !== 'split' && (q.chars || 0) > Array.from(q.text || '').length;
+export const cutNote = q => `共 ${q.chars} 字，这里只收到前 ${Array.from(q.text || '').length} 字。看不全，不能放行`;
+export const secsLeft = (q, now) => Number.isFinite(q.deadline) ? Math.max(0, Math.ceil((q.deadline - now) / 1000)) : 0;
 // 几分钟前
 export const agoZh = (t, now) => { const m = Math.floor((now - t) / 60000); return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : `${Math.floor(m / 60)} 小时前`; };
 

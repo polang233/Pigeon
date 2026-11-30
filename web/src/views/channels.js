@@ -12,7 +12,7 @@ import { $, part, patch, mpart, reduce } from '../dom.js';
 import { AG, LIVE } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, isYou, canTake } from '../core/names.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine } from '../core/channels.js';
-import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag } from './parts.js';
+import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { whyChip, whyHTML, ctxHTML, stepsHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
@@ -159,15 +159,14 @@ function taskMsg(m) {
   const t = m.t, a = by(st, t.from), b = by(st, t.to);
   if (!a || !b) return '';
   const x = cross(st, t), q = st.Q.find(q => q.band === t.id), more = opened.has(t.id), asking = t.state === 'asking';
-  const ask = asking && q && !q.paused
-    ? html`<button class="act pri" type="button" data-action="release" data-id="${t.id}">放行</button><button class="act" type="button" data-action="block" data-id="${t.id}">拦下</button>` : '';
+  const ask = html`${leftHTML(q, store.clock())}${decideHTML(st, t, q, { pri: 'act pri', sec: 'act' })}`;
   // 接活那边的对话标题常常就是这件活的开头，重复的不写
   const bt = b.title && !String(t.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
   const R = m.reply && by(st, m.reply.from);
   return html`<article class="msg card ${t.state} ${LIVE.includes(t.state) ? 'going' : ''}" id="m-${t.id}" data-id="${t.id}">
     <header class="mh">${who(a, a.id !== 'you')}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
       <span class="sp"></span>${pill(t)}<time class="num">${t.time}</time></header>
-    <div class="mtext ${more ? '' : 'clamp'}">${t.body && asking ? secretBody(st, t.body) : t.title}</div>${t.body && asking ? secretNote(st, t.body) : ''}
+    <div class="mtext ${more ? '' : 'clamp'}">${t.body && asking ? secretBody(st, t.body) : t.title}</div>${t.body && asking ? secretNote(st, t.body) : ''}${cutHTML(q)}
     <footer class="mbar">${trailBtn(t)}<button class="act tog" type="button" data-action="msg-more" data-id="${t.id}" aria-expanded="${more ? 'true' : 'false'}">详情</button>
       <span class="sp"></span>${whyChip(t)}${modelTag(mdlOf(t, b))}${ask}${canRetry(t) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${t.id}">重发</button>` : ''}</footer>
     ${trailBody(t)}

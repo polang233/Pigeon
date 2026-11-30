@@ -232,7 +232,7 @@ test('远程新开对话：需要项目，经中继站 create_thread', async () 
     const q = e.calls().find(c => c.argv[0] === 'queue');
     assert.match(q.argv[4], /create_thread/);
     assert.match(q.argv[4], /"projectId":"p-1"/);
-    assert.match(q.argv[4], /title 写「新任务」/);
+    assert.match(q.argv[4], /"title":"新任务"/);
   } finally { await done(); }
 });
 
@@ -262,8 +262,8 @@ test('远程新开对话：--model / --effort 写进 create_thread 指令和任�
     assert.equal(r.code, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /模型：gpt-6-luna · high/);
     const q = e.calls().find(c => c.argv[0] === 'queue');
-    assert.match(q.argv[4], /model 写「gpt-6-luna」/);
-    assert.match(q.argv[4], /thinking 写「high」/);
+    assert.match(q.argv[4], /"model":"gpt-6-luna"/);
+    assert.match(q.argv[4], /"thinking":"high"/);
     const n = e.journal().notes.find(x => x.band === bandOf(r.stdout));
     assert.equal(n.model, 'gpt-6-luna');
     assert.equal(n.effort, 'high');

@@ -3,7 +3,7 @@
 import { html, raw, bool } from '../html.js';
 import { svg, IC, icon, brand } from '../icons.js';
 import { AG, ST, TH, TS, LIVE, REASON } from '../core/labels.js';
-import { shortDev } from '../core/names.js';
+import { shortDev, secsLeft, isCut, cutNote } from '../core/names.js';
 import { qc, qTip } from '../core/quota.js';
 import { splitSecrets, secretsIn, secretKind } from '../core/secrets.js';
 
@@ -77,3 +77,23 @@ export function secretNote(st, v) {
     ? html`<p class="snote ok">${icon('key')}<span>里面有 ${n.length} 个 ${kinds}，已按设置打码，对方收到的是占位符</span></p>`
     : html`<p class="snote">${icon('key')}<span>里面有 ${n.length} 个像 ${kinds} 的字符串，原样放行的话，对方电脑上看得到原文</span></p>`;
 }
+
+// 放行按钮：频道卡片和任务详情共用一份，和刘海（hud.js、原生刘海）同样的顺序：拦下在左，主按钮在最右。
+// 查到疑似密钥（提醒模式）时“打码后放行”是主按钮，原样放行退到次要；正文看不全只给拦下；
+// 暂停中已经放行过，只留拦下（撤回）；拆活叫“全部放行”
+export function decideHTML(st, t, q, { pri = 'btn', sec = 'ghost' } = {}) {
+  if (!q) return '';
+  const no = html`<button class="${sec}" type="button" data-action="block" data-id="${t.id}">拦下</button>`;
+  if (q.paused || isCut(q)) return no; // 看不全的原因由 cutHTML 写在正文下面
+  const warn = st.settings.secrets === 'warn' && (q.secrets?.length || secretsIn(q.text || t.body || '').length);
+  return warn
+    ? html`${no}<button class="${sec}" type="button" data-action="release" data-id="${t.id}">原样放行</button><button class="${pri}" type="button" data-action="release" data-id="${t.id}" data-mask="1">打码后放行</button>`
+    : html`${no}<button class="${pri}" type="button" data-action="release" data-id="${t.id}">${q.kind === 'split' ? '全部放行' : '放行'}</button>`;
+}
+// 正文被截过时写在正文下面的一句
+export const cutHTML = q => isCut(q) ? html`<p class="snote">${icon('x')}<span>${cutNote(q)}</span></p>` : '';
+// 等放行的倒计时（shared.js 每秒刷新 data-deadline）；暂停中写已放行；没有时限的（拆活）不写
+export const leftHTML = (q, now, long) => !q ? '' : q.paused
+  ? html`<span class="qleft held">${long ? '已放行，暂停中，继续后送出' : '已放行 · 暂停中'}</span>`
+  : !Number.isFinite(q.deadline) ? ''
+  : html`<span class="qleft" data-deadline="${q.deadline}"${raw(long ? ' data-long="1"' : '')}>${long ? `还剩 ${secsLeft(q, now)} 秒，不点就不发` : `剩 ${secsLeft(q, now)} 秒`}</span>`;

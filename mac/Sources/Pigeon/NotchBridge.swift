@@ -119,15 +119,7 @@ final class NotchBridge {
             setPaused: { [weak self] on in self?.hub.setPaused(loft: nil, on: on) },
             send: { [weak self] request in await self?.send(request) ?? .failed("应用正在退出") },
             suggest: { [weak self] text in await self?.suggest(text) },
-            autoRelay: { [weak self] id in
-                // “以后直接转”：关掉“转派前问我”，再放行这一件
-                self?.hub.updateSettings { root in
-                    var post = root["post"] as? [String: Any] ?? [:]
-                    post["askRelay"] = false
-                    root["post"] = post
-                }
-                self?.hub.resolveQueue(id: id, action: QueueDecision.release.rawValue)
-            },
+            autoRelay: { [weak self] id in self?.hub.autoRelay(id: id) },
             markReplyRead: { [weak self] band in
                 self?.readBands.insert(band)
                 self?.scheduleRebuild()

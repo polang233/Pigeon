@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Pigeon
 
-/// 用真的 Hub 和 127.0.0.1:47411–47419 测接口。同一套件里串行跑，共用临时 HOME。
+/// 用真的 Hub 和 127.0.0.1:47410–47419 测接口。同一套件里串行跑，共用临时 HOME。
 @Suite(.serialized) struct HubHTTPTests {
     func queueItems(_ c: Client) async throws -> [[String: Any]] {
         json(try await c.get("/api/queue").1)["items"] as? [[String: Any]] ?? []
@@ -37,6 +37,39 @@ import Testing
         }
         #expect(try await queueItems(c).isEmpty)
         #expect(try await c.post("/api/queue/\(id)", ["action": "block"]).0 == 404)
+    }
+
+    @Test func cutTextCannotBeReleased() async throws {
+        TestEnv.prepare()
+        let hub = try await Client.startHub(port: 47410)
+        defer { hub.stop() }
+        let c = Client(port: 47410)
+        // chars 比收到的正文长：面板里看不全，只能拦下
+        let t = Task { try await c.request("POST", "/api/ask", body: jsonBytes(["kind": "cross", "band": "b-cut", "preview": "x", "text": "前面", "chars": 100_001, "timeoutSec": 30])) }
+        #expect(try await c.waitUntil { try await queueItems(c).count == 1 })
+        let id = try #require(try await queueItems(c).first?["id"] as? String)
+        #expect(try await c.post("/api/queue/\(id)", ["action": "release"]).0 == 409)
+        #expect(try await c.post("/api/queue/\(id)", ["action": "release_masked"]).0 == 409)
+        hub.resolveQueue(id: id, action: "release")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(try await queueItems(c).count == 1, "刘海那条路也不能放")
+        #expect(try await c.post("/api/queue/\(id)", ["action": "block"]).0 == 200)
+        #expect(json(try await t.value.1)["action"] as? String == "block")
+
+        // 不带 chars：按收到的码点数算；家庭 emoji 一个字素好几个码点，不会因为口径不同漏掉或误判
+        let family = String(repeating: "👨‍👩‍👧", count: 3)
+        let t2 = Task { try await c.request("POST", "/api/ask", body: jsonBytes(["kind": "relay", "band": "b-emo", "preview": "x", "text": family, "timeoutSec": 30])) }
+        #expect(try await c.waitUntil { try await queueItems(c).count == 1 })
+        let it = try #require(try await queueItems(c).first)
+        #expect(it["text"] as? String == family && it["chars"] as? Int == family.unicodeScalars.count)
+        #expect(try await c.post("/api/queue/\(try #require(it["id"] as? String))", ["action": "release"]).0 == 200)
+        _ = try await t2.value
+        // chars 比正文还短（伪造的）：按正文算，不会把截过的认成没截
+        let t3 = Task { try await c.request("POST", "/api/ask", body: jsonBytes(["kind": "cross", "band": "b-neg", "preview": "x", "text": "好", "chars": -5, "timeoutSec": 30])) }
+        #expect(try await c.waitUntil { try await queueItems(c).count == 1 })
+        #expect(try await queueItems(c).first?["chars"] as? Int == 1)
+        #expect(try await c.post("/api/queue/\(try #require(try await queueItems(c).first?["id"] as? String))", ["action": "block"]).0 == 200)
+        _ = try await t3.value
     }
 
     @Test func askTimeout() async throws {

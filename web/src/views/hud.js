@@ -6,7 +6,7 @@ import { html, raw, bool } from '../html.js';
 import { icon, Brand } from '../icons.js';
 import { $, $$, patch, part, reduce } from '../dom.js';
 import { AGENTS, AG, ST, TH, QK, SHORT } from '../core/labels.js';
-import { by, agOf, dvOf, keyOf, worst, shortDev, nameOf, levelsOf, qInfo, ruleById, tById, askOn, online, secsLeft, agoZh } from '../core/names.js';
+import { by, agOf, dvOf, keyOf, worst, shortDev, nameOf, levelsOf, qInfo, ruleById, tById, askOn, online, secsLeft, agoZh, isCut, cutNote } from '../core/names.js';
 import { g, devIc, thinkPick, secretBody, secretNote } from './parts.js';
 import { secretsIn } from '../core/secrets.js';
 import { registerAll, onKey } from '../actions.js';
@@ -71,18 +71,23 @@ function qDetail(q, x) {
   const no = html`<button class="hbtn no" type="button" data-action="qno">拦下</button>`;
   // 暂停中放行过的：只剩拦下
   const held = html`<div class="acts"><span>${jump}<em class="qpz">暂停中，继续后送出</em></span><span>${no}</span></div>`;
+  // 正文被截过：看不全，只给拦下
+  const cut = isCut(q) && !q.paused ? html`<p class="snote">${icon('x')}<span>${cutNote(q)}</span></p><div class="acts"><span>${jump}</span><span>${no}</span></div>` : '';
   if (q.kind === 'cross') {
-    const d = dvOf(x.to), warn = secretsIn(x.text).length && st.settings.secrets === 'warn', ctx = x.t && x.t.ctx;
+    const d = dvOf(x.to), warn = st.settings.secrets === 'warn' && (q.secrets?.length || secretsIn(x.text).length), ctx = x.t && x.t.ctx;
     return html`<div class="qd"><div class="route">${g(x.from.agent, 'sm')}<b>${AG[x.from.agent].name}</b><span class="arr">→</span>${g(agOf(x.to), 'sm')}<b>${AG[agOf(x.to)].name}</b><span class="badge">${devIc(st, d)}${st.DEV[d].name}</span></div>
       <div class="quote">${secretBody(st, x.text)}</div>${secretNote(st, x.text)}
       <p class="qnote">${ctx ? `带 ${ctx.files.length ? ctx.files.length + ' 个文件' : '这一句说明'} · 约 ${(ctx.tokens / 1000).toFixed(1).replace(/\.0$/, '')}k token · ` : ''}${q.paused ? '已放行' : html`<span data-deadline="${q.deadline}" data-long="1">${left(q, true)}</span>`}</p>
-      ${q.paused ? held : html`<div class="acts"><span>${jump}</span><span>${no} ${warn ? html`<button class="hbtn" type="button" data-action="qyes">原样放行</button> <button class="hbtn go" type="button" data-action="qyes" data-mask="1">打码后放行</button>` : html`<button class="hbtn go" type="button" data-action="qyes">放行</button>`}</span></div>`}</div>`;
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${warn ? html`<button class="hbtn" type="button" data-action="qyes">原样放行</button> <button class="hbtn go" type="button" data-action="qyes" data-mask="1">打码后放行</button>` : html`<button class="hbtn go" type="button" data-action="qyes">放行</button>`}</span></div>`}</div>`;
   }
   if (q.kind === 'relay') {
     const r = q.rule && ruleById(st, q.rule);
-    return html`<div class="qd"><p class="qline">${AG[x.from.agent].name}（${x.from.title}）想把这件转给 <b>${nameOf(st, x.to)}</b></p><div class="quote">${x.text}</div>
+    // 和跨设备那件一样显示全文、标出疑似密钥；有密钥（提醒模式）时给“原样放行 / 打码后放行”
+    const warn = st.settings.secrets === 'warn' && (q.secrets?.length || secretsIn(x.text).length);
+    const yes = warn ? html`<button class="hbtn" type="button" data-action="qyes">原样放行</button> <button class="hbtn go" type="button" data-action="qyes" data-mask="1">打码后放行</button>` : html`<button class="hbtn go" type="button" data-action="qyes">放行</button>`;
+    return html`<div class="qd"><p class="qline">${AG[x.from.agent].name}（${x.from.title}）想把这件转给 <b>${nameOf(st, x.to)}</b></p><div class="quote">${secretBody(st, x.text)}</div>${secretNote(st, x.text)}
       ${r ? html`<p class="qnote">命中规则「${r.when}」</p>` : ''}
-      ${q.paused ? held : html`<div class="acts"><span>${jump}<button class="hbtn link" type="button" data-action="qauto" data-tip="以后接活的 agent 转派不再问你，在“接入 → 协作的规矩”里能改回来">以后直接转</button></span><span>${no} <button class="hbtn go" type="button" data-action="qyes">放行</button></span></div>`}</div>`;
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}<button class="hbtn link" type="button" data-action="qauto" data-tip="以后接活的 agent 转派不再问你，在“接入 → 协作的规矩”里能改回来">以后直接转</button></span><span>${no} ${yes}</span></div>`}</div>`;
   }
   return html`<div class="qd"><p class="qline">指挥想把「${x.from.title}」拆成 ${x.parts.length} 件，同时派出去</p><div class="qparts">${x.parts.map(([k, v]) => html`<div>${g(agOf(k), 'sm')}<b>${SHORT[agOf(k)]}</b><span class="ell">${v}</span></div>`)}</div>
     ${q.paused ? held : html`<div class="acts"><span>${jump}</span><span>${no} <button class="hbtn go" type="button" data-action="qyes">全部放行</button></span></div>`}</div>`;
@@ -188,7 +193,7 @@ export function mountHud(s) {
     'hud-q': ({ d }) => { store.hudSel(+d.i); store.hud('confirm'); },
     qyes: ({ d }) => doQ(ui.hud.q, true, { mask: !!d.mask }),
     qno: () => doQ(ui.hud.q, false),
-    qauto: () => { const r = store.qAuto(ui.hud.q); if (r?.fly) setTimeout(() => flyNotch(...r.fly), 380); toast('以后接活的 agent 转派不再问你，在“接入 → 协作的规矩”里能改回来'); },
+    qauto: () => { if (isCut(st.Q[ui.hud.q])) return toast(cutNote(st.Q[ui.hud.q])); const r = store.qAuto(ui.hud.q); if (r?.fly) setTimeout(() => flyNotch(...r.fly), 380); toast('以后接活的 agent 转派不再问你，在“接入 → 协作的规矩”里能改回来'); },
     dismiss: () => store.hud('idle'),
     fwd: () => { store.hud('idle'); toast('回信已排进指挥的队列，等它空闲时送达'); },
     target: ({ d }) => { store.setTarget(d.k); store.hud('compose'); },

@@ -13,6 +13,12 @@ enum QueueLogic {
         return d <= now
     }
 
+    /// 正文被截了：面板里看到的比要发出去的短。看不全就不让放行，只能拦下。
+    /// chars 是插件按 Unicode 码点数的长度，这里也按码点比
+    static func isCut(_ item: QueueItem) -> Bool {
+        item.kind != .split && item.chars > item.text.unicodeScalars.count
+    }
+
     /// 要不要给“原样放行 / 打码后放行”两个按钮：查到密钥并且设置是“提醒”
     static func offersMaskChoice(_ item: QueueItem, mode: SecretsMode) -> Bool {
         !item.secrets.isEmpty && mode == .warn
@@ -22,8 +28,9 @@ enum QueueLogic {
     static func buttons(for item: QueueItem, mode: SecretsMode, now: Date) -> (leading: [QueueButton], trailing: [QueueButton]) {
         var lead: [QueueButton] = []
         if item.canJump && item.from.agent != .you { lead.append(.jump) }
-        if item.kind == .relay { lead.append(.autoRelay) }
+        if item.kind == .relay && !isCut(item) { lead.append(.autoRelay) } // “以后直接转”也会放行这一件，看不全的不给
         if isExpired(item, now: now) { return (lead, []) }
+        if isCut(item) { return (lead, [.block]) }
         if offersMaskChoice(item, mode: mode) { return (lead, [.block, .releaseRaw, .releaseMasked]) }
         return (lead, [.block, .release])
     }
@@ -42,7 +49,7 @@ enum QueueLogic {
 
     /// 回车放行时用哪种：有密钥且没关查密钥时打码后放（更稳妥），否则原样；过了点的不能放
     static func enterDecision(_ item: QueueItem, mode: SecretsMode, now: Date) -> QueueDecision? {
-        if isExpired(item, now: now) { return nil }
+        if isExpired(item, now: now) || isCut(item) { return nil }
         if !item.secrets.isEmpty && mode != .off { return .releaseMasked }
         return .release
     }

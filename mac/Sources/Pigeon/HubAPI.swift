@@ -70,6 +70,9 @@ extension Hub {
         guard AskQueue.actions.contains(action) else {
             return respondStatus(conn, 400, Self.jsonData(["error": "action 只能是 release、release_masked、block"]), keepAlive: keepAlive)
         }
+        if action != "block", asks.isCut(id: id) {
+            return respondStatus(conn, 409, Self.jsonData(["error": "正文太长，面板里看不全，不能放行，只能拦下"]), keepAlive: keepAlive)
+        }
         if asks.resolve(id: id, action: action) {
             respondStatus(conn, 200, Self.jsonData(["ok": true, "action": action]), keepAlive: keepAlive)
         } else {
@@ -91,10 +94,26 @@ extension Hub {
         }
     }
 
+    /// “以后直接转”：关掉“转派前问我”，再放行这一件。正文看不全的不动（设置也不改）
+    func autoRelay(id: String) {
+        queue.async { [weak self] in
+            guard let self, !self.asks.isCut(id: id) else { return }
+            self.updateSettings { root in
+                var post = root["post"] as? [String: Any] ?? [:]
+                post["askRelay"] = false
+                root["post"] = post
+            }
+            _ = self.asks.resolve(id: id, action: "release")
+        }
+    }
+
     /// action：`release`、`release_masked`、`block`
     func resolveQueue(id: String, action: String) {
         guard AskQueue.actions.contains(action) else { return }
-        queue.async { [weak self] in _ = self?.asks.resolve(id: id, action: action) }
+        queue.async { [weak self] in
+            guard let self, action == "block" || !self.asks.isCut(id: id) else { return }
+            _ = self.asks.resolve(id: id, action: action)
+        }
     }
 
     // MARK: 暂停

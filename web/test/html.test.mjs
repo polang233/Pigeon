@@ -35,3 +35,28 @@ test('多行的回信不会被当成标记', () => {
   assert.equal(String(html`<div class="reply">${reply}</div>`), '<div class="reply">两处建议：\n1. &lt;b&gt;超时&lt;/b&gt;</div>');
   assert.equal(esc(5), '5');
 });
+
+test('放行按钮：卡片和详情共用；疑似密钥时打码后放行是主按钮；看不全只给拦下；暂停中不给', async () => {
+  const { decideHTML } = await import('../src/views/parts.js');
+  const st = { settings: { secrets: 'warn' } }, t = { id: 'b-1', state: 'asking' };
+  const plain = String(decideHTML(st, t, { band: 'b-1', text: '看看构建', chars: 4 }));
+  assert.match(plain, /class="btn"[^>]*data-action="release"[^>]*>放行</);
+  const sec = String(decideHTML(st, t, { band: 'b-1', text: 'x', chars: 1, secrets: ['npm token'] }, { pri: 'act pri', sec: 'act' }));
+  assert.match(sec, /class="act pri"[^>]*data-mask="1">打码后放行</);
+  assert.match(sec, /class="act"[^>]*>原样放行</);
+  const cut = String(decideHTML(st, t, { band: 'b-1', text: '前面', chars: 100001 }));
+  assert.doesNotMatch(cut, /data-action="release"/); assert.match(cut, /拦下/);
+  const held = String(decideHTML(st, t, { band: 'b-1', text: 'x', paused: true }));
+  assert.match(held, /拦下/); assert.doesNotMatch(held, /data-action="release"/);
+  assert.match(String(decideHTML(st, t, { band: 'b-1', kind: 'split' })), />全部放行</);
+  assert.equal(String(decideHTML(st, t, null)), '');
+});
+
+test('倒计时：没有时限的（拆活）不写，暂停中写已放行；secsLeft 不出 NaN', async () => {
+  const { leftHTML } = await import('../src/views/parts.js');
+  const { secsLeft } = await import('../src/core/names.js');
+  assert.equal(String(leftHTML({ kind: 'split' }, 0)), '');
+  assert.match(String(leftHTML({ paused: true }, 0)), /已放行/);
+  assert.match(String(leftHTML({ deadline: 30500 }, 0)), /剩 31 秒/);
+  assert.equal(secsLeft({}, 0), 0);
+});
