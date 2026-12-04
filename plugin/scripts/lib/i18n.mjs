@@ -60,3 +60,10 @@ export function t(key, vars) {
   if (typeof v === 'object') v = v[vars && 'n' in vars ? new Intl.PluralRules(LOCALE[l]).select(Number(vars.n)) : 'other'] ?? v.other ?? '';
   return vars ? v.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : v;
 }
+
+// agent 描述（catalog.mjs）里给人看的那几句：词表里有 agents.<id>.… 就按语言取，没有就用 catalog 里的原文。
+// catalog.mjs 的原文不动（MCP 服务也读它，那是给模型看的）
+export function catText(key, raw) {
+  const l = lang();
+  return table(l)[key] ?? table(SOURCE)[key] ?? raw;
+}

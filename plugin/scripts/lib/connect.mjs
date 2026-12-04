@@ -13,6 +13,7 @@ import { pigeonDir, loadSettings, patchSettings, readJson } from './common.mjs';
 import { CATALOG, OTHER, familyOf, canonId, isCustomId, customId, expand, tilde, entryValue, serverName, publicFamily, codexHomeDir } from './catalog.mjs';
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
 import { writeTracked, setLegacyFiles, listChanges } from './ledger.mjs';
+import { t, catText } from './i18n.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const wrapperPath = () => path.join(pigeonDir(), 'pigeon-mcp');
@@ -21,6 +22,20 @@ const INSTALLED_SCRIPT = '/Applications/Pigeon.app/Contents/Resources/plugin/scr
 export const SEND = ['ask', 'yes', 'no'];
 export const READ = ['off', 'masked'];
 export const PREFS0 = { send: 'ask', read: 'off' };
+
+// agent 描述里给人看的话（位置的名字、怎么接、怎么生效、要你自己敲的命令）按界面语言取：词表的 agents.<id>.…，没有就用 catalog 的原文
+export const placeLabel = (f, p) => catText(`agents.${f.id}.place.${p.id}`, p.label);
+const placeHow = (f, p) => (p.how ? catText(`agents.${f.id}.place.${p.id}.how`, p.how) : '');
+const placeRestart = (f, p) => (p.restart ? catText(`agents.${f.id}.place.${p.id}.restart`, p.restart) : '');
+// <入口> 换成入口脚本的路径后就没有要翻的字了；还带着中文占位的那几条（cmd<序号>）按语言取
+const placeCmd = (f, p, c, i, wrapper) => (c.includes('<入口>') ? c.replace('<入口>', wrapper) : /[\u4e00-\u9fff]/.test(c) ? catText(`agents.${f.id}.place.${p.id}.cmd${i}`, c) : c);
+const localFamily = f => {
+  const pf = publicFamily(f);
+  return { ...pf, blurb: catText(`agents.${f.id}.blurb`, f.blurb), places: pf.places.map((x, i) => {
+    const p = f.places[i];
+    return { ...x, label: placeLabel(f, p), ...(x.how ? { how: placeHow(f, p) } : {}), ...(x.restart ? { restart: placeRestart(f, p) } : {}) };
+  }) };
+};
 
 // 旧备份可能在哪些文件旁边：所有写文件的位置，加上 Codex 的 hooks.json
 setLegacyFiles(() => [
@@ -40,7 +55,7 @@ const appDirs = () => (process.env.PIGEON_APPS_DIRS ? process.env.PIGEON_APPS_DI
 export function detect(f) {
   const d = f.detect || {}, why = [];
   for (const a of d.apps || []) if (appDirs().some(dir => exists(path.join(dir, a)))) why.push(a);
-  for (const b of d.bins || []) if (hasBin(b)) why.push(`${b} 命令`);
+  for (const b of d.bins || []) if (hasBin(b)) why.push(t('cli.agents.detect.bin', { bin: b }));
   for (const p of [...(d.dirs || []), ...(d.files || [])]) if (exists(expand(p))) why.push(tilde(expand(p)));
   return { found: why.length > 0, why };
 }
@@ -75,7 +90,7 @@ function findIn(place, text) {
   if (place.kind === 'json') { const r = jsonFind(text, place.container, serverName); return { present: r.present, value: r.value }; }
   if (place.kind === 'toml') {
     const r = tomlFind(text, place.table);
-    if (r.other) throw Object.assign(new Error(`里面的 pigeon 不是用 [${place.table.join('.')}] 这张表写的，Pigeon 没有自动改，请手动删掉`), { other: true });
+    if (r.other) throw Object.assign(new Error(t('cli.agents.err.tomlOther', { table: place.table.join('.') })), { other: true });
     return { present: r.present, value: r.values };
   }
   return { present: false };
@@ -93,7 +108,7 @@ export function placeStatus(f, place) {
     return { kind: place.kind, file: tilde(file), fileExists: text != null, present: r.present, ours,
       identity: ci >= 0 ? args[ci + 1] || '' : '', old: r.present && !args.includes('--place') };
   } catch (e) {
-    return { kind: place.kind, file: tilde(file), error: `${tilde(file)}：${e.message || e}`, ...(e.other ? { other: true } : {}) };
+    return { kind: place.kind, file: tilde(file), error: t('cli.agents.fileError', { file: tilde(file), error: e.message || e }), ...(e.other ? { other: true } : {}) };
   }
 }
 
@@ -127,11 +142,11 @@ export function plan(id0, { places, name } = {}) {
   const wrapper = wrapperPath();
   if (id0 === OTHER.id || isCustomId(id0)) {
     const id = isCustomId(id0) ? id0 : customId(name);
-    if (!id) return { ok: false, error: '给它起个名字（字母或数字），Pigeon 用它认出是谁' };
-    return { ok: true, agent: id, custom: true, name: String(name || id.slice(2)), files: [], manual: [{ id: 'manual', label: '自己加进它的 MCP 配置', ...snippets(id, wrapper) }] };
+    if (!id) return { ok: false, error: t('cli.agents.err.needName') };
+    return { ok: true, agent: id, custom: true, name: String(name || id.slice(2)), files: [], manual: [{ id: 'manual', label: t('cli.agents.manualOther'), ...snippets(id, wrapper) }] };
   }
   const id = canonId(id0), f = familyOf(id);
-  if (!f) return { ok: false, error: `不认识这个 agent：${id0}` };
+  if (!f) return { ok: false, error: t('cli.agents.err.unknown', { id: id0 }) };
   const files = [], manual = [];
   for (const p of pickPlaces(f, places)) {
     const file = expand(p.file);
@@ -139,14 +154,14 @@ export function plan(id0, { places, name } = {}) {
       const before = readText(file);
       const st = placeStatus(f, p);
       const r = editFor(p, before, entryValue(f, p, wrapper));
-      files.push({ place: p.id, label: p.label, file: tilde(file), kind: p.kind, before, after: r.text, exists: before != null,
-        already: !!st.present, same: before === r.text, restart: p.restart || '' });
+      files.push({ place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, before, after: r.text, exists: before != null,
+        already: !!st.present, same: before === r.text, restart: placeRestart(f, p) });
     } catch (e) {
-      files.push({ place: p.id, label: p.label, file: tilde(file), kind: p.kind, error: e.message || String(e) });
+      files.push({ place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, error: e.message || String(e) });
     }
   }
   for (const p of f.places.filter(p => p.kind === 'manual' && (!places || !places.length || places.includes(p.id) || !p.optional))) {
-    manual.push({ id: p.id, label: p.label, how: p.how || '', commands: (p.commands || []).map(c => c.replace('<入口>', wrapper)) });
+    manual.push({ id: p.id, label: placeLabel(f, p), how: placeHow(f, p), commands: (p.commands || []).map((c, i) => placeCmd(f, p, c, i, wrapper)) });
   }
   return { ok: true, agent: id, name: f.name, files, manual };
 }
@@ -173,7 +188,7 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
       try {
         const meta = {
           agent: id, place: p.id, op: 'add', effect: 'add', kind: p.kind, container: p.container, table: p.table, name: serverName, value,
-          why: `添加 ${f.name}：在「${p.label}」的配置里加上 Pigeon MCP`,
+          why: t('cli.changes.why.add', { name: f.name, label: placeLabel(f, p) }),
         };
         const { changed, entry } = writeTracked(expand(p.file), meta, text => {
           const r = editFor(p, text, value);
@@ -188,7 +203,7 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
   }
   const okPlaces = [...results.filter(r => r.ok).map(r => r.place), ...p0.manual.map(m => m.id)];
   const failed = results.filter(r => !r.ok);
-  if (failed.length && !results.some(r => r.ok) && !p0.manual.length) return { ok: false, agent: id, results, error: failed.map(r => r.error).join('；') };
+  if (failed.length && !results.some(r => r.ok) && !p0.manual.length) return { ok: false, agent: id, results, error: failed.map(r => r.error).join(t('cli.agents.errSep')) };
   const saved = await patchAgent(id, a => {
     // 本来就添加了的（再接一个位置、重新加上）：留着原来的时间，位置合起来
     a.added = a.added ? { ...a.added, places: [...new Set([...(a.added.places || []), ...okPlaces])] } : { at: Date.now(), places: okPlaces, by };
@@ -196,7 +211,7 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
     const prefs = cleanPrefs({ send, read });
     if (Object.keys(prefs).length) a.mcp = { ...(a.mcp || {}), ...prefs };
   });
-  return { ok: true, agent: id, results, manual: p0.manual, settings: saved.ok, ...(failed.length ? { error: failed.map(r => r.error).join('；') } : {}) };
+  return { ok: true, agent: id, results, manual: p0.manual, settings: saved.ok, ...(failed.length ? { error: failed.map(r => r.error).join(t('cli.agents.errSep')) } : {}) };
 }
 
 // 最近一次给这个文件加 pigeon 时，是不是 Pigeon 新建的容器、文件：移除时一并去掉，文件就和加之前一样
@@ -219,7 +234,7 @@ const isShell = (p, t) => {
 };
 export async function remove(id0, { places, keepAdded = false, by = 'cli', dropShell = false } = {}) {
   const id = canonId(id0) || (isCustomId(id0) ? id0 : '');
-  if (!id) return { ok: false, error: `不认识这个 agent：${id0}` };
+  if (!id) return { ok: false, error: t('cli.agents.err.unknown', { id: id0 }) };
   const f = familyOf(id), results = [];
   if (f) {
     for (const p of f.places.filter(p => p.kind !== 'manual' && (!places || !places.length || places.includes(p.id)))) {
@@ -233,7 +248,7 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
         const flags = p.kind === 'json' ? { dropEmptyContainer: cf.dropEmptyContainer, dropEmptyFile: cf.dropEmptyFile } : { dropEmptyFile: cf.dropEmptyFile };
         const { changed, entry } = writeTracked(file, {
           agent: id, place: p.id, op: 'remove', effect: 'remove', kind: p.kind, container: p.container, table: p.table, name: serverName,
-          value: entryValue(f, p, wrapperPath()), why: `移除 ${f.name}：去掉「${p.label}」配置里的 Pigeon MCP`,
+          value: entryValue(f, p, wrapperPath()), why: t('cli.changes.why.remove', { name: f.name, label: placeLabel(f, p) }),
         }, text => {
           const t = editFor(p, text, null, flags).text;
           if (t === null && cf.blank != null) return cf.blank;
@@ -252,7 +267,7 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
       else a.added = null;
     });
   }
-  return { ok: !failed.length, agent: id, results, ...(failed.length ? { error: failed.map(r => r.error).join('；') } : {}) };
+  return { ok: !failed.length, agent: id, results, ...(failed.length ? { error: failed.map(r => r.error).join(t('cli.agents.errSep')) } : {}) };
 }
 
 /* ---------- 列出来 ---------- */
@@ -293,7 +308,7 @@ export async function list({ doMigrate = true } = {}) {
   const fams = CATALOG.map(f => {
     const d = detect(f);
     return {
-      ...publicFamily(f), detected: d.found, detectedBy: d.why,
+      ...localFamily(f), detected: d.found, detectedBy: d.why,
       added: A[f.id]?.added || null, prefs: prefsOf(f.id), seen: seen[f.id] || null,
       status: Object.fromEntries(f.places.map(p => [p.id, placeStatus(f, p)])),
     };
@@ -302,18 +317,18 @@ export async function list({ doMigrate = true } = {}) {
     id, name: String(v.name || id.slice(2)), custom: true, color: OTHER.color, letter: String(v.name || id.slice(2)).slice(0, 2),
     receive: 'none', added: v.added, prefs: prefsOf(id), seen: seen[id] || null, places: [], status: {}, snippets: snippets(id),
   }));
-  return { wrapper: wrapperPath(), wrapperOk: exists(wrapperPath()), lead, agents: fams, custom, other: { ...OTHER, snippets: snippets('x-<名字>') }, unknownSeen: seen._unknown || null };
+  return { wrapper: wrapperPath(), wrapperOk: exists(wrapperPath()), lead, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
 }
 
 /* ---------- 试一下：自己当一回 MCP 客户端，经入口脚本握手 ---------- */
 export function probe(id, place = '', { timeoutMs = 15000, wrapper = wrapperPath() } = {}) {
   return new Promise(resolve => {
-    if (!exists(wrapper)) return resolve({ ok: false, error: `入口脚本还没有：${tilde(wrapper)}` });
+    if (!exists(wrapper)) return resolve({ ok: false, error: t('cli.agents.err.noWrapper', { file: tilde(wrapper) }) });
     const args = ['--client', id, ...(place ? ['--place', place] : []), '--probe'];
     const child = spawn(wrapper, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } });
     let out = '', err = '', done = false;
-    const finish = r => { if (done) return; done = true; clearTimeout(t); try { child.kill(); } catch {} resolve(r); };
-    const t = setTimeout(() => finish({ ok: false, error: '入口脚本 15 秒没回应' }), timeoutMs);
+    const finish = r => { if (done) return; done = true; clearTimeout(timer); try { child.kill(); } catch {} resolve(r); };
+    const timer = setTimeout(() => finish({ ok: false, error: t('cli.agents.err.wrapperTimeout', { n: Math.round(timeoutMs / 1000) }) }), timeoutMs);
     child.stdout.on('data', c => {
       out += c;
       const lines = out.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } });
@@ -322,7 +337,7 @@ export function probe(id, place = '', { timeoutMs = 15000, wrapper = wrapperPath
     });
     child.stderr.on('data', c => { err += c; });
     child.on('error', e => finish({ ok: false, error: e.message }));
-    child.on('exit', code => finish({ ok: false, error: `入口脚本退出了（${code}）${err ? '：' + err.trim().split('\n').at(-1) : ''}` }));
+    child.on('exit', code => finish({ ok: false, error: err ? t('cli.agents.err.wrapperExitMsg', { code, error: err.trim().split('\n').at(-1) }) : t('cli.agents.err.wrapperExit', { code }) }));
     const send = o => child.stdin.write(JSON.stringify(o) + '\n');
     send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'pigeon-probe', version: '1' } } });
     send({ jsonrpc: '2.0', method: 'notifications/initialized' });

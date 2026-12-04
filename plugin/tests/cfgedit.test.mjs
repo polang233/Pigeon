@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { jsonFind, jsonAdd, jsonRemove, tomlFind, tomlAdd, tomlRemove } from '../scripts/lib/cfgedit.mjs';
+import { setLang } from '../scripts/lib/i18n.mjs';
+
+// 报错跟着界面语言走：这里按简体断言，不随跑测试的机器变
+setLang('zh-Hans');
 
 const mcp = ['mcpServers'];
 const nested = ['mcp', 'servers'];

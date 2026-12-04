@@ -1,16 +1,19 @@
 // 只计算配置文本的改动，读写文件由调用方负责。
+import { t } from './i18n.mjs';
+
 const lineEnding = text => text?.match(/\r\n|\r|\n/)?.[0] ?? '\n';
 const splice = (text, start, end, value = '') => text.slice(0, start) + value + text.slice(end);
 const blankJson = text => text === null || /^\uFEFF?[ \t\r\n]*$/.test(text);
-const notObject = label => new Error(`JSON 配置里的${label}不是对象，为避免改坏没有动它`);
+// 报错给人看（接入页、pigeon agents）：跟着界面语言走
+const notObject = where => new Error(where ? t('cli.agents.cfg.notObject', { where }) : t('cli.agents.cfg.rootNotObject'));
 
 // 成员同时记下正文、逗号和前导空白的位置，注释不算前导空白。
 function parseJson(text) {
   const objects = [];
   let pos = 0;
-  const fail = detail => {
+  const fail = (detail, vars) => {
     const line = text.slice(0, pos).split(/\r\n|\r|\n/).length;
-    throw new Error(`JSON 配置第 ${line} 行${detail}，为避免改坏没有动它`);
+    throw new Error(t('cli.agents.cfg.jsonAt', { line, detail: t(`cli.agents.cfg.json.${detail}`, vars) }));
   };
   const whitespace = /[ \t\r\n]*/y;
   const primitive = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
@@ -26,7 +29,7 @@ function parseJson(text) {
         lineComment = true;
       } else if (text.startsWith('/*', pos)) {
         const end = text.indexOf('*/', pos + 2);
-        if (end < 0) fail('有未结束的块注释');
+        if (end < 0) fail('unclosedComment');
         pos = end + 2;
         lineComment = false;
       } else {
@@ -44,11 +47,11 @@ function parseJson(text) {
         try {
           return JSON.parse(text.slice(start, pos));
         } catch {
-          fail('有无效的字符串');
+          fail('badString');
         }
       }
     }
-    fail('有未结束的字符串');
+    fail('unclosedString');
   }
 
   function value() {
@@ -58,7 +61,7 @@ function parseJson(text) {
     if (text[pos] === '"') return { start, value: string(), end: pos };
     primitive.lastIndex = pos;
     const match = primitive.exec(text);
-    if (!match) fail('缺少有效的值');
+    if (!match) fail('noValue');
     pos = primitive.lastIndex;
     return { start, end: pos, value: JSON.parse(match[0]) };
   }
@@ -74,13 +77,13 @@ function parseJson(text) {
       let member;
       if (object) {
         const keyStart = pos;
-        if (text[pos] !== '"') fail('缺少用双引号括起的键');
+        if (text[pos] !== '"') fail('noKey');
         const key = string();
-        if (entries.has(key)) fail(`有重复的键 ${JSON.stringify(key)}`);
+        if (entries.has(key)) fail('dupKey', { key: JSON.stringify(key) });
         const keyEnd = pos;
         trivia();
         const colon = pos;
-        if (text[pos++] !== ':') fail('在键后缺少冒号');
+        if (text[pos++] !== ':') fail('noColon');
         trivia();
         member = { leading, keyStart, keyEnd, colon, node: value() };
         entries.set(key, member);
@@ -89,7 +92,7 @@ function parseJson(text) {
       }
       leading = trivia();
       if (text[pos] === close) break;
-      if (text[pos] !== ',') fail(`缺少逗号或右括号 ${close}`);
+      if (text[pos] !== ',') fail('noComma', { close });
       if (member) member.comma = pos;
       pos++;
       leading = trivia();
@@ -109,8 +112,8 @@ function parseJson(text) {
   trivia();
   const root = value();
   trivia();
-  if (pos < text.length) fail('在根值后有多余的内容');
-  if (!root.members) throw notObject('根值');
+  if (pos < text.length) fail('trailing');
+  if (!root.members) throw notObject('');
   return { root, objects };
 }
 
@@ -119,14 +122,14 @@ function jsonLocation(text, path) {
   try {
     parsed = parseJson(text);
   } catch (error) {
-    if (error instanceof RangeError) throw new Error('JSON 配置嵌套太深，为避免改坏没有动它');
+    if (error instanceof RangeError) throw new Error(t('cli.agents.cfg.tooDeep'));
     throw error;
   }
   const parents = [parsed.root];
   for (const part of path) {
     const member = parents.at(-1).entries.get(part);
     if (!member) break;
-    if (!member.node.members) throw notObject(` ${path.slice(0, parents.length).join('.')} `);
+    if (!member.node.members) throw notObject(path.slice(0, parents.length).join('.'));
     parents.push(member.node);
   }
   return { ...parsed, parents, container: parents.length > path.length ? parents.at(-1) : undefined };
@@ -164,7 +167,7 @@ function jsonStringify(value, unit) {
   } catch {
     // 不把配置值放进错误信息。
   }
-  throw new Error('要写入的值无法转换成 JSON，为避免改坏没有动它');
+  throw new Error(t('cli.agents.cfg.notJson'));
 }
 
 function jsonRendered(value, { eol, unit }, indent) {
@@ -283,7 +286,7 @@ export function jsonRemove(text, containerPath, name, { dropEmptyContainer = fal
   return { text, removed: true };
 }
 
-const tomlInvalid = () => new Error('TOML 配置有未结束的字符串或括号，为避免改坏没有动它');
+const tomlInvalid = () => new Error(t('cli.agents.cfg.tomlInvalid'));
 const tomlLineEnd = (text, start) => {
   const end = text.indexOf('\n', start);
   return end < 0 ? text.length : end + 1;
@@ -498,13 +501,13 @@ export function tomlFind(text, keys) {
 function editableToml(text, keys) {
   const result = scanToml(text, keys);
   if (result.other) {
-    throw new Error('TOML 配置已经用其他写法定义了这张表，为避免改坏没有动它，请手动修改');
+    throw new Error(t('cli.agents.cfg.tomlOther'));
   }
   return result;
 }
 
 function tomlQuoted(value) {
-  if (/[\uD800-\uDFFF]/u.test(value)) throw new Error('要写入 TOML 的字符串含有无效字符');
+  if (/[\uD800-\uDFFF]/u.test(value)) throw new Error(t('cli.agents.cfg.tomlBadChar'));
   return JSON.stringify(value).replaceAll('\x7f', '\\u007F');
 }
 
@@ -523,7 +526,7 @@ function renderTomlValue(value) {
   if (Array.isArray(value) && [...value].every(item => typeof item === 'string')) {
     return '[' + value.map(tomlQuoted).join(', ') + ']';
   }
-  throw new Error('要写入 TOML 的值必须是字符串、字符串数组、数字或布尔值');
+  throw new Error(t('cli.agents.cfg.tomlBadValue'));
 }
 
 function previousTomlBlank(text, start) {

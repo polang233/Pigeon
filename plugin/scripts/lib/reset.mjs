@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { request, pigeonDir, codexHome, journalFile, runsDir } from './common.mjs';
 import { CATALOG, expand } from './catalog.mjs';
-import { placeStatus, remove } from './connect.mjs';
+import { placeStatus, placeLabel, remove } from './connect.mjs';
 import { changesDir } from './ledger.mjs';
 
 const BUNDLE = 'dev.polang.pigeon';
@@ -108,8 +108,8 @@ export function mcpItems() {
     for (const p of files) {
       const st = placeStatus(f, p);
       if (!st.present && !st.other && !['codex', 'antigravity', 'cursor'].includes(f.id)) continue;
-      out.push({ id: files.length === 1 ? `mcp-${f.id}` : `mcp-${f.id}-${p.id}`, group: 'others', title: `${p.label}里的 Pigeon MCP`, paths: [expand(p.file)], action: 'strip',
-        exists: !!st.present || !!st.other, detail: st.error || (p.kind === 'toml' ? '只去掉 [mcp_servers.pigeon] 一段' : `只去掉 ${p.container.join('.')}.pigeon 一项`) });
+      out.push({ id: files.length === 1 ? `mcp-${f.id}` : `mcp-${f.id}-${p.id}`, group: 'others', title: t('cli.agents.footprint.title', { label: placeLabel(f, p) }), paths: [expand(p.file)], action: 'strip',
+        exists: !!st.present || !!st.other, detail: st.error || (p.kind === 'toml' ? t('cli.agents.footprint.toml', { table: 'mcp_servers.pigeon' }) : t('cli.agents.footprint.json', { key: `${p.container.join('.')}.pigeon` })) });
     }
   }
   return out;

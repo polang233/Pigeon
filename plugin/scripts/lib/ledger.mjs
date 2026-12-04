@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { pigeonDir } from './common.mjs';
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
 import { tilde } from './catalog.mjs';
+import { t } from './i18n.mjs';
 
 export const changesDir = () => path.join(pigeonDir(), 'changes');
 const MAX_ENTRIES = 300;
@@ -97,12 +98,12 @@ export function migrateLegacy() {
     const real = realOf(f), bak = real + '.pigeon-bak';
     let buf, st;
     try { buf = fs.readFileSync(bak); st = fs.statSync(bak); } catch { continue; }
-    const at = Math.round(st.mtimeMs), t = new Date(at);
-    const id = `${stamp(t)}-${crypto.randomBytes(3).toString('hex')}`;
+    const at = Math.round(st.mtimeMs), d = new Date(at);
+    const id = `${stamp(d)}-${crypto.randomBytes(3).toString('hex')}`;
     fs.mkdirSync(changesDir(), { recursive: true, mode: 0o700 });
     writeAtomic(path.join(changesDir(), `${id}.before`), buf, 0o600);
     saveEntry({ v: 1, id, at, file: tilde(f), real, by: 'legacy', agent: '', place: '', op: 'legacy', effect: '', kind: 'legacy',
-      why: '0.5.0 之前 Pigeon 改这个文件前留的备份（原来放在文件旁边，叫 .pigeon-bak）',
+      why: t('cli.changes.why.legacy'),
       before: { exists: true, sha: sha(buf), size: buf.length, mode: null }, after: { exists: null, sha: '', size: 0 } });
     try { fs.rmSync(bak); } catch {}
     n++;
@@ -175,39 +176,39 @@ const inverse = eff => (eff === 'add' ? 'remove' : eff === 'remove' ? 'add' : ''
  */
 export function restoreChange(id, { force = false, onRestored } = {}) {
   const e = loadEntry(id);
-  if (!e) return { ok: false, error: `没有这一笔：${id}` };
-  if (e.restoredBy && !force) return { ok: false, error: `这一笔已经还原过了（${e.restoredBy}）` };
+  if (!e) return { ok: false, error: t('cli.changes.notFound', { id }) };
+  if (e.restoredBy && !force) return { ok: false, error: t('cli.changes.err.restored', { id: e.restoredBy }) };
   const now = nowOf(e);
   const before = blob(id, 'before');
   const meta = { agent: e.agent, place: e.place, op: 'restore', effect: inverse(e.effect), kind: e.kind, container: e.container,
     table: e.table, name: e.name, value: e.value, restores: id };
   let res, how, note;
   if (now === 'same') {
-    if (e.before.exists && before == null) return { ok: false, error: '这一笔的原文备份不见了，没法整份换回' };
+    if (e.before.exists && before == null) return { ok: false, error: t('cli.changes.err.noBackupWhole') };
     how = 'whole';
-    note = e.before.exists ? '文件从那以后没被动过，整份换回了改之前的样子' : '这个文件是 Pigeon 新建的，已经删掉';
-    res = writeTracked(e.real, { ...meta, why: `还原 ${e.id}：${e.why}` }, () => before);
+    note = e.before.exists ? t('cli.changes.note.whole') : t('cli.changes.note.created');
+    res = writeTracked(e.real, { ...meta, why: t('cli.changes.why.restore', { id: e.id, why: e.why }) }, () => before);
   } else {
     const cur = readBuf(e.real);
     const s = e.op === 'legacy' || cur == null ? null : surgical(e, cur.toString('utf8'));
     if (s === undefined) {
       how = 'nothing';
-      note = 'Pigeon 那一项已经不在文件里了，不用改';
+      note = t('cli.changes.note.nothing');
       res = { changed: false, entry: null };
     } else if (s != null) {
       how = 'surgical';
-      note = '文件在那之后改过，只撤掉了 Pigeon 加的那几行，别的照现在的样子留着';
-      if (e.effect === 'remove') note = '文件在那之后改过，只把 Pigeon 去掉的那一项加了回来，别的照现在的样子留着';
-      res = writeTracked(e.real, { ...meta, why: `还原 ${e.id}（只撤 Pigeon 那一项）：${e.why}` }, () => s);
+      note = t('cli.changes.note.surgical');
+      if (e.effect === 'remove') note = t('cli.changes.note.surgicalRemove');
+      res = writeTracked(e.real, { ...meta, why: t('cli.changes.why.restoreSurgical', { id: e.id, why: e.why }) }, () => s);
     } else {
       if (!force) {
-        const why = e.op === 'legacy' ? '这是 0.5.0 之前留的旧备份，不知道当时改了哪几行' : cur == null ? '文件现在不在了' : '这一笔不知道怎么只撤 Pigeon 那几行';
-        return { ok: false, needForce: true, error: `${why}。要整份换回旧的样子（会盖掉之后的改动），请确认后再来（--force）` };
+        const why = e.op === 'legacy' ? 'legacy' : cur == null ? 'gone' : 'unknown';
+        return { ok: false, needForce: true, error: t(`cli.changes.force.${why}`) };
       }
-      if (before == null && e.before.exists) return { ok: false, error: '这一笔的原文备份不见了' };
+      if (before == null && e.before.exists) return { ok: false, error: t('cli.changes.err.noBackup') };
       how = 'whole';
-      note = '整份换回了改之前的样子（之后的改动被盖掉了，现在的样子在台账里另记了一笔，能再换回来）';
-      res = writeTracked(e.real, { ...meta, effect: '', why: `整份换回 ${e.id}：${e.why}` }, () => (e.before.exists ? before : null));
+      note = t('cli.changes.note.forced');
+      res = writeTracked(e.real, { ...meta, effect: '', why: t('cli.changes.why.restoreWhole', { id: e.id, why: e.why }) }, () => (e.before.exists ? before : null));
     }
   }
   if (res.entry) { e.restoredBy = res.entry.id; e.restoredAt = res.entry.at; saveEntry(e); }
@@ -230,7 +231,7 @@ function prune() {
 // 返回 [{ t: ' '|'+'|'-', s }]。文件小（配置文件），用最长公共子序列
 export function lineDiff(a, b) {
   const A = a == null ? [] : String(a).split('\n'), B = b == null ? [] : String(b).split('\n');
-  if (A.length * B.length > 4e6) return [{ t: '-', s: `（${A.length} 行）` }, { t: '+', s: `（${B.length} 行，文件太大不逐行比了）` }];
+  if (A.length * B.length > 4e6) return [{ t: '-', s: t('cli.changes.diff.lines', { n: A.length }) }, { t: '+', s: t('cli.changes.diff.tooBig', { n: B.length }) }];
   const n = A.length, m = B.length, L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   const out = [];
