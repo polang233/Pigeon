@@ -35,3 +35,7 @@ export function html(strings, ...vals) {
 
 // 把一组值拼成一段标记（每项照 html`` 的规则转义）
 export const join = (list, sep = '') => new Raw(list.map(part).join(part(sep)));
+
+// 一句译好的话里要嵌标记（链接、按钮、代码）时用：text 是 t() 取出来的整句，里面写 {名字}，
+// parts 给每个名字一段 html`` 的结果。句子本身照样转义；不要把一句话拆成几段分别翻译。
+export const fill = (text, parts) => new Raw(String(text).split(/(\{\w+\})/).map(s => { const m = /^\{(\w+)\}$/.exec(s); return m && m[1] in parts ? part(parts[m[1]]) : esc(s); }).join(''));

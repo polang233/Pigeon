@@ -1,0 +1,24 @@
+{
+  "note": "界面语言怎么选：设置里的 language（system 或三种之一）加系统的语言列表（最想要的在前）→ 用哪种。网页（web/src/i18n.js 的 pickLang）、原生（mac/Notch 的 L10n.pick）、命令行（plugin/scripts/lib/i18n.mjs）跑同一份。",
+  "cases": [
+    { "setting": "zh-Hans", "system": ["en-US"], "want": "zh-Hans" },
+    { "setting": "zh-Hant", "system": ["zh-Hans-CN"], "want": "zh-Hant" },
+    { "setting": "en", "system": ["zh-Hant-TW"], "want": "en" },
+    { "setting": "system", "system": ["zh-Hans-CN", "en-US"], "want": "zh-Hans" },
+    { "setting": "system", "system": ["zh-Hant-TW"], "want": "zh-Hant" },
+    { "setting": "system", "system": ["zh-TW"], "want": "zh-Hant" },
+    { "setting": "system", "system": ["zh-HK"], "want": "zh-Hant" },
+    { "setting": "system", "system": ["zh_MO"], "want": "zh-Hant" },
+    { "setting": "system", "system": ["zh-Hans-HK"], "want": "zh-Hans" },
+    { "setting": "system", "system": ["zh-CN"], "want": "zh-Hans" },
+    { "setting": "system", "system": ["zh"], "want": "zh-Hans" },
+    { "setting": "system", "system": ["zh-SG"], "want": "zh-Hans" },
+    { "setting": "system", "system": ["en-GB", "zh-Hans-CN"], "want": "en" },
+    { "setting": "system", "system": ["ja-JP", "zh-Hant-TW", "en-US"], "want": "zh-Hant" },
+    { "setting": "system", "system": ["ja-JP", "de-DE"], "want": "en" },
+    { "setting": "system", "system": [], "want": "en" },
+    { "setting": "fr", "system": ["fr-FR", "en"], "want": "en" },
+    { "setting": null, "system": ["zh-Hans"], "want": "zh-Hans" },
+    { "setting": "", "system": ["EN"], "want": "en" }
+  ]
+}

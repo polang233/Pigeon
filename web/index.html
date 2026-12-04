@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,11 +9,12 @@
 </head>
 <body>
 <div class="desk">
+  <!-- 界面上的字不写在这里：写 data-i18n="键"（换文字）或 data-i18n-attr="属性:键;属性:键"，main.js 按当前语言填。 -->
   <!-- 假的菜单栏和刘海：只在演示模式里用来演示刘海上的交互，应用模式下 main.js 把它拿掉（刘海是原生的） -->
-  <header class="menubar" aria-label="菜单栏（演示）">
-    <span class="mb-left"><b>Pigeon</b><span>文件</span><span>显示</span><span>窗口</span></span>
+  <header class="menubar" data-i18n-attr="aria-label:demo.menubar">
+    <span class="mb-left"><b>Pigeon</b><span data-i18n="menu.file"></span><span data-i18n="menu.view"></span><span data-i18n="menu.window"></span></span>
     <i class="hud-phys" id="hud-phys" aria-hidden="true"></i>
-    <div class="hud" id="hud" data-state="idle" role="region" aria-label="刘海面板（演示）">
+    <div class="hud" id="hud" data-state="idle" role="region" data-i18n-attr="aria-label:demo.notch">
       <span id="hud-ring" aria-hidden="true"></span>
       <i class="hud-bg" aria-hidden="true"></i>
       <div class="hud-top">
@@ -24,7 +25,7 @@
       <div class="hud-body" id="hud-body"></div>
       <div class="hud-glow" id="hud-glow" aria-hidden="true"></div>
     </div>
-    <span class="mb-right"><button class="mb-q" id="mb-q" type="button" data-action="mbq" aria-label="Pigeon：等你的事"></button><span>周四 10:42</span></span>
+    <span class="mb-right"><button class="mb-q" id="mb-q" type="button" data-action="mbq" data-i18n-attr="aria-label:demo.menuIcon"></button><span id="mb-clock"></span></span>
   </header>
 
   <div class="win">
@@ -34,9 +35,9 @@
         <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
         <span class="brand"><i class="mk" aria-hidden="true"></i><b>Pigeon</b></span>
       </div>
-      <nav id="nav" aria-label="页面"><i class="nav-pill" aria-hidden="true"></i><div class="nav-items"></div></nav>
+      <nav id="nav" data-i18n-attr="aria-label:nav.aria"><i class="nav-pill" aria-hidden="true"></i><div class="nav-items"></div></nav>
       <div class="side-foot">
-        <button class="ghost setbtn" id="settings" type="button" data-action="settings" data-tip-hidden="设置" data-tip-side="right" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>设置</span></button>
+        <button class="ghost setbtn" id="settings" type="button" data-action="settings" data-i18n-attr="data-tip-hidden:set.title;aria-label:set.title" data-tip-side="right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span data-i18n="set.title"></span></button>
         <p id="side-note" role="status"></p>
       </div>
     </aside>
