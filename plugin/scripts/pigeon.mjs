@@ -7,41 +7,10 @@ import { run, settingsCmd, doctor } from './lib/run.mjs';
 import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
 import { dataCmd } from './lib/reset.mjs';
+import { t } from './lib/i18n.mjs';
 
-const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。
-
-送信：
-  pigeon lofts [--refresh] [-n 15]        列出能到达的设备和上面的对话（--refresh 经中继站重读远程，有 token 成本）
-  pigeon send --to <对话> "<话>"          给已有对话发一条消息；远程对话写成 <对话>@<设备名或id>
-       [--reply-to <编号>] [--wait] [--file <消息文件> | --stdin]
-       [--reason "<为什么交给它>"] [--retry-of <编号>] [--ctx-files a,b] [--ctx-tokens 1200] [--json]
-  pigeon new --loft <设备> [--project <项目>] --title "<标题>" "<话>"   新开一个对话
-       [--model <模型>] [--effort <思考强度>]   指定新对话的模型和思考强度（比如 --model gpt-6-luna --effort high），
-                                              不写就用对方的默认设置；已有对话换不了，只能新开
-       以及 send 的 --reason --retry-of --ctx-* --stdin --json
-  pigeon new --agent dsh|antigravity [--cwd <目录>] --title "<标题>" "<话>"   在这台 Mac 上新开 DeepSeek Harness 或 Antigravity 的对话
-       DSH：用它自己配的模型；--sandbox read-only 只读（复审用），不写能改工作目录
-       Antigravity：--model <模型> --effort <思考强度>（比如 gemini-4-neon、high；pigeon models 列出能用的）；
-         装了 agy 命令行时在 --cwd 目录里后台跑，不用开应用；走应用时对话不绑目录，文件写完整路径且应用要开着
-  pigeon models [antigravity] [--json]   Antigravity 能用的模型
-       给它们已有的对话接着说，照样用 pigeon send --to <对话id或标题>
-  pigeon wait <编号> [--timeout 分钟]     等到回信到了或没回音，打印回信
-  pigeon read <编号>                      读回信
-  pigeon fetch <编号> [--wait-min 分钟]   远程消息送到了但没回音（没等到回信）时，请中继站再等一次、补取回信（只读）
-  pigeon log [-n 20] [--json]             最近的任务记录
-  pigeon trail <编号> [--json]            接活的 agent 一步步做了什么（读了什么、跑了什么、改了哪些文件）
-  pigeon relay [use <对话id|latest> [--host <主机>] | list | check]   查看、设置或检查中继站；--host 只给那台远程设备换
-  pigeon relay archive|unarchive|delete <对话id>   归档、恢复、删除用过的中继站对话
-
-把活交给 Codex：
-  pigeon run --kind image|code|review|general --title "标题" [--cwd 目录] --brief-file 任务说明.md [--temp|--keep] [--reason "<为什么交给它>"]
-  pigeon run --kind review -- 直接写任务说明
-  pigeon mcp [--client codex|antigravity|cursor|dsh]   以统一 MCP 服务（stdio JSON-RPC）运行
-  pigeon settings   看当前设置
-  pigeon doctor     检查 Codex 能不能用
-  pigeon data [--json]   列出 Pigeon 在这台 Mac 上留下的文件和改动
-  pigeon data --reset --yes [--claude-plugin] [--dev-leftover]   清理（应用开着时交给应用清，清完它退出）
-  pigeon open <对话id>   在 Codex 应用里打开对话`;
+// 帮助是给人看的，跟着界面语言走（lib/i18n.mjs）；原文在 plugin/i18n/zh-Hans.json 的 cli.help
+const HELP = () => t('cli.help');
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
@@ -52,7 +21,7 @@ export async function main(argv) {
     case 'doctor': return doctor();
     case 'data': return dataCmd(args);
     case 'open':
-      if (!args._[0]) { console.error('用法：pigeon open <对话id>'); return 64; }
+      if (!args._[0]) { console.error(t('cli.usage.open')); return 64; }
       execFileSync('open', [`codex://threads/${args._[0]}`]);
       return 0;
     case 'lofts': return loftsCmd(args);
@@ -69,9 +38,9 @@ export async function main(argv) {
     case '_watch': return watch(args._[0]);
     case '_reap': return reapCmd();
     case undefined: case 'help': case '--help': case '-h':
-      console.log(HELP); return 0;
+      console.log(HELP()); return 0;
     default:
-      console.log(HELP); return 64;
+      console.log(HELP()); return 64;
   }
 }
 

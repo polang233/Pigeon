@@ -7,6 +7,9 @@ import http from 'node:http';
 import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+// 命令行给人看的话跟着系统语言走：测试里固定成简体，免得断言随跑测试的机器变（要测别的语言的自己设）
+process.env.PIGEON_SYSTEM_LANGS ??= 'zh-Hans';
+
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FIX = path.join(HERE, 'fixtures');
 export const SCRIPTS = path.join(HERE, '..', 'scripts');

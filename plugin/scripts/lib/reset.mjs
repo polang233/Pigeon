@@ -2,6 +2,7 @@
 // 应用开着时交给应用做（它会顺带取消登录项、清网页数据，然后退出）；应用打不开时命令行自己清能清的那部分。
 // 和应用的 mac/Sources/Pigeon/DataReset.swift 是同一张清单，改一边要改另一边。
 // 规矩：所有路径从 HOME 推出来，只处理写死的这几样；别人的配置只去掉我们加的那一段。
+import { t, setLang, SOURCE } from './i18n.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -187,39 +188,39 @@ export function inventory() {
   const dirs = [P.pigeon]; if (path.resolve(pigeonDir()) !== path.resolve(P.pigeon)) dirs.push(pigeonDir());
   dirs.forEach((d, i) => {
     const m = measure(d), notes = readJson(path.join(d, 'journal.json'))?.notes?.length || 0;
-    const parts = [notes && `消息记录 ${notes} 条`, countIn(path.join(d, 'runs'), '.meta.json') && `派活记录 ${countIn(path.join(d, 'runs'), '.meta.json')} 份`,
-      countIn(path.join(d, 'bodies')) && `消息原文 ${countIn(path.join(d, 'bodies'))} 份`, countIn(path.join(d, 'answers')) && `回信 ${countIn(path.join(d, 'answers'))} 份`,
-      exists(path.join(d, 'pigeon-mcp')) && 'MCP 入口脚本', exists(path.join(d, 'codex-hook.sh')) && 'Codex 事件转发脚本'].filter(Boolean);
+    const parts = [notes && t('data.count.journal', { n: notes }), countIn(path.join(d, 'runs'), '.meta.json') && t('data.count.runs', { n: countIn(path.join(d, 'runs'), '.meta.json') }),
+      countIn(path.join(d, 'bodies')) && t('data.count.bodies', { n: countIn(path.join(d, 'bodies')) }), countIn(path.join(d, 'answers')) && t('data.count.answers', { n: countIn(path.join(d, 'answers')) }),
+      exists(path.join(d, 'pigeon-mcp')) && t('data.count.mcp'), exists(path.join(d, 'codex-hook.sh')) && t('data.count.hook')].filter(Boolean);
     const safe = i === 0 || customDirOk();
-    items.push({ id: i ? 'data-custom' : 'data', group: 'ours', title: i ? 'Pigeon 的数据目录（PIGEON_HOME）' : 'Pigeon 的数据目录', paths: [d],
-      action: safe ? 'delete' : 'manual', exists: exists(d), size: m.size, count: m.files, detail: safe ? parts.join('、') : '名字里没有 pigeon，不自动删' });
+    items.push({ id: i ? 'data-custom' : 'data', group: 'ours', title: i ? t('data.item.dataCustom') : t('data.item.data'), paths: [d],
+      action: safe ? 'delete' : 'manual', exists: exists(d), size: m.size, count: m.files, detail: safe ? parts.join(t('common.listSep')) : t('cli.data.unsafe') });
   });
   const sm = measure(P.settings);
-  items.push({ id: 'settings', group: 'ours', title: '应用设置', paths: [P.settings], action: 'delete', exists: exists(P.settings), size: sm.size, count: sm.files });
+  items.push({ id: 'settings', group: 'ours', title: t('data.item.settings'), paths: [P.settings], action: 'delete', exists: exists(P.settings), size: sm.size, count: sm.files });
   const baks = [P.toml, P.gemini, P.cursor].map(backupOf).filter(exists);
-  items.push({ id: 'backups', group: 'ours', title: '配置文件的备份（.pigeon-bak）', paths: baks, action: 'delete', exists: baks.length > 0, count: baks.length });
-  items.push({ id: 'mcp-codex', group: 'others', title: 'Codex 里的 Pigeon MCP', paths: [P.toml], action: 'strip', exists: tomlInstalled(P.toml), detail: '只去掉 [mcp_servers.pigeon] 一段' });
-  items.push({ id: 'mcp-antigravity', group: 'others', title: 'Antigravity 里的 Pigeon MCP', paths: [P.gemini], action: 'strip', exists: jsonInstalled(P.gemini), detail: '只去掉 mcpServers.pigeon' });
-  items.push({ id: 'mcp-cursor', group: 'others', title: 'Cursor 里的 Pigeon MCP', paths: [P.cursor], action: 'strip', exists: jsonInstalled(P.cursor), detail: '只去掉 mcpServers.pigeon' });
-  items.push({ id: 'codex-hooks', group: 'others', title: 'Codex 的事件回调', paths: [P.hooks], action: 'strip', exists: hooksInstalled(P), detail: '只去掉指向 Pigeon 转发脚本的条目' });
-  items.push({ id: 'login', group: 'system', title: '登录时自动打开', action: 'manual', exists: true, detail: '命令行取消不了：打开 Pigeon 用“设置 → 数据”清理，或到 系统设置 → 通用 → 登录项 里去掉 Pigeon' });
-  items.push({ id: 'prefs', group: 'system', title: '应用偏好', paths: [P.prefs], action: 'delete', exists: exists(P.prefs) });
+  items.push({ id: 'backups', group: 'ours', title: t('cli.data.backups'), paths: baks, action: 'delete', exists: baks.length > 0, count: baks.length });
+  items.push({ id: 'mcp-codex', group: 'others', title: t('data.item.mcp', { name: 'Codex' }), paths: [P.toml], action: 'strip', exists: tomlInstalled(P.toml), detail: t('cli.data.mcpCodex') });
+  items.push({ id: 'mcp-antigravity', group: 'others', title: t('data.item.mcp', { name: 'Antigravity' }), paths: [P.gemini], action: 'strip', exists: jsonInstalled(P.gemini), detail: t('cli.data.mcpJson') });
+  items.push({ id: 'mcp-cursor', group: 'others', title: t('data.item.mcp', { name: 'Cursor' }), paths: [P.cursor], action: 'strip', exists: jsonInstalled(P.cursor), detail: t('cli.data.mcpJson') });
+  items.push({ id: 'codex-hooks', group: 'others', title: t('data.item.hooks'), paths: [P.hooks], action: 'strip', exists: hooksInstalled(P), detail: t('cli.data.hooks') });
+  items.push({ id: 'login', group: 'system', title: t('data.item.login'), action: 'manual', exists: true, detail: t('cli.data.login') });
+  items.push({ id: 'prefs', group: 'system', title: t('data.item.prefs'), paths: [P.prefs], action: 'delete', exists: exists(P.prefs) });
   const web = P.web.filter(exists);
-  items.push({ id: 'webdata', group: 'system', title: '网页数据和缓存', paths: web, action: 'delete', exists: web.length > 0, size: web.reduce((n, p) => n + measure(p).size, 0) });
+  items.push({ id: 'webdata', group: 'system', title: t('data.item.webdata'), paths: web, action: 'delete', exists: web.length > 0, size: web.reduce((n, p) => n + measure(p).size, 0) });
   const dev = P.dev.filter(exists);
-  if (dev.length) items.push({ id: 'devleftover', group: 'system', title: '从源码直接运行留下的网页数据（名字普通，要加 --dev-leftover 才删）', paths: dev, action: 'delete', exists: true, optional: true, on: false });
+  if (dev.length) items.push({ id: 'devleftover', group: 'system', title: t('cli.data.devleftover'), paths: dev, action: 'delete', exists: true, optional: true, on: false });
   // 派活生成的图：不动
   const dirsOfImages = new Map();
   for (const n of (() => { try { return fs.readdirSync(runsDir()); } catch { return []; } })().filter(n => n.endsWith('.meta.json'))) {
     for (const f of readJson(path.join(runsDir(), n))?.files || []) { const d = path.dirname(f); dirsOfImages.set(d, (dirsOfImages.get(d) || 0) + 1); }
   }
-  items.push({ id: 'images', group: 'keep', title: '派活生成的图（在各个项目里，默认 assets/generated/），是你的成果，不会删', paths: [...dirsOfImages.keys()].sort(), action: 'keep', exists: true, count: [...dirsOfImages.values()].reduce((a, b) => a + b, 0) });
+  items.push({ id: 'images', group: 'keep', title: t('cli.data.images'), paths: [...dirsOfImages.keys()].sort(), action: 'keep', exists: true, count: [...dirsOfImages.values()].reduce((a, b) => a + b, 0) });
   const cli = claudeCLI(), inst = claudeInstalled(P);
-  items.push({ id: 'claude-plugin', group: 'manual', title: 'Claude Code 里的 Pigeon 插件（你自己装的，应用从没往 ~/.claude 写过东西）', paths: [path.join(P.claude, 'plugins')], action: 'manual', exists: inst,
-    optional: inst && !!cli, on: false, commands: CLAUDE_CMDS.map(a => 'claude ' + a.join(' ')), detail: inst && cli ? '加 --claude-plugin 让 Pigeon 用 Claude Code 的官方命令替你卸' : '' });
-  items.push({ id: 'notify', group: 'manual', title: '通知授权：系统设置 → 通知 → Pigeon', action: 'manual', exists: true });
-  items.push({ id: 'threads', group: 'manual', title: '在 Codex、DeepSeek Harness、Antigravity 里开的对话（含中继站对话）：要在那些应用里归档或删除', action: 'manual', exists: true });
-  items.push({ id: 'app', group: 'manual', title: 'Pigeon 应用本身：不用了就把它拖进废纸篓', paths: ['/Applications/Pigeon.app'], action: 'manual', exists: true });
+  items.push({ id: 'claude-plugin', group: 'manual', title: t('cli.data.claude'), paths: [path.join(P.claude, 'plugins')], action: 'manual', exists: inst,
+    optional: inst && !!cli, on: false, commands: CLAUDE_CMDS.map(a => 'claude ' + a.join(' ')), detail: inst && cli ? t('cli.data.claudeCli') : '' });
+  items.push({ id: 'notify', group: 'manual', title: t('cli.data.notify'), action: 'manual', exists: true });
+  items.push({ id: 'threads', group: 'manual', title: t('cli.data.threads'), action: 'manual', exists: true });
+  items.push({ id: 'app', group: 'manual', title: t('cli.data.app'), paths: ['/Applications/Pigeon.app'], action: 'manual', exists: true });
   return { home: home(), testHome: !realHome(), items };
 }
 
@@ -231,8 +232,8 @@ export function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
   try {
     if (tomlInstalled(P.toml)) {
       const text = fs.readFileSync(P.toml, 'utf8');
-      if (scanCodex(text).other) note('mcp-codex', false, `${P.toml} 里的 pigeon 不是用 [mcp_servers.pigeon] 写的，没有自动改，请手动删掉`);
-      else { const next = stripCodex(text); if (next.trim()) safeWrite(P.toml, next); else if (deletable(P.toml)) fs.rmSync(P.toml); note('mcp-codex', true, `去掉了 ${P.toml} 里的 [mcp_servers.pigeon]`); }
+      if (scanCodex(text).other) note('mcp-codex', false, t('cli.done.tomlOther', { path: P.toml }));
+      else { const next = stripCodex(text); if (next.trim()) safeWrite(P.toml, next); else if (deletable(P.toml)) fs.rmSync(P.toml); note('mcp-codex', true, t('cli.done.toml', { path: P.toml })); }
     }
   } catch (e) { note('mcp-codex', false, String(e.message || e)); }
   for (const [id, f] of [['mcp-antigravity', P.gemini], ['mcp-cursor', P.cursor]]) {
@@ -240,7 +241,7 @@ export function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
       if (!jsonInstalled(f)) continue;
       const root = readJson(f); delete root.mcpServers.pigeon;
       safeWrite(f, JSON.stringify(root, null, 2) + '\n');
-      note(id, true, `去掉了 ${f} 里的 pigeon`);
+      note(id, true, t('data.done.mcp', { path: f }));
     } catch (e) { note(id, false, String(e.message || e)); }
   }
   try {
@@ -254,13 +255,13 @@ export function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
       if (!Object.keys(hooks).length) delete top.hooks;
       if (!Object.keys(top).length && deletable(P.hooks)) fs.rmSync(P.hooks);
       else fs.writeFileSync(P.hooks, JSON.stringify(top, null, 2) + '\n');
-      note('codex-hooks', true, `去掉了 ${P.hooks} 里 Pigeon 的条目`);
+      note('codex-hooks', true, t('data.done.hooks', { path: P.hooks }));
     }
   } catch (e) { note('codex-hooks', false, String(e.message || e)); }
 
   // 有一处没去掉就整个停下：什么都不删（删了那份配置会指着不存在的文件，那个应用每次都报错）
   if (out.some(r => !r.ok)) {
-    note('stopped', false, '上面这处没能自动去掉，所以这次什么都没删。照提示手动删掉那一段，再跑一次 pigeon data --reset --yes');
+    note('stopped', false, t('cli.done.stopped'));
     return out;
   }
   // 去掉后只剩空壳的 JSON 配置（多半是 Pigeon 新建的）：删掉，和没装过一样
@@ -282,17 +283,17 @@ export function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
     const cmd = spawnSync('/bin/ps', ['-o', 'command=', '-p', String(p)], { encoding: 'utf8' }).stdout || '';
     if (cmd.includes('pigeon.mjs')) { try { process.kill(p, 'SIGTERM'); stopped++; } catch {} }
   }
-  if (stopped) note('busy', true, `停掉了 ${stopped} 个还在跑的 Pigeon 后台进程`);
+  if (stopped) note('busy', true, t('data.done.busy', { n: stopped }));
 
   // Claude Code 插件：勾了才做，用它自己的命令
   if (claudePlugin && claudeInstalled(P)) {
     const cli = claudeCLI();
-    if (!cli) note('claude-plugin', false, '没找到 claude 命令行，请在 Claude Code 里用 /plugin 卸掉');
+    if (!cli) note('claude-plugin', false, t('cli.done.noClaude'));
     else {
       const env = { ...process.env, HOME: home() };
       const r = CLAUDE_CMDS.map(a => spawnSync(cli, a, { env, encoding: 'utf8', timeout: 60000 }));
       const ok = r[0].status === 0 && !claudeInstalled(P);
-      note('claude-plugin', ok, ok ? '用 Claude Code 的命令卸掉了插件' : `卸插件失败：${(r[0].stderr || r[0].stdout || '').trim().slice(0, 200)}`);
+      note('claude-plugin', ok, ok ? t('cli.done.claude') : t('data.done.claudeFailed', { error: (r[0].stderr || r[0].stdout || '').trim().slice(0, 200) }));
     }
   }
 
@@ -303,23 +304,23 @@ export function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
   if (realHome()) spawnSync('/usr/bin/defaults', ['delete', BUNDLE], { stdio: 'ignore' });
   for (const p of del) {
     if (!exists(p)) continue;
-    if (!deletable(p) && !(p === pigeonDir() && customDirOk())) { note('delete', false, `${p} 不在 HOME 里，没删`); continue; }
-    try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { note('delete', false, `删 ${p} 失败：${e.message}`); }
+    if (!deletable(p) && !(p === pigeonDir() && customDirOk())) { note('delete', false, t('cli.done.notHome', { path: p })); continue; }
+    try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { note('delete', false, t('data.done.deleteFailed', { path: p, error: e.message })); }
   }
-  note('files', true, '删掉了 Pigeon 的数据目录、设置、偏好、网页数据和配置备份');
+  note('files', true, t('data.done.files'));
   return out;
 }
 
 /* ---------- 命令 ---------- */
-const ACTION = { delete: '删掉', strip: '只去掉我们加的那一段', unregister: '取消', keep: '不会动', manual: '要你自己处理', auto: '退出后自动放开' };
+const ACTION = a => (['delete', 'strip', 'unregister', 'keep', 'manual', 'auto'].includes(a) ? t(`cli.action.${a}`) : a);
 const fmtSize = n => (n == null ? '' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 function print(inv) {
-  const lines = [`Pigeon 在这台 Mac 上留下的东西（HOME=${inv.home}${inv.testHome ? '，测试环境' : ''}）：`];
+  const lines = [t(inv.testHome ? 'cli.data.headerTest' : 'cli.data.header', { home: inv.home })];
   for (const it of inv.items) {
-    if (!it.exists && it.action !== 'keep' && it.action !== 'manual') { lines.push(`- [没有] ${it.title}`); continue; }
-    const extra = [it.size ? fmtSize(it.size) : '', it.count ? `${it.count} 个` : '', it.detail || ''].filter(Boolean).join('，');
-    lines.push(`- [${ACTION[it.action] || it.action}] ${it.title}${extra ? `（${extra}）` : ''}`);
+    if (!it.exists && it.action !== 'keep' && it.action !== 'manual') { lines.push(`- [${t('cli.data.none')}] ${it.title}`); continue; }
+    const extra = [it.size ? fmtSize(it.size) : '', it.count ? t('cli.data.count', { n: it.count }) : '', it.detail || ''].filter(Boolean).join(t('cli.sep'));
+    lines.push(`- [${ACTION(it.action)}] ${it.title}${extra ? t('cli.data.extra', { extra }) : ''}`);
     for (const p of it.paths || []) lines.push(`    ${p}`);
     for (const c of it.commands || []) lines.push(`    $ ${c}`);
   }
@@ -327,28 +328,30 @@ function print(inv) {
 }
 
 export async function dataCmd(args) {
+  // 给脚本用的 --json 不跟着语言走，清单里的字总是简体
+  if (args.json) setLang(SOURCE);
   const appUp = !!(await request('GET', '/api/data', null, 3000))?.json?.items;
   // 应用开着但没有这个接口（旧版）：命令行清了，应用退出时又会把设置、窗口位置写回去，登录项也去不掉
   if (!appUp && (await request('GET', '/api/settings', null, 2000))?.status === 200 && args.reset) {
-    console.log('Pigeon 应用开着，但这一版的应用不会清理。先退出 Pigeon（菜单栏图标 → 退出），再跑一次 pigeon data --reset --yes。');
+    console.log(t('cli.data.oldApp'));
     return 2;
   }
   const inv = appUp ? (await request('GET', '/api/data', null, 5000)).json : inventory();
   if (!args.reset) {
     if (args.json) console.log(JSON.stringify({ ...inv, via: appUp ? 'app' : 'cli' }, null, 2));
-    else { print(inv); console.log(`\n要清理就加 --reset --yes${appUp ? '（应用开着：交给应用清，清完它会退出）' : '（应用没开：命令行清能清的那部分）'}。`); }
+    else { print(inv); console.log('\n' + t(appUp ? 'cli.data.hintApp' : 'cli.data.hintCli')); }
     return 0;
   }
-  if (!args.yes) { print(inv); console.log('\n上面标“删掉”“只去掉”的会被处理。确认要清理，再加 --yes。'); return 1; }
+  if (!args.yes) { print(inv); console.log('\n' + t('cli.data.confirm')); return 1; }
   const opts = { claudePlugin: !!args['claude-plugin'], devLeftover: !!args['dev-leftover'] };
   const resp = appUp ? (await request('POST', '/api/data/reset', { confirm: 'reset', ...opts }, 120000))?.json : null;
   const results = appUp ? resp?.results : resetLocal(opts);
-  if (!results) { console.log('应用没回话，清理可能没做完。退出 Pigeon 后再跑一次 pigeon data --reset --yes。'); return 2; }
+  if (!results) { console.log(t('cli.data.noReply')); return 2; }
   if (args.json) console.log(JSON.stringify({ via: appUp ? 'app' : 'cli', results }, null, 2));
   else {
     for (const r of results) console.log(`${r.ok ? '✓' : '✗'} ${r.detail}`);
     const stopped = results.some(r => r.id === 'stopped');
-    if (!stopped) console.log(appUp ? (resp?.quitting === false ? '应用没有退出。' : '应用正在退出，退出后会再扫一遍。') : '清理完了。登录项、通知授权这些命令行动不了的，见上面的清单。');
+    if (!stopped) console.log(appUp ? (resp?.quitting === false ? t('cli.data.notQuit') : t('cli.data.quitting')) : t('cli.data.done'));
   }
   return results.every(r => r.ok) ? 0 : 1;
 }

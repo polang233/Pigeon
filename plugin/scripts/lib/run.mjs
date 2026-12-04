@@ -1,6 +1,7 @@
 // pigeon run：Claude 把活交给 Codex 时统一走这里。
 // 读设置拼 codex exec 参数，处理 Codex 的老毛病（stdin 卡死、超时、噪音输出、图片不在项目里），
 // 把执行过程实时报给 Pigeon 应用（PigeonRun 事件），最后只把精简结果交还给 Claude。
+import { t } from './i18n.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -322,11 +323,11 @@ function claudeDesktopCommand() {
       try {
         if (!fs.statSync(p).isFile()) continue;
         fs.accessSync(p, fs.constants.X_OK);
-        return `Claude 桌面应用自带（${p}）`;
+        return t('cli.doctor.claudeDesktop', { path: p });
       } catch {}
     }
   }
-  return fs.existsSync('/Applications/Claude.app') ? '没在 PATH 里，可以在 Claude 桌面应用的 Code 页里用' : '没找到命令';
+  return fs.existsSync('/Applications/Claude.app') ? t('cli.doctor.claudeNoPath') : t('cli.doctor.claudeNone');
 }
 
 function claudeSetup() {
@@ -352,17 +353,17 @@ export async function doctor() {
   const agyApp = agentapiBin();
   const agyLive = agyApp ? agyHub() : null;
   const lines = [
-    `Node.js：${process.version}${zstdOk ? '' : '（提示：低于 v22.15，读取 DeepSeek Harness 对话需要 v22.15+）'}`,
-    `Claude Code：${claude.cmd}；Pigeon 插件/hook：${claude.plugin ? '已配置' : '未检测到（请在 Claude Code 里安装 pigeon 插件）'}`,
-    `codex 命令：${bin || '没找到'}`,
-    `Codex 登录：${{ true: '已登录', false: '没登录（打开 ChatGPT 桌面应用登录，或者在终端跑 codex login）', null: '判断不了' }[String(codexLoggedIn(bin))]}`,
-    `Codex 桌面应用：${codexAppRunning() ? '在运行' : '没开（本机消息会排队等它打开；远程发送用不了）'}`,
-    `DeepSeek Harness（dsh）：${dsh || '未检测到'}`,
-    `Antigravity：命令行 agy ${agy || '未装'}；应用 agentapi ${agyApp ? (agyLive ? '在运行' : '已安装但未打开') : '未装'}`,
-    `Pigeon 应用：${app ? '在运行' : '没开（不影响命令行调用，只是没有画面）'}`,
-    `中继站：${post.relayThread || '还没设置'}（详细检查：pigeon relay check）`,
+    t('cli.doctor.node', { v: process.version }) + (zstdOk ? '' : t('cli.doctor.nodeOld')),
+    t('cli.doctor.claude', { cmd: claude.cmd, plugin: claude.plugin ? t('cli.doctor.configured') : t('cli.doctor.pluginMissing') }),
+    t('cli.doctor.codexCmd', { v: bin || t('common.notFound') }),
+    t('cli.doctor.codexLogin', { v: { true: t('cli.doctor.loggedIn'), false: t('cli.doctor.loggedOut'), null: t('cli.doctor.unknown') }[String(codexLoggedIn(bin))] }),
+    t('cli.doctor.codexApp', { v: codexAppRunning() ? t('cli.doctor.running') : t('cli.doctor.codexAppOff') }),
+    t('cli.doctor.dsh', { v: dsh || t('cli.doctor.notDetected') }),
+    t('cli.doctor.agy', { cli: agy || t('cli.doctor.notInstalled'), app: agyApp ? (agyLive ? t('cli.doctor.running') : t('cli.doctor.installedClosed')) : t('cli.doctor.notInstalled') }),
+    t('cli.doctor.app', { v: app ? t('cli.doctor.running') : t('cli.doctor.appOff') }),
+    t('cli.doctor.relay', { v: post.relayThread || t('cli.doctor.relayNone') }),
   ];
-  if (app && app.json && app.json.codex) lines.push(`Codex 状态：${app.json.codex.detail}`);
+  if (app && app.json && app.json.codex) lines.push(t('cli.doctor.codexState', { v: app.json.codex.detail }));
   console.log(lines.join('\n'));
   return bin ? 0 : 3;
 }
