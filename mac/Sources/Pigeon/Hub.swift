@@ -52,6 +52,8 @@ final class Hub: @unchecked Sendable {
     var pluginScriptsOverride: URL?
     var opener: @Sendable ([String]) -> (Bool, String) = Hub.defaultOpener
     var magpieFetch: @Sendable (String) async throws -> Data = Magpie.liveFetch
+    /// 清理数据后退出（设置 → 数据）。测试里换成不退出的，免得把测试进程退掉
+    var quitter: @Sendable ([URL]) -> Void = DataReset.quitAfterReset
 
     /// 任务和等待状态变了、或者需要发通知时调用（在 queue 上）。
     var onWatch: (@Sendable (Watch.Snapshot, Watch.Alert?) -> Void)?
@@ -278,6 +280,12 @@ final class Hub: @unchecked Sendable {
         case ("POST", "/api/autostart"):
             handleAutostart(req, conn: conn, keepAlive: keepAlive)
         case (_, "/api/autostart"):
+            methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("GET", "/api/data"):
+            handleDataList(conn: conn, keepAlive: keepAlive)
+        case ("POST", "/api/data/reset"):
+            handleDataReset(req, conn: conn, keepAlive: keepAlive)
+        case (_, "/api/data"), (_, "/api/data/reset"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/mcp"):
             respondJSON(conn, MCPInstall.body(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()), keepAlive: keepAlive)

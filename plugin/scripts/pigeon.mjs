@@ -6,6 +6,7 @@ import { parseArgs } from './lib/common.mjs';
 import { run, settingsCmd, doctor } from './lib/run.mjs';
 import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
+import { dataCmd } from './lib/reset.mjs';
 
 const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。
 
@@ -38,6 +39,8 @@ const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也�
   pigeon mcp [--client codex|antigravity|cursor|dsh]   以统一 MCP 服务（stdio JSON-RPC）运行
   pigeon settings   看当前设置
   pigeon doctor     检查 Codex 能不能用
+  pigeon data [--json]   列出 Pigeon 在这台 Mac 上留下的文件和改动
+  pigeon data --reset --yes [--claude-plugin] [--dev-leftover]   清理（应用开着时交给应用清，清完它退出）
   pigeon open <对话id>   在 Codex 应用里打开对话`;
 
 export async function main(argv) {
@@ -47,6 +50,7 @@ export async function main(argv) {
     case 'run': return run(args);
     case 'settings': return settingsCmd();
     case 'doctor': return doctor();
+    case 'data': return dataCmd(args);
     case 'open':
       if (!args._[0]) { console.error('用法：pigeon open <对话id>'); return 64; }
       execFileSync('open', [`codex://threads/${args._[0]}`]);
