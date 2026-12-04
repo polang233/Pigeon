@@ -1,6 +1,10 @@
 // 演示模式里的“接入 agent”：能添加的几家（和插件 plugin/scripts/lib/catalog.mjs 的描述一样，web/test/agents.test.mjs 对着查）、
 // 示例的配置文件原文、几笔“改过的文件”。全是编的，路径用 /Users/you。
 // 演示里加一项时的“改之后”用 demoAfter 粗略算一下（真的是插件的 cfgedit.mjs 按文字改，保留注释格式）。
+// 描述里给人看的几句（一句介绍、位置的名字、怎么接、怎么生效）读的时候按统一的键取词（labels.js 的 catText），换了语言读到的就是新的；
+// 下面写的是简体原文，和插件对着查的也是它。示例台账里的“为什么改”同样读的时候才取词。
+import { t } from '../i18n.js';
+import { catText } from '../core/labels.js';
 
 export const CATALOG = [
   { id: 'claude', name: 'Claude Code', short: 'Claude', color: '#d97757', letter: 'C', receive: 'none',
@@ -34,15 +38,25 @@ export const CATALOG = [
     blurb: 'VS Code 里的 Cline 插件。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
     places: [{ id: 'config', label: 'Cline（VS Code 插件）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json', restart: '在 Cline 的 MCP 面板里重新连一下' }] },
 ];
+// 把描述里给人看的字换成读的时候才取词的 getter（照样能展开、能比对）
+const textAt = (o, k, key) => { const text = o[k]; Object.defineProperty(o, k, { get: () => catText(key, text), enumerable: true, configurable: true }); };
+for (const f of CATALOG) {
+  textAt(f, 'blurb', `agents.${f.id}.blurb`);
+  for (const p of f.places) {
+    textAt(p, 'label', `agents.${f.id}.place.${p.id}`);
+    for (const k of ['how', 'restart']) if (k in p) textAt(p, k, `agents.${f.id}.place.${p.id}.${k}`);
+  }
+}
 
 export const WRAPPER = '/Users/you/.pigeon/pigeon-mcp';
 const CONTAINER = { copilot: 'servers' };
 
 // 示例原文：Cursor 里已经有别的服务和注释，VS Code 的有 inputs，Gemini CLI 的是空文件，Codex 的有别的表
+// （示例里的注释是演示内容，读的时候按界面语言取词）
 export const FILES = {
-  '~/.cursor/mcp.json': '{\n  // 我自己的\n  "mcpServers": {\n    "figma": { "command": "npx", "args": ["figma-mcp"] }\n  }\n}\n',
+  get '~/.cursor/mcp.json'() { return `{\n  // ${t('sample.agents.file.mine')}\n  "mcpServers": {\n    "figma": { "command": "npx", "args": ["figma-mcp"] }\n  }\n}\n`; },
   '~/Library/Application Support/Code/User/mcp.json': '{\n\t"servers": {},\n\t"inputs": []\n}\n',
-  '~/.codex/config.toml': 'model = "gpt-5.5"\n\n# 我的服务\n[mcp_servers.node_repl]\ncommand = "node"\n',
+  get '~/.codex/config.toml'() { return `model = "gpt-5.5"\n\n# ${t('sample.agents.file.myServers')}\n[mcp_servers.node_repl]\ncommand = "node"\n`; },
   '~/Library/Application Support/Claude/claude_desktop_config.json': '{\n  "preferences": {\n    "quickEntryShortcut": "off"\n  }\n}\n',
 };
 
@@ -81,22 +95,23 @@ export function demoAgents(now = Date.now()) {
       status: Object.fromEntries(f.places.map(p => [p.id, p.kind === 'manual' ? { kind: 'manual' } : { kind: p.kind, file: p.file, present: (added[f.id] || []).includes(p.id) }])),
     })),
     custom: [],
-    other: { id: 'other', name: '别的支持 MCP 的客户端' },
+    other: { id: 'other', get name() { return catText('agents.other.name', '别的支持 MCP 的客户端'); } },
   };
 }
 
 export function demoChanges(now = Date.now()) {
-  const cursorBefore = FILES['~/.cursor/mcp.json'], cursorF = CATALOG.find(f => f.id === 'cursor');
-  const cursorAfter = demoAfter(cursorF, cursorF.places[0], cursorBefore);
-  const tomlBefore = FILES['~/.codex/config.toml'], codexF = CATALOG.find(f => f.id === 'codex');
+  // 示例原文里有注释，跟着界面语言变：几份原文都是读的时候才算
+  const cursorF = CATALOG.find(f => f.id === 'cursor'), codexF = CATALOG.find(f => f.id === 'codex');
+  const cursorBefore = () => FILES['~/.cursor/mcp.json'], cursorAfter = () => demoAfter(cursorF, cursorF.places[0], cursorBefore());
+  const tomlBefore = () => FILES['~/.codex/config.toml'];
   return [
-    { id: '20261203-101500-a1b2c3', at: now - 26 * H, file: '~/.cursor/mcp.json', why: '添加 Cursor：在「Cursor（编辑器和 cursor-agent 命令行共用）」的配置里加上 Pigeon MCP', agent: 'cursor', op: 'add', effect: 'add', now: 'changed',
-      beforeText: cursorBefore, afterText: cursorAfter, currentText: cursorAfter.replace('"figma-mcp"', '"figma-mcp", "--dark"') },
-    { id: '20261202-093000-d4e5f6', at: now - 49 * H, file: '~/.codex/config.toml', why: '添加 Codex：在「Codex 应用和 codex 命令行（共用这一份）」的配置里加上 Pigeon MCP', agent: 'codex', op: 'add', effect: 'add', now: 'same',
-      beforeText: tomlBefore, afterText: demoAfter(codexF, codexF.places[0], tomlBefore) },
-    { id: '20261202-092900-0a0b0c', at: now - 49.1 * H, file: '~/.codex/hooks.json', why: '打开“接收 Codex 自己的事件”：在 hooks.json 里加上 8 条指向 Pigeon 转发脚本的回调', agent: 'codex', op: 'add', effect: 'add', kind: 'hooks', now: 'same',
+    { id: '20261203-101500-a1b2c3', at: now - 26 * H, file: '~/.cursor/mcp.json', get why() { return t('demo.chg.add', { name: cursorF.name, place: cursorF.places[0].label }); }, agent: 'cursor', op: 'add', effect: 'add', now: 'changed',
+      get beforeText() { return cursorBefore(); }, get afterText() { return cursorAfter(); }, get currentText() { return cursorAfter().replace('"figma-mcp"', '"figma-mcp", "--dark"'); } },
+    { id: '20261202-093000-d4e5f6', at: now - 49 * H, file: '~/.codex/config.toml', get why() { return t('demo.chg.add', { name: codexF.name, place: codexF.places[0].label }); }, agent: 'codex', op: 'add', effect: 'add', now: 'same',
+      get beforeText() { return tomlBefore(); }, get afterText() { return demoAfter(codexF, codexF.places[0], tomlBefore()); } },
+    { id: '20261202-092900-0a0b0c', at: now - 49.1 * H, file: '~/.codex/hooks.json', get why() { return t('sample.agents.why.hooks', { n: 8 }); }, agent: 'codex', op: 'add', effect: 'add', kind: 'hooks', now: 'same',
       beforeText: null, afterText: '{\n  "hooks" : {\n    "Stop" : [\n      { "hooks" : [ { "command" : "\\"/Users/you/.pigeon/codex-hook.sh\\"", "type" : "command" } ] }\n    ]\n  }\n}' },
-    { id: '20261128-180000-9f9f9f', at: now - 150 * H, file: '~/.gemini/config/mcp_config.json', why: '0.5.0 之前 Pigeon 改这个文件前留的备份（原来放在文件旁边，叫 .pigeon-bak）', agent: '', op: 'legacy', effect: '', kind: 'legacy', now: 'unknown',
+    { id: '20261128-180000-9f9f9f', at: now - 150 * H, file: '~/.gemini/config/mcp_config.json', get why() { return t('sample.agents.why.legacy'); }, agent: '', op: 'legacy', effect: '', kind: 'legacy', now: 'unknown',
       beforeText: '', afterText: null, currentText: '' },
   ];
 }

@@ -1,7 +1,7 @@
 // 演示后端：在内存里模拟“真的去做”。数据来自 data/mock.js，方法马上返回结果。
 // 应用模式换成 backend/live.js，方法名和返回的样子一样（那边返回 Promise）。
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
-import { AGENTS, AG, APP } from '../core/labels.js';
+import { AGENTS, AG, APP, catText } from '../core/labels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, askOn, isPaused, online, endOf, removalImpact, validLead, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
 import { targets, routeOf } from '../core/route.js';
 import { kindsIn } from '../core/secrets.js';
@@ -211,13 +211,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     planAgent({ agent, places = [], name = '' }) {
       if (agent === 'other' || /^x-/.test(agent)) {
         const id = /^x-/.test(agent) ? agent : 'x-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
-        if (id === 'x-') return { ok: false, error: '给它起个名字（字母或数字），Pigeon 用它认出是谁' };
+        if (id === 'x-') return { ok: false, error: t('demo.agents.needName') };
         const args = ['--client', id];
-        return { ok: true, agent: id, custom: true, name, files: [], manual: [{ id: 'manual', label: '自己加进它的 MCP 配置',
+        return { ok: true, agent: id, custom: true, name, files: [], manual: [{ id: 'manual', label: t('agents.custom.manualLabel'),
           json: JSON.stringify({ mcpServers: { pigeon: { command: WRAPPER, args } } }, null, 2), command: `${WRAPPER} ${args.join(' ')}`,
           toml: `[mcp_servers.pigeon]\ncommand = "${WRAPPER}"\nargs = ["--client", "${id}"]\n` }] };
       }
-      const f = CATALOG.find(x => x.id === agent); if (!f) return { ok: false, error: `不认识这个 agent：${agent}` };
+      const f = CATALOG.find(x => x.id === agent); if (!f) return { ok: false, error: t('demo.agents.unknown', { agent }) };
       const pick = f.places.filter(p => p.kind !== 'manual' && (places.length ? places.includes(p.id) : !p.optional));
       const files = pick.map(p => { const before = FILES[p.file] ?? null; return { place: p.id, label: p.label, file: p.file, kind: p.kind, before, after: demoAfter(f, p, before), exists: before != null, already: false, same: false, restart: p.restart || '' }; });
       const manual = f.places.filter(p => p.kind === 'manual' && (!places.length || places.includes(p.id) || !p.optional)).map(p => ({ id: p.id, label: p.label, how: p.how || '',
@@ -232,7 +232,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       else {
         const w = ag.wire.agents.find(x => x.id === p.agent);
         w.added = { at: now, places, by: 'app' }; w.prefs = { ...w.prefs, ...(body.send ? { send: body.send } : {}), ...(body.read ? { read: body.read } : {}) };
-        for (const fp of p.files) { w.status[fp.place] = { ...w.status[fp.place], present: true }; ag.chg.unshift({ id: `demo-${++seq}`, at: now, file: fp.file, why: `添加 ${p.name}：在「${fp.label}」的配置里加上 Pigeon MCP`, agent: p.agent, op: 'add', effect: 'add', now: 'same', beforeText: fp.before, afterText: fp.after }); }
+        for (const fp of p.files) { w.status[fp.place] = { ...w.status[fp.place], present: true }; ag.chg.unshift({ id: `demo-${++seq}`, at: now, file: fp.file, get why() { return t('demo.chg.add', { name: p.name, place: catText(`agents.${p.agent}.place.${fp.place}`, fp.label) }); }, agent: p.agent, op: 'add', effect: 'add', now: 'same', beforeText: fp.before, afterText: fp.after }); }
       }
       be.reloadAgents(); if (st.CHG) be.loadChanges();
       return { ok: true, agent: p.agent, results: p.files.map(x => ({ place: x.place, file: x.file, ok: true, changed: true })), manual: p.manual };
@@ -246,7 +246,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         for (const [pid, s0] of Object.entries(w.status)) if (s0.present) {
           s0.present = false; const fp = CATALOG.find(x => x.id === agent).places.find(x => x.id === pid);
           const before = FILES[fp.file] ?? '';
-          ag.chg.unshift({ id: `demo-${++seq}`, at: clock(), file: fp.file, why: `移除 ${w.name}：去掉「${fp.label}」配置里的 Pigeon MCP`, agent, op: 'remove', effect: 'remove', now: 'same', beforeText: demoAfter(w, fp, before), afterText: before });
+          ag.chg.unshift({ id: `demo-${++seq}`, at: clock(), file: fp.file, get why() { return t('demo.chg.remove', { name: w.name, place: fp.label }); }, agent, op: 'remove', effect: 'remove', now: 'same', beforeText: demoAfter(w, fp, before), afterText: before });
         }
         w.added = null;
       }
@@ -263,17 +263,18 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       const w = [...ag.wire.agents, ...ag.wire.custom].find(x => x.id === id); if (w) w.prefs = { ...w.prefs, [k]: v };
       be.reloadAgents(); return null;
     },
-    loadChanges() { st.CHG = { ...(st.CHG || {}), list: ag.chg.map(({ beforeText, afterText, currentText, ...e }) => e), busy: false, err: '' }; emit('CHG'); },
+    // 列表里的一笔照原样带着 getter（“为什么改”读的时候才取词，换了语言跟着变），只去掉三份原文
+    loadChanges() { st.CHG = { ...(st.CHG || {}), list: ag.chg.map(e => { const o = Object.defineProperties({}, Object.getOwnPropertyDescriptors(e)); delete o.beforeText; delete o.afterText; delete o.currentText; return o; }), busy: false, err: '' }; emit('CHG'); },
     showChange(id) { const e = ag.chg.find(x => x.id === id); return e ? { ...e, currentText: e.currentText ?? (e.now === 'same' ? e.afterText : e.currentText) } : null; },
     restoreChange(id, force = false) {
-      const e = ag.chg.find(x => x.id === id); if (!e) return { ok: false, error: '没有这一笔' };
-      if (e.op === 'legacy' && !force) return { ok: false, needForce: true, error: '这是 0.5.0 之前留的旧备份，不知道当时改了哪几行。要整份换回旧的样子（会盖掉之后的改动），请确认后再来' };
+      const e = ag.chg.find(x => x.id === id); if (!e) return { ok: false, error: t('demo.chg.noSuch') };
+      if (e.op === 'legacy' && !force) return { ok: false, needForce: true, error: t('demo.chg.legacyNeedForce') };
       e.restoredBy = `demo-${++seq}`;
       const how = e.now === 'same' || e.op === 'legacy' ? 'whole' : 'surgical';
-      ag.chg.unshift({ id: e.restoredBy, at: clock(), file: e.file, why: `还原 ${e.id}：${e.why}`, agent: e.agent, op: 'restore', effect: e.effect === 'add' ? 'remove' : 'add', now: 'same', beforeText: e.currentText ?? e.afterText, afterText: how === 'whole' ? e.beforeText : (e.currentText || '').replace(/,\n\s*"pigeon"[\s\S]*?\n\s*\]\n\s*\}/, '') });
+      ag.chg.unshift({ id: e.restoredBy, at: clock(), file: e.file, get why() { return t('demo.chg.restore', { id: e.id, why: e.why }); }, agent: e.agent, op: 'restore', effect: e.effect === 'add' ? 'remove' : 'add', now: 'same', beforeText: e.currentText ?? e.afterText, afterText: how === 'whole' ? e.beforeText : (e.currentText || '').replace(/,\n\s*"pigeon"[\s\S]*?\n\s*\]\n\s*\}/, '') });
       if (e.effect === 'add' && e.agent) { const w = ag.wire?.agents.find(x => x.id === e.agent); if (w) for (const s0 of Object.values(w.status)) if (s0.file === e.file) s0.present = false; be.reloadAgents(); }
       be.loadChanges();
-      return { ok: true, how, note: how === 'whole' ? '文件从那以后没被动过，整份换回了改之前的样子（示例）' : '文件在那之后改过，只撤掉了 Pigeon 加的那几行，别的照现在的样子留着（示例）' };
+      return { ok: true, how, note: t(how === 'whole' ? 'demo.chg.restoredWhole' : 'demo.chg.restoredSurgical') };
     },
     loadCodexHooks() { emit('HOOKS'); },
     setCodexHooks(enable) { st.HOOKS = lazy({ ...(st.HOOKS || {}), installed: !!enable, working: !!enable, detail: tk(enable ? 'demo.hooks.received' : 'demo.hooks.notInstalled') }); emit('HOOKS'); return st.HOOKS; },

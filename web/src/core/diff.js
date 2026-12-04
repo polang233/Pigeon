@@ -1,5 +1,6 @@
 // 按行比对：Pigeon 改别人的配置前给你看“改之前 → 改之后”，改过的文件里看对比都用它。
 // 和插件 plugin/scripts/lib/ledger.mjs 的 lineDiff、hunks 是同一个算法（配置文件小，用最长公共子序列）。纯函数，不碰 DOM。
+import { t } from '../i18n.js';
 
 // 返回 [{ t: ' ' | '+' | '-', s, a, b }]，a、b 是这一行在改之前、改之后的行号（从 1 数，没有就是 0）
 export function lineDiff(before, after) {
@@ -7,7 +8,7 @@ export function lineDiff(before, after) {
   // 文件末尾的换行不算一行（只差末尾换行时看不出来，这种很少见）
   if (A.at(-1) === '') A.pop();
   if (B.at(-1) === '') B.pop();
-  if (A.length * B.length > 4e6) return [{ t: '-', s: `（${A.length} 行）`, a: 1, b: 0 }, { t: '+', s: `（${B.length} 行，文件太大，不逐行比了）`, a: 0, b: 1 }];
+  if (A.length * B.length > 4e6) return [{ t: '-', s: t('changes.diff.lines', { n: A.length }), a: 1, b: 0 }, { t: '+', s: t('changes.diff.tooBig', { n: B.length }), a: 0, b: 1 }];
   const n = A.length, m = B.length, L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   const out = [];

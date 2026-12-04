@@ -1,7 +1,7 @@
 // 界面上的固定说法：agent 名字、状态、思考强度、任务状态和原因。不是示例数据，正式版也是这些。
 // 纯数据，不碰 DOM。颜色只写 CSS 变量的名字，色值只在 app.css 里有一份。
 // 给人看的名字写成 tk('键')，表用 lazy() 包着：读的时候才按当前语言取词（见 ../i18n.js），换了语言不用重建。
-import { tk, lazy } from '../i18n.js';
+import { tk, lazy, t, has } from '../i18n.js';
 
 // 能接进来的 agent，按这个顺序排（刘海的光带也是这个顺序）
 export const AGENTS = ['claude', 'codex', 'cursor', 'dsh', 'antigravity'];
@@ -66,3 +66,7 @@ export const SKINS = lazy([['plain', tk('skin.plain')], ['manor', tk('skin.manor
 export const SETTINGS0 = { lang: 'system', theme: 'system', palette: 'classic', scene: 'on', lines: 'pixel', notch: 'on', quota: 'hover', secrets: 'warn', skin: 'plain', crossTimeoutSec: 90, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto', bars: [] };
 // 纯外观的设置：只记在浏览器里，不进应用的设置文件（契约“第一版重构补充的接口”）
 export const LOOKS = ['theme', 'palette', 'scene', 'lines', 'skin'];
+
+// agent 描述（插件 catalog.mjs 里的一句介绍、位置的名字、怎么接、怎么生效）显示时按统一的键取词（agents.<id>.blurb、agents.<id>.place.<位置>……），
+// 词表里没有就用描述里的原文（自己接的客户端、以后新加的几家）
+export const catText = (key, text) => (has(key) ? t(key) : text);
