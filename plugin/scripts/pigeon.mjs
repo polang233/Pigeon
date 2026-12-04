@@ -7,6 +7,7 @@ import { run, settingsCmd, doctor } from './lib/run.mjs';
 import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
 import { dataCmd } from './lib/reset.mjs';
+import { agentsCmd, changesCmd } from './lib/agentscmd.mjs';
 
 const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。
 
@@ -36,7 +37,18 @@ const HELP = `Pigeon（信鸽）：让 agent 互相发消息，跨工具，也�
 把活交给 Codex：
   pigeon run --kind image|code|review|general --title "标题" [--cwd 目录] --brief-file 任务说明.md [--temp|--keep] [--reason "<为什么交给它>"]
   pigeon run --kind review -- 直接写任务说明
-  pigeon mcp [--client codex|antigravity|cursor|dsh]   以统一 MCP 服务（stdio JSON-RPC）运行
+  pigeon mcp [--client <agent> --place <位置>]   以统一 MCP 服务（stdio JSON-RPC）运行；--client 是哪一家（codex、cursor、gemini……）
+
+接入 agent（改别的应用的配置都记在台账里，能看对比、能还原）：
+  pigeon agents [list]                    能添加的 agent、哪些已添加、最近一次连上来是什么时候
+  pigeon agents plan <id> [--places a,b]  先看添加会改哪个文件、加哪几行（不写）
+  pigeon agents add <id> [--places a,b] [--send ask|yes|no] [--read off|masked]   添加：只往它的配置里加 Pigeon 那一项
+  pigeon agents remove <id> | --all       移除：只去掉 Pigeon 加的那一项
+  pigeon agents test <id>                 试一下：入口脚本能不能用、它最近一次连上来的时间和客户端名
+  pigeon agents set <id> [--send …] [--read …]   它能不能派活（先问我 / 直接派 / 不行）、能不能读别家的对话（关 / 打码后能读）
+  pigeon changes [list]                   Pigeon 改过的文件，一笔一行
+  pigeon changes show <id>                这一笔改之前和改之后的对比
+  pigeon changes restore <id> [--force]   还原到改之前；文件后来又改过时只撤掉 Pigeon 那一项
   pigeon settings   看当前设置
   pigeon doctor     检查 Codex 能不能用
   pigeon data [--json]   列出 Pigeon 在这台 Mac 上留下的文件和改动
@@ -51,6 +63,8 @@ export async function main(argv) {
     case 'settings': return settingsCmd();
     case 'doctor': return doctor();
     case 'data': return dataCmd(args);
+    case 'agents': return agentsCmd(args);
+    case 'changes': return changesCmd(args);
     case 'open':
       if (!args._[0]) { console.error('用法：pigeon open <对话id>'); return 64; }
       execFileSync('open', [`codex://threads/${args._[0]}`]);

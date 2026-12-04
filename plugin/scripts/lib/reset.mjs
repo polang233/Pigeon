@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { request, pigeonDir, codexHome, journalFile, runsDir } from './common.mjs';
+import { CATALOG, expand } from './catalog.mjs';
+import { placeStatus, remove } from './connect.mjs';
+import { changesDir } from './ledger.mjs';
 
 const BUNDLE = 'dev.polang.pigeon';
 const home = () => process.env.HOME || os.homedir();
@@ -67,93 +70,6 @@ function measure(p) {
 const countIn = (dir, suffix = '') => { try { return fs.readdirSync(dir).filter(n => !suffix || n.endsWith(suffix)).length; } catch { return 0; } };
 const backupOf = f => { let r = f; try { r = fs.realpathSync(f); } catch {} return r + '.pigeon-bak'; };
 
-/* ---------- Codex 的 config.toml：只认表头，和 MCPInstall.swift 同一套规则 ---------- */
-function readDotted(s) {
-  let i = 0; const keys = [];
-  const ws = () => { while (s[i] === ' ' || s[i] === '\t') i++; };
-  for (;;) {
-    ws();
-    const c = s[i];
-    if (c == null) return null;
-    if (c === '"' || c === "'") {
-      i++; let k = '', closed = false;
-      while (i < s.length) {
-        const ch = s[i++];
-        if (ch === c) { closed = true; break; }
-        if (c === '"' && ch === '\\') { if (i >= s.length) return null; k += s[i++]; continue; }
-        k += ch;
-      }
-      if (!closed) return null;
-      keys.push(k);
-    } else {
-      let k = '';
-      while (i < s.length && /[A-Za-z0-9_-]/.test(s[i])) k += s[i++];
-      if (!k) return null;
-      keys.push(k);
-    }
-    ws();
-    if (s[i] !== '.') return { keys, rest: s.slice(i) };
-    i++;
-  }
-}
-export function tomlHeader(line) {
-  let s = line.trim();
-  if (!s.startsWith('[')) return null;
-  const dbl = s.startsWith('[[');
-  const r = readDotted(s.slice(dbl ? 2 : 1));
-  if (!r || r.rest[0] !== ']') return null;
-  let rest = r.rest.slice(1);
-  if (dbl) { if (rest[0] !== ']') return null; rest = rest.slice(1); }
-  rest = rest.trim();
-  return rest === '' || rest.startsWith('#') ? r.keys : null;
-}
-const assignKeys = line => { const r = readDotted(line.trim()); return r && r.rest[0] === '=' ? r.keys : null; };
-function tomlLines(text) {
-  const out = []; let table = [], inB = false, inL = false;
-  for (const raw of text.split('\n')) {
-    const was = inB || inL;
-    if (!inL && (raw.split('"""').length - 1) % 2 === 1) inB = !inB;
-    if (!inB && (raw.split("'''").length - 1) % 2 === 1) inL = !inL;
-    const header = was ? null : tomlHeader(raw);
-    if (header) table = header;
-    out.push({ text: raw, header, table });
-  }
-  return out;
-}
-const isPigeonTable = k => k.length >= 2 && k[0] === 'mcp_servers' && k[1] === 'pigeon';
-export function scanCodex(text) {
-  let tables = 0, other = false;
-  for (const l of tomlLines(text)) {
-    if (l.header) { if (l.header.length === 2 && isPigeonTable(l.header)) tables++; continue; }
-    if (isPigeonTable(l.table)) continue;
-    const k = assignKeys(l.text);
-    if (k && isPigeonTable([...l.table, ...k])) other = true;
-  }
-  return { tables, other };
-}
-export function stripCodex(text) {
-  const out = []; let skip = false;
-  for (const l of tomlLines(text)) {
-    if (l.header) { skip = isPigeonTable(l.header); if (skip) continue; }
-    if (!skip) out.push(l.text);
-  }
-  while (out.length && !out[out.length - 1].trim()) out.pop();
-  return out.length ? out.join('\n') + '\n' : '';
-}
-
-/* ---------- 写别人的文件：跟着链接写到原文件，权限照旧，写前存一份备份（和应用一样） ---------- */
-function safeWrite(file, text) {
-  let target = file; try { target = fs.realpathSync(file); } catch {}
-  let mode = null; try { mode = fs.statSync(target).mode & 0o777; } catch {}
-  try { fs.copyFileSync(target, target + '.pigeon-bak'); } catch {}
-  const tmp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  if (mode != null) fs.chmodSync(tmp, mode);
-  fs.renameSync(tmp, target);
-}
-
-const tomlInstalled = p => { try { const s = scanCodex(fs.readFileSync(p, 'utf8')); return s.tables > 0 || s.other; } catch { return false; } };
-const jsonInstalled = p => !!readJson(p)?.mcpServers?.pigeon;
 const isOurHook = (h, script) => typeof h?.command === 'string' && h.command.includes(script);
 function hooksInstalled(P) {
   const root = readJson(P.hooks)?.hooks || {};
@@ -181,6 +97,24 @@ export function claudeCLI() {
 const claudeInstalled = P => /"pigeon(@|")/.test((() => { try { return fs.readFileSync(path.join(P.claude, 'plugins/installed_plugins.json'), 'utf8'); } catch { return ''; } })());
 export const CLAUDE_CMDS = [['plugin', 'uninstall', 'pigeon@pigeon'], ['plugin', 'marketplace', 'remove', 'pigeon']];
 
+/* ---------- 别的应用的配置里 Pigeon 加的那一项：按 catalog.mjs 的描述 ---------- */
+// id：只有一个文件位置的一家是 mcp-<id>（mcp-codex、mcp-cursor……），几个位置的是 mcp-<id>-<位置>。
+// Codex、Antigravity、Cursor 三家一直列着（以前就有），别的有了才列
+export function mcpItems() {
+  const out = [];
+  for (const f of CATALOG) {
+    const files = f.places.filter(p => p.kind !== 'manual');
+    for (const p of files) {
+      const st = placeStatus(f, p);
+      if (!st.present && !st.other && !['codex', 'antigravity', 'cursor'].includes(f.id)) continue;
+      out.push({ id: files.length === 1 ? `mcp-${f.id}` : `mcp-${f.id}-${p.id}`, group: 'others', title: `${p.label}里的 Pigeon MCP`, paths: [expand(p.file)], action: 'strip',
+        exists: !!st.present || !!st.other, detail: st.error || (p.kind === 'toml' ? '只去掉 [mcp_servers.pigeon] 一段' : `只去掉 ${p.container.join('.')}.pigeon 一项`) });
+    }
+  }
+  return out;
+}
+export const legacyBackups = () => [...CATALOG.flatMap(f => f.places.filter(p => p.file).map(p => expand(p.file))), paths().hooks].map(backupOf);
+
 /* ---------- 清单 ---------- */
 export function inventory() {
   const P = paths(), items = [];
@@ -196,11 +130,12 @@ export function inventory() {
   });
   const sm = measure(P.settings);
   items.push({ id: 'settings', group: 'ours', title: '应用设置', paths: [P.settings], action: 'delete', exists: exists(P.settings), size: sm.size, count: sm.files });
-  const baks = [P.toml, P.gemini, P.cursor].map(backupOf).filter(exists);
-  items.push({ id: 'backups', group: 'ours', title: '配置文件的备份（.pigeon-bak）', paths: baks, action: 'delete', exists: baks.length > 0, count: baks.length });
-  items.push({ id: 'mcp-codex', group: 'others', title: 'Codex 里的 Pigeon MCP', paths: [P.toml], action: 'strip', exists: tomlInstalled(P.toml), detail: '只去掉 [mcp_servers.pigeon] 一段' });
-  items.push({ id: 'mcp-antigravity', group: 'others', title: 'Antigravity 里的 Pigeon MCP', paths: [P.gemini], action: 'strip', exists: jsonInstalled(P.gemini), detail: '只去掉 mcpServers.pigeon' });
-  items.push({ id: 'mcp-cursor', group: 'others', title: 'Cursor 里的 Pigeon MCP', paths: [P.cursor], action: 'strip', exists: jsonInstalled(P.cursor), detail: '只去掉 mcpServers.pigeon' });
+  const ledger = countIn(changesDir(), '.json');
+  items.push({ id: 'changes', group: 'ours', title: 'Pigeon 改过的文件的台账', paths: [changesDir()], action: 'delete', exists: exists(changesDir()), count: ledger,
+    detail: ledger ? `${ledger} 笔改动和改之前的原文（在数据目录里，跟着一起删；要先还原哪一笔，先在“接入 → 改过的文件”里还原）` : '' });
+  const baks = legacyBackups().filter(exists);
+  items.push({ id: 'backups', group: 'ours', title: '配置文件的旧备份（.pigeon-bak）', paths: baks, action: 'delete', exists: baks.length > 0, count: baks.length, detail: baks.length ? '0.5.0 之前留在别人目录里的，下次打开接入页时会挪进台账' : '' });
+  for (const it of mcpItems()) items.push(it);
   items.push({ id: 'codex-hooks', group: 'others', title: 'Codex 的事件回调', paths: [P.hooks], action: 'strip', exists: hooksInstalled(P), detail: '只去掉指向 Pigeon 转发脚本的条目' });
   items.push({ id: 'login', group: 'system', title: '登录时自动打开', action: 'manual', exists: true, detail: '命令行取消不了：打开 Pigeon 用“设置 → 数据”清理，或到 系统设置 → 通用 → 登录项 里去掉 Pigeon' });
   items.push({ id: 'prefs', group: 'system', title: '应用偏好', paths: [P.prefs], action: 'delete', exists: exists(P.prefs) });
@@ -224,24 +159,15 @@ export function inventory() {
 }
 
 /* ---------- 清理（应用没开时） ---------- */
-export function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
+export async function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
   const P = paths(), out = [];
   const note = (id, ok, detail) => out.push({ id, ok, detail });
-  // 别人的配置：只去掉我们那一段
-  try {
-    if (tomlInstalled(P.toml)) {
-      const text = fs.readFileSync(P.toml, 'utf8');
-      if (scanCodex(text).other) note('mcp-codex', false, `${P.toml} 里的 pigeon 不是用 [mcp_servers.pigeon] 写的，没有自动改，请手动删掉`);
-      else { const next = stripCodex(text); if (next.trim()) safeWrite(P.toml, next); else if (deletable(P.toml)) fs.rmSync(P.toml); note('mcp-codex', true, `去掉了 ${P.toml} 里的 [mcp_servers.pigeon]`); }
-    }
-  } catch (e) { note('mcp-codex', false, String(e.message || e)); }
-  for (const [id, f] of [['mcp-antigravity', P.gemini], ['mcp-cursor', P.cursor]]) {
-    try {
-      if (!jsonInstalled(f)) continue;
-      const root = readJson(f); delete root.mcpServers.pigeon;
-      safeWrite(f, JSON.stringify(root, null, 2) + '\n');
-      note(id, true, `去掉了 ${f} 里的 pigeon`);
-    } catch (e) { note(id, false, String(e.message || e)); }
+  // 别人的配置：只去掉我们那一项（和接入页的“移除”同一套，照样记台账；台账随后跟着数据目录一起删）
+  for (const it of mcpItems().filter(x => x.exists)) {
+    const [, fam] = it.id.split('-');
+    const r = await remove(fam, { keepAdded: true, dropShell: true });
+    const bad = (r.results || []).filter(x => !x.ok);
+    note(it.id, !bad.length, bad.length ? bad.map(x => x.error).join('；') : `去掉了 ${it.paths[0]} 里的 pigeon`);
   }
   try {
     if (hooksInstalled(P)) {
@@ -297,7 +223,7 @@ export function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
   }
 
   // 我们自己的文件
-  const del = [P.pigeon, P.settings, P.prefs, ...P.web, ...[P.toml, P.gemini, P.cursor].map(backupOf)];
+  const del = [P.pigeon, P.settings, P.prefs, ...P.web, ...legacyBackups()];
   if (devLeftover) del.push(...P.dev);
   if (customDirOk()) del.push(pigeonDir());
   if (realHome()) spawnSync('/usr/bin/defaults', ['delete', BUNDLE], { stdio: 'ignore' });
@@ -342,7 +268,7 @@ export async function dataCmd(args) {
   if (!args.yes) { print(inv); console.log('\n上面标“删掉”“只去掉”的会被处理。确认要清理，再加 --yes。'); return 1; }
   const opts = { claudePlugin: !!args['claude-plugin'], devLeftover: !!args['dev-leftover'] };
   const resp = appUp ? (await request('POST', '/api/data/reset', { confirm: 'reset', ...opts }, 120000))?.json : null;
-  const results = appUp ? resp?.results : resetLocal(opts);
+  const results = appUp ? resp?.results : await resetLocal(opts);
   if (!results) { console.log('应用没回话，清理可能没做完。退出 Pigeon 后再跑一次 pigeon data --reset --yes。'); return 2; }
   if (args.json) console.log(JSON.stringify({ via: appUp ? 'app' : 'cli', results }, null, 2));
   else {
