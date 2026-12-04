@@ -1,10 +1,15 @@
 // 给 README 截演示页的图：用无界面的 Microsoft Edge 打开演示（python3 tools/serve.py），按步骤点几下，存成 PNG。
-// 用法（在仓库根目录）：node tools/shots.mjs [演示地址，默认 http://localhost:5189/] [输出目录，默认 docs/images] [只截哪几张，逗号分隔]
+// 用法（在仓库根目录）：node tools/shots.mjs [演示地址，默认 http://localhost:5189/] [输出目录，默认 docs/images] [只截哪几张，逗号分隔] [--lang=zh-Hans|zh-Hant|en]
+// --lang 让演示页以为系统是这种语言（默认简体）；不是简体时文件名后面加上语言，比如 stage.en.png。
 import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-const url = process.argv[2] || 'http://localhost:5189/', out = process.argv[3] || 'docs/images';
+const flags = process.argv.slice(2).filter(a => a.startsWith('--')), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
+const lang = flags.find(a => a.startsWith('--lang='))?.slice(7) || 'zh-Hans';
+if (!['zh-Hans', 'zh-Hant', 'en'].includes(lang)) { console.error('--lang 只能是 zh-Hans、zh-Hant、en'); process.exit(64); }
+const suffix = lang === 'zh-Hans' ? '' : '.' + lang;
+const url = args[0] || 'http://localhost:5189/', out = args[1] || 'docs/images';
 mkdirSync(out, { recursive: true });
 const PORT = 9333, W = 1280, H = 820;
 const prof = join(process.env.TMPDIR || '/tmp', 'pigeon-shots-profile');
@@ -27,29 +32,39 @@ const click = sel => js(`(() => { const e = document.querySelector(${JSON.string
 
 await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: false });
 await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+// 演示页的设置是“跟随系统”，看的是 navigator.languages；日期、数字的格式看 Intl 的默认语言
+await cdp('Network.setUserAgentOverride', { userAgent: (await cdp('Browser.getVersion')).result.userAgent, acceptLanguage: lang });
+await cdp('Emulation.setLocaleOverride', { locale: lang });
 const fresh = async () => { await cdp('Page.navigate', { url }); await sleep(800); await js('localStorage.clear(); sessionStorage.clear()'); await cdp('Page.navigate', { url });
   // 浏览器刚起来时第一页常常还没画出侧栏就截了，等到侧栏的导航出来再多等一会儿
   for (let i = 0; i < 50 && !(await js("!!document.querySelector('[data-action=nav]')")); i++) await sleep(200);
   await sleep(2500); };
 const shot = async (name, clip) => {
+  if (clip === 'hud') clip = await hudBox();
   const r = await cdp('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
-  const f = join(out, name + '.png'); writeFileSync(f, Buffer.from(r.result.data, 'base64'));
+  const f = join(out, name + suffix + '.png'); writeFileSync(f, Buffer.from(r.result.data, 'base64'));
   if (!clip) execFileSync('sips', ['-Z', '1600', f], { stdio: 'ignore' }); // 整页截图缩到 1600 宽，省点体积
   console.log('存了', name);
 };
 
-// 刘海的两张只截面板本身（连着下沿的横条），不带后面的指挥台
-const NOTCH = { x: 420, y: 0, width: 440 };
+// 刘海的几张只截面板本身（连着下沿的横条），不带后面的指挥台；高度按展开后实际多高，英文常比中文高
+const hudBox = async () => JSON.parse(await js(`(() => { const h = document.querySelector('#hud'), r = h.getBoundingClientRect();
+  const bottom = Math.max(r.bottom, ...[...h.querySelectorAll('*')].map(e => e.getBoundingClientRect()).filter(b => b.width && b.height).map(b => b.bottom));
+  return JSON.stringify({ x: Math.floor(r.left), y: 0, width: Math.ceil(r.width), height: Math.ceil(bottom) + 6 }); })()`));
+// 快速派活：设置 → 外观 → 刘海里的“试一下”，再回到指挥台（鼠标移上去展开的总览，点侧栏时会收起，所以总览直接发一个鼠标移入）
+const notchDemo = async state => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click(`[data-action=hud-demo][data-state=${state}]`); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); };
 const steps = [
   ['stage', async () => {}],
   ['channels', async () => { await click('[data-action=nav][data-v=tasks]'); await sleep(1500); }],
   ['rules', async () => { await click('[data-action=nav][data-v=route]'); await sleep(1500); }],
   ['connect', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
+  ['changes', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1200); await click('[data-action=chg-open]'); await sleep(800); await js("(() => { const e = document.querySelector('.panel.chgs').parentElement; e.scrollIntoView({ block: 'start' }); document.querySelector('#main').scrollTop -= 44; })()"); await sleep(600); }],
   ['relay', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(800); await click('[data-action=dev-panel][data-dev=win]'); await sleep(500); await click('[data-action=model-panel][data-dev=win][data-a=codex]'); await sleep(500); await js("document.querySelector('.devpanel').closest('.dcard').scrollIntoView({ block: 'start' })"); await sleep(600); }],
-  ['notch-approve', async () => { await click('#ear-r .need'); await sleep(1200); }, { ...NOTCH, height: 386 }],
-  ['notch-compose', async () => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click('[data-action=hud-demo][data-state=compose]'); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); }, { ...NOTCH, height: 361 }],
+  ['notch-overview', async () => { await js("document.querySelector('.hud-top').dispatchEvent(new MouseEvent('mouseenter'))"); await sleep(1200); }, 'hud'],
+  ['notch-approve', async () => { await click('#ear-r .need'); await sleep(1200); }, 'hud'],
+  ['notch-compose', async () => { await notchDemo('compose'); }, 'hud'],
 ];
-const only = process.argv[4]?.split(',');
+const only = args[2]?.split(',');
 for (const [name, run, clip] of steps) {
   if (only && !only.includes(name)) continue;
   await fresh();

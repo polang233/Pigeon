@@ -36,11 +36,11 @@
 
 细节见 [CONTRACT.md](CONTRACT.md) 的"第一版真的能做的"。
 
-- 指挥：主要是本机的 Claude Code（或你自己）；开启各家应用的**统一 Pigeon MCP** 后，Codex、Antigravity、Cursor 也能在自己对话里读取分派规则并向其他 agent 派活，成为多入口协同。
+- 指挥：本机的 Claude Code（或你自己），也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）。
 - 接活：本机和远程电脑上的 Codex，以及本机的 DeepSeek Harness 和 Antigravity。
-- 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往下派活（本机的也算）时，也先排进这一队等你放行（"转派"）；"拆活前问你"还没做。
+- 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
 - 添加设备只有"Codex 应用内"（经中继站重读远程电脑）；经 SSH、经 magpie 添加设备还处于预览置灰状态。
-- Cursor 目前通过统一 MCP 可作为发件方（指挥）接入，直接向 Cursor 对话投递任务尚未实现。
+- Cursor、Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用经统一 MCP 接进来，能当指挥、往外派活；Pigeon 还不能把活送进它们。其中 Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用只照公开说明写了配置位置，还没在真机上试过。
 
 ## 演示里的样子：打算做成什么样
 
@@ -73,11 +73,11 @@
 
 现在真的能做到：原生刘海面板已经做了，可用全局快捷键 `⌥ 空格`（可在设置中自定义录制）随时呼出或收起，本机新开对话时能直接选项目目录，也支持选择在接入页自己填的远程自定义模型名；等你处理的一队里有跨设备发送和转派两类，拆活还没做。
 
-**分派规则和接入。** 规则页把"哪类活交给谁"画成一张图，额度不够时改派给谁、发之前要不要问你，都能按条设；下面能试一句话看它走哪条规则。接入页按设备列出每个 agent 的模型、接法、额度和开关，下面是协作的规矩。
+**分派规则和接入。** 规则页把"哪类活交给谁"画成一张图，额度不够时改派给谁、发之前要不要问你，都能按条设；下面能试一句话看它走哪条规则。接入页列出添加过的 agent：每家怎么接进来，每台设备上用什么模型、开没开；“添加 agent”先给你看会改哪个文件、加哪几行。下面是 Pigeon 改过的文件和协作的规矩。
 
 <img src="images/rules.png" width="800" alt="分派规则演示：指挥连到七条规则，再连到各个 agent，旁边是额度">
 
-<img src="images/connect.png" width="800" alt="接入页演示：每个 agent 一张卡片，写着它怎么接进来，下面每台设备一行">
+<img src="images/connect.png" width="800" alt="接入页演示：顶上是“添加 agent”和选指挥，每个添加过的 agent 一张卡片，写着它怎么接进来，下面每台设备一行">
 
 现在真的能做到：规则按关键词匹配，写进 Claude Code 每一轮的提示与 `~/.pigeon/dispatch.json`（应用也会自动维护，不依赖主窗口开着；接入统一 MCP 的其他 agent 也能读到）；额度只读得到本机 magpie 的。
 
@@ -150,7 +150,7 @@ xattr -dr com.apple.quarantine /Applications/Pigeon.app
    ```
 
    用命令行的也可以在终端跑 `claude plugin marketplace add /Applications/Pigeon.app/Contents/Resources` 和 `claude plugin install pigeon@pigeon`。装好后新开一个 Claude Code 对话，说一句话，清单里这一项会变绿。
-3. 可选：“Codex 事件回调”和“多 Agent MCP”的一键开启。它们会往 `~/.codex/hooks.json`、`~/.codex/config.toml` 里加 Pigeon 自己的一段，关掉开关或在“设置 → 数据”里清理时只去掉这一段。
+3. 可选：清单里的“Codex 事件回调”一键开启，会往 `~/.codex/hooks.json` 加 Pigeon 自己的几条；想在 Codex、Cursor 这些 agent 里聊天时也能派活，点“添加 agent”（见下面[接入别的 agent](#接入别的-agentmcp)）。Pigeon 改别的应用的文件之前都先存一份原文，接入页的“Pigeon 改过的文件”里能看对比、一键还原；关掉开关、移除 agent 或在“设置 → 数据”里清理时只去掉 Pigeon 加的那一段。
 
 ### 第一次试什么
 
@@ -386,17 +386,33 @@ pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-f
 - Codex 没登录时直接告诉你怎么登录，不派出去；生图的活做完却一张图都没产出时，会提醒你而不是报完成。
 - 设置里开着"统一走包装层"时，Claude 直接跑 `codex exec`、`codex queue` 或调用 Codex 的 MCP 派活工具会被插件拦下，提示它改用 `pigeon run` 或 `pigeon send`（关掉这个设置就不拦），这样所有派给 Codex 的活都能看到进度、按设置执行。
 
-## 统一 MCP（让 Codex / Antigravity / Cursor 也能主动派活）
+## 接入别的 agent（MCP）
 
-除了 Claude Code 插件外，`pigeon mcp` 提供零外部依赖的统一 MCP（stdio JSON-RPC 2.0）服务，让任何支持 MCP 的 agent 都能自然读取分派规则、查看可用设备与对话、向其他 agent 发消息或新开对话、等待并读取回信。
+除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`），任何支持 MCP 的 agent 接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
 
-在 Pigeon **接入页** 的检查清单、或 Codex / Antigravity / Cursor 的设置展开面板里一键开启「Pigeon MCP」即可自动写入对应配置。只增删 `pigeon` 这一项，别的配置都在；写之前把原文件备份成 `<文件名>.pigeon-bak`，配置文件是链接的话写到它指向的文件。Codex 的 TOML 只改 pigeon 那张表，注释和顺序不动；Cursor、Antigravity 的 JSON 是整份重写，键会按字母排。
+在 Pigeon 的**接入**页点“添加 agent”，挑一家：Codex、Antigravity、Cursor、Gemini CLI、Windsurf、VS Code 里的 GitHub Copilot、Cline、Claude 桌面应用（Claude Code 装插件；DeepSeek Harness 由 Pigeon 用它的命令行派活，想让它也能往外派就把给出的命令加进它的 MCP 设置）。Pigeon 先给你看会改哪个文件、加哪几行，确认了才写，只加这一项：
 
-- Codex：`~/.codex/config.toml`（`[mcp_servers.pigeon]`）
-- Antigravity：`~/.gemini/config/mcp_config.json`（`mcpServers.pigeon`）
-- Cursor：`~/.cursor/mcp.json`（`mcpServers.pigeon`）
+```json
+"pigeon": { "command": "~/.pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
+```
 
-也可以直接手动把入口脚本 `~/.pigeon/pigeon-mcp --client <codex|antigravity|cursor|dsh>` 或 `node <路径>/mcp.mjs --client <agent>` 配进其他工具。通过统一 MCP 派出的任务会记清真实的 `from.agent`，并实时在指挥台和频道页可视化。
+Codex 是 `config.toml` 里的一张 `[mcp_servers.pigeon]` 表。别的内容一个字不动，注释、格式、顺序、链接、权限都照原样；移除时只去掉这一项，文件和加之前一样。每次改动都先把原文存进 `~/.pigeon/changes`，接入页的“Pigeon 改过的文件”里能看对比、一键还原（你后来又改过那个文件的，只撤 Pigeon 那几行）。Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用只照它们的公开说明写了配置位置，还没在真机上添加、握手过。别的支持 MCP 的客户端也能接：选“别的支持 MCP 的客户端”，起个名字，把给出的几行放进它的配置。
+
+添加后在它的“设置”里定：不是指挥时能不能往外派活（先问我、直接派、不行），能不能读别家 agent 的对话（默认不行，打开了也打码、只给最近几条）。命令行也能做：
+
+```bash
+pigeon agents
+```
+
+```bash
+pigeon agents plan cursor
+```
+
+```bash
+pigeon changes
+```
+
+`pigeon agents add|remove|test <id>`、`pigeon changes show|restore <编号>` 见 `pigeon help`。接口和规矩见 [docs/CONTRACT.md](CONTRACT.md)「接入 agent」「Pigeon 改过的文件」「统一 MCP 服务」。
 
 ## 接收 Codex 自己的事件
 
@@ -411,7 +427,7 @@ hook 配置在会话打开时读取，所以改完后要**在那个项目里新�
 - **跨电脑要经过中继站**，所以要手动建中继站对话、每次要你在确认框里点放行、有 token 成本，并且依赖 Codex 桌面应用开着。
 - 消息超时只会标成"没回音"，不会自动重发。只有应用自己发出的消息可以在界面上重发（原文只留在应用的内存里，应用退出就没了）。
 - 看不到 Codex 内部做了什么，只能从它的对话记录里读到每一轮的结果。
-- Cursor 目前通过统一 MCP 可作为发件方（指挥）接入并派活，直接向 Cursor 对话投递任务并取回信尚未实现。
+- Cursor 和后加的几家经统一 MCP 能当指挥、往外派活，Pigeon 还不能把活送进它们的对话。读别家的对话只读得到这台 Mac 上的 Codex、Claude Code、DeepSeek Harness。
 - 这一轮端到端自动化测试覆盖了本机与远程发送、中继解析、统一 MCP 握手与各端接口，但没有拿真实的远程 Windows Codex 做一轮人工全链路回归。
 - 等你处理的一队里的 `split`（一次拆多件前问你）、会话失败后自动重试、以及经 SSH / magpie 添加远程设备仍在后续阶段规划中（见 [ROADMAP.md](ROADMAP.md)）。
 - 安装包把完整的 `web/`、`plugin/`（含 `mcp.mjs`）和 `.claude-plugin/marketplace.json` 打进应用，不用留着源码仓库。还没有 Apple Developer 证书，所以安装包没公证，第一次打开要放行一次（见上面"安装和第一次派活"）；签名、公证的那条路写在打包脚本里，还没真跑过。

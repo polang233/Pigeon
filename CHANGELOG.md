@@ -17,7 +17,7 @@
 - 预置的七条分派规则跟着语言显示；改过的规则照你写的显示。写进指挥提示里的仍是原来的说法。
 - 命令行 `pigeon doctor`、`pigeon data`、帮助和用法跟着应用设置里的语言说话，没设时看系统语言；给脚本用的 `--json` 不变。
 - 接入页（含添加 agent、改过的文件、对比和还原）和命令行 `pigeon agents`、`pigeon changes` 也跟着语言走。
-- README 和文档还只有简体中文；给 agent 看的中继指令、派活建议、MCP 服务的说明和工具、`pigeon settings` 的输出不翻。
+- README 有了英文版（`README.en.md`），截图用英文界面截；README 也改成产品介绍，命令行、跨电脑设置、各家 agent 的细节和限制搬进 `docs/GUIDE.md`，构建、测试、目录搬进 `docs/DEVELOPMENT.md`。使用说明和别的文档还只有简体中文；给 agent 看的中继指令、派活建议、MCP 服务的说明和工具、`pigeon settings` 的输出不翻。
 
 ## 0.5.0（2026-12-04）
 
