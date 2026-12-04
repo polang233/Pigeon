@@ -4,7 +4,7 @@
 // 接口上和界面里叫法不同的两处，只在这里换：
 //   - 设备：接口里是 loft（本机固定是 local），界面里是 dev
 //   - DeepSeek Harness：接口里是 deepseek，界面里是 dsh（图片文件名也用 dsh）
-import { AG, ST, ACT, TH } from '../core/labels.js';
+import { AG, ST, ACT, TH, registerAgent } from '../core/labels.js';
 import { cleanName } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
@@ -188,11 +188,32 @@ function osOf(l) {
 const effortOk = e => (TH[e] ? e : '');
 const modelOf = (models, k) => { const m = obj(obj(models)[keyToWire(k)]); return { model: String(m.model || ''), think: m.model && String(m.model).startsWith('group/') ? '' : effortOk(m.effort) }; };
 
-// 本机：检测到装了的才列；还不知道检测结果（detect 是 null）就一个都不列。Claude Code 能发出、还不能接收；Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 接入 MCP 后能作为指挥发出。
-function localConn(detect, off, models, agyCli = false, mcp = null) {
-  const d = obj(detect), det = a => obj(d[toWire(a)]), has = a => !!det(a).installed, out = [];
+// GET /api/agents 给的（插件的 pigeon agents list）→ 界面用的：每家的描述、加没加、配置里那一项在不在、最近一次连上来。
+// 顺带把后加的几家（Gemini CLI……）登记进 AG，别处照常用名字和颜色
+export function agentsFromWire(v) {
+  const o = obj(v);
+  if (!Array.isArray(o.agents)) return null;
+  const fam = x => {
+    const a = fromWire(String(x.id || '')), places = (Array.isArray(x.places) ? x.places : []).map(p => ({ ...obj(p), st: obj(obj(x.status)[p.id]) }));
+    registerAgent(a, { name: x.name, short: x.short, color: x.color, letter: x.letter });
+    return { a, id: String(x.id || ''), name: String(x.name || a), color: String(x.color || ''), blurb: String(x.blurb || ''), receive: String(x.receive || 'none'),
+      detected: !!x.detected, detectedBy: Array.isArray(x.detectedBy) ? x.detectedBy.map(String) : [], added: x.added && typeof x.added === 'object' ? x.added : null,
+      prefs: { send: ['ask', 'yes', 'no'].includes(obj(x.prefs).send) ? x.prefs.send : 'ask', read: obj(x.prefs).read === 'masked' ? 'masked' : 'off' },
+      seen: x.seen && typeof x.seen === 'object' ? x.seen : null, places, custom: !!x.custom, snippets: obj(x.snippets) };
+  };
+  return { list: o.agents.map(fam), custom: (Array.isArray(o.custom) ? o.custom : []).map(fam), other: obj(o.other), wrapper: String(o.wrapper || ''), unknownSeen: o.unknownSeen || null };
+}
+// 这一家在本机的配置里有没有 Pigeon 那一项（任何一个位置）
+export const mcpPresent = f => !!f && f.places.some(p => p.st && p.st.present);
+
+// 本机：添加了的才列（接口给了 agent 列表时）；还没有列表（旧版应用、读失败）时照旧按检测到的列，还不知道检测结果就一个都不列。
+// Claude Code 能发出、还不能接收；Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 和后加的几家接上 MCP 后能当指挥。
+function localConn(detect, off, models, agyCli = false, mcp = null, ags = null) {
+  const d = obj(detect), det = a => obj(d[toWire(a)]), out = [];
+  const fam = a => ags && [...ags.list, ...ags.custom].find(f => f.a === a);
+  const has = ags ? a => !!fam(a)?.added : a => !!det(a).installed;
   const isOff = a => (Array.isArray(off) ? off : []).includes(toWire(a));
-  const hasMcp = a => !!obj(obj(mcp).clients)[a]?.installed;
+  const hasMcp = ags ? a => mcpPresent(fam(a)) : a => !!obj(obj(mcp).clients)[a]?.installed;
   if (has('claude')) out.push({ a: 'claude', how: ['plugin', 'hook'], out: 'yes', inn: 'nope', on: !isOff('claude'), model: '', think: '', det: det('claude') });
   if (has('codex')) out.push({ a: 'codex', how: hasMcp('codex') ? ['codexapp', 'mcp'] : ['codexapp'], out: hasMcp('codex') ? 'yes' : 'nope', inn: 'yes', on: !isOff('codex'), ...modelOf(models, `codex@${HOME}`), det: det('codex') });
   // DeepSeek Harness 经它的命令行、Antigravity 经 agentapi/命令行：能收活、能回信
@@ -202,8 +223,14 @@ function localConn(detect, off, models, agyCli = false, mcp = null) {
     out.push({ a: 'antigravity', how: hasMcp('antigravity') ? [...base, 'mcp'] : base, out: hasMcp('antigravity') ? 'yes' : 'nope', inn: 'yes', on: !isOff('antigravity'), ...modelOf(models, `antigravity@${HOME}`), det: det('antigravity') });
   }
   if (has('cursor')) {
-    if (hasMcp('cursor')) out.push({ a: 'cursor', how: ['mcp'], out: 'yes', inn: 'nope', on: !isOff('cursor'), model: '', think: '', det: det('cursor') });
+    if (hasMcp('cursor') || ags) out.push({ a: 'cursor', how: ['mcp'], out: hasMcp('cursor') ? 'yes' : 'nope', inn: 'nope', on: !isOff('cursor'), model: '', think: '', det: det('cursor') });
     else out.push({ a: 'cursor', how: [], out: 'nope', inn: 'nope', on: false, na: true, det: det('cursor') });
+  }
+  // 后加的几家和自己接的：只经 MCP，能当指挥、往外派活；配置里那一项不在（或者是自己接的、还没连上来过）就先不能发出
+  for (const f of ags ? [...ags.list, ...ags.custom] : []) {
+    if (!f.added || ['claude', 'codex', 'dsh', 'antigravity', 'cursor'].includes(f.a)) continue;
+    const ok = f.custom ? !!f.seen : mcpPresent(f);
+    out.push({ a: f.a, how: ['mcp'], out: ok ? 'yes' : 'nope', inn: 'nope', on: !isOff(f.a), model: '', think: '', det: {} });
   }
   return out;
 }
@@ -242,12 +269,12 @@ export function mapLive(raw, now = Date.now()) {
   const lofts = (Array.isArray(raw.lofts?.lofts) ? raw.lofts.lofts : []).filter(l => l && l.id);
   if (!lofts.some(l => l.id === HOME)) lofts.unshift({ id: HOME, name: '这台 Mac', online: true, sessions: [] });
 
-  const DEV = {}, CONN = {}, S = [], HIDDEN = [], NAMES = {};
+  const DEV = {}, CONN = {}, S = [], HIDDEN = [], NAMES = {}, AGS = agentsFromWire(raw.agents);
   const addDev = (id, name, l) => {
     const def = name || (id === HOME ? '这台 Mac' : id), nm = cleanName(names[id]);
     DEV[id] = { name: nm || def, def, host: name || id, os: osOf(l || { id }), link: id === HOME ? 'local' : 'codex', online: (l ? l.online : true) !== false };
     if (nm && nm !== def) NAMES[id] = nm;
-    CONN[id] = id === HOME ? localConn(raw.detect, off[HOME], models, !!obj(obj(raw.agentModels).antigravity).cli, raw.mcp) : remoteConn(id, off[id], models);
+    CONN[id] = id === HOME ? localConn(raw.detect, off[HOME], models, !!obj(obj(raw.agentModels).antigravity).cli, raw.mcp, AGS) : remoteConn(id, off[id], models);
   };
   for (const l of lofts) {
     if (l.id !== HOME && hidden.has(l.id)) { HIDDEN.push({ id: l.id, name: cleanName(names[l.id]) || l.name || l.id }); continue; }
@@ -355,6 +382,7 @@ export function mapLive(raw, now = Date.now()) {
     SETUP: raw.setup && typeof raw.setup === 'object' ? raw.setup : null,
     AUTOSTART: raw.autostart && typeof raw.autostart === 'object' ? raw.autostart : null,
     MCP: raw.mcp && typeof raw.mcp === 'object' ? raw.mcp : null,
+    AGS,
     FOUND: [], MP_FOUND: [], PLAN: [], DEMO: { openTask: '', reply: '', target: `codex@${HOME}`, clock: '' },
   };
 }

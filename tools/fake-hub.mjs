@@ -15,6 +15,9 @@
 //   GET /__fake/ask                                           来一件跨设备的事排进等你的一队
 //   GET /__fake/run                                           来一件 Claude Code 经 pigeon run 交给 Codex 的活（推 PigeonRun）
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { join, normalize, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,6 +134,30 @@ const magpie = {
 };
 let lastDispatch = null;
 const notchLog = [];
+
+// 接入 agent、改过的文件：在一个临时的“家”里跑真的插件命令（plugin/scripts/pigeon.mjs agents|changes），
+// 配置文件是编的示例（Cursor 里有注释和别的服务、VS Code 的有 inputs、Codex 的有别的表），添加、移除、还原都真的改这些示例文件
+const PIGEON = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'scripts', 'pigeon.mjs');
+const SANDBOX = fs.mkdtempSync(join(os.tmpdir(), 'pigeon-fakehub-'));
+for (const [f, t] of Object.entries({
+  '.cursor/mcp.json': '{\n  // 我自己的\n  "mcpServers": {\n    "figma": { "command": "npx", "args": ["figma-mcp"] }\n  }\n}\n',
+  '.codex/config.toml': 'model = "gpt-6.1-sol"\n\n# 我的服务\n[mcp_servers.node_repl]\ncommand = "node"\n',
+  'Library/Application Support/Code/User/mcp.json': '{\n\t"servers": {},\n\t"inputs": []\n}\n',
+  '.gemini/config/mcp_config.json': '',
+})) { fs.mkdirSync(dirname(join(SANDBOX, f)), { recursive: true }); fs.writeFileSync(join(SANDBOX, f), t); }
+for (const a of ['ChatGPT.app', 'Cursor.app', 'Antigravity.app', 'DeepSeek Harness.app', 'Visual Studio Code.app', 'Claude.app']) fs.mkdirSync(join(SANDBOX, 'Applications', a), { recursive: true });
+fs.mkdirSync(join(SANDBOX, 'bin'), { recursive: true });
+function pigeonCli(args) {
+  return new Promise(resolve => {
+    const env = { ...process.env, HOME: SANDBOX, PIGEON_HOME: join(SANDBOX, '.pigeon'), CODEX_HOME: join(SANDBOX, '.codex'), CLAUDE_CONFIG_DIR: join(SANDBOX, '.claude'),
+      PIGEON_PORT: String(PORT), PIGEON_APPS_DIRS: join(SANDBOX, 'Applications'), PIGEON_BIN_DIRS: join(SANDBOX, 'bin'), PIGEON_CHANGE_BY: 'app' };
+    delete env.CLAUDE_CODE_SESSION_ID;
+    const child = spawn(process.execPath, [PIGEON, ...args, '--json'], { env, cwd: SANDBOX });
+    let out = '', err = '';
+    child.stdout.on('data', c => { out += c; }); child.stderr.on('data', c => { err += c; });
+    child.on('close', code => { let j = null; try { j = JSON.parse(out); } catch { j = { ok: false, error: err.trim().split('\n').pop() || `命令没回结果（${code}）` }; } resolve({ code: code === 0 ? 200 : code === 64 ? 400 : j && j.ok === false ? 409 : 500, json: j }); });
+  });
+}
 
 /* ---------- SSE ---------- */
 const clients = new Set();
@@ -294,6 +321,24 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/usage' && M === 'GET') return json(res, 200, usageOn ? usage : { day: usage.day, agents: {} });
   if (path === '/api/setup' && M === 'GET') return json(res, 200, setupOf());
   if (path === '/api/version' && M === 'GET') return json(res, 200, setupOf().version);
+  if (path === '/api/agents' && M === 'GET') { const r = await pigeonCli(['agents', 'list']); return json(res, r.code, r.json); }
+  const ag = path.match(/^\/api\/agents\/(plan|add|remove|test)$/);
+  if (ag && M === 'POST') {
+    if (!/^[a-z][a-z0-9-]*$/.test(String(body.agent || ''))) return json(res, 400, { ok: false, error: '要写 agent' });
+    const args = ['agents', ag[1], body.agent];
+    if (Array.isArray(body.places) && body.places.length) args.push('--places', body.places.join(','));
+    if (body.name) args.push('--name', String(body.name).slice(0, 40));
+    for (const k of ['send', 'read']) if (body[k]) args.push(`--${k}`, String(body[k]));
+    const r = await pigeonCli(args);
+    if (r.code === 200 && (ag[1] === 'add' || ag[1] === 'remove')) send({ type: 'agents' });
+    return json(res, r.code, r.json);
+  }
+  if (path === '/api/changes' && M === 'GET') { const r = await pigeonCli(['changes', 'list']); return json(res, r.code, r.json); }
+  const ch = path.match(/^\/api\/changes\/([0-9]{8}-[0-9]{6}-[0-9a-f]{6})(\/restore)?$/);
+  if (ch) {
+    if (!ch[2] && M === 'GET') { const r = await pigeonCli(['changes', 'show', ch[1]]); return json(res, r.code, r.json); }
+    if (ch[2] && M === 'POST') { const r = await pigeonCli(['changes', 'restore', ch[1], ...(body.force ? ['--force'] : [])]); if (r.code === 200) send({ type: 'agents' }); return json(res, r.code, r.json); }
+  }
   if (path === '/api/mcp') {
     if (M === 'POST') {
       if (!mcp.clients[body.client]) return json(res, 400, { error: '没有这个应用' });

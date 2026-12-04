@@ -31,10 +31,11 @@ const DEMO = {
   items: [
     { id: 'data', group: 'ours', title: 'Pigeon 的数据目录', what: '消息和派活记录、设备和对话的缓存、派活建议、MCP 入口和 Codex 事件转发脚本', paths: ['/Users/you/.pigeon'], action: 'delete', exists: true, size: 2412000, count: 186, detail: '消息记录 42 条、派活记录 17 份、回信 30 份' },
     { id: 'settings', group: 'ours', title: '应用设置', what: '设置（分派规则、通知、刘海……）和用量统计', paths: ['/Users/you/Library/Application Support/Pigeon'], action: 'delete', exists: true, size: 9800, count: 2 },
-    { id: 'backups', group: 'ours', title: '配置文件的备份', what: 'Pigeon 改 Codex、Antigravity、Cursor 的配置前存的一份旧版（.pigeon-bak）', paths: ['/Users/you/.codex/config.toml.pigeon-bak'], action: 'delete', exists: true, count: 1 },
-    { id: 'mcp-codex', group: 'others', title: 'Codex 里的 Pigeon MCP', what: 'config.toml 里的 [mcp_servers.pigeon] 一段', paths: ['/Users/you/.codex/config.toml'], action: 'strip', exists: true, detail: '只去掉这一段，文件里别的内容原样不动' },
-    { id: 'mcp-antigravity', group: 'others', title: 'Antigravity 里的 Pigeon MCP', what: 'mcpServers 里的 pigeon 一项', paths: ['/Users/you/.gemini/config/mcp_config.json'], action: 'strip', exists: false },
-    { id: 'mcp-cursor', group: 'others', title: 'Cursor 里的 Pigeon MCP', what: 'mcpServers 里的 pigeon 一项', paths: ['/Users/you/.cursor/mcp.json'], action: 'strip', exists: false },
+    { id: 'changes', group: 'ours', title: 'Pigeon 改过的文件的台账', what: '每次改别的应用的配置都记一笔，存着改之前和改之后的原文。在数据目录里，跟着一起删', paths: ['/Users/you/.pigeon/changes'], action: 'delete', exists: true, count: 4, detail: '4 笔。要先还原哪一笔，在“接入 → 改过的文件”里还原' },
+    { id: 'backups', group: 'ours', title: '配置文件的旧备份', what: '0.5.0 之前 Pigeon 改配置前在旁边存的一份旧版（.pigeon-bak）。打开接入页时会挪进台账', paths: [], action: 'delete', exists: false, count: 0 },
+    { id: 'mcp-codex', group: 'others', title: 'Codex 应用和 codex 命令行（共用这一份）里的 Pigeon MCP', what: '配置里 Pigeon 加的那一项（指向 Pigeon 的 MCP 服务）', paths: ['/Users/you/.codex/config.toml'], action: 'strip', exists: true, detail: '只去掉 [mcp_servers.pigeon] 一段，文件里别的内容原样不动' },
+    { id: 'mcp-antigravity', group: 'others', title: 'Antigravity 应用里的 Pigeon MCP', what: '配置里 Pigeon 加的那一项（指向 Pigeon 的 MCP 服务）', paths: ['/Users/you/.gemini/config/mcp_config.json'], action: 'strip', exists: false },
+    { id: 'mcp-cursor', group: 'others', title: 'Cursor（编辑器和 cursor-agent 命令行共用）里的 Pigeon MCP', what: '配置里 Pigeon 加的那一项（指向 Pigeon 的 MCP 服务）', paths: ['/Users/you/.cursor/mcp.json'], action: 'strip', exists: true, detail: '只去掉 mcpServers.pigeon 一项，文件里别的内容原样不动' },
     { id: 'codex-hooks', group: 'others', title: 'Codex 的事件回调', what: 'hooks.json 里指向 Pigeon 转发脚本的 8 条', paths: ['/Users/you/.codex/hooks.json'], action: 'strip', exists: true, detail: '只去掉 Pigeon 的条目，你自己的 hook 原样不动' },
     { id: 'login', group: 'system', title: '登录时自动打开', what: '系统设置 → 通用 → 登录项里的 Pigeon', paths: [], action: 'unregister', exists: true },
     { id: 'prefs', group: 'system', title: '应用偏好', what: '窗口位置这类系统替应用记的东西', paths: ['/Users/you/Library/Preferences/dev.polang.pigeon.plist'], action: 'delete', exists: true, size: 4000 },
@@ -66,7 +67,8 @@ const pick = it => html`<button class="sw" type="button" role="switch" aria-chec
 
 const itemRow = it => html`<div class="srow dp-row ${it.exists ? '' : 'off'}">
   <div class="sl"><b>${it.title}</b><small>${it.what}</small>${facts(it) ? html`<small class="dp-facts">${facts(it)}</small>` : ''}${pathList(it.paths)}
-    ${it.commands?.length ? html`<span class="dp-cmds">${it.commands.map(cmdBox)}</span>` : ''}</div>
+    ${it.commands?.length ? html`<span class="dp-cmds">${it.commands.map(cmdBox)}</span>` : ''}
+    ${it.id === 'changes' && it.exists ? html`<span><button class="ghost sm" type="button" data-action="goto-changes">看改过的文件、还原</button></span>` : ''}</div>
   <div class="sc">${it.optional ? html`<span class="dp-opt">${it.action === 'manual' ? '替我卸' : '一起删'}${pick(it)}</span>` : tag(it)}</div>
 </div>`;
 

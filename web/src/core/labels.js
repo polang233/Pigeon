@@ -15,6 +15,16 @@ export const AG = {
 // 应用的名字（跳回对话时说“在 X 里打开”）和刘海里放得下的短名
 export const APP = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', dsh: 'DeepSeek Harness', antigravity: 'Antigravity' };
 export const SHORT = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', dsh: 'DSH', antigravity: 'AGY', you: '你' };
+// 后加的几家（Gemini CLI、Windsurf……）和自己接的客户端：名字、颜色从应用的 agent 描述里来（插件的 catalog.mjs），
+// 读到时登记进上面几张表，别处照常用 AG[a].name。颜色直接是色值；没有像素标志的画成色块加一两个字母（icons.js 的 brand）
+export const LETTER = {};
+export function registerAgent(a, { name, short, color, letter } = {}) {
+  if (!a || a === 'you') return;
+  if (!AG[a]) AG[a] = { name: name || a, c: color || 'var(--mut)' };
+  if (!APP[a]) APP[a] = name || a;
+  if (!SHORT[a]) SHORT[a] = short || name || a;
+  if (letter && !LETTER[a]) LETTER[a] = letter;
+}
 
 // 思考强度：名字和几格
 export const TH = { low: ['低', 1], medium: ['中', 2], high: ['高', 3], xhigh: ['极高', 4], max: ['最高', 5], ultra: ['超高', 6] };

@@ -16,6 +16,7 @@ import { registerAll } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
+import { famOf, addSheetHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, changesHTML, initAgents } from './agents.js';
 
 export { fmtTokens };
 
@@ -45,12 +46,6 @@ function mpanelHTML(c) {
 }
 
 /* ---------- 接入方式：每个 agent 自己的几种接法 ---------- */
-// 统一 Pigeon MCP 的开关（Codex、Antigravity、Cursor）
-function mcpRowHTML(client, tip) {
-  const M = st.MCP || {}, c = M.clients?.[client] || {}, on = !!c.installed, noNode = M.nodeOk === false;
-  return html`${lb('统一 MCP', tip)}
-    <span class="hookrow">${sw(on, 'mcp-toggle', `${AG[client].name} 的统一 Pigeon MCP`, { client }, noNode)}<small class="${noNode ? 'bad' : 'mut'}" role="status">${noNode ? '没找到 Node.js，写不了 MCP 入口' : c.detail || (on ? '已接入，重开对话后它能读分派规则、给别的 agent 派活' : '没接：接上后它也能主动派活、读回信')}</small></span>`;
-}
 const relayTitle = id => ((st.RELAY?.relays || []).find(r => r.id === id) || {}).title || (st.S.find(s => s.id === id) || {}).title || (id ? id.slice(0, 8) + '…' : '');
 const hasRemote = () => Object.keys(st.DEV).some(d => d !== st.home);
 
@@ -68,6 +63,7 @@ function waysHTML(a, c) {
       ${lb('Pigeon 插件', 'Claude Code 的插件：带 hook（每一轮开始、结束时告诉 Pigeon）、pigeon 命令和两个 skill')}${plug}
       ${lb('分派规则', '它当指挥时，插件每一轮把分派规则追加到它的提示里')}<span class="mut">它当指挥时，每一轮把分派规则写进它的提示 <button class="ghost sm" type="button" data-action="nav" data-v="route">去分派规则</button></span>
       ${lb('接收')}<span class="mut">Pigeon 还不能把活送进 Claude Code 的对话，它当指挥、往外派活。</span>
+      ${placesHTML(famOf('claude'))}
     </div>`;
   }
   if (a === 'codex') {
@@ -76,15 +72,16 @@ function waysHTML(a, c) {
       ${lb('Codex 应用', '经本机 Codex 应用给它的对话发消息、新开对话，等它这一轮结束再送进去，不打断；回信从对话里取')}<span class="mut">${det || '经本机 Codex 应用发消息、新开对话，不打断它正在跑的一轮'}</span>
       ${lb('事件回调', '在本机 Codex 的配置里加两条回调，它每一轮开始、结束、调工具时告诉 Pigeon。会改本机 Codex 的配置，马上生效')}
       <span class="hookrow">${sw(!!H.installed, 'cx-hooks', '接收 Codex 自己的事件', {}, H.busy || H.installed == null)}<small class="${H.err ? 'bad' : 'mut'}" role="status">${H.err || (H.busy ? '读取中…' : H.detail || (H.installed == null ? '' : H.working ? '已收到 Codex 的事件' : '还没收到 Codex 的事件'))}</small></span>
-      ${mcpRowHTML('codex', '开启后往 ~/.codex/config.toml 写入 pigeon MCP 服务（保留原有配置），重开 Codex 对话后它能主动读分派规则、向其他 agent 派活')}
+      ${placesHTML(famOf('codex'))}
       ${lb('中继对话', '往别的电脑发消息，都由这台 Mac 上 Codex 里的一条对话转过去')}<span class="mut">${relay ? html`现在用「${relayTitle(relay)}」。` : '还没设。'}${hasRemote() ? '在下面“设备”里，远程设备卡片右上角的设置按钮里看和换。' : '添加设备时选一条。'}</span>
     </div>`;
   }
   if (a === 'dsh') {
-    const mcpCmd = `${st.MCP?.wrapper || '~/.pigeon/pigeon-mcp'} --client deepseek`;
+    const mcpCmd = `${st.AGS?.wrapper || st.MCP?.wrapper || '~/.pigeon/pigeon-mcp'} --client deepseek --place mcp`;
     return html`<div class="cpanel ways">
       ${lb('命令行', '用它自带的命令行在后台跑：新开对话、接着已有对话说，跑完把回复取回来；不用开它的应用')}<span class="mut">${det || '用它自带的命令行在后台跑，不用开它的应用'}</span>
-      ${lb('统一 MCP', '可选：把这条命令加进 DeepSeek Harness 的 MCP 设置，它也能读分派规则、向其他 agent 派活')}<span class="cmdcol"><span class="mut">可选：把这条命令加进它的 MCP 设置</span>${cmdBox(mcpCmd)}</span>
+      ${lb('MCP（可选）', '可选：把这条命令加进 DeepSeek Harness 的 MCP 设置，它也能读分派规则、向其他 agent 派活。它的配置文件在哪没有公开说明，Pigeon 不替你改')}<span class="cmdcol"><span class="mut">想让它也能往外派活：把这条命令加进它的 MCP 设置（Pigeon 不替你改）</span>${cmdBox(mcpCmd)}</span>
+      ${placesHTML(famOf('dsh'))}
     </div>`;
   }
   if (a === 'antigravity') {
@@ -92,16 +89,16 @@ function waysHTML(a, c) {
     return html`<div class="cpanel ways">
       ${segRow('antigravity', 'via', '命令行或应用', [['auto', '自动'], ['cli', '命令行 agy'], ['app', 'Antigravity 应用']], '自动：装了命令行 agy 就用它。命令行 agy：不用开 Antigravity 应用，在派活的目录里干活，要批准的操作会跳过、不会停下来等；对话默认不显示在 Antigravity 应用里。Antigravity 应用：要它开着，对话在应用里看得到，读工作区外的文件会停下来等你批准', 'auto', useCli ? '现在走命令行' : '现在走应用')}
       ${useCli && !cli ? html`<span></span><small class="bad">没找到 agy（~/.local/bin/agy）。装上它：curl -fsSL https://antigravity.google/cli/install.sh | bash</small>` : ''}
-      ${mcpRowHTML('antigravity', '开启后往 ~/.gemini/config/mcp_config.json 写入 pigeon MCP 服务，保留已有配置。重开对话后 Antigravity 也能主动读分派规则、向其他 agent 派活')}
+      ${placesHTML(famOf('antigravity'))}
     </div>`;
   }
-  if (a === 'cursor') {
-    return html`<div class="cpanel ways">
-      ${mcpRowHTML('cursor', '开启后往 ~/.cursor/mcp.json 写入 pigeon MCP 服务，保留已有配置。重开 Cursor 对话后它能读分派规则、向其他 agent 派活')}
-      ${lb('接收')}<span class="mut">接上 MCP 后 Cursor 能当指挥、往外派活；Pigeon 还不能把活送进 Cursor。</span>
+  // Cursor 和后加的几家（Gemini CLI、Windsurf……）、自己接的：只经 MCP
+  const f = famOf(a);
+  if (!f) return '';
+  return html`<div class="cpanel ways">
+      ${placesHTML(f)}
+      ${lb('接收')}<span class="mut">接上 MCP 后 ${f.name} 能当指挥、往外派活；Pigeon 还不能把活送进它。</span>
     </div>`;
-  }
-  return '';
 }
 
 /* ---------- 交给它的活怎么跑（卡片右上角的“设置”） ---------- */
@@ -162,9 +159,10 @@ function agRunHTML(a) {
     ${useCli ? '' : html`${lb('读文件要批准')}<span class="mut">经应用新开的对话不绑目录，读工作区外的文件会停下来问你，Pigeon 的任务上会写“在等你批准”。在 Antigravity 的询问里选 “Yes, and always allow” 以后就不再问，这是 Antigravity 自己的设置，Pigeon 不替你选。</span>`}
   </div>`;
 }
-// 有没有“设置”：本机接上了的 Codex、DeepSeek Harness、Antigravity
-const runHTML = a => (a === 'codex' ? codexRunHTML() : a === 'dsh' || a === 'antigravity' ? agRunHTML(a) : '');
-const hasRun = (a, c) => !!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a);
+// 更多设置：交给它的活怎么跑（Codex、DeepSeek Harness、Antigravity），加上经 MCP 来时能做什么（每家都有）
+const runHTML = a => { const r = a === 'codex' ? codexRunHTML() : a === 'dsh' || a === 'antigravity' ? agRunHTML(a) : '', f = famOf(a);
+  return html`${r}${f ? html`<div class="cpanel aset">${prefsHTML(f)}</div>` : ''}`; };
+const hasRun = (a, c) => (!!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a)) || !!famOf(a)?.added;
 
 /* ---------- 接入 agent ---------- */
 // 一台设备上的这个 agent：设备、接法、默认模型、能发能收、订阅、开关
@@ -188,7 +186,8 @@ function agentCardHTML(a) {
   const na = rows.every(([, c]) => c.na), off = !na && rows.every(([, c]) => !c.on || c.na);
   return html`<section class="acard ${na ? 'na' : ''}" id="ag-${a}">
     <header><span class="g lg">${brand(a)}</span><h3>${AG[a].name}</h3>${na ? html`<span class="chip2 na">还没接上</span>` : off ? html`<span class="chip2 offc" data-tip="在下面每台设备的开关里打开">都关着</span>` : ''}${home ? '' : html`<span class="chip2" data-tip="这台 Mac 上没检测到它，只在别的电脑上">只在别的电脑上</span>`}<span class="sp"></span>
-      ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="交给 ${AG[a].name} 的活怎么跑：模型、权限、超时……">${icon('gear')}<span>设置</span></button>` : ''}</header>
+      ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="更多设置：能不能派活、能不能读别家的对话${['codex', 'dsh', 'antigravity'].includes(a) ? '，交给它的活怎么跑' : ''}">${icon('gear')}<span>设置</span></button>` : ''}${cardActionsHTML(famOf(a))}</header>
+    ${removeAskHTML(famOf(a))}
     ${home ? waysHTML(a, home) : ''}
     <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
     ${run && open ? runHTML(a) : ''}
@@ -199,14 +198,18 @@ function leadHTML() {
   return html`<div class="panel leadrow"><label class="leadpick"><b>指挥</b><select class="pick" data-action="set-lead" aria-label="指挥">${opts.map(k => html`<option value="${k}" ${k === lk ? raw('selected') : ''}>${AG[agOf(k)].name} · ${shortDev(st, dvOf(k))}</option>`)}${lk !== 'you' && !opts.includes(lk) ? html`<option value="${lk}" selected>${nameOf(st, lk)}（现在不能发出）</option>` : ''}<option value="you" ${lk === 'you' ? raw('selected') : ''}>你自己</option></select></label>
     <small class="mut">同一时间只有一个指挥：它读分派规则、负责拆活。能发出的 agent 才能当；也可以是你自己，在刘海或频道里派活。</small></div>`;
 }
+// 添加了的才有卡片（顺序照描述里的，自己接的排最后）；有远程设备上的 agent（经 Codex 带起）也照旧列。
+// 还没有 agent 列表时（旧版应用、还没读到）照旧按检测到的列
 function agentsHTML() {
-  const here = AGENTS.filter(a => Object.keys(st.DEV).some(d => (st.CONN[d] || []).some(c => c.a === a))), missing = AGENTS.filter(a => !here.includes(a));
-  const plan = !live() && ui.conn.plan ? html`<div class="panel plan"><div class="files mono">${st.PLAN.map(([f, w]) => html`<span data-tip="${w}，其他内容原样保留，可以单独撤回"><code>${f}</code></span>`)}</div>
-    <div class="acts"><button class="ghost" type="button" data-action="plan">先不改</button><button class="btn" type="button" data-action="apply">改这 ${st.PLAN.length} 处</button></div></div>` : '';
-  return html`<div data-part="agents"><div class="sechead"><h2 id="sec-ag">接入 agent</h2><span class="sp"></span>${live() ? '' : html`<button class="ghost sm" type="button" data-action="plan" aria-expanded="${bool(ui.conn.plan)}" data-tip="一键接入本机全部：先列出会改哪几个文件">${icon('wand')}一键接入本机</button>`}</div>
-    ${plan}${leadHTML()}
-    <div class="acards">${here.map(agentCardHTML)}</div>
-    ${missing.length ? html`<p class="note">${live() ? '这台 Mac 上没检测到' : '还没接'}：${missing.map(a => AG[a].name).join('、')}。${live() ? '装上后会自己出现在这里。' : ''}</p>` : ''}</div>`;
+  const inConn = a => Object.keys(st.DEV).some(d => (st.CONN[d] || []).some(c => c.a === a));
+  const ags = st.AGS, order = ags ? [...ags.list, ...ags.custom].map(f => f.a) : AGENTS;
+  const here = order.filter(a => (ags ? !!famOf(a)?.added || (!famOf(a) && inConn(a)) : inConn(a)) || (AGENTS.includes(a) && Object.keys(st.DEV).some(d => d !== st.home && (st.CONN[d] || []).some(c => c.a === a))));
+  const notAdded = ags ? ags.list.filter(f => !f.added && f.detected).map(f => f.name) : [];
+  return html`<div data-part="agents"><div class="sechead"><h2 id="sec-ag">接入 agent</h2><span class="sp"></span><button class="btn sm" type="button" data-action="ag-open">${icon('plus')}添加 agent</button></div>
+    ${here.length ? leadHTML() : ''}
+    ${here.length ? html`<div class="acards">${here.map(agentCardHTML)}</div>`
+      : html`<div class="panel agempty"><p>还没添加 agent。添加一个，它就能当指挥、往外派活，或者接 Pigeon 派的活。</p><button class="btn" type="button" data-action="ag-open">${icon('plus')}添加 agent</button></div>`}
+    ${notAdded.length ? html`<p class="note">这台 Mac 上还有：${notAdded.join('、')}。要用就点“添加 agent”。</p>` : ''}</div>`;
 }
 
 /* ---------- 远程设备的设置：经哪条中继对话转发、它多大、用过的几条 ---------- */
@@ -281,7 +284,7 @@ function headHTML() {
     : M.state === 'off' ? html`<span class="chip2 mgc off" data-tip="${live() ? '连不上本机 magpie，读不到额度和路由组。打开 magpie 后一分钟内会自己连上' : '连不上本机 magpie，额度和路由组都是示例。打开 magpie 后一分钟内会自己连上'}">${bird}<span>magpie 没开</span></span>`
     : M.state === 'demo' && st.MAGPIE.on ? html`<span class="chip2 mgc" data-tip="示例：默认模型里能直接选 magpie 的 ${st.MAGPIE.groups.length} 个路由组。用 tools/serve.py 打开，额度会换成本机 magpie 的真数据">${bird}<span>magpie 已连上</span></span>` : '';
   const jump = (id, l) => html`<button type="button" data-action="conn-jump" data-v="${id}">${l}</button>`;
-  return html`<div class="head" data-part="head"><h1>接入</h1><span class="seg cjump" role="group" aria-label="跳到">${jump('sec-ag', 'agent')}${jump('sec-dev', '设备')}${jump('sec-rules', '规矩')}${jump('sec-use', '用量')}</span><span class="sp"></span>${chip}
+  return html`<div class="head" data-part="head"><h1>接入</h1><span class="seg cjump" role="group" aria-label="跳到">${jump('sec-ag', 'agent')}${jump('sec-dev', '设备')}${jump('sec-chg', '改动')}${jump('sec-rules', '规矩')}${jump('sec-use', '用量')}</span><span class="sp"></span>${chip}
     <span class="legend">${['yes', 'part', 'nope'].map(k => html`<i class="cap ${k}" role="img" aria-label="图例：${CAP.legend[k]}" data-tip="${CAP.legend[k]}">${icon('out')}</i>`)}</span></div>`;
 }
 const rules2HTML = () => {
@@ -316,9 +319,9 @@ function setupHTML() {
   }
   const cmd1 = S0.marketplacePath ? `/plugin marketplace add ${S0.marketplacePath}` : '';
   const cmd2 = '/plugin install pigeon@pigeon';
-  const mcpClients = ['codex', 'antigravity', 'cursor'].filter(a => (st.CONN[st.home] || []).some(c => c.a === a));
-  const mcpInstalledN = mcpClients.filter(a => !!st.MCP?.clients?.[a]?.installed).length;
-  const mcpPending = mcpClients.filter(a => !st.MCP?.clients?.[a]?.installed);
+  // 经 MCP 互联：已添加的里面，配置里有 Pigeon 那一项的有几家；本机还有没添加的（检测到的）就提一句
+  const ags = st.AGS?.list || [], mcpable = ags.filter(f => f.added && f.places.some(p => p.kind !== 'manual'));
+  const mcpOn = mcpable.filter(f => f.places.some(p => p.st?.present)), notYet = ags.filter(f => !f.added && f.detected);
   const lk = leadKey(st), opts = leadOptions(st);
   const leadPick = html`<select class="pick" data-action="set-lead" aria-label="默认指挥">${opts.map(k => html`<option value="${k}" ${k === lk ? raw('selected') : ''}>${AG[agOf(k)].name} · ${shortDev(st, dvOf(k))}</option>`)}${lk !== 'you' && !opts.includes(lk) ? html`<option value="${lk}" selected>${nameOf(st, lk)}（现在不能发出）</option>` : ''}<option value="you" ${lk === 'you' ? raw('selected') : ''}>你自己</option></select>`;
   const row = (kind, title, desc, act = '') => html`<div class="setup-row"><span class="sdot ${kind}"></span><div class="smeta"><b>${title}</b><small class="mut">${desc}</small></div><span class="sp"></span>${act}</div>`;
@@ -337,11 +340,10 @@ function setupHTML() {
     ${cx ? row(codexOk ? 'ok' : 'warn', 'Codex 事件回调',
       H.installed ? (H.working ? '已生效，正在接收 Codex 对话事件' : '已安装：下次打开 Codex 选“全部信任”一次即可') : '开启后，你在 Codex 里的聊天与审批也会同步到指挥台和刘海',
       H.installed ? '' : html`<button class="btn sm" type="button" data-action="setup-cx-hooks" ${H.busy ? raw('disabled') : ''}>一键开启</button>`) : ''}
-    ${mcpClients.length ? row(mcpInstalledN > 0 ? 'ok' : 'warn', '多 Agent MCP 互联（可选）',
-      mcpInstalledN === mcpClients.length
-        ? `已接入全部 ${mcpInstalledN} 个支持的应用，在里面聊天时都能读分派规则并互相派活`
-        : `已接入 ${mcpInstalledN}/${mcpClients.length}：开启后，在 Codex / Antigravity / Cursor 里对话时也能直接派活与读回信`,
-      mcpPending.length ? html`<div class="mcp-acts">${mcpPending.map(a => html`<button class="ghost sm" type="button" data-action="mcp-toggle" data-client="${a}">接入 ${AG[a].name}</button>`)}</div>` : '') : ''}
+    ${st.AGS ? row(mcpOn.length ? 'ok' : 'warn', '别的 agent 经 MCP 接进来（可选）',
+      mcpOn.length ? `${mcpOn.map(f => f.name).join('、')} 接上了：在它们里面聊天时也能读分派规则、派活、读回信${notYet.length ? `；这台 Mac 上还有 ${notYet.map(f => f.name).join('、')} 没添加` : ''}`
+        : `添加后，在 ${(notYet.length ? notYet : ags.slice(1, 4)).map(f => f.name).join(' / ')} 里聊天时也能直接派活、读回信`,
+      html`<button class="ghost sm" type="button" data-action="ag-open">添加 agent</button>`) : ''}
     ${row('ok', '默认指挥',
       '决定由哪个 agent 读取分派规则并负责拆活；也可以选「你自己」直接在刘海或频道派活',
       leadPick)}
@@ -463,11 +465,16 @@ export function mountConn(main) {
     <div class="body conn">${live() ? html`<div data-part="setup"></div>` : ''}
       <div data-part="agents"></div>
       <div data-part="devs"></div>
+      <h2 id="sec-chg">Pigeon 改过的文件</h2>
+      <div data-part="chg"></div>
       <h2 id="sec-rules">协作的规矩</h2>
       <div data-part="rules2"></div>
       <div data-part="usage"></div>
-    </div><div data-part="sheet"></div><div data-part="rm"></div>`);
-  part(main, 'head', headHTML()); if (live()) setup(); agents(); devs(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
+    </div><div data-part="sheet"></div><div data-part="rm"></div><div data-part="agsheet"></div>`);
+  const chg = () => part(main, 'chg', changesHTML());
+  const agsheet = () => part(main, 'agsheet', addSheetHTML());
+  if (!st.AGS) store.reloadAgents?.();
+  part(main, 'head', headHTML()); if (live()) setup(); agents(); devs(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
   store.loadCodexHooks?.();
   if (ui.conn.dp) store.loadRelay();
   const offs = [
@@ -475,6 +482,8 @@ export function mountConn(main) {
     // 确认框打开时把焦点放到主按钮上
     store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], ch => { part(main, 'rm', rmHTML()); if (store.touched(ch, 'ui.conn.rm')) $('[data-focus="rm-ok"]', main)?.focus(); }),
     store.on(['DEV', 'paused', 'SUB', 'ui.conn.plan', 'ui.conn.mp', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP'], agents),
+    store.on(['CHG', 'ui.conn.chg', 'DEV'], chg),
+    store.on(['ui.conn.add', 'DEV'], agsheet),
     store.on(['DEV', 'paused', 'ui.conn.mp', 'RELAY'], devs),
     store.on(['SETUP', 'HOOKS', 'S', 'DEV', 'lead'], () => { if (live()) setup(); }),
     store.on(['RULES2'], () => part(main, 'rules2', rules2HTML())),
@@ -490,6 +499,7 @@ export function mountConn(main) {
 
 export function initConn(s) {
   store = s; st = s.state; ui = st.ui;
+  initAgents(s);
   const said = c => `${AG[c.a].name}（${shortDev(st, mpKey().d, true)}）默认用 ${c.model || '它自己的默认模型'}${TH[c.think] ? ' · 思考' + TH[c.think][0] : ''}`;
   const say = v => after(v, msg => { if (msg) toast(msg); });
   const flash = el => { if (!el) return; el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh'); setTimeout(() => el.classList.remove('fresh'), 900); };
@@ -540,7 +550,6 @@ export function initConn(s) {
     'conn-model-add': [({ el }) => { const v = el.value.trim(); if (!v) return; const { d: dv, a } = mpKey(); el.value = ''; say(store.addCustomModel(dv, a, v)); }, 'change'],
     'conn-model-rm': ({ d }) => { const { d: dv, a } = mpKey(); say(store.removeCustomModel(dv, a, d.m)); },
     'cx-hooks': ({ el }) => after(store.setCodexHooks(el.getAttribute('aria-checked') !== 'true'), h => toast(h.installed ? '装好了：Codex 每一轮会告诉 Pigeon' : '关掉了：不再接收 Codex 自己的事件')),
-    'mcp-toggle': ({ d, el }) => say(store.setMcp(d.client, el.getAttribute('aria-checked') !== 'true')),
     'srv-set': ({ d }) => after(store.setServer(d.path.split('.'), d.v)),
     reconnect: ({ d }) => say(store.reconnect(d.dev)),
     rule2: ({ d }) => store.toggleRule2(d.id),
