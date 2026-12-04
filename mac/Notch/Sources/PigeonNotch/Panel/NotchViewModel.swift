@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// 面板摆放出来的几何：刘海多宽、上面那一排多高
+/// 面板摆放出来的几何：刘海多宽、上面那一排多高、是贴顶的刘海还是悬着的灵动岛
 struct NotchGeometry: Equatable {
     var placement: NotchPlacement = .notch
     /// 这块屏幕有物理刘海
@@ -11,16 +11,41 @@ struct NotchGeometry: Equatable {
     var notchWidth: CGFloat = 0
     /// 上面那一排的高度：刘海高，或菜单栏高
     var topHeight: CGFloat = 32
+    /// 灵动岛外形：悬在菜单栏里的胶囊，四角都圆，不贴屏幕上沿
+    var island = false
+
+    /// 灵动岛离屏幕上沿多远（上下各留这么多，胶囊在菜单栏里居中）
+    var topGap: CGFloat { island && placement == .notch ? (topHeight < 28 ? 3 : 4) : 0 }
+    /// 收起时那一排（黑色形状）多高
+    var rowHeight: CGFloat { topHeight - 2 * topGap }
+    /// 顶上两角往外反弯多少：只有贴顶的刘海有
+    var edgeFlare: CGFloat { island || placement != .notch ? 0 : Self.flare }
+    /// 收起时的圆角：刘海按高度算（32 高时是 13，比原来的 10 更圆，像一颗药丸而不是一条横杠）；灵动岛是整个半圆
+    var idleCorner: CGFloat { island ? rowHeight / 2 : min(Self.idleRadius, (topHeight - Self.flare) / 2) }
+    var openCorner: CGFloat { island ? Self.islandOpenRadius : Self.openRadius }
+
+    /// 开孔比这窄就当成屏幕里的小圆孔（新款 MacBook Pro），自动用灵动岛外形；以前的刘海都有一百七八十宽
+    static let holeMaxWidth: CGFloat = 110
+
+    /// 用不用灵动岛外形：设置里选了就用；自动时只有开孔很窄才用
+    static func usesIsland(form: NotchForm, hasNotch: Bool, notchWidth: CGFloat) -> Bool {
+        switch form {
+        case .island: true
+        case .notch: false
+        case .auto: hasNotch && notchWidth > 0 && notchWidth < holeMaxWidth
+        }
+    }
 
     static let openWidth: CGFloat = 440
     static let menuWidth: CGFloat = 400
     /// 光带在面板下面占的高度
     static let stripRoom: CGFloat = 8
     /// 顶上两角往外反弯的小圆角：把黑色形状和菜单栏接上，像刘海本身那样
-    static let flare: CGFloat = 8
-    /// 下沿圆角：收起时贴近刘海本身的圆角，展开后更大
-    static let idleRadius: CGFloat = 10
+    static let flare: CGFloat = 6
+    /// 下沿圆角：收起时最大这么圆，展开后更大
+    static let idleRadius: CGFloat = 13
     static let openRadius: CGFloat = 24
+    static let islandOpenRadius: CGFloat = 28
     /// 菜单栏模式下的圆角
     static let menuRadius: CGFloat = 18
     /// 面板窗口比形状大出来的透明边，给阴影和弹簧回弹留地方
@@ -43,6 +68,8 @@ final class NotchViewModel {
     // MARK: 面板
     var machine = PanelMachine()
     var geometry = NotchGeometry()
+    /// 灯效、两侧、外形（设置里选的）
+    var appearance = NotchAppearance.standard
     var cursor = QueueCursor()
     var compose = ComposeState()
     var focusedButton: QueueButton?

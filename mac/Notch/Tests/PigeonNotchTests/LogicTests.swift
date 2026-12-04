@@ -184,6 +184,169 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         e = EarLayout.widths(model: m, open: true, notchWidth: 185, openWidth: 440)
         #expect(e.left == e.right && e.left * 2 + 185 == 440)
     }
+
+    @Test func 圆点多了排两行() {
+        // 三个以上排成两行，宽度只算一半的列；那一排不够高（外接屏上的灵动岛）就还是一行
+        #expect(EarLayout.pipColumns(1, rowHeight: 32) == 1 && EarLayout.pipColumns(2, rowHeight: 32) == 2)
+        #expect(EarLayout.pipColumns(3, rowHeight: 32) == 2 && EarLayout.pipColumns(5, rowHeight: 32) == 3)
+        #expect(EarLayout.pipColumns(4, rowHeight: 18) == 4)
+        let four = NotchModel(agents: [AgentKind.claude, .codex, .deepseek, .antigravity].map { LocalAgent(agent: $0, state: .run) })
+        let two = NotchModel(agents: [AgentKind.claude, .codex].map { LocalAgent(agent: $0, state: .run) })
+        #expect(EarLayout.leftNeed(four) == EarLayout.leftNeed(two))
+        #expect(EarLayout.leftNeed(four, rowHeight: 18) > EarLayout.leftNeed(four))
+    }
+
+    @Test func 两侧照设置长不长() {
+        // 示例里有在干活的，也有等你的
+        let m = NotchModel.sample(now: now)
+        let full = EarLayout.widths(model: m, open: false, notchWidth: 185, openWidth: 440, ears: .full)
+        #expect(full.left > 0 && full.right > 0)
+        // 只在有事等你时：左边在干活的圆点不长，右边等你的数还在
+        let urgent = EarLayout.widths(model: m, open: false, notchWidth: 185, openWidth: 440, ears: .urgent)
+        #expect(urgent.left == 0 && urgent.right == full.right)
+        // 没有等你的事，只有回信：右边也不长
+        var calm = m
+        calm.queue = []; calm.prompts = []
+        #expect(EarLayout.widths(model: calm, open: false, notchWidth: 185, openWidth: 440, ears: .urgent) == EarWidths(left: 0, right: 0))
+        #expect(EarLayout.widths(model: calm, open: false, notchWidth: 185, openWidth: 440, ears: .full).right > 0)
+        // 暂停了要看得出来
+        calm.paused = true
+        #expect(EarLayout.widths(model: calm, open: false, notchWidth: 185, openWidth: 440, ears: .urgent).left > 0)
+        // 不长：收起时永远是刘海那么宽，展开照旧
+        #expect(EarLayout.widths(model: m, open: false, notchWidth: 185, openWidth: 440, ears: .off) == EarWidths(left: 0, right: 0))
+        #expect(EarLayout.widths(model: m, open: true, notchWidth: 185, openWidth: 440, ears: .off).left > 0)
+    }
+}
+
+@Suite struct NotchBarRules {
+    @Test func 没写或写错整项时用默认() {
+        let defaults: [NotchBar] = [.claude, .codex, .cursor, .deepseek, .antigravity].map { NotchBar(agent: $0) }
+        #expect(NotchBar.defaults == defaults)
+        #expect(NotchBar.list(from: nil) == defaults)
+        #expect(NotchBar.list(from: ["a": "codex"]) == defaults)
+        #expect(NotchBar.list(from: []) == defaults)
+    }
+
+    @Test func 坏项跳过_重复只留第一次_没写到的补在后面() throws {
+        let raw = try JSONSerialization.jsonObject(with: Data("""
+        [null, "codex", {}, {"a":"you"}, {"a":"unknown"},
+         {"a":"deepseek","on":false,"c":"#AAbbCC"},
+         {"a":"deepseek","on":true,"c":"#123456"},
+         {"a":"codex","on":0,"c":"#+abcde"},
+         {"a":"claude","c":"#123456\\n"},
+         {"a":"antigravity","on":"false","c":123456}]
+        """.utf8))
+        #expect(NotchBar.list(from: raw) == [
+            NotchBar(agent: .deepseek, on: false, hex: 0xaabbcc),
+            NotchBar(agent: .codex), NotchBar(agent: .claude),
+            NotchBar(agent: .antigravity), NotchBar(agent: .cursor),
+        ])
+        #expect(NotchBar.list(from: [["a": "antigravity", "on": NSNull()]])[0].on)
+    }
+
+    @Test func 排序把没列出的留在最后_横条可保留等你和出错的() {
+        let look = NotchAppearance(bars: [NotchBar(agent: .codex, on: false), NotchBar(agent: .claude),
+                                          NotchBar(agent: .cursor, on: false), NotchBar(agent: .antigravity, on: false)])
+        let agents = [LocalAgent(agent: .you, state: .idle), LocalAgent(agent: .claude, state: .run),
+                      LocalAgent(agent: .cursor, state: .error), LocalAgent(agent: .codex, state: .wait),
+                      LocalAgent(agent: .deepseek, state: .idle), LocalAgent(agent: .antigravity, state: .run)]
+        let ordered: [AgentKind] = [.codex, .claude, .cursor, .antigravity, .you, .deepseek]
+        #expect(look.sorted(agents).map(\.agent) == ordered)
+        #expect(look.sorted(agents.map(\.agent)) == ordered)
+        #expect(look.lit(agents, keepUrgent: false).map(\.agent) == [.claude, .you, .deepseek])
+        #expect(look.lit(agents, keepUrgent: true).map(\.agent) == [.codex, .claude, .cursor, .you, .deepseek])
+    }
+
+    @Test func 旧外观解码时补默认横条() throws {
+        let old = Data(#"{"light":"bars","lightWhen":"always","ears":"full","form":"auto"}"#.utf8)
+        let decoder = JSONDecoder()
+        #expect(try decoder.decode(NotchAppearance.self, from: old) == .standard)
+
+        let custom = NotchAppearance(bars: [NotchBar(agent: .codex, on: false, hex: 0xff7eb6)])
+        #expect(try decoder.decode(NotchAppearance.self, from: JSONEncoder().encode(custom)) == custom)
+    }
+}
+
+@Suite struct LightRules {
+    private func model(_ states: [RunState], queue: Int = 0, paused: Bool = false) -> NotchModel {
+        let kinds: [AgentKind] = [.claude, .codex, .deepseek, .antigravity]
+        return NotchModel(paused: paused, agents: zip(kinds, states).map { LocalAgent(agent: $0, state: $1) },
+                          queue: (0..<queue).map { item("q\($0)") })
+    }
+
+    @Test func 都闲着时一直亮的压暗不动_有动静才亮的不亮() {
+        let idle = model([.idle, .done, .off])
+        let always = NotchAppearance.standard
+        let active = NotchAppearance(lightWhen: .active)
+        let plan = LightLogic.ring(idle, appearance: always, still: false)
+        #expect(plan?.dim == true && plan?.moving == false)
+        // 关掉的那家不算颜色
+        #expect(plan?.colors == [AgentKind.claude.identityHex, AgentKind.codex.identityHex])
+        #expect(LightLogic.ring(idle, appearance: active, still: false) == nil)
+        #expect(LightLogic.barsVisible(idle, appearance: always) && !LightLogic.barsVisible(idle, appearance: active))
+        // 一家都没接：什么都不画
+        #expect(LightLogic.ring(model([]), appearance: always, still: false) == nil)
+        #expect(!LightLogic.barsVisible(model([]), appearance: always))
+    }
+
+    @Test func 在干活的颜色流起来_有事等你更快还带红() {
+        let active = NotchAppearance(lightWhen: .active)
+        let run = LightLogic.ring(model([.run, .idle, .run]), appearance: active, still: false)
+        #expect(run?.colors == [AgentKind.claude.identityHex, AgentKind.deepseek.identityHex])
+        #expect(run?.moving == true && run?.fast == false && run?.dim == false)
+        let wait = LightLogic.ring(model([.run, .wait]), appearance: active, still: false)
+        #expect(wait?.fast == true && wait?.colors.last == LightLogic.urgentHex)
+        // 都闲着但队列里有事等你：也亮
+        let queued = LightLogic.ring(model([.idle], queue: 1), appearance: active, still: false)
+        #expect(queued?.colors == [LightLogic.urgentHex, LightLogic.tint(LightLogic.urgentHex, 0.45)])
+        #expect(LightLogic.barsVisible(model([.idle], queue: 1), appearance: active))
+        // 减少动态效果：亮着但不流
+        #expect(LightLogic.ring(model([.run]), appearance: active, still: true)?.moving == false)
+        // 全部暂停：不流，一直亮的留一圈暗的
+        #expect(LightLogic.ring(model([.run], paused: true), appearance: .standard, still: false)?.moving == false)
+        #expect(LightLogic.ring(model([.run], paused: true), appearance: active, still: false) == nil)
+    }
+
+    @Test func 环绕的光照设置排颜色_隐藏的急事仍带红() {
+        var look = NotchAppearance(lightWhen: .active, bars: [NotchBar(agent: .codex),
+                                                               NotchBar(agent: .claude, hex: 0xff7eb6),
+                                                               NotchBar(agent: .deepseek, on: false, hex: 0x112233)])
+        let colors: [UInt32] = [AgentKind.codex.identityHex, 0xff7eb6]
+        let running = LightLogic.ring(model([.run, .run, .run]), appearance: look, still: false)
+        #expect(running == LightPlan(colors: colors, moving: true, fast: false, dim: false))
+        let waiting = LightLogic.ring(model([.run, .run, .wait]), appearance: look, still: false)
+        #expect(waiting == LightPlan(colors: colors + [LightLogic.urgentHex], moving: true, fast: true, dim: false))
+        #expect(LightLogic.barsVisible(model([.idle, .idle, .wait]), appearance: look))
+        #expect(!LightLogic.barsVisible(model([.idle, .idle, .run]), appearance: look))
+
+        look.lightWhen = .always
+        let dim = LightPlan(colors: colors, moving: false, fast: false, dim: true)
+        #expect(LightLogic.ring(model([.idle, .done, .run]), appearance: look, still: false) == dim)
+        #expect(LightLogic.ring(model([.run, .run, .error], paused: true), appearance: look, still: false) == dim)
+    }
+
+    @Test func 全关时没有横条_环绕的光有急事仍亮红() {
+        let look = NotchAppearance(bars: NotchBar.defaults.map { NotchBar(agent: $0.agent, on: false) })
+        #expect(!LightLogic.barsVisible(model([.run, .idle], queue: 1), appearance: look))
+        #expect(LightLogic.ring(model([.run, .idle]), appearance: look, still: false) == nil)
+        let urgent = LightPlan(colors: LightLogic.spread([LightLogic.urgentHex]), moving: true, fast: true, dim: false)
+        #expect(LightLogic.ring(model([.error]), appearance: look, still: false) == urgent)
+        #expect(LightLogic.ring(model([.wait], paused: true), appearance: look, still: false) == nil)
+    }
+
+    @Test func 只有一种颜色时配一个浅色() {
+        let one = LightLogic.spread([0x336699])
+        #expect(one.count == 2 && one[0] == 0x336699 && one[1] != 0x336699)
+        #expect(LightLogic.tint(0x000000, 1) == 0xffffff && LightLogic.tint(0x336699, 0) == 0x336699)
+        #expect(LightLogic.spread([1, 2]) == [1, 2])
+    }
+
+    @Test func 设置里的写法读得回来() {
+        #expect(NotchLight(rawValue: "pixel") == .pixel && NotchLight(rawValue: "aurora") == .aurora)
+        #expect(NotchLightWhen(rawValue: "active") == .active && NotchEars(rawValue: "urgent") == .urgent)
+        #expect(NotchForm(rawValue: "island") == .island)
+        #expect(NotchAppearance.standard == NotchAppearance(light: .bars, lightWhen: .always, ears: .full, form: .auto))
+    }
 }
 
 @Suite struct ComposeRules {

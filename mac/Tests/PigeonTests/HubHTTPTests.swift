@@ -596,8 +596,29 @@ extension HubHTTPTests {
         try Data(#"{"perch":{"notch":true},"lead":"x"}"#.utf8).write(to: Paths.settingsFile, options: .atomic)
         #expect(Settings.notchEnabled())
         #expect(Settings.object()["lead"] as? String == "x")
+        // 刘海的外观：没写过是空串（应用用默认），写了什么读到什么
+        #expect(Settings.notchLook() == ("", "", "", ""))
+        try Settings.save(Data(#"{"perch":{"light":"pixel","lightWhen":"active","ears":"urgent","shape":"island"}}"#.utf8))
+        #expect(Settings.notchLook() == ("pixel", "active", "urgent", "island"))
         try FileManager.default.removeItem(at: Paths.settingsFile)
         #expect(Settings.object().isEmpty)
         #expect(String(decoding: Settings.load(), as: UTF8.self) == "{}")
+    }
+
+    @Test func settingsReadsNotchBarsAsWritten() throws {
+        TestEnv.prepare()
+        defer { try? FileManager.default.removeItem(at: Paths.settingsFile) }
+        #expect(Settings.notchBars() == nil)
+        try Settings.save(Data(##"{"perch":{"bars":[{"a":"codex","on":false,"c":"#FF7EB6"},"原样保留",{"a":"claude"}]}}"##.utf8))
+        let bars = try #require(Settings.notchBars() as? [Any])
+        #expect(bars.count == 3)
+        let first = try #require(bars.first as? [String: Any])
+        #expect(first["a"] as? String == "codex")
+        #expect(first["on"] as? Bool == false)
+        #expect(first["c"] as? String == "#FF7EB6")
+        #expect(bars.dropFirst().first as? String == "原样保留")
+        #expect(bars.last as? [String: String] == ["a": "claude"])
+        try Data(#"{"perch":{"bars":"坏值"}}"#.utf8).write(to: Paths.settingsFile, options: .atomic)
+        #expect(Settings.notchBars() as? String == "坏值")
     }
 }

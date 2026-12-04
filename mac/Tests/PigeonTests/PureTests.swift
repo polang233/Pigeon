@@ -1,6 +1,29 @@
 import Foundation
+import PigeonNotch
 import Testing
 @testable import Pigeon
+
+/// 设置里刘海外观的写法 → 刘海包的类型；写错的、没写的都落到默认，不会让刘海不显示
+@MainActor @Test func notchAppearanceFromSettings() {
+    let d = NotchAppearance.standard
+    #expect(NotchBridge.appearance(("", "", "", "")) == d)
+    #expect(NotchBridge.appearance(("pixel", "active", "urgent", "island")) == NotchAppearance(light: .pixel, lightWhen: .active, ears: .urgent, form: .island))
+    #expect(NotchBridge.appearance(("rainbow", "sometimes", "big", "square")) == d)
+    #expect(NotchBridge.appearance(("off", "", "off", "notch")) == NotchAppearance(light: .off, lightWhen: d.lightWhen, ears: .off, form: .notch))
+}
+
+@MainActor @Test func notchBarsFromSettings() {
+    let bars: [[String: Any]] = [
+        ["a": "codex", "on": false, "c": "#FF7EB6"],
+        ["a": "claude", "on": "false", "c": "pink"],
+    ]
+    let look = NotchBridge.appearance(("pixel", "", "", ""), bars: bars)
+    #expect(look.light == .pixel)
+    #expect(look.bars.map(\.agent) == [.codex, .claude, .cursor, .deepseek, .antigravity])
+    #expect(look.bars[0] == NotchBar(agent: .codex, on: false, hex: 0xff7eb6))
+    #expect(look.bars[1] == NotchBar(agent: .claude))
+    #expect(NotchBridge.appearance(("", "", "", ""), bars: "bad") == .standard)
+}
 
 @Suite struct DispatchTests {
     static let fixtureURL = URL(fileURLWithPath: #filePath)

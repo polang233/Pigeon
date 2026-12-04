@@ -115,6 +115,23 @@ public final class NotchController {
         notifyBadge()
     }
 
+    // MARK: 对外：长什么样
+
+    /// 灯效、两侧、外形（设置里选的）
+    public var appearance: NotchAppearance {
+        get { vm.appearance }
+        set {
+            guard newValue != vm.appearance else { return }
+            vm.appearance = newValue
+            layout()
+        }
+    }
+
+    /// 假装屏幕上有一块这么大的开孔或刘海（演示和截图用，真机上不设）。nil 是照屏幕实际的来
+    public var simulatedCutout: CGSize? {
+        didSet { layout() }
+    }
+
     // MARK: 对外：放在哪
 
     public var placement: NotchPlacement {
@@ -170,19 +187,23 @@ public final class NotchController {
     /// 光带上飞一只鸽子：从 from 那一段飞到 to 那一段。收起时才飞；暂停、减少动态效果时不飞
     public func flyPigeon(from: AgentKind, to: AgentKind) {
         let m = vm.model
-        guard placement == .notch, vm.state == .idle, !m.paused, !vm.reduceMotion, panel.isVisible,
-              let i0 = m.agents.firstIndex(where: { $0.agent == from }), let i1 = m.agents.firstIndex(where: { $0.agent == to }), i0 != i1
+        let look = vm.appearance
+        guard placement == .notch, vm.state == .idle, !m.paused, !vm.reduceMotion, panel.isVisible else { return }
+        // 段的位置按横条里画的那几段算（换成流光时横条不画，鸽子照样按这些位置飞）；横条里关掉的那段没有位置，就不飞
+        let segments = look.lit(m.agents, keepUrgent: true)
+        guard let i0 = segments.firstIndex(where: { $0.agent == from }),
+              let i1 = segments.firstIndex(where: { $0.agent == to }), i0 != i1
         else { return }
         let shape = shapeScreenRect
-        let inset = NotchGeometry.flare + 4
+        let inset = vm.geometry.edgeFlare + 4
         let width = shape.width - inset * 2
         guard width > 0,
-              let c0 = GlowLayout.center(of: i0, count: m.agents.count, width: width),
-              let c1 = GlowLayout.center(of: i1, count: m.agents.count, width: width) else { return }
+              let c0 = GlowLayout.center(of: i0, count: segments.count, width: width),
+              let c1 = GlowLayout.center(of: i1, count: segments.count, width: width) else { return }
         let left = shape.minX + inset
         let y = shape.minY - 1
         flight?.close()
-        let f = FlightOverlay(from: CGPoint(x: left + c0, y: y), to: CGPoint(x: left + c1, y: y), color: from.identityHex)
+        let f = FlightOverlay(from: CGPoint(x: left + c0, y: y), to: CGPoint(x: left + c1, y: y), color: look.color(of: from))
         flight = f
         vm.pulse[from] = Date()
         f.onLand = { [weak self] in self?.vm.pulse[to] = Date(); if self?.flight === f { self?.flight = nil } }
@@ -272,8 +293,8 @@ public final class NotchController {
         }
         lastPointer = (at, now)
         let r = shapeScreenRect
-        // 顶边多算一点：鼠标顶到屏幕最上沿也算在刘海上
-        let hit = r.width > 0 && NSRect(x: r.minX, y: r.minY, width: r.width, height: r.height + 2).contains(NSEvent.mouseLocation)
+        // 顶边多算一点：鼠标顶到屏幕最上沿也算在刘海上（灵动岛上面空着的那一条也算）
+        let hit = r.width > 0 && NSRect(x: r.minX, y: r.minY, width: r.width, height: r.height + 2 + vm.geometry.topGap).contains(NSEvent.mouseLocation)
         if panel.ignoresMouseEvents == hit { panel.ignoresMouseEvents = !hit }
         if hit != pointerOverShape {
             pointerOverShape = hit
@@ -319,6 +340,7 @@ public final class NotchController {
         withObservationTracking {
             _ = vm.state
             _ = vm.geometry
+            _ = vm.appearance
             _ = vm.panelRect
             _ = vm.model.paused
             _ = vm.model.agents
@@ -406,13 +428,19 @@ public final class NotchController {
                 let bar = screen.frame.maxY - screen.visibleFrame.maxY
                 g.topHeight = bar > 0 ? bar : 24
             }
+            if let sim = simulatedCutout {
+                g.hasNotch = true
+                g.notchWidth = sim.width
+                g.topHeight = sim.height
+            }
+            g.island = NotchGeometry.usesIsland(form: vm.appearance.form, hasNotch: g.hasNotch, notchWidth: g.notchWidth)
         }
         if g != vm.geometry { vm.geometry = g }
 
         let pad = NotchGeometry.shadowPad
         let key = "\(p.rawValue) \(screen.frame) \(g.notchWidth)"
         if key != windowKey { windowKey = key; windowHeight = 0 }
-        let need = vm.panelRect.height + NotchGeometry.stripRoom + pad * 1.5
+        let need = vm.panelRect.maxY + NotchGeometry.stripRoom + pad * 1.5
         windowHeight = min(max(windowHeight, need, 160), screen.frame.height * 0.9)
         let h = ceil(windowHeight)
         var frame: NSRect
@@ -462,7 +490,7 @@ public final class NotchController {
         var crop = v.bounds
         let r = vm.panelRect
         if r.width > 0 {
-            let pad: CGFloat = 16, below = NotchGeometry.stripRoom + pad
+            let pad: CGFloat = 20, below = NotchGeometry.stripRoom + pad
             // panelRect 左上角为原点，NSView 这里左下角为原点；顶边贴着窗口顶
             crop = NSRect(x: r.minX - pad, y: v.bounds.height - r.maxY - below,
                           width: r.width + 2 * pad, height: r.maxY + below).intersection(v.bounds).integral

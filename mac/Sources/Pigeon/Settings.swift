@@ -118,6 +118,18 @@ enum Settings {
         return (perch?["notch"] as? Bool) ?? (perch?["enabled"] as? Bool) ?? true
     }
 
+    /// 刘海长什么样：灯效 `perch.light`（bars、aurora、pixel、off）、什么时候亮 `perch.lightWhen`（always、active）、
+    /// 两侧 `perch.ears`（full、urgent、off）、外形 `perch.shape`（auto、notch、island）。没写过或写错的用默认
+    static func notchLook() -> (light: String, lightWhen: String, ears: String, shape: String) {
+        let perch = object()["perch"] as? [String: Any] ?? [:]
+        func text(_ k: String) -> String { perch[k] as? String ?? "" }
+        return (text("light"), text("lightWhen"), text("ears"), text("shape"))
+    }
+
+    static func notchBars() -> Any? {
+        (object()["perch"] as? [String: Any])?["bars"]
+    }
+
     /// 全局快捷键开关（`perch.hotkey`）。没写过时默认开启
     static func hotkeyEnabled() -> Bool {
         let perch = object()["perch"] as? [String: Any]

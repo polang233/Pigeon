@@ -15,11 +15,16 @@ struct NotchShape: Shape {
     /// 用三次曲线近似四分之一圆
     private static let k: CGFloat = 0.5523
 
-    func path(in r: CGRect) -> Path {
+    func path(in r: CGRect) -> Path { build(in: r, close: true) }
+
+    /// 灯效沿着走的那条边。贴顶的刘海只走两侧和下沿（顶边在屏幕外），四角圆的走一整圈
+    func outline(in r: CGRect) -> Path { build(in: r, close: flare <= 0) }
+
+    private func build(in r: CGRect, close: Bool) -> Path {
         let k = Self.k
         let f = max(0, min(flare, r.width / 4, r.height / 2))
-        let b = max(0, min(bottomRadius, (r.height - f) / 2, (r.width - 2 * f) / 2))
-        let t = max(0, min(topRadius, r.height / 2 - b / 2, (r.width - 2 * f) / 2))
+        let b = max(0, min(bottomRadius, f > 0 ? (r.height - f) / 2 : r.height / 2, (r.width - 2 * f) / 2))
+        let t = max(0, min(topRadius, r.height - b, (r.width - 2 * f) / 2))
         let l = r.minX + f, rr = r.maxX - f
         var p = Path()
         if f > 0 {
@@ -66,7 +71,7 @@ struct NotchShape: Shape {
                        control1: CGPoint(x: l + b * (1 - k), y: r.maxY),
                        control2: CGPoint(x: l, y: r.maxY - b * (1 - k)))
         }
-        p.closeSubpath()
+        if close { p.closeSubpath() }
         return p
     }
 }
@@ -84,20 +89,33 @@ struct NotchRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        let notch = vm.geometry.placement == .notch
+        let g = vm.geometry
+        let notch = g.placement == .notch
         let ears = NotchLayout.ears(vm)
+        let look = vm.appearance
         VStack(spacing: 0) {
             panel
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { vm.panelRect = $0 }
+                .background { ring }
             if notch {
-                GlowStrip(vm: vm).frame(height: NotchGeometry.stripRoom, alignment: .top)
-                    .padding(.horizontal, NotchGeometry.flare + 4)
+                // 下沿的分段横条；换成别的灯效或者关掉时这块空着，面板不跟着跳
+                Group {
+                    if look.light == .bars && LightLogic.barsVisible(vm.model, appearance: look) {
+                        GlowStrip(vm: vm).transition(.opacity)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(height: NotchGeometry.stripRoom, alignment: .top)
+                .padding(.horizontal, g.edgeFlare + 4)
             }
         }
         .frame(width: NotchLayout.width(vm), alignment: .top)
         // 两侧耳朵不一样宽时，整块往宽的那边挪，中间那段始终对着刘海
         .padding(.leading, max(0, ears.right - ears.left))
         .padding(.trailing, max(0, ears.left - ears.right))
+        // 灵动岛不贴屏幕上沿
+        .padding(.top, notch ? g.topGap : 0)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(vm.motion, value: vm.state)
@@ -105,7 +123,21 @@ struct NotchRootView: View {
         .animation(vm.motion, value: ears)
         .animation(vm.motion, value: vm.model.queue.count)
         .animation(vm.motion, value: vm.geometry)
+        .animation(vm.motion, value: vm.appearance)
         .environment(\.colorScheme, .dark)
+    }
+
+    /// 环绕的光：垫在黑色形状后面，比形状大一圈；展开后淡掉（展开的面板有自己的投影）
+    @ViewBuilder private var ring: some View {
+        let look = vm.appearance
+        if vm.geometry.placement == .notch, look.light == .aurora || look.light == .pixel,
+           let plan = LightLogic.ring(vm.model, appearance: look, still: still) {
+            LightRing(style: look.light, shape: shape, plan: plan, hidden: open)
+                .padding(-LightRing.pad)
+                .opacity(open ? 0 : 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var still: Bool { reduce || vm.reduceMotion }
@@ -115,7 +147,7 @@ struct NotchRootView: View {
         let g = vm.geometry
         VStack(spacing: 0) {
             if g.placement == .notch {
-                EarsRow(vm: vm).frame(height: g.topHeight)
+                EarsRow(vm: vm).frame(height: g.rowHeight)
             }
             if open {
                 content
@@ -126,7 +158,7 @@ struct NotchRootView: View {
                     .transition(contentTransition)
             }
         }
-        .padding(.horizontal, g.placement == .notch ? NotchGeometry.flare : 0)
+        .padding(.horizontal, g.edgeFlare)
         .background {
             shape.fill(Theme.bg)
                 .shadow(color: .black.opacity(open ? 0.45 : 0), radius: open ? 22 : 0, y: open ? 10 : 0)
@@ -151,10 +183,12 @@ struct NotchRootView: View {
     }
 
     private var shape: NotchShape {
-        if vm.geometry.placement == .menuBar {
+        let g = vm.geometry
+        if g.placement == .menuBar {
             return NotchShape(flare: 0, bottomRadius: NotchGeometry.menuRadius, topRadius: NotchGeometry.menuRadius)
         }
-        return NotchShape(flare: NotchGeometry.flare, bottomRadius: open ? NotchGeometry.openRadius : NotchGeometry.idleRadius)
+        let r = open ? g.openCorner : g.idleCorner
+        return NotchShape(flare: g.edgeFlare, bottomRadius: r, topRadius: g.island ? r : 0)
     }
 
     @ViewBuilder private var content: some View {
@@ -187,13 +221,14 @@ enum NotchLayout {
     @MainActor static func ears(_ vm: NotchViewModel) -> EarWidths {
         let g = vm.geometry
         if g.placement == .menuBar { return EarWidths(left: 0, right: 0) }
-        return EarLayout.widths(model: vm.model, open: vm.state != .idle, notchWidth: g.notchWidth, openWidth: NotchGeometry.openWidth)
+        return EarLayout.widths(model: vm.model, open: vm.state != .idle, notchWidth: g.notchWidth, openWidth: NotchGeometry.openWidth,
+                                ears: vm.appearance.ears, rowHeight: g.rowHeight)
     }
 
     @MainActor static func width(_ vm: NotchViewModel) -> CGFloat {
         if vm.geometry.placement == .menuBar { return NotchGeometry.menuWidth }
         let e = ears(vm)
-        return center(vm) + e.left + e.right + NotchGeometry.flare * 2
+        return center(vm) + e.left + e.right + vm.geometry.edgeFlare * 2
     }
 }
 
@@ -205,18 +240,18 @@ struct EarsRow: View {
     var body: some View {
         let m = vm.model
         let ears = NotchLayout.ears(vm)
-        let badge = EarLayout.badge(m)
+        let open = vm.state != .idle
+        // 展开后两侧总是画全；收起时照“两侧”的设置
+        let mode: NotchEars = open ? .full : vm.appearance.ears
+        let badge = EarLayout.idleBadge(m, ears: mode)
         HStack(spacing: 0) {
-            HStack(spacing: EarLayout.pipGap) {
-                if m.paused {
+            HStack(spacing: 0) {
+                if EarLayout.showsPaused(m, ears: mode) {
                     Label("已暂停", systemImage: "pause.fill").labelStyle(.titleAndIcon)
                         .font(.system(size: EarLayout.badgeFont, weight: .semibold)).foregroundStyle(Theme.amber)
                         .fixedSize()
-                } else {
-                    ForEach(m.runningAgents, id: \.self) { a in
-                        Pip(agent: a, breathing: !reduce && !vm.reduceMotion)
-                            .help("\(a.displayName) 在干活")
-                    }
+                } else if EarLayout.showsPips(m, ears: mode) {
+                    pips(m.runningAgents, columns: open ? m.runningAgents.count : EarLayout.pipColumns(m.runningAgents.count, rowHeight: vm.geometry.rowHeight))
                 }
                 Spacer(minLength: 0)
             }
@@ -249,27 +284,48 @@ struct EarsRow: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { vm.show(m.waitingCount > 0 ? .queue : .overview, opener: .click, takeFocus: true) }
     }
+
+    /// 在干活的圆点：一行排不下太宽，三个以上排成两行
+    private func pips(_ agents: [AgentKind], columns: Int) -> some View {
+        let look = vm.appearance
+        let ordered = look.sorted(agents)
+        let cols = max(1, columns)
+        let rows = stride(from: 0, to: ordered.count, by: cols).map { Array(ordered[$0..<min($0 + cols, ordered.count)]) }
+        return VStack(alignment: .leading, spacing: EarLayout.pipGap) {
+            ForEach(rows.indices, id: \.self) { i in
+                HStack(spacing: EarLayout.pipGap) {
+                    ForEach(rows[i], id: \.self) { a in
+                        Pip(hex: look.color(of: a), breathing: !reduce && !vm.reduceMotion)
+                            .help("\(a.displayName) 在干活")
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// 在干活的 agent 的小圆点。呼吸由 Core Animation 跑，不在干活时这个点根本不在
 struct Pip: View {
-    var agent: AgentKind
+    var hex: UInt32
     var breathing: Bool
 
     var body: some View {
-        PipLayer(hex: agent.identityHex, breathing: breathing).frame(width: 8, height: 8)
+        PipLayer(hex: hex, breathing: breathing).frame(width: 8, height: 8)
     }
 }
 
-/// 下沿的光带：每个本机 agent 一段，身份色；在干活的、等你的会呼吸，空闲的淡。
+/// 下沿的光带：段的顺序和颜色照设置；在干活的、等你的会呼吸，空闲的淡。
 /// 没有一段在呼吸时就是一张静止的图，不占 CPU
 struct GlowStrip: View {
     @Bindable var vm: NotchViewModel
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        GlowStripLayers(segments: vm.model.agents.map { GlowSegment(agent: $0.agent, state: $0.state) },
-                        pulse: vm.pulse, still: reduce || vm.reduceMotion)
+        let look = vm.appearance
+        let segments = look.lit(vm.model.agents, keepUrgent: true).map {
+            GlowSegment(agent: $0.agent, state: $0.state, hex: look.color(of: $0.agent))
+        }
+        GlowStripLayers(segments: segments, pulse: vm.pulse, still: reduce || vm.reduceMotion)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

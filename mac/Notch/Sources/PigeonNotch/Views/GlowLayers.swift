@@ -28,6 +28,7 @@ private func breathing(_ b: GlowStyle.Breath) -> CABasicAnimation {
 struct GlowSegment: Equatable {
     var agent: AgentKind
     var state: RunState
+    var hex: UInt32
 }
 
 struct GlowStripLayers: NSViewRepresentable {
@@ -98,8 +99,8 @@ final class GlowStripLayerView: NSView {
     private func restyle() {
         for (i, s) in shown.enumerated() {
             let l = bars[i], look = GlowStyle.look(s.state, still: still)
-            l.backgroundColor = cgColor(s.agent.identityHex)
-            l.shadowColor = cgColor(s.agent.identityHex)
+            l.backgroundColor = cgColor(s.hex)
+            l.shadowColor = cgColor(s.hex)
             l.shadowOpacity = Float(look.glow)
             l.opacity = Float(look.alpha)
             if let b = look.breath {

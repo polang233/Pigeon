@@ -8,12 +8,30 @@ import SwiftUI
 //   swift run PigeonNotchDemo                       平常用
 //   swift run PigeonNotchDemo --state queue         一打开就展开某个样子
 //   swift run PigeonNotchDemo --placement menuBar   放在菜单栏
-//   swift run PigeonNotchDemo --tour <目录>         挨个展开五种样子并截图到目录里，然后退出
+//   swift run PigeonNotchDemo --light pixel         灯效：bars 分段横条、aurora 流光、pixel 像素流光、off
+//   swift run PigeonNotchDemo --bars "codex,claude=#ff7eb6,!deepseek"  按逗号排顺序，! 关掉，=#rrggbb 换颜色
+//   swift run PigeonNotchDemo --when active         灯效什么时候亮：always、active
+//   swift run PigeonNotchDemo --ears urgent         收起时两侧：full、urgent、off
+//   swift run PigeonNotchDemo --shape island        外形：auto、notch、island（灵动岛）
+//   swift run PigeonNotchDemo --cutout 60x32        假装屏幕上的开孔或刘海这么大（宽x高）
+//   swift run PigeonNotchDemo --tour <目录>         把面板和各款灯效截图到目录里，然后退出
 //   swift run PigeonNotchDemo --keytest             按键盘规矩自测一遍，然后退出
 
 func log(_ s: String) {
     print("[操作] " + s)
     fflush(stdout)
+}
+
+func demoBars(_ raw: String) -> [NotchBar] {
+    let items = raw.split(separator: ",").map { entry -> [String: Any] in
+        let fields = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        let on = !fields[0].hasPrefix("!")
+        let name = on ? fields[0] : fields[0].dropFirst()
+        var item: [String: Any] = ["a": String(name), "on": on]
+        if fields.count == 2 { item["c"] = String(fields[1]) }
+        return item
+    }
+    return NotchBar.list(from: items)
 }
 
 @MainActor
@@ -96,7 +114,7 @@ final class DemoHost: NSObject {
     }
 
     func showControl() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 260), styleMask: [.titled, .closable],
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.titled, .closable],
                          backing: .buffered, defer: false)
         w.title = "Pigeon 刘海演示"
         w.contentView = NSHostingView(rootView: ControlView(host: self))
@@ -111,6 +129,13 @@ struct ControlView: View {
     let host: DemoHost
     @State private var placement: NotchPlacement = .notch
     @State private var demo = false
+    @State private var look: NotchAppearance
+    @State private var island = false
+
+    init(host: DemoHost) {
+        self.host = host
+        _look = State(initialValue: host.notch.appearance)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -132,6 +157,45 @@ struct ControlView: View {
                 .onChange(of: placement) { _, p in host.setPlacement(p) }
             }
             HStack {
+                Text("灯效").frame(width: 56, alignment: .leading)
+                Picker("", selection: $look.light) {
+                    Text("分段横条").tag(NotchLight.bars)
+                    Text("流光").tag(NotchLight.aurora)
+                    Text("像素流光").tag(NotchLight.pixel)
+                    Text("关").tag(NotchLight.off)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            HStack {
+                Text("").frame(width: 56, alignment: .leading)
+                Picker("", selection: $look.lightWhen) {
+                    Text("一直亮").tag(NotchLightWhen.always)
+                    Text("有动静才亮").tag(NotchLightWhen.active)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            HStack {
+                Text("两侧").frame(width: 56, alignment: .leading)
+                Picker("", selection: $look.ears) {
+                    Text("都显示").tag(NotchEars.full)
+                    Text("有事等你才长").tag(NotchEars.urgent)
+                    Text("不长").tag(NotchEars.off)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            HStack {
+                Text("外形").frame(width: 56, alignment: .leading)
+                Picker("", selection: $look.form) {
+                    Text("自动").tag(NotchForm.auto)
+                    Text("刘海").tag(NotchForm.notch)
+                    Text("灵动岛").tag(NotchForm.island)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                Toggle("假装是小圆孔", isOn: $island)
+                    .onChange(of: island) { _, on in host.notch.simulatedCutout = on ? CGSize(width: 46, height: 32) : nil }
+            }
+            .onChange(of: look) { _, v in host.notch.appearance = v; log("外观：\(v.light.rawValue) \(v.lightWhen.rawValue) \(v.ears.rawValue) \(v.form.rawValue)") }
+            HStack {
                 Text("来一件").frame(width: 56, alignment: .leading)
                 Button("跨设备") { host.add(.cross) }
                 Button("转派") { host.add(.relay) }
@@ -142,12 +206,13 @@ struct ControlView: View {
                 Button(host.data.paused ? "继续" : "全部暂停") { host.data.paused.toggle(); host.push() }
                 Button("派一件（飞鸽子）") { host.flyNote() }
                 Button("清空队列") { host.data.queue = []; host.push() }
+                Button("都闲着") { host.data = NotchModel(agents: NotchModel.sample().agents.map { LocalAgent(agent: $0.agent, state: .idle) }, compose: NotchModel.sample().compose); host.push() }
                 Button("恢复示例") { host.data = NotchModel.sample(); host.push() }
             }
             Text("操作都打在终端里。").font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
-        .frame(width: 460)
+        .frame(width: 520)
     }
 
     func name(_ s: NotchState) -> String {
@@ -232,6 +297,45 @@ func tour(_ host: DemoHost, dir: String) async {
     await wait(0.6)
     capture(host, to: dir, name: "8-overview-empty")
     host.notch.collapse()
+    // 外观：两侧的三种、三种灯效、灵动岛
+    host.data = NotchModel.sample(); host.push()
+    // 示例里有等你的事，面板会自己展开：先收起来再看收起时的样子
+    await wait(0.3)
+    host.notch.collapse()
+    for ears in NotchEars.allCases {
+        host.notch.appearance = NotchAppearance(ears: ears)
+        await wait(0.6)
+        capture(host, to: dir, name: "9-ears-\(ears.rawValue)")
+    }
+    for light in [NotchLight.aurora, .pixel, .off] {
+        host.notch.appearance = NotchAppearance(light: light)
+        await wait(0.6)
+        capture(host, to: dir, name: "10-light-\(light.rawValue)")
+    }
+    host.notch.simulatedCutout = CGSize(width: 46, height: 32)
+    for light in [NotchLight.bars, .aurora, .pixel] {
+        host.notch.appearance = NotchAppearance(light: light, form: .island)
+        await wait(0.6)
+        capture(host, to: dir, name: "11-island-\(light.rawValue)")
+    }
+    host.notch.show(.queue, takeFocus: false)
+    await wait(0.8)
+    capture(host, to: dir, name: "12-island-queue")
+    host.notch.collapse()
+    host.data = NotchModel(agents: [], compose: NotchModel.sample().compose); host.push()
+    await wait(0.6)
+    capture(host, to: dir, name: "13-island-quiet")
+    host.notch.simulatedCutout = nil
+
+    let bars = demoBars("codex,claude=#ff7eb6,!deepseek")
+    host.data = NotchModel(agents: [.claude, .codex, .deepseek].map { LocalAgent(agent: $0, state: .run) })
+    host.push()
+    for light in [NotchLight.bars, .aurora, .pixel] {
+        host.notch.appearance = NotchAppearance(light: light, bars: bars)
+        await wait(0.6)
+        capture(host, to: dir, name: "12-bars-\(light.rawValue)")
+    }
+    host.notch.appearance = .standard
 }
 
 @MainActor
@@ -295,6 +399,16 @@ app.setActivationPolicy(.accessory)
 MainActor.assumeIsolated {
     let host = DemoHost()
     if let p = arg("--placement").flatMap(NotchPlacement.init(rawValue:)) { host.setPlacement(p) }
+    var look = NotchAppearance.standard
+    if let v = arg("--light").flatMap(NotchLight.init(rawValue:)) { look.light = v }
+    if let v = arg("--when").flatMap(NotchLightWhen.init(rawValue:)) { look.lightWhen = v }
+    if let v = arg("--ears").flatMap(NotchEars.init(rawValue:)) { look.ears = v }
+    if let v = arg("--shape").flatMap(NotchForm.init(rawValue:)) { look.form = v }
+    if let v = arg("--bars") { look.bars = demoBars(v) }
+    host.notch.appearance = look
+    if let c = arg("--cutout")?.split(separator: "x").compactMap({ Double($0) }), c.count == 2 {
+        host.notch.simulatedCutout = CGSize(width: c[0], height: c[1])
+    }
     if let dir = arg("--tour") {
         Task { await tour(host, dir: dir); exit(0) }
     } else if args.contains("--keytest") {

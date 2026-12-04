@@ -16,13 +16,17 @@ struct EarBadge: Equatable {
 }
 
 enum EarLayout {
-    static let lead: CGFloat = 12
-    static let trail: CGFloat = 10
+    /// 靠外那一边留的空
+    static let lead: CGFloat = 10
+    /// 靠摄像头那一边留的空
+    static let trail: CGFloat = 6
     static let pip: CGFloat = 8
-    static let pipGap: CGFloat = 5
+    static let pipGap: CGFloat = 4
     static let badgeFont: CGFloat = 11.5
     static let symbolWidth: CGFloat = 13
     static let symbolGap: CGFloat = 4
+    /// 那一排至少这么高，圆点才排两行
+    static let twoRowHeight: CGFloat = 22
 
     static func badge(_ m: NotchModel) -> EarBadge? {
         let r = EarText.right(m)
@@ -38,26 +42,44 @@ enum EarLayout {
         return ceil((s as NSString).size(withAttributes: [.font: font]).width)
     }
 
+    /// 在干活的圆点排几列：三个以上排成两行，省一半宽（那一排不够高时只排一行）
+    static func pipColumns(_ n: Int, rowHeight: CGFloat) -> Int {
+        n <= 2 || rowHeight < twoRowHeight ? n : (n + 1) / 2
+    }
+
+    /// 收起时左边画不画在干活的圆点、右边画不画那个数：照“两侧”的设置
+    static func showsPips(_ m: NotchModel, ears: NotchEars) -> Bool { ears == .full && !m.paused && !m.runningAgents.isEmpty }
+    static func showsPaused(_ m: NotchModel, ears: NotchEars) -> Bool { m.paused && ears != .off }
+    static func idleBadge(_ m: NotchModel, ears: NotchEars) -> EarBadge? {
+        guard let b = badge(m) else { return nil }
+        switch ears {
+        case .full: return b
+        case .urgent: return b.urgent ? b : nil
+        case .off: return nil
+        }
+    }
+
     /// 左边：暂停时是"已暂停"，否则每个在干活的 agent 一个圆点
-    static func leftNeed(_ m: NotchModel) -> CGFloat {
-        if m.paused { return lead + symbolWidth + symbolGap + textWidth("已暂停", weight: .semibold) + trail }
-        let n = CGFloat(m.runningAgents.count)
-        guard n > 0 else { return 0 }
-        return lead + n * pip + (n - 1) * pipGap + trail
+    static func leftNeed(_ m: NotchModel, ears: NotchEars = .full, rowHeight: CGFloat = 32) -> CGFloat {
+        if showsPaused(m, ears: ears) { return lead + symbolWidth + symbolGap + textWidth("已暂停", weight: .semibold) + trail }
+        guard showsPips(m, ears: ears) else { return 0 }
+        let cols = CGFloat(pipColumns(m.runningAgents.count, rowHeight: rowHeight))
+        return lead + cols * pip + (cols - 1) * pipGap + trail
     }
 
     /// 右边：图标加数字
-    static func rightNeed(_ m: NotchModel) -> CGFloat {
-        guard let b = badge(m) else { return 0 }
+    static func rightNeed(_ m: NotchModel, ears: NotchEars = .full) -> CGFloat {
+        guard let b = idleBadge(m, ears: ears) else { return 0 }
         return trail + symbolWidth + symbolGap + textWidth("\(b.count)", weight: b.urgent ? .semibold : .regular) + lead
     }
 
     /// 收起时两边各多宽；展开时两边平分，凑够面板宽
-    static func widths(model m: NotchModel, open: Bool, notchWidth: CGFloat, openWidth: CGFloat) -> EarWidths {
+    static func widths(model m: NotchModel, open: Bool, notchWidth: CGFloat, openWidth: CGFloat,
+                       ears: NotchEars = .full, rowHeight: CGFloat = 32) -> EarWidths {
         if open {
             let side = max(0, (openWidth - notchWidth) / 2)
             return EarWidths(left: side, right: side)
         }
-        return EarWidths(left: leftNeed(m), right: rightNeed(m))
+        return EarWidths(left: leftNeed(m, ears: ears, rowHeight: rowHeight), right: rightNeed(m, ears: ears))
     }
 }
