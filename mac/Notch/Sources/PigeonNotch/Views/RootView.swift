@@ -95,6 +95,7 @@ struct NotchRootView: View {
         let look = vm.appearance
         VStack(spacing: 0) {
             panel
+                .id(vm.language)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { vm.panelRect = $0 }
                 .background { ring }
             if notch {
@@ -166,7 +167,7 @@ struct NotchRootView: View {
         .clipShape(shape)
         .contentShape(shape)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Pigeon 刘海面板")
+        .accessibilityLabel(tr("notch.panel.aria"))
     }
 
     /// 展开：形状先长出来，内容稍后淡入、从略小放大、由模糊变清楚；收起：内容先很快淡出，形状再缩回去
@@ -247,7 +248,7 @@ struct EarsRow: View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
                 if EarLayout.showsPaused(m, ears: mode) {
-                    Label("已暂停", systemImage: "pause.fill").labelStyle(.titleAndIcon)
+                    Label(tr("ear.paused"), systemImage: "pause.fill").labelStyle(.titleAndIcon)
                         .font(.system(size: EarLayout.badgeFont, weight: .semibold)).foregroundStyle(Theme.amber)
                         .fixedSize()
                 } else if EarLayout.showsPips(m, ears: mode) {
@@ -296,7 +297,7 @@ struct EarsRow: View {
                 HStack(spacing: EarLayout.pipGap) {
                     ForEach(rows[i], id: \.self) { a in
                         Pip(hex: look.color(of: a), breathing: !reduce && !vm.reduceMotion)
-                            .help("\(a.displayName) 在干活")
+                            .help(tr("ear.working", ["name": a.displayName]))
                     }
                 }
             }

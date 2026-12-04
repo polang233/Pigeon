@@ -68,6 +68,12 @@ final class NotchBridge {
     }
 
     /// 设置变了：重读设置和 Codex 的模型列表，刘海还是菜单栏也跟着换
+    /// 换了界面语言：刘海整块重画；对话、对象这些按语言写的字重新拼一遍
+    func relang() {
+        notch.relang()
+        scheduleRebuild()
+    }
+
     func reloadSettings() {
         settings = Settings.object()
         codexModels = Settings.codexModels()
@@ -126,7 +132,7 @@ final class NotchBridge {
             resolve: { [weak self] id, decision in self?.hub.resolveQueue(id: id, action: decision.rawValue) },
             jump: { [weak self] target in self?.jump(target) },
             setPaused: { [weak self] on in self?.hub.setPaused(loft: nil, on: on) },
-            send: { [weak self] request in await self?.send(request) ?? .failed("应用正在退出") },
+            send: { [weak self] request in await self?.send(request) ?? .failed(tr("app.quitting")) },
             suggest: { [weak self] text in await self?.suggest(text) },
             autoRelay: { [weak self] id in self?.hub.autoRelay(id: id) },
             markReplyRead: { [weak self] band in
@@ -167,7 +173,7 @@ final class NotchBridge {
         let out: Data = await withCheckedContinuation { c in hub.send(payload) { c.resume(returning: $0) } }
         let reply = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] ?? [:]
         if reply["ok"] as? Bool == true { return .sent(band: reply["band"] as? String ?? "") }
-        return .failed(Self.text(reply["error"]) ?? "没发出去")
+        return .failed(Self.text(reply["error"]) ?? tr("notch.notSent"))
     }
 
     private func suggest(_ text: String) async -> TargetKey? {
@@ -208,7 +214,7 @@ final class NotchBridge {
             for s in loft["sessions"] as? [[String: Any]] ?? [] where s["relay"] as? Bool != true {
                 guard let agent = AgentKind(rawValue: s["agent"] as? String ?? ""), let sid = s["id"] as? String else { continue }
                 sessions.append(SessionInfo(id: sid, agent: agent, device: id, deviceName: deviceName(id), isLocal: id == "local",
-                                            title: Self.text(s["title"]) ?? "没有标题的对话",
+                                            title: Self.text(s["title"]) ?? tr("common.untitledSession"),
                                             state: RunState(rawValue: s["state"] as? String ?? "") ?? .idle,
                                             detail: s["detail"] as? String ?? "", parent: s["parent"] as? String ?? ""))
             }
@@ -286,7 +292,7 @@ final class NotchBridge {
                         let effort = Effort(rawValue: Self.text(saved["effort"]) ?? Self.text(codexDefault["effort"]) ?? "")
                         return ComposeAgent(agent: .codex, models: modelOptions, defaultModel: model, defaultEffort: effort, sessions: refs("local"))
                     case .claude:
-                        return ComposeAgent(agent: .claude, enabled: false, disabledReason: "Claude Code 现在只能发出，还不能接收消息")
+                        return ComposeAgent(agent: .claude, enabled: false, disabledReason: tr("compose.claudeSendOnly"))
                     case .deepseek:
                         // DSH 用它自己配的模型
                         return ComposeAgent(agent: .deepseek, sessions: refs("local", .deepseek))
@@ -298,7 +304,7 @@ final class NotchBridge {
                         let effort = Effort(rawValue: Self.text(saved["effort"]) ?? def.effort ?? "")
                         return ComposeAgent(agent: .antigravity, models: options, defaultModel: model, defaultEffort: effort, sessions: refs("local", .antigravity))
                     default:
-                        return ComposeAgent(agent: agent, enabled: false, disabledReason: "\(agent.displayName) 还没接上")
+                        return ComposeAgent(agent: agent, enabled: false, disabledReason: tr("compose.notConnected", ["name": agent.displayName]))
                     }
                 }
                 compose.append(ComposeDevice(id: id, name: deviceName(id), isLocal: true, agents: list))
@@ -308,7 +314,7 @@ final class NotchBridge {
                 let mine = (customModels["codex@\(id)"] ?? [])
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { name in !name.isEmpty && !modelOptions.contains(where: { $0.id == name }) }
-                    .map { ModelOption(id: $0, efforts: Effort.allCases, note: "自定义模型") }
+                    .map { ModelOption(id: $0, efforts: Effort.allCases, note: tr("compose.customModel")) }
                 let remoteModels = modelOptions + mine
                 let defModel = Self.text(saved["model"]) ?? remoteModels.first?.id ?? ""
                 let defEffort = Effort(rawValue: Self.text(saved["effort"]) ?? "")
@@ -355,9 +361,9 @@ final class NotchBridge {
     private func deviceName(_ id: String, fallback: String = "") -> String {
         let names = (settings["devices"] as? [String: Any])?["names"] as? [String: String] ?? [:]
         if let n = names[id], !n.isEmpty { return n }
-        if id == "local" { return "本机" }
+        if id == "local" { return tr("device.here") }
         let loft = lofts.first { $0["id"] as? String == id }
-        return Self.text(loft?["name"]) ?? (fallback.isEmpty ? "另一台电脑" : fallback)
+        return Self.text(loft?["name"]) ?? (fallback.isEmpty ? tr("device.other") : fallback)
     }
 
     private func sessionTitle(_ loft: String, _ session: String) -> String? {

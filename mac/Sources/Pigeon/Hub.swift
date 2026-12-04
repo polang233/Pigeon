@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 import Network
 
 /// 本机 HTTP 服务 + SSE 广播 + 检测状态。所有可变状态只在 `queue` 上访问。
@@ -139,9 +140,9 @@ final class Hub: @unchecked Sendable {
 
     private static func describe(_ error: Error, port: UInt16) -> String {
         if let nwError = error as? NWError, case let .posix(code) = nwError, code == .EADDRINUSE {
-            return "端口 \(port) 已被占用。可能已经开着另一个 Pigeon，或者有别的程序在用这个端口。"
+            return tr("app.portBusy", ["port": "\(port)"])
         }
-        return "无法在 127.0.0.1:\(port) 上启动本机服务：\(error.localizedDescription)"
+        return tr("app.listenFailed", ["port": "\(port)", "error": error.localizedDescription])
     }
 
     private func startTimers() {
@@ -327,6 +328,8 @@ final class Hub: @unchecked Sendable {
             }
         case ("GET", "/api/version"):
             respondJSON(conn, versionBody(), keepAlive: keepAlive)
+        case ("GET", "/api/lang"):
+            respondJSON(conn, Self.jsonData(Lang.body()), keepAlive: keepAlive)
         case (_, "/api/setup"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/queue"):
@@ -449,6 +452,7 @@ final class Hub: @unchecked Sendable {
     }
 
     func settingsChanged(_ body: Data) {
+        Lang.apply()
         notify = NotifyPrefs.load()
         broadcast(Self.envelope(type: "settings", key: "settings", json: Self.singleLine(body)))
         syncDispatchFileIfNeeded()
@@ -538,7 +542,7 @@ final class Hub: @unchecked Sendable {
                 obj["updated"] = nowMs
                 let curSummary = (obj["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if curSummary.isEmpty {
-                    obj["summary"] = "上次任务意外中断（进程已退出）"
+                    obj["summary"] = tr("run.interrupted")
                 }
                 if let fixed = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]) {
                     try? fixed.write(to: url, options: .atomic)

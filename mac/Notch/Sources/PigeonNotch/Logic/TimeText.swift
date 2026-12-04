@@ -10,29 +10,29 @@ enum TimeText {
     /// 队列一行右边：“剩 63 秒”；到点了写“到时间了”
     static func countdownShort(_ deadline: Date, now: Date) -> String {
         let s = secondsLeft(deadline, now: now)
-        return s > 0 ? "剩 \(s) 秒" : "到时间了"
+        return s > 0 ? tr("time.left", ["n": s]) : tr("time.up")
     }
 
     /// 展开后那一句
     static func countdownLong(_ deadline: Date, now: Date) -> String {
         let s = secondsLeft(deadline, now: now)
-        return s > 0 ? "还剩 \(s) 秒，不点就不发" : "到时间了，没人理就不发"
+        return s > 0 ? tr("time.leftLong", ["n": s]) : tr("time.upLong")
     }
 
     /// 多久以前：刚刚、3 分钟前、2 小时前、1 天前
     static func ago(_ t: Date, now: Date) -> String {
         let m = Int(floor(now.timeIntervalSince(t) / 60))
-        if m < 1 { return "刚刚" }
-        if m < 60 { return "\(m) 分钟前" }
-        if m < 1440 { return "\(m / 60) 小时前" }
-        return "\(m / 1440) 天前"
+        if m < 1 { return tr("time.justNow") }
+        if m < 60 { return tr("time.minAgo", ["n": m]) }
+        if m < 1440 { return tr("time.hourAgo", ["n": m / 60]) }
+        return tr("time.dayAgo", ["n": m / 1440])
     }
 
     /// 上下文：“约 61k token”、“约 2.4k token”、“约 800 token”
     static func tokens(_ n: Int) -> String {
-        if n < 1000 { return "约 \(n) token" }
+        if n < 1000 { return tr("tokens.about", ["n": n]) }
         let k = (Double(n) / 100).rounded() / 10
         let s = k == k.rounded() ? String(Int(k)) : String(format: "%.1f", k)
-        return "约 \(s)k token"
+        return tr("tokens.about", ["n": "\(s)k"])
     }
 }

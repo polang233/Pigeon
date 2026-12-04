@@ -1,4 +1,5 @@
 import AppKit
+import PigeonNotch
 import UserNotifications
 
 /// 菜单栏里的鸽子：闲着是轮廓，有活在跑或消息在路上时显示件数，有事等你时变成暖色、举起感叹号并写上几件。
@@ -80,22 +81,23 @@ final class StatusBar: NSObject, NSMenuDelegate {
         guard let button = item.button else { return }
         let busy = snapshot.running.count + snapshot.notes.count
         let waiting = max(badge, snapshot.waiting.count)
-        let hint = notchEnabled() ? "" : "。点一下展开，右键出菜单"
+        let hint = notchEnabled() ? "" : tr("status.hint")
+        let tip = { (text: String) in hint.isEmpty ? tr("notch.summary", ["parts": text]) : tr("status.withHint", ["tip": tr("notch.summary", ["parts": text]), "hint": hint]) }
         if waiting > 0 {
             button.image = Self.icon(waiting: true)
             button.title = " \(waiting)"
-            button.toolTip = "Pigeon：\(waiting) 件事等你" + hint
+            button.toolTip = tip(tr("ear.wait", ["n": waiting]))
         } else if busy > 0 {
             button.image = Self.icon(waiting: false)
             button.title = " \(busy)"
             var parts: [String] = []
-            if !snapshot.notes.isEmpty { parts.append("\(snapshot.notes.count) 条消息在路上") }
-            if !snapshot.running.isEmpty { parts.append("\(snapshot.running.count) 件活在跑") }
-            button.toolTip = "Pigeon：" + parts.joined(separator: "，") + hint
+            if !snapshot.notes.isEmpty { parts.append(tr("status.notes", ["n": snapshot.notes.count])) }
+            if !snapshot.running.isEmpty { parts.append(tr("status.running", ["n": snapshot.running.count])) }
+            button.toolTip = tip(parts.joined(separator: tr("common.sep")))
         } else {
             button.image = Self.icon(waiting: false)
             button.title = ""
-            button.toolTip = "Pigeon：都闲着" + hint
+            button.toolTip = hint.isEmpty ? tr("notch.summary.idle") : tr("status.withHint", ["tip": tr("notch.summary.idle"), "hint": hint])
         }
     }
 
@@ -105,11 +107,11 @@ final class StatusBar: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         let now = Date()
         if snapshot.waiting.isEmpty && snapshot.running.isEmpty && snapshot.notes.isEmpty {
-            menu.addItem(Self.label("都闲着，没有在路上的消息"))
+            menu.addItem(Self.label(tr("status.menu.idle")))
         }
         var needSeparator = false
         if !snapshot.waiting.isEmpty {
-            menu.addItem(Self.label("在等你"))
+            menu.addItem(Self.label(tr("status.menu.waiting")))
             for w in snapshot.waiting {
                 let text = w.folder.isEmpty ? w.title : "\(w.folder) · \(w.title)"
                 let row = NSMenuItem(title: text, action: #selector(openWaiting(_:)), keyEquivalent: "")
@@ -122,7 +124,7 @@ final class StatusBar: NSObject, NSMenuDelegate {
         }
         if !snapshot.notes.isEmpty {
             if needSeparator { menu.addItem(.separator()) }
-            menu.addItem(Self.label("在路上的消息（\(snapshot.notes.count)）"))
+            menu.addItem(Self.label(tr("status.menu.notes", ["n": snapshot.notes.count])))
             for n in snapshot.notes {
                 let row = NSMenuItem(title: "\(n.from.label) → \(n.to.label) · \(n.stateText) · \(Watch.duration(now.timeIntervalSince(n.since)))",
                                      action: #selector(openNote(_:)), keyEquivalent: "")
@@ -135,9 +137,9 @@ final class StatusBar: NSObject, NSMenuDelegate {
         }
         if !snapshot.running.isEmpty {
             if needSeparator { menu.addItem(.separator()) }
-            menu.addItem(Self.label("正在干活（\(snapshot.running.count)）"))
+            menu.addItem(Self.label(tr("status.menu.running", ["n": snapshot.running.count])))
             for r in snapshot.running {
-                let who = r.kind == .codex ? "Codex" : "子代理"
+                let who = r.kind == .codex ? "Codex" : tr("notify.subagent")
                 let row = NSMenuItem(title: "\(who) · \(r.title) · \(Watch.duration(now.timeIntervalSince(r.since)))",
                                      action: #selector(openWindow(_:)), keyEquivalent: "")
                 row.target = self
@@ -145,31 +147,31 @@ final class StatusBar: NSObject, NSMenuDelegate {
             }
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "打开 Pigeon 窗口", action: #selector(openWindow(_:)), keyEquivalent: "").target = self
-        let composeTitle = Settings.hotkeyEnabled() ? "快速派活（\(Settings.hotkeySpec().displayLabel)）" : "快速派活"
+        menu.addItem(withTitle: tr("menu.openWindow"), action: #selector(openWindow(_:)), keyEquivalent: "").target = self
+        let composeTitle = Settings.hotkeyEnabled() ? tr("menu.composeKey", ["key": Settings.hotkeySpec().displayLabel]) : tr("menu.compose")
         let composeItem = NSMenuItem(title: composeTitle, action: #selector(openCompose(_:)), keyEquivalent: "")
         composeItem.target = self
         menu.addItem(composeItem)
-        let notch = NSMenuItem(title: "在刘海上显示", action: #selector(toggleNotch(_:)), keyEquivalent: "")
+        let notch = NSMenuItem(title: tr("menu.showInNotch"), action: #selector(toggleNotch(_:)), keyEquivalent: "")
         notch.target = self
         notch.state = notchEnabled() ? .on : .off
-        notch.toolTip = "关掉后，点菜单栏上这个图标展开同一个面板"
+        notch.toolTip = tr("menu.showInNotch.tip")
         menu.addItem(notch)
         let snap = LoginItem.snapshot()
         let autostartSupported = (snap["supported"] as? Bool) == true
-        let auto = NSMenuItem(title: "登录时自动启动",
+        let auto = NSMenuItem(title: tr("menu.openAtLogin"),
                               action: autostartSupported ? #selector(toggleAutostart(_:)) : nil,
                               keyEquivalent: "")
         if autostartSupported { auto.target = self }
         auto.state = (snap["enabled"] as? Bool) == true ? .on : .off
-        auto.toolTip = autostartSupported ? "开机登录后自动在后台运行 Pigeon" : "安装为 Pigeon.app 后可开启登录自启"
+        auto.toolTip = autostartSupported ? tr("set.login.tip") : tr("set.login.unsupported")
         menu.addItem(auto)
-        menu.addItem(withTitle: "检测连接", action: #selector(runDetect(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("menu.detect"), action: #selector(runDetect(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             menu.addItem(Self.label("Pigeon v\(v)"))
         }
-        menu.addItem(withTitle: "退出 Pigeon", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: tr("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     }
 
     private static func label(_ text: String) -> NSMenuItem {
@@ -220,7 +222,7 @@ final class StatusBar: NSObject, NSMenuDelegate {
             return true
         }
         image.isTemplate = !waiting
-        image.accessibilityDescription = waiting ? "Pigeon：有事等你" : "Pigeon"
+        image.accessibilityDescription = waiting ? tr("status.icon.waiting") : "Pigeon"
         return image
     }
 

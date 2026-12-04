@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 import ServiceManagement
 
 /// 登录时自动启动（macOS 13+ `SMAppService.mainApp`）。未打包成 `.app` 运行（例如 `swift run` / `swift test`）时不可用。
@@ -20,7 +21,8 @@ enum LoginItem {
 
     static func setEnabled(_ enabled: Bool) -> (status: Int, body: Data) {
         guard Bundle.main.bundleIdentifier != nil else {
-            return (400, Data(#"{"error":"需要先安装为 Pigeon.app 后再开启登录自启","supported":false,"enabled":false,"requiresApproval":false}"#.utf8))
+            let out: [String: Any] = ["error": tr("set.login.unsupported"), "supported": false, "enabled": false, "requiresApproval": false]
+            return (400, (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])) ?? Data("{}".utf8))
         }
         do {
             if enabled {
@@ -33,7 +35,7 @@ enum LoginItem {
             var out = snapshot()
             out["error"] = error.localizedDescription
             let data = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]))
-                ?? Data(#"{"error":"设置登录自启失败"}"#.utf8)
+                ?? Data("{}".utf8)
             return (500, data)
         }
     }

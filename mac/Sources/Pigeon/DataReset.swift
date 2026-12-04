@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import PigeonNotch
 import ServiceManagement
 import WebKit
 
@@ -142,8 +143,8 @@ enum DataReset {
     static func inventory(busy: Int = 0) -> [String: Any] {
         var items: [Item] = []
         let sys = touchesSystem
-        let sysNote = !realHome ? "测试环境（HOME 不是你的主目录），不动系统里的登记"
-            : !packaged ? "没打包成 Pigeon.app 运行，系统里登记的不是这个应用" : ""
+        let sysNote = !realHome ? tr("data.sys.testHome")
+            : !packaged ? tr("data.sys.unpackaged") : ""
 
         // 我们自己的文件
         let dirs = [pigeonDir] + (customDataDir.map { [$0] } ?? [])
@@ -153,58 +154,58 @@ enum DataReset {
             let runs = countFiles(d.appendingPathComponent("runs"), suffix: ".meta.json")
             let bodies = countFiles(d.appendingPathComponent("bodies")), answers = countFiles(d.appendingPathComponent("answers"))
             let parts = [
-                journal > 0 ? "消息记录 \(journal) 条" : "",
-                runs > 0 ? "派活记录 \(runs) 份" : "",
-                bodies > 0 ? "消息原文 \(bodies) 份" : "",
-                answers > 0 ? "回信 \(answers) 份" : "",
-                exists(d.appendingPathComponent("pigeon-mcp")) ? "MCP 入口脚本" : "",
-                exists(d.appendingPathComponent("codex-hook.sh")) ? "Codex 事件转发脚本" : "",
+                journal > 0 ? tr("data.count.journal", ["n": journal]) : "",
+                runs > 0 ? tr("data.count.runs", ["n": runs]) : "",
+                bodies > 0 ? tr("data.count.bodies", ["n": bodies]) : "",
+                answers > 0 ? tr("data.count.answers", ["n": answers]) : "",
+                exists(d.appendingPathComponent("pigeon-mcp")) ? tr("data.count.mcp") : "",
+                exists(d.appendingPathComponent("codex-hook.sh")) ? tr("data.count.hook") : "",
             ].filter { !$0.isEmpty }
             let safe = i == 0 || customDataDirSafe(d)
-            items.append(Item(id: i == 0 ? "data" : "data-custom", group: "ours", title: i == 0 ? "Pigeon 的数据目录" : "Pigeon 的数据目录（PIGEON_HOME）",
-                              what: "消息和派活记录、设备和对话的缓存、派活建议、MCP 入口和 Codex 事件转发脚本",
+            items.append(Item(id: i == 0 ? "data" : "data-custom", group: "ours", title: i == 0 ? tr("data.item.data") : tr("data.item.dataCustom"),
+                              what: tr("data.item.data.what"),
                               paths: [d.path], action: safe ? .delete : .manual, exists: exists(d), size: m.size, count: m.files,
-                              detail: safe ? parts.joined(separator: "、") : "名字里没有 pigeon，不自动删，请自己看一下"))
+                              detail: safe ? parts.joined(separator: tr("common.listSep")) : tr("data.item.dataCustom.unsafe")))
         }
         let sm = measure(settingsDir)
-        items.append(Item(id: "settings", group: "ours", title: "应用设置", what: "设置（分派规则、通知、刘海……）和用量统计",
+        items.append(Item(id: "settings", group: "ours", title: tr("data.item.settings"), what: tr("data.item.settings.what"),
                           paths: [settingsDir.path], action: .delete, exists: exists(settingsDir), size: sm.size, count: sm.files))
         let backups = configBackups.filter(exists)
-        items.append(Item(id: "backups", group: "ours", title: "配置文件的备份", what: "Pigeon 改 Codex、Antigravity、Cursor 的配置前存的一份旧版（.pigeon-bak）",
+        items.append(Item(id: "backups", group: "ours", title: tr("data.item.backups"), what: tr("data.item.backups.what"),
                           paths: backups.map(\.path), action: .delete, exists: !backups.isEmpty, count: backups.count))
 
         // 别的应用的配置里我们加的
         for c in MCPInstall.Client.allCases {
             let f = c.configFile
-            items.append(Item(id: "mcp-\(c.rawValue)", group: "others", title: "\(c.displayName) 里的 Pigeon MCP",
-                              what: c == .codex ? "config.toml 里的 [mcp_servers.pigeon] 一段" : "mcpServers 里的 pigeon 一项",
+            items.append(Item(id: "mcp-\(c.rawValue)", group: "others", title: tr("data.item.mcp", ["name": c.displayName]),
+                              what: c == .codex ? tr("data.item.mcp.whatCodex") : tr("data.item.mcp.what"),
                               paths: [f.path], action: .strip, exists: MCPInstall.isInstalled(client: c),
-                              detail: "只去掉这一段，文件里别的内容原样不动"))
+                              detail: tr("data.item.mcp.detail")))
         }
         let hooks = CodexHooks.status(lastEventAt: nil)
-        items.append(Item(id: "codex-hooks", group: "others", title: "Codex 的事件回调", what: "hooks.json 里指向 Pigeon 转发脚本的 \(CodexHooks.events.count) 条",
+        items.append(Item(id: "codex-hooks", group: "others", title: tr("data.item.hooks"), what: tr("data.item.hooks.what", ["n": CodexHooks.events.count]),
                           paths: [CodexHooks.hooksFile.path], action: .strip, exists: hooks.installed,
-                          detail: "只去掉 Pigeon 的条目，你自己的 hook 原样不动"))
+                          detail: tr("data.item.hooks.detail")))
 
         // 系统里登记的
         let login = LoginItem.snapshot()
         let loginOn = (login["enabled"] as? Bool) == true
-        items.append(Item(id: "login", group: "system", title: "登录时自动打开", what: "系统设置 → 通用 → 登录项里的 Pigeon",
+        items.append(Item(id: "login", group: "system", title: tr("data.item.login"), what: tr("data.item.login.what"),
                           action: sys ? .unregister : .manual, exists: sys ? loginOn : false,
                           detail: sys ? "" : sysNote))
-        items.append(Item(id: "prefs", group: "system", title: "应用偏好", what: "窗口位置这类系统替应用记的东西",
+        items.append(Item(id: "prefs", group: "system", title: tr("data.item.prefs"), what: tr("data.item.prefs.what"),
                           paths: [prefsFile.path], action: .delete, exists: exists(prefsFile), size: measure(prefsFile).size))
         let web = webData.filter(exists)
-        items.append(Item(id: "webdata", group: "system", title: "网页数据和缓存", what: "窗口里网页记的外观设置、看到哪了，以及缓存",
+        items.append(Item(id: "webdata", group: "system", title: tr("data.item.webdata"), what: tr("data.item.webdata.what"),
                           paths: web.map(\.path), action: .delete, exists: !web.isEmpty,
                           size: web.reduce(0) { $0 + measure($1).size }))
         let dev = devLeftovers.filter(exists)
         if !dev.isEmpty {
-            items.append(Item(id: "devleftover", group: "system", title: "从源码直接运行留下的网页数据", what: "不打包直接跑时按进程名 Pigeon 记的。名字很普通，可能也属于别的同名应用，默认不勾",
+            items.append(Item(id: "devleftover", group: "system", title: tr("data.item.devleftover"), what: tr("data.item.devleftover.what"),
                               paths: dev.map(\.path), action: .delete, exists: true, size: dev.reduce(0) { $0 + measure($1).size },
                               optional: true, on: false))
         }
-        items.append(Item(id: "hotkey", group: "system", title: "全局快捷键", what: "应用开着时才占用，退出就放开，不留东西",
+        items.append(Item(id: "hotkey", group: "system", title: tr("data.item.hotkey"), what: tr("data.item.hotkey.what"),
                           action: .auto, exists: true))
 
         // 不会动的
@@ -214,11 +215,11 @@ enum DataReset {
         items.append(claudeItem())
 
         // 要你自己做的
-        items.append(Item(id: "notify", group: "manual", title: "通知授权", what: "系统设置 → 通知 → Pigeon，可以在那里关掉或移除",
+        items.append(Item(id: "notify", group: "manual", title: tr("data.item.notify"), what: tr("data.item.notify.what"),
                           action: .manual, exists: true))
         items.append(threadsItem())
         let appPath = Bundle.main.bundleIdentifier != nil ? Bundle.main.bundlePath : "/Applications/Pigeon.app"
-        items.append(Item(id: "app", group: "manual", title: "Pigeon 应用本身", what: "清理完会自动退出。不用了就把它拖进废纸篓",
+        items.append(Item(id: "app", group: "manual", title: tr("data.item.app"), what: tr("data.item.app.what"),
                           paths: [appPath], action: .manual, exists: true))
 
         return ["home": home.path, "testHome": !realHome, "packaged": packaged, "busy": busy,
@@ -234,9 +235,9 @@ enum DataReset {
             for f in files { dirs[URL(fileURLWithPath: f).deletingLastPathComponent().path, default: 0] += 1 }
         }
         let n = dirs.values.reduce(0, +)
-        return Item(id: "images", group: "keep", title: "派活生成的图", what: "在各个项目里（默认 assets/generated/），是你的成果，不会删",
+        return Item(id: "images", group: "keep", title: tr("data.item.images"), what: tr("data.item.images.what"),
                     paths: dirs.keys.sorted(), action: .keep, exists: true, count: n,
-                    detail: n > 0 ? "" : "派活记录里没找到生成过的图")
+                    detail: n > 0 ? "" : tr("data.item.images.none"))
     }
 
     /// Codex 里 Pigeon 用过的中继站对话、新开的对话：应用删不了，要在 Codex 里归档
@@ -250,11 +251,11 @@ enum DataReset {
         let notes = readJSON(Paths.journalFile)?["notes"] as? [[String: Any]] ?? []
         let made = notes.filter { ($0["kind"] as? String) == "new" }.count
         var parts: [String] = []
-        if !relays.isEmpty { parts.append("中继站对话 \(relays.count) 个：" + relays.sorted().joined(separator: "、")) }
-        if made > 0 { parts.append("Pigeon 新开的对话 \(made) 个") }
-        return Item(id: "threads", group: "manual", title: "在别的 agent 里开的对话",
-                    what: "Codex 里的中继站对话、Pigeon 帮你新开的对话（Codex、DeepSeek Harness、Antigravity 里都可能有）。它们是那些应用的数据，要在那边归档或删除",
-                    action: .manual, exists: true, detail: parts.isEmpty ? "记录里没有" : parts.joined(separator: "；"))
+        if !relays.isEmpty { parts.append(tr("data.item.threads.relays", ["n": relays.count, "ids": relays.sorted().joined(separator: tr("common.listSep"))])) }
+        if made > 0 { parts.append(tr("data.item.threads.made", ["n": made])) }
+        return Item(id: "threads", group: "manual", title: tr("data.item.threads"),
+                    what: tr("data.item.threads.what"),
+                    action: .manual, exists: true, detail: parts.isEmpty ? tr("data.item.threads.none") : parts.joined(separator: tr("common.sep")))
     }
 
     // MARK: Claude Code 插件
@@ -289,10 +290,10 @@ enum DataReset {
         let installed = claudePluginInstalled()
         let cli = claudeCLI()
         let cmds = ["claude " + claudeUninstall.joined(separator: " "), "claude " + claudeMarketRemove.joined(separator: " ")]
-        return Item(id: "claude-plugin", group: "manual", title: "Claude Code 里的 Pigeon 插件",
-                    what: "是你自己在 Claude Code 里装的，应用从没往 \(claudeDir.path) 写过东西。在 Claude Code 里用 /plugin 卸掉，或在终端跑下面两条",
+        return Item(id: "claude-plugin", group: "manual", title: tr("data.item.claude"),
+                    what: tr("data.item.claude.what", ["dir": claudeDir.path]),
                     paths: [claudeDir.appendingPathComponent("plugins").path], action: .manual, exists: installed,
-                    detail: !installed ? "没检测到装着" : cli != nil ? "找到了 Claude Code 的命令行，可以勾上让 Pigeon 用它的官方命令替你卸" : "",
+                    detail: !installed ? tr("data.item.claude.none") : cli != nil ? tr("data.item.claude.cli") : "",
                     optional: installed && cli != nil, on: false, commands: cmds)
     }
 
@@ -338,7 +339,7 @@ enum DataReset {
         for c in MCPInstall.Client.allCases where MCPInstall.isInstalled(client: c) {
             do {
                 try MCPInstall.uninstall(client: c)
-                note("mcp-\(c.rawValue)", true, "去掉了 \(c.configFile.path) 里的 pigeon")
+                note("mcp-\(c.rawValue)", true, tr("data.done.mcp", ["path": c.configFile.path]))
             } catch {
                 let m = switch error { case let .io(t): t }
                 note("mcp-\(c.rawValue)", false, m)
@@ -347,14 +348,14 @@ enum DataReset {
         if CodexHooks.status(lastEventAt: nil).installed {
             do {
                 try CodexHooks.uninstall()
-                note("codex-hooks", true, "去掉了 \(CodexHooks.hooksFile.path) 里 Pigeon 的条目")
+                note("codex-hooks", true, tr("data.done.hooks", ["path": CodexHooks.hooksFile.path]))
             } catch {
                 let m = switch error { case let .io(t): t }
                 note("codex-hooks", false, m)
             }
         }
         if out.contains(where: { ($0["ok"] as? Bool) == false }) {
-            note("stopped", false, "上面这处没能自动去掉，所以这次什么都没删、Pigeon 也没退出（删了的话那份配置会指着不存在的文件，那个应用每次都会报错）。照提示手动删掉那一段，再点一次清理")
+            note("stopped", false, tr("data.done.stopped"))
             return (out, nil)
         }
         // 去掉后只剩空壳的，多半是 Pigeon 新建的：删掉，和没装过一样
@@ -375,12 +376,12 @@ enum DataReset {
         // 2. 停掉后台的派活、等回信进程
         let pids = backgroundPIDs()
         for p in pids { kill(p, SIGTERM) }
-        if !pids.isEmpty { note("busy", true, "停掉了 \(pids.count) 个还在跑的 Pigeon 后台进程") }
+        if !pids.isEmpty { note("busy", true, tr("data.done.busy", ["n": pids.count])) }
 
         // 3. 登录项
         if touchesSystem, (LoginItem.snapshot()["enabled"] as? Bool) == true {
-            do { try SMAppService.mainApp.unregister(); note("login", true, "取消了登录时自动打开") }
-            catch { note("login", false, "取消登录项失败：\(error.localizedDescription)。请到 系统设置 → 通用 → 登录项 里去掉 Pigeon") }
+            do { try SMAppService.mainApp.unregister(); note("login", true, tr("data.done.login")) }
+            catch { note("login", false, tr("data.done.loginFailed", ["error": error.localizedDescription])) }
         }
 
         // 4. Claude Code 插件（勾了才做，用它自己的官方命令）
@@ -391,8 +392,8 @@ enum DataReset {
             let a = Runner.run(executable: cli, arguments: claudeUninstall, stdin: nil, environment: env, cwd: home, timeout: 60)
             let b = Runner.run(executable: cli, arguments: claudeMarketRemove, stdin: nil, environment: env, cwd: home, timeout: 60)
             let ok = a.status == 0 && !claudePluginInstalled()
-            let msg = ok ? "用 Claude Code 的命令卸掉了插件" + (b.status == 0 ? "和插件市场" : "（插件市场没去掉：\(b.stderrText.prefix(160))）")
-                : "卸插件失败：\((a.stderrText + a.stdoutText).trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))"
+            let msg = ok ? (b.status == 0 ? tr("data.done.claudeAll") : tr("data.done.claudeMarket", ["error": String(b.stderrText.prefix(160))]))
+                : tr("data.done.claudeFailed", ["error": String((a.stderrText + a.stdoutText).trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))])
             note("claude-plugin", ok, msg)
         }
 
@@ -402,9 +403,9 @@ enum DataReset {
         if opt.devLeftover { after += devLeftovers }
         after = after.filter { $0 == customDataDir || deletable($0) }
         for u in after where exists(u) {
-            do { try fm.removeItem(at: u) } catch { note("delete", false, "删 \(u.path) 失败：\(error.localizedDescription)") }
+            do { try fm.removeItem(at: u) } catch { note("delete", false, tr("data.done.deleteFailed", ["path": u.path, "error": error.localizedDescription])) }
         }
-        note("files", true, "删掉了 Pigeon 的数据目录、设置、偏好、网页数据和配置备份")
+        note("files", true, tr("data.done.files"))
 
         // 6. 偏好：系统替应用缓存着，光删文件不够
         if touchesSystem { UserDefaults.standard.removePersistentDomain(forName: bundleID) }

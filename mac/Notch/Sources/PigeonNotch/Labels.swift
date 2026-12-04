@@ -1,6 +1,6 @@
 import Foundation
 
-// 界面上的固定说法。照网页 web/src/core/labels.js；刘海永远是黑底，用深色配色的那套颜色。
+// 界面上的固定说法。照网页 web/src/core/labels.js，字取自同一份词表（L10n）；刘海永远是黑底，用深色配色的那套颜色。
 
 extension AgentKind {
     /// 全名
@@ -11,7 +11,7 @@ extension AgentKind {
         case .cursor: "Cursor"
         case .deepseek: "DeepSeek Harness"
         case .antigravity: "Antigravity"
-        case .you: "你"
+        case .you: tr("agent.you")
         }
     }
 
@@ -23,7 +23,7 @@ extension AgentKind {
         case .cursor: "Cursor"
         case .deepseek: "DSH"
         case .antigravity: "AGY"
-        case .you: "你"
+        case .you: tr("agent.you")
         }
     }
 
@@ -43,12 +43,12 @@ extension AgentKind {
 extension Effort {
     public var label: String {
         switch self {
-        case .low: "低"
-        case .medium: "中"
-        case .high: "高"
-        case .xhigh: "极高"
-        case .max: "最高"
-        case .ultra: "超高"
+        case .low: tr("effort.low")
+        case .medium: tr("effort.medium")
+        case .high: tr("effort.high")
+        case .xhigh: tr("effort.xhigh")
+        case .max: tr("effort.max")
+        case .ultra: tr("effort.ultra")
         }
     }
 
@@ -68,12 +68,12 @@ extension Effort {
 extension RunState {
     public var label: String {
         switch self {
-        case .run: "在干活"
-        case .wait: "等你"
-        case .error: "出错"
-        case .idle: "空闲"
-        case .done: "刚完成"
-        case .off: "没接上"
+        case .run: tr("state.run")
+        case .wait: tr("state.wait")
+        case .error: tr("state.error")
+        case .idle: tr("state.idle")
+        case .done: tr("state.done")
+        case .off: tr("state.off")
         }
     }
 }
@@ -81,9 +81,9 @@ extension RunState {
 extension QueueKind {
     public var label: String {
         switch self {
-        case .cross: "跨设备"
-        case .relay: "转派"
-        case .split: "拆活"
+        case .cross: tr("queue.kind.cross")
+        case .relay: tr("queue.kind.relay")
+        case .split: tr("queue.kind.split")
         }
     }
 }

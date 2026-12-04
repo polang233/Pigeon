@@ -143,8 +143,8 @@ struct EmptyActions: View {
         HStack(spacing: 6) {
             PauseButton(vm: vm)
             Spacer(minLength: 6)
-            Button("打开 Pigeon") { vm.openMain(.stage) }.buttonStyle(.hud())
-            Button { vm.show(.compose, opener: .click, takeFocus: true) } label: { Label("派活", systemImage: "paperplane.fill") }.buttonStyle(.hud(.go))
+            Button(tr("notch.open")) { vm.openMain(.stage) }.buttonStyle(.hud())
+            Button { vm.show(.compose, opener: .click, takeFocus: true) } label: { Label(tr("common.assign"), systemImage: "paperplane.fill") }.buttonStyle(.hud(.go))
         }
         .padding(.top, 4)
     }
@@ -185,7 +185,7 @@ struct RouteLine: View {
         .foregroundStyle(Theme.text)
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(from.displayName) 发给 \(to.displayName)\(device.map { "，在 \($0)" } ?? "")")
+        .accessibilityLabel(device.map { tr("notch.flight.ariaRemote", ["from": from.displayName, "to": to.displayName, "device": $0]) } ?? tr("notch.flight.aria", ["from": from.displayName, "to": to.displayName]))
     }
 }
 

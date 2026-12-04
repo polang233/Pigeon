@@ -48,6 +48,15 @@ public enum Secrets {
         split(text).map { $0.kind.map { "‹\($0) 已打码›" } ?? $0.text }.joined()
     }
 
+    /// 类别给人看的名字。类别本身（“AWS 密钥”“私钥”）是接口和占位符里的固定写法，不翻；显示时换成当前语言
+    public static func displayName(_ kind: String) -> String {
+        switch kind {
+        case "AWS 密钥": tr("secrets.kind.aws")
+        case "私钥": tr("secrets.kind.private")
+        default: kind
+        }
+    }
+
     /// 标红时露出来的那一点：前 8 个字加省略号
     static func peek(_ secret: String) -> String { String(secret.prefix(8)) + "…" }
 
@@ -56,9 +65,7 @@ public enum Secrets {
         guard !kinds.isEmpty, mode != .off else { return nil }
         let n = max(found, kinds.count)
         var seen = Set<String>()
-        let names = kinds.filter { seen.insert($0).inserted }.joined(separator: "、")
-        return mode == .mask
-            ? "里面有 \(n) 个 \(names)，已按设置打码，对方收到的是占位符"
-            : "里面有 \(n) 个像 \(names) 的字符串，原样放行的话，对方电脑上看得到原文"
+        let names = L10n.list(kinds.filter { seen.insert($0).inserted }.map(displayName))
+        return mode == .mask ? tr("secrets.note.mask", ["n": n, "names": names]) : tr("secrets.note.warn", ["n": n, "names": names])
     }
 }

@@ -38,12 +38,12 @@ enum QueueLogic {
     /// 按钮上的字
     static func title(_ b: QueueButton, kind: QueueKind) -> String {
         switch b {
-        case .jump: "跳回对话"
-        case .autoRelay: "以后直接转"
-        case .block: "拦下"
-        case .release: kind == .split ? "全部放行" : "放行"
-        case .releaseRaw: "原样放行"
-        case .releaseMasked: "打码后放行"
+        case .jump: tr("queue.btn.jump")
+        case .autoRelay: tr("queue.btn.autoRelay")
+        case .block: tr("queue.btn.block")
+        case .release: kind == .split ? tr("queue.btn.releaseAll") : tr("queue.btn.release")
+        case .releaseRaw: tr("queue.btn.releaseRaw")
+        case .releaseMasked: tr("queue.btn.releaseMasked")
         }
     }
 

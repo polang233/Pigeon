@@ -143,28 +143,28 @@ enum ComposeLogic {
 
     /// 发不出去的原因；能发返回 nil
     static func blockReason(_ s: ComposeState, in data: ComposeData) -> String? {
-        guard let t = s.target, let (d, a) = lookup(t, in: data) else { return "先选一个对象" }
-        if !a.enabled { return a.disabledReason.isEmpty ? "\(a.agent.displayName) 现在不能选" : a.disabledReason }
-        if !d.online { return "\(d.name) 现在连不上，发不出去" }
-        if s.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "先写一句要它做什么" }
+        guard let t = s.target, let (d, a) = lookup(t, in: data) else { return tr("compose.pickTarget") }
+        if !a.enabled { return a.disabledReason.isEmpty ? tr("compose.cantPick", ["name": a.agent.displayName]) : a.disabledReason }
+        if !d.online { return tr("compose.offline", ["name": d.name]) }
+        if s.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return tr("compose.needText") }
         return nil
     }
 
     /// 底下那一句：发到哪、跨设备还要不要确认
     static func footer(_ s: ComposeState, in data: ComposeData) -> String {
-        guard let t = s.target, let (d, _) = lookup(t, in: data) else { return "先选一个对象" }
-        if !d.online { return "\(d.name) 现在连不上，发不出去" }
-        let base = s.session.isEmpty ? (d.isLocal ? "本机，新开一个对话" : "跨设备，新开一个对话") : "发到这个对话里"
-        return (!d.isLocal && data.crossNeedsConfirm) ? base + "，发之前还会让你确认一次" : base
+        guard let t = s.target, let (d, _) = lookup(t, in: data) else { return tr("compose.pickTarget") }
+        if !d.online { return tr("compose.offline", ["name": d.name]) }
+        let base = s.session.isEmpty ? (d.isLocal ? tr("compose.localNew") : tr("compose.crossNew")) : tr("compose.toSession")
+        return (!d.isLocal && data.crossNeedsConfirm) ? tr("compose.confirmLater", ["base": base]) : base
     }
 
     /// 标题：快速派活、发给「某个对话」
     static func title(_ s: ComposeState, in data: ComposeData) -> String {
         if !s.session.isEmpty, let t = s.target, let a = lookup(t, in: data)?.agent,
            let ref = a.sessions.first(where: { $0.id == s.session }) {
-            return "发给「\(ref.title)」"
+            return tr("compose.titleTo", ["title": ref.title])
         }
-        return "快速派活"
+        return tr("hud.state.compose")
     }
 
     static func request(_ s: ComposeState, in data: ComposeData) -> SendRequest? {

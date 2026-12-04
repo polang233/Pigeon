@@ -1,4 +1,5 @@
 import AppKit
+import PigeonNotch
 
 /// 从安装包（dmg）里、或者没放进“应用程序”被系统挪到临时位置（AppTranslocation）直接打开时，
 /// 一启动就弹一个框，提醒先把 Pigeon 放进“应用程序”：不然推出安装包后它就找不到了，装进 Claude Code 的插件也跟着失效。
@@ -40,20 +41,19 @@ enum InstallPlace {
             $0.bundleURL?.resolvingSymlinksInPath().path == dest.resolvingSymlinksInPath().path
         }
         let alert = NSAlert()
-        alert.messageText = "先把 Pigeon 放进“应用程序”"
+        alert.messageText = tr("install.title")
         if running {
-            alert.informativeText = "“应用程序”里已经有一个 Pigeon 开着，用那个就好。安装包里的这个会退出，之后可以推出安装包。"
-            alert.addButton(withTitle: "退出")
+            alert.informativeText = tr("install.dmg.running")
+            alert.addButton(withTitle: tr("app.quit"))
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
             NSApp.terminate(nil)
             return
         }
         let replacing = fm.fileExists(atPath: dest.path)
-        alert.informativeText = "Pigeon 现在是直接从安装包里打开的。推出安装包后它就找不到了，装进 Claude Code 的插件也会跟着失效。\n\n点“放进应用程序”，Pigeon 会把自己拷进“应用程序”文件夹，从那里重新打开，再推出安装包。"
-            + (replacing ? "“应用程序”里原来那个 Pigeon 会先移到废纸篓。" : "")
-        alert.addButton(withTitle: "放进应用程序")
-        alert.addButton(withTitle: "先这样用")
+        alert.informativeText = tr(replacing ? "install.dmg.bodyReplace" : "install.dmg.body")
+        alert.addButton(withTitle: tr("install.move"))
+        alert.addButton(withTitle: tr("install.notNow"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
@@ -69,9 +69,9 @@ enum InstallPlace {
         } catch {
             let fail = NSAlert()
             fail.alertStyle = .warning
-            fail.messageText = "没能放进“应用程序”"
-            fail.informativeText = "\(error.localizedDescription)\n\n可以自己来：退出 Pigeon，在安装包窗口里把 Pigeon 图标拖到旁边的“应用程序”文件夹上，再到“应用程序”里打开它。"
-            fail.addButton(withTitle: "好")
+            fail.messageText = tr("install.failed")
+            fail.informativeText = tr("install.failed.body", ["error": error.localizedDescription])
+            fail.addButton(withTitle: tr("common.ok"))
             fail.runModal()
             return
         }
@@ -120,10 +120,10 @@ enum InstallPlace {
 
     private static func explainTranslocation() {
         let alert = NSAlert()
-        alert.messageText = "先把 Pigeon 放进“应用程序”"
-        alert.informativeText = "Pigeon 现在是从“下载”这类地方直接打开的，系统把它放在一个临时位置运行，重启后路径就变了，装进 Claude Code 的插件会失效。\n\n请退出 Pigeon，在访达里把它拖进“应用程序”文件夹，再从“应用程序”里打开。"
-        alert.addButton(withTitle: "打开“应用程序”文件夹")
-        alert.addButton(withTitle: "先这样用")
+        alert.messageText = tr("install.title")
+        alert.informativeText = tr("install.translocated.body")
+        alert.addButton(withTitle: tr("install.openApps"))
+        alert.addButton(withTitle: tr("install.notNow"))
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(applicationsDir) }
     }

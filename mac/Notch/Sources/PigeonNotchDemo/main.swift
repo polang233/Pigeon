@@ -15,6 +15,7 @@ import SwiftUI
 //   swift run PigeonNotchDemo --shape island        外形：auto、notch、island（灵动岛）
 //   swift run PigeonNotchDemo --cutout 60x32        假装屏幕上的开孔或刘海这么大（宽x高）
 //   swift run PigeonNotchDemo --tour <目录>         把面板和各款灯效截图到目录里，然后退出
+//   swift run PigeonNotchDemo --lang en           界面语言：zh-Hans、zh-Hant、en（不写跟随系统）
 //   swift run PigeonNotchDemo --keytest             按键盘规矩自测一遍，然后退出
 
 func log(_ s: String) {
@@ -394,6 +395,7 @@ func arg(_ name: String) -> String? {
     return args[i + 1]
 }
 
+L10n.setLanguage(L10n.pick(setting: arg("--lang")))
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 MainActor.assumeIsolated {

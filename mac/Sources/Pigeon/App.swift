@@ -21,6 +21,7 @@ extension PigeonMain {
     static func runHeadless() -> Never {
         let log: @Sendable (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
         let hub = Hub(webRoot: Paths.resolveWebRoot())
+        Lang.setUp(webRoot: hub.webRoot)
         hub.start(onReady: { log("Pigeon 本机服务已启动（没有界面）：\(Hub.origin)/") },
                   onFailure: { message in log("Pigeon 无法启动：\(message)"); exit(1) })
         withExtendedLifetime(hub) { dispatchMain() }
@@ -43,12 +44,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var notch: NotchBridge!
     private var hotkey: GlobalHotKey?
     private var serverReady = false
+    /// 应用菜单是按哪种语言建的
+    private var menuLang = ""
     private let night = NSColor(srgbRed: 0x1d / 255.0, green: 0x2b / 255.0, blue: 0x38 / 255.0, alpha: 1)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if Bundle.main.bundleIdentifier == nil, let icon = Paths.devIconURL(), let image = NSImage(contentsOf: icon) {
             NSApp.applicationIconImage = image
         }
+        Lang.setUp(webRoot: Paths.resolveWebRoot())
+        menuLang = L10n.language
         buildMenu()
         buildWindow()
 
@@ -85,9 +90,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         hub.onSettings = { [weak self] _ in
             Task { @MainActor in
-                self?.notch.reloadSettings()
-                self?.statusBar.refresh()
-                self?.hotkey?.configure(enabled: Settings.hotkeyEnabled(), spec: Settings.hotkeySpec())
+                guard let self else { return }
+                // 换了界面语言：应用菜单重建，刘海整块重画（菜单栏的菜单每次打开时现建，跟着就换了）
+                if self.menuLang != L10n.language {
+                    self.menuLang = L10n.language
+                    self.buildMenu()
+                    self.notch.relang()
+                }
+                self.notch.reloadSettings()
+                self.statusBar.refresh()
+                self.hotkey?.configure(enabled: Settings.hotkeyEnabled(), spec: Settings.hotkeySpec())
             }
         }
         hub.onQueue = { [weak self] data in Task { @MainActor in self?.notch.update(queue: data) } }
@@ -192,9 +204,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         log("Pigeon 无法启动：\(message)")
         let alert = NSAlert()
         alert.alertStyle = .critical
-        alert.messageText = "Pigeon 无法启动"
+        alert.messageText = tr("app.startFailed")
         alert.informativeText = message
-        alert.addButton(withTitle: "退出")
+        alert.addButton(withTitle: tr("app.quit"))
         alert.runModal()
         NSApp.terminate(nil)
     }
@@ -340,43 +352,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let main = NSMenu()
 
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "关于 Pigeon", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: tr("menu.about"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 Pigeon", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        let hideOthers = appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: tr("menu.hide"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: tr("menu.hideOthers"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
-        appMenu.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: tr("menu.showAll"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 Pigeon", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: tr("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         addSubmenu(appMenu, title: "Pigeon", to: main)
 
-        let edit = NSMenu(title: "编辑")
-        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        let edit = NSMenu(title: tr("menu.edit"))
+        edit.addItem(withTitle: tr("menu.undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: tr("menu.redo"), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        addSubmenu(edit, title: "编辑", to: main)
+        edit.addItem(withTitle: tr("menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("menu.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("menu.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("menu.selectAll"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        addSubmenu(edit, title: tr("menu.edit"), to: main)
 
-        let view = NSMenu(title: "显示")
-        view.addItem(withTitle: "重新加载", action: #selector(reloadPage(_:)), keyEquivalent: "r").target = self
-        view.addItem(withTitle: "检测连接", action: #selector(detectConnections(_:)), keyEquivalent: "d").target = self
-        view.addItem(withTitle: "在刘海上显示", action: #selector(toggleNotch(_:)), keyEquivalent: "").target = self
+        let view = NSMenu(title: tr("menu.view"))
+        view.addItem(withTitle: tr("menu.reload"), action: #selector(reloadPage(_:)), keyEquivalent: "r").target = self
+        view.addItem(withTitle: tr("menu.detect"), action: #selector(detectConnections(_:)), keyEquivalent: "d").target = self
+        view.addItem(withTitle: tr("menu.showInNotch"), action: #selector(toggleNotch(_:)), keyEquivalent: "").target = self
         view.addItem(.separator())
-        let fullScreen = view.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        let fullScreen = view.addItem(withTitle: tr("menu.fullScreen"), action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.command, .control]
-        addSubmenu(view, title: "显示", to: main)
+        addSubmenu(view, title: tr("menu.view"), to: main)
 
-        let windowMenu = NSMenu(title: "窗口")
-        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windowMenu = NSMenu(title: tr("menu.window"))
+        windowMenu.addItem(withTitle: tr("menu.minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: tr("menu.zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(withTitle: tr("menu.close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle: "Pigeon", action: #selector(showMainWindow(_:)), keyEquivalent: "0").target = self
-        addSubmenu(windowMenu, title: "窗口", to: main)
+        addSubmenu(windowMenu, title: tr("menu.window"), to: main)
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = main
