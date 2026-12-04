@@ -687,7 +687,7 @@ VS Code 的多一个 `"type": "stdio"`。改的规矩（`plugin/scripts/lib/cfge
 | Cursor | `config` | `~/.cursor/mcp.json` 的 `mcpServers` |
 | Gemini CLI | `config` | `~/.gemini/settings.json` 的 `mcpServers` |
 | Windsurf | `config` | `~/.codeium/windsurf/mcp_config.json` 的 `mcpServers` |
-| GitHub Copilot（VS Code） | `config` | `~/Library/Application Support/Code/User/mcp.json` 的 `servers` |
+| GitHub Copilot (VS Code) | `config` | `~/Library/Application Support/Code/User/mcp.json` 的 `servers` |
 | Cline | `config` | `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` 的 `mcpServers` |
 
 设置里新加的字段：

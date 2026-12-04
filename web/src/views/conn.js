@@ -109,7 +109,7 @@ function waysHTML(a, c) {
 /* ---------- 交给它的活怎么跑（卡片右上角的“设置”） ---------- */
 const CODEX0 = { preferForImages: true, imageMode: 'builtin', imageModel: 'gpt-image-2', imageQuality: 'medium', imageAspect: 'square', imageTransparent: false, imageDir: 'assets/generated',
   sessionMode: 'keep', openWhen: 'end', routeAll: true, model: '', effort: '', sandbox: 'auto', timeoutMin: 0, maxConcurrent: 2, summaryChars: 300 };
-const EFFORT = lazy({ none: tk('conn.effort.none'), minimal: tk('conn.effort.minimal'), low: tk('effort.low'), medium: tk('effort.medium'), high: tk('effort.high'), xhigh: tk('conn.effort.xhigh'), max: tk('effort.max'), ultra: tk('effort.ultra') });
+const EFFORT = lazy({ none: tk('conn.effort.none'), minimal: tk('conn.effort.minimal'), low: tk('effort.low'), medium: tk('effort.medium'), high: tk('effort.high'), xhigh: tk('effort.xhigh'), max: tk('effort.max'), ultra: tk('effort.ultra') });
 const AG_WIRE = { dsh: 'deepseek', antigravity: 'antigravity' };
 // 设置里的几种控件。path 是设置文件里的路径（codex.timeoutMin、agents.deepseek.cwd）
 const segOf = (path, label, opts, cur, tip, after = '') => html`${lb(label, tip)}<span><span class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) => html`<button type="button" data-action="srv-set" data-path="${path}" data-v="${v}" aria-pressed="${bool(cur === v)}">${l}</button>`)}</span>${after ? html` <small class="mut">${after}</small>` : ''}</span>`;

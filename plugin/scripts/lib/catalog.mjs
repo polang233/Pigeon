@@ -90,7 +90,7 @@ export const CATALOG = [
     ],
   },
   {
-    id: 'copilot', name: 'GitHub Copilot（VS Code）', short: 'Copilot', color: '#a371f7', letter: 'Co',
+    id: 'copilot', name: 'GitHub Copilot (VS Code)', short: 'Copilot', color: '#a371f7', letter: 'Co',
     blurb: 'VS Code 里 Copilot 的 agent 模式。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
     receive: 'none', clientNames: ['visual studio code', 'vscode', 'copilot'],
     detect: { apps: ['Visual Studio Code.app'], bins: ['code'], dirs: ['~/Library/Application Support/Code/User'] },

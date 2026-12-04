@@ -31,7 +31,7 @@ export const CATALOG = [
   { id: 'windsurf', name: 'Windsurf', short: 'Windsurf', color: '#2fb8a3', letter: 'W', receive: 'none',
     blurb: '编辑器里的 agent（Cascade）。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
     places: [{ id: 'config', label: 'Windsurf', kind: 'json', surface: 'desktop', file: '~/.codeium/windsurf/mcp_config.json', restart: '在 Windsurf 的 MCP 面板里点刷新' }] },
-  { id: 'copilot', name: 'GitHub Copilot（VS Code）', short: 'Copilot', color: '#a371f7', letter: 'Co', receive: 'none',
+  { id: 'copilot', name: 'GitHub Copilot (VS Code)', short: 'Copilot', color: '#a371f7', letter: 'Co', receive: 'none',
     blurb: 'VS Code 里 Copilot 的 agent 模式。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
     places: [{ id: 'config', label: 'VS Code（用户级 MCP 配置）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/mcp.json', restart: '在 VS Code 里打开 Copilot 的 agent 模式，服务列表里会出现 pigeon' }] },
   { id: 'cline', name: 'Cline', short: 'Cline', color: '#e6b34a', letter: 'Cl', receive: 'none',
