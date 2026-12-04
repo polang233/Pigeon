@@ -6,7 +6,8 @@
 // agent 都在命令行里跑，人看不到它们在做什么：频道头右上的“现在”（悬停展开）按发起人列出这一场谁在做什么，
 // 消息流里一件派活一张卡片：还在做时有一行“正在做什么、第几步”，详情里有进度、过程（接活那一方一步步做了什么）和全文；回信接在下面。
 // 有活在路上时每几秒读一次过程（store.loadTrail）。
-import { html, raw } from '../html.js';
+import { html, raw, fill } from '../html.js';
+import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon, brand } from '../icons.js';
 import { $, part, patch, mpart, reduce } from '../dom.js';
 import { AG, LIVE } from '../core/labels.js';
@@ -44,7 +45,7 @@ function applyChw(w = chw) {
   el.classList.toggle('top', chTop());
   el.classList.toggle('slim', !chTop() && w < CHW_SLIM);
 }
-const chwText = () => chTop() ? '收成顶上一行' : chSlim() ? '只剩头像' : `${chw} 像素`;
+const chwText = () => chTop() ? t('chan.width.top') : chSlim() ? t('chan.width.slim') : t('chan.width.pixels', { n: chw });
 function syncGrip() { const g = root && $('.chgrip', root); if (g) { g.setAttribute('aria-valuenow', String(chw)); g.setAttribute('aria-valuetext', chwText()); } }
 function setChw(w) {
   const was = [chTop(), chSlim()], focused = document.activeElement?.closest?.('.chgrip');
@@ -119,22 +120,31 @@ function chlistHTML() {
     const b = c.boss && c.boss !== 'you' ? by(st, c.boss) : null;
     // 头像是这个频道的指挥（最近派活的那个），标题是项目名
     const face = b ? ava(b) : c.boss === 'you' ? html`<span class="g you bare">${brand('you')}</span>` : html`<span class="chic">${icon(c.key ? 'folder' : 'more')}</span>`;
-    const tip = b ? `指挥：${AG[b.agent].name} · ${b.title}` : c.boss === 'you' ? '你自己当指挥' : '';
+    const tip = b ? t('chan.boss.tip', { name: AG[b.agent].name, title: b.title }) : c.boss === 'you' ? t('chan.boss.you') : '';
+    const waiting = c.waiting ? t('ear.wait', { n: c.waiting }) : '';
+    const status = [
+      c.live ? t('chan.list.inFlight', { n: c.live }) : '',
+      c.running ? t('chan.list.running', { n: c.running }) : '',
+    ].filter(Boolean).join(t('common.sep'));
+    const label = [c.name, waiting, n ? t('notch.over.replies', { n }) : ''].filter(Boolean).join(t('common.sep'));
     // 悬停提示总带上名字：只剩头像、窗口窄、顶上一行截断时都看得到
-    return html`<button type="button" class="chi" id="chi-${c.id}" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} data-tip="${[c.name, tip].filter(Boolean).join(' · ')}" aria-label="${c.name}${c.waiting ? `，${c.waiting} 件等你` : ''}${n ? `，${n} 封新回信` : ''}">
+    return html`<button type="button" class="chi" id="chi-${c.id}" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} data-tip="${[c.name, tip].filter(Boolean).join(' · ')}" aria-label="${label}">
       <span class="chface">${face}</span><span class="chn ell">${c.name}</span>
-      ${c.live || c.running ? html`<i class="chrun" data-tip="${[c.live ? `${c.live} 件活在路上` : '', c.running ? `${c.running} 个对话在干活` : ''].filter(Boolean).join('，')}"></i>` : ''}
-      ${c.waiting ? html`<i class="flag wait" data-tip="${c.waiting} 件等你">${c.waiting}</i>` : n && !on ? html`<i class="chun num">${n}</i>` : ''}</button>`;
+      ${status ? html`<i class="chrun" data-tip="${status}"></i>` : ''}
+      ${c.waiting ? html`<i class="flag wait" data-tip="${waiting}">${fmtNum(c.waiting)}</i>` : n && !on ? html`<i class="chun num">${fmtNum(n)}</i>` : ''}</button>`;
   };
-  const all = html`<button type="button" class="chi all" data-action="chan" data-id="all" ${ui.chan.id === 'all' ? raw('aria-current="page"') : ''} data-tip="全部任务 · ${st.T.length}"><span class="chic">${icon('tasks')}</span><span class="chn">全部任务</span><span class="num mut">${st.T.length}</span></button>`;
+  const all = html`<button type="button" class="chi all" data-action="chan" data-id="all" ${ui.chan.id === 'all' ? raw('aria-current="page"') : ''} data-tip="${t('chan.allTasks.count', { n: st.T.length })}"><span class="chic">${icon('tasks')}</span><span class="chn">${t('tasks.title')}</span><span class="num mut">${fmtNum(st.T.length)}</span></button>`;
   // 收成顶上一行：有活的频道排一排（正在看的没活频道也放进来），其余收在“+N”里，点了展开回频道列
   if (chTop()) {
     const row = c0 && !busy.includes(c0) && CH.includes(c0) ? [...busy, c0] : busy, rest = CH.length - row.length;
-    return html`<aside class="chlist" data-part="chlist"><button class="ghost icon-btn" type="button" data-action="chan-wide" data-tip="展开频道列" aria-label="展开频道列">${icon('unfold')}</button>
-      <div class="chis">${row.map(item)}</div>${rest > 0 ? html`<button type="button" class="chmore" data-action="chan-wide" data-tip="展开频道列，看没有任务的项目">+${rest}</button>` : ''}${all}</aside>`;
+    return html`<aside class="chlist" data-part="chlist"><button class="ghost icon-btn" type="button" data-action="chan-wide" data-tip="${t('chan.list.expand')}" aria-label="${t('chan.list.expand')}">${icon('unfold')}</button>
+      <div class="chis">${row.map(item)}</div>${rest > 0 ? html`<button type="button" class="chmore" data-action="chan-wide" data-tip="${t('chan.list.expandIdle')}">+${fmtNum(rest)}</button>` : ''}${all}</aside>`;
   }
-  return html`<aside class="chlist" data-part="chlist"><div class="chlist-h" data-drag><b>频道</b><span class="sp"></span>${live() ? '' : html`<button class="ghost icon-btn" type="button" data-action="chan-new" data-tip="新建频道，挑几个对话拉进来">${icon('plus')}</button>`}</div>
-    <div class="chis">${busy.map(item)}${idle.length ? html`<details class="chidle" ${idle.some(c => c0 && c0.id === c.id) ? raw('open') : ''}><summary data-tip="没有任务的项目 · ${idle.length}"><span class="lbl">没有任务的项目 · </span>${idle.length}</summary>${idle.map(item)}</details>` : ''}</div>
+  const idleCount = t('chan.idleProjects.count', { n: idle.length });
+  const idleLabel = fill(idleCount, { labelStart: html`<span class="lbl">`, labelEnd: html`</span>` });
+  const idleTip = t('chan.idleProjects.count', { labelStart: '', labelEnd: '', n: idle.length });
+  return html`<aside class="chlist" data-part="chlist"><div class="chlist-h" data-drag><b>${t('nav.tasks')}</b><span class="sp"></span>${live() ? '' : html`<button class="ghost icon-btn" type="button" data-action="chan-new" data-tip="${t('chan.list.create')}">${icon('plus')}</button>`}</div>
+    <div class="chis">${busy.map(item)}${idle.length ? html`<details class="chidle" ${idle.some(c => c0 && c0.id === c.id) ? raw('open') : ''}><summary data-tip="${idleTip}">${idleLabel}</summary>${idle.map(item)}</details>` : ''}</div>
     ${all}</aside>`;
 }
 
@@ -142,12 +152,12 @@ function chlistHTML() {
 function chheadHTML(c) {
   const n = c.members.length + (c.lead ? 1 : 0);
   return html`<div class="head chhead" data-part="chhead"><span class="chic big">${icon('folder')}</span><div class="chtitle"><h1>${c.name}</h1>
-      <p>${c.paths.length ? c.paths.map(p => html`<span class="chpath" data-tip="${st.DEV[p.dev]?.name || p.dev}：${p.path}">${devIc(st, p.dev)}<span class="mono">${shortPath(p.path)}</span></span>`) : html`<span class="mut">这些任务的对话没有项目目录</span>`}</p></div>
-    <span class="sp"></span>${nowHTML(c)}<button class="ghost" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}">${icon('users')}成员 <span class="num">${n}</span></button></div>`;
+      <p>${c.paths.length ? c.paths.map(p => html`<span class="chpath" data-tip="${t('common.labelTip', { label: st.DEV[p.dev]?.name || p.dev, tip: p.path })}">${devIc(st, p.dev)}<span class="mono">${shortPath(p.path)}</span></span>`) : html`<span class="mut">${t('chan.noProjectSessions')}</span>`}</p></div>
+    <span class="sp"></span>${nowHTML(c)}<button class="ghost num" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}">${icon('users')}${t('chan.people.count', { n })}</button></div>`;
 }
 
 /* ---------- 频道头右上的“现在”：一个小按钮，悬停（或点一下钉住）展开成一张卡 ---------- */
-const PHASE_ZH = { ask: '等你放行', queue: '排队', run: '在做', back: '已交回', fail: '没做完' }; // 没做完的写 why：没发出、没回音、出错了
+const PHASE = lazy({ ask: tk('chan.phase.ask'), queue: tk('task.queued'), run: tk('chan.phase.run'), back: tk('chan.phase.back'), fail: tk('chan.phase.fail') }); // 没做完的写 why：没发出、没回音、出错了
 const agName = a => (a === 'dsh' ? 'DSH' : AG[a]?.name || a);
 function nowHTML(c) {
   const gs = boardOf(st, c, { trail: st.TRAIL || {} });
@@ -158,20 +168,20 @@ function nowHTML(c) {
   gs.forEach(g => g.rows.forEach(walk));
   const faces = rows.filter(r => r.w && ['run', 'ask', 'queue'].includes(r.phase)).slice(0, 3);
   const boss = g => g.boss ? html`${ava(g.boss)}<b>${agName(g.boss.agent)}</b><small class="ell">${g.boss.title}</small>`
-    : html`<span class="g you bare">${brand('you')}</span><b>你</b>`;
+    : html`<span class="g you bare">${brand('you')}</span><b>${t('agent.you')}</b>`;
   // 一件活一行；接活的又往下派了活，下一层缩进挂在它下面
-  const row = (r, depth) => html`<button type="button" class="brow kid ph-${r.phase}" id="b-${r.t.id}" style="--d:${depth}" data-action="board-go" data-id="${r.t.id}" data-tip="看 ${r.w ? agName(r.w.agent) : '它'} 一步步做了什么">
+  const row = (r, depth) => html`<button type="button" class="brow kid ph-${r.phase}" id="b-${r.t.id}" style="--d:${depth}" data-action="board-go" data-id="${r.t.id}" data-tip="${r.w ? t('chan.now.seeSteps', { name: agName(r.w.agent) }) : t('chan.now.seeUnknownSteps')}">
       <span class="tree" aria-hidden="true"></span>${r.w ? g_(r.w) : ''}<b>${r.w ? agName(r.w.agent) : ''}</b>${r.w && r.w.dev !== st.home ? html`<span class="badge">${devIc(st, r.w.dev)}${devShort(r.w.dev)}</span>` : ''}
-      <span class="btitle ell">${r.t.title}</span><span class="bphase">${r.why || PHASE_ZH[r.phase]}</span><span class="bdo ell">${r.doing}</span><time class="num">${r.t.dur || ''}</time></button>
+      <span class="btitle ell">${r.t.title}</span><span class="bphase">${r.why || PHASE[r.phase]}</span><span class="bdo ell">${r.doing}</span><time class="num">${r.t.dur || ''}</time></button>
     ${r.sub ? r.sub.rows.map(x => row(x, depth + 1)) : ''}`;
-  const label = going ? `${going} 件在外面` : '都交回了';
+  const label = going ? t('chan.now.stillOut', { n: going }) : t('chan.now.returned');
   return html`<div class="now ${nowPin ? 'pin' : ''} ${going ? 'on' : ''}" id="now">
-    <button type="button" class="nowbtn" data-action="now-pin" aria-expanded="${nowPin ? 'true' : 'false'}" aria-controls="board" aria-label="现在：${label}">
-      <i class="blive ${going ? 'on' : ''}"></i><b>现在</b>${faces.length ? html`<span class="faces">${faces.map(r => g_(r.w))}</span>` : ''}<span class="num">${label}</span></button>
-    <section class="board" id="board" aria-label="现在谁在做什么">
-      <header><b>现在谁在做什么</b><span class="mut">${going ? `${going} 件在外面 · 点一件看它的过程` : '这一轮都交回了'}</span></header>
+    <button type="button" class="nowbtn" data-action="now-pin" aria-expanded="${nowPin ? 'true' : 'false'}" aria-controls="board" aria-label="${t('chan.now.aria', { status: label })}">
+      <i class="blive ${going ? 'on' : ''}"></i><b>${t('chan.now')}</b>${faces.length ? html`<span class="faces">${faces.map(r => g_(r.w))}</span>` : ''}<span class="num">${label}</span></button>
+    <section class="board" id="board" aria-label="${t('chan.now.title')}">
+      <header><b>${t('chan.now.title')}</b><span class="mut">${going ? t('chan.now.seeProgress', { n: going }) : t('chan.now.roundReturned')}</span></header>
       ${gs.map(g => html`<div class="bgroup ${g.done ? 'done' : ''}">
-        <div class="brow boss">${boss(g)}<i class="role">发起</i><span class="bdo ell ${g.boss?.state === 'run' ? 'on' : ''}">${bossLine(st, g)}</span></div>
+        <div class="brow boss">${boss(g)}<i class="role">${t('chan.now.initiator')}</i><span class="bdo ell ${g.boss?.state === 'run' ? 'on' : ''}">${bossLine(st, g)}</span></div>
         ${g.rows.map(r => row(r, 0))}
       </div>`)}
     </section></div>`;
@@ -186,47 +196,56 @@ function stepHTML(x) {
   return html`<li class="tstep k-${x.k} s-${x.s}"><i class="sic" aria-hidden="true">${x.s === 'run' ? '' : STEP_IC[x.k] || '›'}</i><span class="stx" ${x.text.length > 60 ? raw('tabindex="0"') : ''} data-tip="${x.text.length > 60 ? x.text.slice(0, 400) : ''}">${x.text.replace(/\s+/g, ' ')}</span>${x.out ? html`<small class="sout">${x.out}</small>` : ''}</li>`;
 }
 // 卡片上的进度条：一条彩条看出走到哪一段（放行、排队、在做、交回），在做那段一步一小格，旁边一行写现在怎样
-const TRACK = [['asking', '放行'], ['queued', '排队'], ['run', '在做'], ['home', '交回']];
+const TRACK = lazy([['asking', tk('queue.btn.release')], ['queued', tk('task.queued')], ['run', tk('chan.phase.run')], ['home', tk('chan.track.return')]]);
+const TRACK_WORD = lazy({ done: tk('chan.track.done'), now: tk('chan.track.now'), bad: tk('chan.track.bad') });
 const TICKS = 40;
-function trackHTML(t, x) {
-  const T = (st.TRAIL || {})[t.id], steps = T?.steps || [], n = T ? T.total || steps.length : 0, last = steps[steps.length - 1];
-  const live = LIVE.includes(t.state), segs = TRACK.filter(([k]) => k !== 'asking' || x || t.state === 'asking');
-  const pos = { asking: 'asking', queued: 'queued', flying: 'run', delivered: 'run', home: 'home' }[t.state] || 'queued'; // 不认识的状态按排队画，不至于整条灰
-  const badAt = t.state === 'refused' ? (['blocked', 'timeout'].includes(t.reason) && segs[0][0] === 'asking' ? 'asking' : 'queued') : ['lost', 'failed'].includes(t.state) ? 'run' : '';
+function trackHTML(task, x) {
+  const T = (st.TRAIL || {})[task.id], steps = T?.steps || [], n = T ? T.total || steps.length : 0, last = steps[steps.length - 1];
+  const live = LIVE.includes(task.state), segs = TRACK.filter(([k]) => k !== 'asking' || x || task.state === 'asking');
+  const pos = { asking: 'asking', queued: 'queued', flying: 'run', delivered: 'run', home: 'home' }[task.state] || 'queued'; // 不认识的状态按排队画，不至于整条灰
+  const badAt = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && segs[0][0] === 'asking' ? 'asking' : 'queued') : ['lost', 'failed'].includes(task.state) ? 'run' : '';
   const at = segs.findIndex(([k]) => k === (badAt || pos));
-  const cls = i => i === at ? (badAt ? 'bad' : t.state === 'home' ? 'done' : 'now') : i < at ? 'done' : '';
-  const word = { done: '做完了', now: '正在这一步', bad: '停在这一步' };
+  const cls = i => i === at ? (badAt ? 'bad' : task.state === 'home' ? 'done' : 'now') : i < at ? 'done' : '';
   // 在做那段：读到过程时一步一小格（最多画最后 40 步），颜色按动手、说话、想；没读到就是一整条
   const ticks = steps.length ? steps.slice(-TICKS).map((s, i, a) => html`<i class="tk k-${s.k} s-${s.s} ${live && i === a.length - 1 ? 'cur' : ''}"></i>`) : '';
-  const seg = ([k, name], i) => html`<span class="tseg g-${k} ${cls(i)} ${k === 'run' && ticks && i <= at ? 'ticks' : ''}" data-tip="${name}${cls(i) ? '：' + word[cls(i)] : ''}">${k === 'run' && i <= at ? ticks : ''}</span>`;
-  const head = t.state === 'refused' ? '没发出去' : t.state === 'lost' ? '没等到回信' : '出错了';
+  const seg = ([k, name], i) => html`<span class="tseg g-${k} ${cls(i)} ${k === 'run' && ticks && i <= at ? 'ticks' : ''}" data-tip="${cls(i) ? t('common.labelTip', { label: name, tip: TRACK_WORD[cls(i)] }) : name}">${k === 'run' && i <= at ? ticks : ''}</span>`;
+  const head = task.state === 'refused' ? t('notch.notSent') : task.state === 'lost' ? t('chan.track.noReply') : t('task.failed');
   // 这一行可能被截：字多一点就给悬停提示，也能用键盘聚焦看全
-  const ln = (text, cls = '', lead = '') => { const tip = (lead + text).length > 20; return html`<span class="tln ${cls}" ${tip ? raw('tabindex="0"') : ''} data-tip="${tip ? text.slice(0, 400) : ''}">${lead ? html`<em>${lead}</em>` : ''}${text}</span>`; };
-  const shown = last ? last.text.replace(/\s+/g, ' ') : T?.note || '交出去了，还没开始动手';
-  const line = t.state === 'asking' ? ln(t.paused ? '已放行，暂停中，继续后送出' : '等你放行')
-    : t.state === 'queued' ? ln(t.paused ? '暂停中，继续后自动送出' : '排着队，还没开始')
-    : live ? ln(shown, '', last ? '正在' : '')
-    : badAt ? ln(head + (t.error ? '：' + t.error : ''), 'bad')
+  const ln = (text, cls = '', working = false) => {
+    const full = working ? t('chan.track.doing', { emStart: '', emEnd: '', step: text }) : text;
+    const content = working ? fill(t('chan.track.doing'), { emStart: html`<em>`, emEnd: html`</em>`, step: text }) : text;
+    const tip = full.length > 20;
+    return html`<span class="tln ${cls}" ${tip ? raw('tabindex="0"') : ''} data-tip="${tip ? text.slice(0, 400) : ''}">${content}</span>`;
+  };
+  const shown = last ? last.text.replace(/\s+/g, ' ') : T?.note || t('chan.track.notStarted');
+  const line = task.state === 'asking' ? ln(task.paused ? t('parts.heldLong') : t('chan.phase.ask'))
+    : task.state === 'queued' ? ln(task.paused ? t('chan.track.queuedPaused') : t('chan.track.queued'))
+    : live ? ln(shown, '', !!last)
+    : badAt ? ln(task.error ? t('common.labelTip', { label: head, tip: task.error }) : head, 'bad')
     : html`<span class="tln"></span>`;
-  const meta = [n ? (live ? `第 ${n} 步` : `${n} 步`) : '', t.dur || ''].filter(Boolean).join(' · ');
-  return html`<div class="mtrack ${live && !t.paused ? 'live' : ''} ${t.paused ? 'paused' : ''} ${badAt ? 'bad' : ''}"><span class="tbar" role="img" aria-label="${segs.map(([, name], i) => name + (cls(i) ? word[cls(i)] : '')).join('，')}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
+  const meta = [n ? t(live ? 'chan.track.step' : 'chan.trail.steps', { n }) : '', task.dur || ''].filter(Boolean).join(' · ');
+  const label = segs.map(([, phase], i) => cls(i) ? t('chan.track.phaseStatus', { phase, status: TRACK_WORD[cls(i)] }) : phase).join(t('common.sep'));
+  return html`<div class="mtrack ${live && !task.paused ? 'live' : ''} ${task.paused ? 'paused' : ''} ${badAt ? 'bad' : ''}"><span class="tbar" role="img" aria-label="${label}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
 }
 // 详情里的“过程”：默认最后几步，可以看全部
-function trailBody(t) {
-  if (!hasTrail(t)) return '';
-  const T = (st.TRAIL || {})[t.id], live = LIVE.includes(t.state);
+function trailBody(task) {
+  if (!hasTrail(task)) return '';
+  const T = (st.TRAIL || {})[task.id], live = LIVE.includes(task.state);
   const steps = T?.steps || [], n = T ? T.total || steps.length : 0;
-  const all = trailAll.has(t.id), from = all ? 0 : Math.max(0, steps.length - TRAIL_TAIL), hidden = from + (n - steps.length);
-  const body = !T || (T.busy && !steps.length) ? html`<p class="mut">在读…</p>`
+  const all = trailAll.has(task.id), from = all ? 0 : Math.max(0, steps.length - TRAIL_TAIL), hidden = from + (n - steps.length);
+  const body = !T || (T.busy && !steps.length) ? html`<p class="mut">${t('data.loading')}</p>`
     : T.err && !steps.length ? html`<p class="note">${T.err}</p>`
-    : !steps.length ? html`<p class="mut">${T.note || (live ? '还没开始动手' : '没有记下过程')}</p>`
-    : html`<ol class="tsteps">${steps.slice(from).map(stepHTML)}</ol>${hidden > 0 ? html`<button type="button" class="linkbtn more" data-action="trail-all" data-id="${t.id}">前面还有 ${hidden} 步，看全部</button>` : ''}${T.note ? html`<p class="mut">${T.note}</p>` : ''}`;
-  return html`<h4>过程${n ? html`<span class="num"> · ${n} 步</span>` : ''}</h4><div class="trail ${live ? 'live' : ''}" id="tr-${t.id}">${body}</div>`;
+    : !steps.length ? html`<p class="mut">${T.note || (live ? t('chan.trail.notStarted') : t('chan.trail.noRecord'))}</p>`
+    : html`<ol class="tsteps">${steps.slice(from).map(stepHTML)}</ol>${hidden > 0 ? html`<button type="button" class="linkbtn more" data-action="trail-all" data-id="${task.id}">${t('chan.trail.showAll', { n: hidden })}</button>` : ''}${T.note ? html`<p class="mut">${T.note}</p>` : ''}`;
+  const heading = n
+    ? fill(t('chan.trail.heading', { n }), { countStart: html`<span class="num">`, countEnd: html`</span>` })
+    : t('chan.trail');
+  return html`<h4>${heading}</h4><div class="trail ${live ? 'live' : ''}" id="tr-${task.id}">${body}</div>`;
 }
 
 /* ---------- 中间：消息流。一件派活一张卡片：谁交给谁、要做什么、过程、回信 ---------- */
 // 谁：头像、名字，对话标题小字跟在后面（悬停看全的）
-const who = (s, title) => s.id === 'you' ? html`<span class="who"><span class="g you sm bare">${brand('you')}</span><b>你</b></span>`
+const who = (s, title) => s.id === 'you' ? html`<span class="who"><span class="g you sm bare">${brand('you')}</span><b>${t('agent.you')}</b></span>`
   : html`<span class="who">${g_(s)}<b>${AG[s.agent].name}</b>${title ? html`<small class="ell" data-tip="${s.title}">${s.title}</small>` : ''}</span>`;
 const devTag = s => s.dev !== st.home ? html`<span class="badge">${devIc(st, s.dev)}${devShort(s.dev)}</span>` : '';
 // 状态做成小牌子：颜色跟着状态
@@ -235,37 +254,37 @@ const pill = t => html`<span class="spill p-${PILL[t.state] || 'queue'}">${taskS
 // 回信太长时收着，点了才看全的
 const LONG = 600; // 大致宽度：汉字算 2、其余算 1；约 6 行多，超过 9em 才折
 const wide = s => { let n = 0; for (const c of String(s)) n += c.charCodeAt(0) > 0x2e7f ? 2 : 1; return n; };
-function replyBlock(t, s, text, own) {
-  const F = fullOf(t.id), whole = F && F.answer;
+function replyBlock(task, s, text, own) {
+  const F = fullOf(task.id), whole = F && F.answer;
   const cut = !whole && st.mode === 'live' && !own;
-  const key = own ? t.id : `${t.id}:r`, long = wide(text) > LONG || String(text).split('\n').length > 6, full = replyFull.has(key);
+  const key = own ? task.id : `${task.id}:r`, long = wide(text) > LONG || String(text).split('\n').length > 6, full = replyFull.has(key);
   return html`<section class="mreply" id="r-${key}">
-    <header>${who(s, own)}<span class="rtag">回信</span>${modelTag(mdlOf(t, s))}${devTag(s)}<span class="sp"></span>${own ? html`<time class="num">${t.time}</time>` : ''}</header>
+    <header>${who(s, own)}<span class="rtag">${t('notch.over.reply')}</span>${modelTag(mdlOf(task, s))}${devTag(s)}<span class="sp"></span>${own ? html`<time class="num">${task.time}</time>` : ''}</header>
     <div class="rbody ${long && !full ? 'fold' : ''}">${mdBlock(text)}</div>
-    <footer class="mbar">${long ? html`<button type="button" class="act tog" data-action="reply-more" data-k="${key}" aria-expanded="${full ? 'true' : 'false'}">${full ? '收起' : '展开全部'}</button>` : ''}
-      ${cut ? html`<button class="act" type="button" data-action="msg-full" data-id="${t.id}">${F && F.busy ? '在读全文…' : F && F.err ? F.err + '，再试一次' : '读全文'}</button>` : ''}
-      <span class="sp"></span><button class="act ic" type="button" data-action="chan-ask" data-s="${s.id}" aria-label="接着问" data-tip="接着问">${icon('at')}</button><button class="act ic" type="button" data-action="chan-fwd" data-id="${t.id}" data-s="${s.id}" aria-label="转给…" data-tip="转给…">${icon('send')}</button>${s.stub && st.mode === 'live' ? '' : html`<button class="act ic" type="button" data-action="jump" data-s="${s.id}" aria-label="${jumpLabel(st, s)}" data-tip="${jumpLabel(st, s)}">${icon('jump')}</button>`}</footer>
+    <footer class="mbar">${long ? html`<button type="button" class="act tog" data-action="reply-more" data-k="${key}" aria-expanded="${full ? 'true' : 'false'}">${t(full ? 'common.collapse' : 'chan.reply.expandAll')}</button>` : ''}
+      ${cut ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('common.readFullBusy') : F?.err ? t('chan.retryRead', { error: F.err }) : t('chan.reply.readFull')}</button>` : ''}
+      <span class="sp"></span><button class="act ic" type="button" data-action="chan-ask" data-s="${s.id}" aria-label="${t('chan.reply.askAgain')}" data-tip="${t('chan.reply.askAgain')}">${icon('at')}</button><button class="act ic" type="button" data-action="chan-fwd" data-id="${task.id}" data-s="${s.id}" aria-label="${t('chan.reply.forward')}" data-tip="${t('chan.reply.forward')}">${icon('send')}</button>${s.stub && st.mode === 'live' ? '' : html`<button class="act ic" type="button" data-action="jump" data-s="${s.id}" aria-label="${jumpLabel(st, s)}" data-tip="${jumpLabel(st, s)}">${icon('jump')}</button>`}</footer>
   </section>`;
 }
 function taskMsg(m) {
-  const t = m.t, a = by(st, t.from), b = by(st, t.to);
+  const task = m.t, a = by(st, task.from), b = by(st, task.to);
   if (!a || !b) return '';
-  const x = cross(st, t), q = st.Q.find(q => q.band === t.id), more = opened.has(t.id), asking = t.state === 'asking';
-  const ask = html`${leftHTML(q, store.clock())}${decideHTML(st, t, q, { pri: 'act pri', sec: 'act' })}`;
+  const x = cross(st, task), q = st.Q.find(q => q.band === task.id), more = opened.has(task.id), asking = task.state === 'asking';
+  const ask = html`${leftHTML(q, store.clock())}${decideHTML(st, task, q, { pri: 'act pri', sec: 'act' })}`;
   // 接活那边的对话标题常常就是这件活的开头，重复的不写
-  const bt = b.title && !String(t.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
-  const F = fullOf(t.id), noPrev = !m.reply && t.state === 'home' && !!store.loadFull;
+  const bt = b.title && !String(task.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
+  const F = fullOf(task.id), noPrev = !m.reply && task.state === 'home' && !!store.loadFull;
   const R = m.reply ? by(st, m.reply.from) : noPrev && F?.answer ? b : null;
-  const seeReply = noPrev && !R ? html`<button class="act" type="button" data-action="msg-full" data-id="${t.id}">${F && F.busy ? '在读回信…' : F && F.err ? F.err + '，再试一次' : F ? '没有回信' : '看回信'}</button>` : '';
-  return html`<article class="msg card ${t.state} ${LIVE.includes(t.state) ? 'going' : ''}" id="m-${t.id}" data-id="${t.id}">
+  const seeReply = noPrev && !R ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('chan.reply.loading') : F?.err ? t('chan.retryRead', { error: F.err }) : t(F ? 'chan.reply.none' : 'chan.reply.read')}</button>` : '';
+  return html`<article class="msg card ${task.state} ${LIVE.includes(task.state) ? 'going' : ''}" id="m-${task.id}" data-id="${task.id}">
     <header class="mh">${who(a, a.id !== 'you')}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
-      <span class="sp"></span>${pill(t)}<time class="num">${t.time}</time></header>
-    <div class="mtext ${more ? '' : 'clamp'}">${t.body && asking ? secretBody(st, t.body) : t.title}</div>${t.body && asking ? secretNote(st, t.body) : ''}${cutHTML(q)}
-    ${trackHTML(t, x)}
-    <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${t.id}" aria-expanded="${more ? 'true' : 'false'}">详情</button>
-      ${seeReply}<span class="sp"></span>${whyChip(t)}${modelTag(mdlOf(t, b))}${ask}${canRetry(t) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${t.id}">重发</button>` : ''}</footer>
-    ${more ? html`<div class="mdetail">${t.error && ['refused', 'lost', 'failed'].includes(t.state) ? html`<p class="note">${t.error}</p>` : ''}${trailBody(t)}${asking ? '' : fullHTML(t, { reply: false })}${whyHTML(t)}${ctxHTML(t)}</div>` : ''}
-    ${R ? replyBlock(t, R, F?.answer || t.reply, false) : ''}
+      <span class="sp"></span>${pill(task)}<time class="num">${task.time}</time></header>
+    <div class="mtext ${more ? '' : 'clamp'}">${task.body && asking ? secretBody(st, task.body) : task.title}</div>${task.body && asking ? secretNote(st, task.body) : ''}${cutHTML(q)}
+    ${trackHTML(task, x)}
+    <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
+      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${canRetry(task) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}</footer>
+    ${more ? html`<div class="mdetail">${task.error && ['refused', 'lost', 'failed'].includes(task.state) ? html`<p class="note">${task.error}</p>` : ''}${trailBody(task)}${asking ? '' : fullHTML(task, { reply: false })}${whyHTML(task)}${ctxHTML(task)}</div>` : ''}
+    ${R ? replyBlock(task, R, F?.answer || task.reply, false) : ''}
   </article>`;
 }
 // 单独一条回信（本来就是回信的任务）
@@ -275,7 +294,7 @@ function replyMsg(m) {
   const text = fullOf(t.id)?.answer || (t.reply ? `${t.title}\n${t.reply}` : t.title);
   return html`<article class="msg card solo" id="m-${m.id}">${replyBlock(t, s, text, true)}</article>`;
 }
-const noteMsg = m => html`<article class="msg card note" id="m-${m.id}"><header class="mh">${who({ id: 'you' }, false)}<span class="rtag">留言</span><span class="sp"></span><time class="num">${m.time}</time></header><div class="mtext">${m.text}</div></article>`;
+const noteMsg = m => html`<article class="msg card note" id="m-${m.id}"><header class="mh">${who({ id: 'you' }, false)}<span class="rtag">${t('chan.note')}</span><span class="sp"></span><time class="num">${m.time}</time></header><div class="mtext">${m.text}</div></article>`;
 
 function streamHTML(c) {
   const all = streamOf(st, c, notesOf(c));
@@ -283,12 +302,12 @@ function streamHTML(c) {
   const replies = new Map(all.filter(m => m.thread).map(m => [m.thread, m]));
   const msgs = all.filter(m => !m.thread).map(m => m.kind === 'task' && replies.has(m.id) ? { ...m, reply: replies.get(m.id) } : m);
   const hint = live()
-    ? (c.key ? `按项目目录“${c.name}”自动归集往来；在下面 @ 一个能接活的 agent，可直接在这个项目目录里派活。` : '这些任务的对话没有项目目录，先放在这里。在下面 @ 一个能接活的 agent 派活。')
-    : `${c.key ? `按项目目录“${c.name}”自动建的频道：目录名一样的对话都在这里，跨电脑也算。` : '这些任务的对话没有项目目录，先放在这里。'}没 @ 谁的消息交给指挥。`;
+    ? (c.key ? t('chan.intro.liveProject', { name: c.name }) : t('chan.intro.liveNoProject'))
+    : (c.key ? t('chan.intro.demoProject', { name: c.name }) : t('chan.intro.demoNoProject'));
   const intro = html`<div class="sysline" id="intro">${icon('folder')}<span>${hint}</span></div>`;
   const body = msgs.length ? msgs.map(m => m.kind === 'task' ? taskMsg(m) : m.kind === 'reply' ? replyMsg(m) : noteMsg(m))
-    : html`<div class="empty pad" id="empty"><p>这个频道还没有消息。在下面 @ 一个 agent 派活，或者写一句留言。</p></div>`;
-  return html`<div class="stream" data-part="stream" role="log" aria-label="${c.name} 的消息">${intro}<div class="dayline" id="day"><span>今天</span></div>${body}</div>`;
+    : html`<div class="empty pad" id="empty"><p>${t('chan.empty')}</p></div>`;
+  return html`<div class="stream" data-part="stream" role="log" aria-label="${t('chan.stream.aria', { name: c.name })}">${intro}<div class="dayline" id="day"><span>${t('common.today')}</span></div>${body}</div>`;
 }
 
 /* ---------- 中间：输入框 ---------- */
@@ -296,38 +315,38 @@ function picksHTML(c) {
   const picks = store.picksOf(c.id), note = !live() && ui.chan.mode === 'note';
   const auto = targetsOf(st, c, []);
   const autoCanTake = auto.length && canTake((st.CONN[auto[0].dev] || []).find(x => x.a === auto[0].agent));
-  const chip = (m, i) => html`<span class="pick">${g(m.agent, 'sm')}<b>${m.label}</b><small>${m.fresh ? '新开对话' : m.sub}${m.dev !== st.home ? ` · ${devShort(m.dev)}` : ''}</small><button type="button" class="px" data-action="chan-unpick" data-i="${i}" ${busy(c.id) ? raw('disabled') : ''} aria-label="不交给 ${m.label}">${icon('x')}</button></span>`;
-  const who = note ? html`<span class="mut">只记在频道里，不送给任何 agent</span>`
+  const chip = (m, i) => html`<span class="pick">${g(m.agent, 'sm')}<b>${m.label}</b><small>${m.fresh ? t('common.newSession') : m.sub}${m.dev !== st.home ? ` · ${devShort(m.dev)}` : ''}</small><button type="button" class="px" data-action="chan-unpick" data-i="${i}" ${busy(c.id) ? raw('disabled') : ''} aria-label="${t('chan.pick.remove', { name: m.label })}">${icon('x')}</button></span>`;
+  const who = note ? html`<span class="mut">${t('chan.note.onlyHere')}</span>`
     : picks.length ? picks.map(chip)
-    : live() && !autoCanTake ? html`<span class="mut">输入 <code>@</code> 或点右下角 @ 选一个能接活的 agent</span>`
-    : auto.length ? html`<span class="pick auto" data-tip="没 @ 谁时交给指挥，它按分派规则再交给合适的">${g(auto[0].agent, 'sm')}<b>指挥 ${auto[0].label}</b><small>没 @ 谁时交给它</small></span>`
-    : html`<span class="warn-t">你自己当指挥，要 @ 一个接活的</span>`;
-  return html`<div class="cmp-top" data-part="picks"><span class="mut">${note ? '留言' : '交给'}</span>${who}<span class="sp"></span>
-    ${live() ? '' : html`<div class="seg sm">${[['task', '派活'], ['note', '留言']].map(([k, l]) => html`<button type="button" data-action="chan-mode" data-m="${k}" aria-pressed="${ui.chan.mode === k ? 'true' : 'false'}">${l}</button>`)}</div>`}</div>`;
+    : live() && !autoCanTake ? html`<span class="mut">${fill(t('chan.pick.liveHint'), { at: html`<code>@</code>` })}</span>`
+    : auto.length ? html`<span class="pick auto" data-tip="${t('chan.pick.autoTip')}">${g(auto[0].agent, 'sm')}<b>${t('chan.boss.named', { name: auto[0].label })}</b><small>${t('chan.pick.auto')}</small></span>`
+    : html`<span class="warn-t">${t('chan.pick.youLeadHint')}</span>`;
+  return html`<div class="cmp-top" data-part="picks"><span class="mut">${t(note ? 'chan.note' : 'common.assignTo')}</span>${who}<span class="sp"></span>
+    ${live() ? '' : html`<div class="seg sm">${[['task', 'common.assign'], ['note', 'chan.note']].map(([k, key]) => html`<button type="button" data-action="chan-mode" data-m="${k}" aria-pressed="${ui.chan.mode === k ? 'true' : 'false'}">${t(key)}</button>`)}</div>`}</div>`;
 }
 const composerHTML = c => html`<div class="composer" data-part="composer">${picksHTML(c)}
-  <div class="cmp-box"><textarea id="chan-input" data-focus="chan-input" rows="2" placeholder="${!live() && ui.chan.mode === 'note' ? '写一句留言，只记在频道里' : live() ? '@ 选一个能接活的 agent，在这个项目里派活' : '@ 交给谁，写下要做的事；不 @ 就交给指挥'}" aria-label="在 ${c.name} 里发消息"></textarea>
+  <div class="cmp-box"><textarea id="chan-input" data-focus="chan-input" rows="2" placeholder="${t(!live() && ui.chan.mode === 'note' ? 'chan.input.note' : live() ? 'chan.input.live' : 'chan.input.demo')}" aria-label="${t('chan.input.aria', { name: c.name })}"></textarea>
     <div class="mention" id="mention" role="listbox" hidden></div>
-    <div class="cmp-act"><span class="mut kbd">⌘↩ 发出</span><button class="ghost icon-btn" type="button" data-action="chan-at" data-tip="@ 交给谁">${icon('at')}</button><button class="ghost" type="button" data-action="chan-stop" data-tip="不再等应用回话；还没回的记成不确定，字留着" hidden>停止等待</button><button class="btn" type="button" data-action="chan-send">${icon('send')}发出</button></div></div></div>`;
+    <div class="cmp-act"><span class="mut kbd">${t('chan.input.sendShortcut', { keys: '⌘↩' })}</span><button class="ghost icon-btn" type="button" data-action="chan-at" data-tip="${t('chan.pick.at')}">${icon('at')}</button><button class="ghost" type="button" data-action="chan-stop" data-tip="${t('chan.send.stopTip')}" hidden>${t('chan.send.stop')}</button><button class="btn" type="button" data-action="chan-send">${icon('send')}${t('compose.send')}</button></div></div></div>`;
 
 /* ---------- 右边：成员 ---------- */
 function peopleHTML(c) {
   if (!c || !ui.chan.people) return html`<aside class="people" data-part="people" hidden></aside>`;
   const L = c.lead && c.lead !== 'you' ? by(st, c.lead) : null;
-  const row = (s, role) => html`<div class="prow">${ava(s, s.state)}<button type="button" class="pmain" data-action="chan-mention" data-s="${s.id}" data-tip="@ 它">
+  const row = (s, role) => html`<div class="prow">${ava(s, s.state)}<button type="button" class="pmain" data-action="chan-mention" data-s="${s.id}" data-tip="${t('chan.people.mention')}">
       <b>${AG[s.agent].name}${role ? html`<i class="role">${role}</i>` : ''}</b><small class="ell">${s.title}</small>${modelTag(mdlOf(null, s))}</button>
       ${stTag(s.state)}</div>`;
   const byDev = {};
   c.members.map(id => by(st, id)).filter(Boolean).forEach(s => (byDev[s.dev] ??= []).push(s));
   const devs = Object.keys(byDev).sort((a, b) => (a === st.home ? -1 : b === st.home ? 1 : 0));
   const rest = st.S.filter(s => !s.parent && !s.relay && s.id !== c.lead && !c.members.includes(s.id));
-  return html`<aside class="people" data-part="people" aria-label="成员">
-    <div class="people-h"><b>成员</b><span class="sp"></span><button class="px" type="button" data-action="chan-people" aria-label="收起成员">${icon('x')}</button></div>
-    <h3>指挥</h3>${L ? row(L, '') : html`<div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>你</b><small>你自己派活</small></div></div>`}
-    ${devs.map(d => html`<h3>${devIc(st, d)}${st.DEV[d]?.name || d} · ${byDev[d].length}</h3>${byDev[d].map(s => row(s, ''))}`)}
-    ${isYou(st) ? '' : html`<h3>你</h3><div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>你</b><small>在频道里${live() ? '@ 谁派活' : '留言、@ 谁派活'}</small></div></div>`}
-    ${live() ? '' : html`<details class="pull"><summary class="ghost">${icon('plus')}拉进来</summary>
-      ${rest.length ? rest.map(s => html`<button type="button" class="prow pick-in" data-action="chan-pull" data-s="${s.id}">${ava(s, s.state)}<span class="pmain"><b>${AG[s.agent].name}</b><small class="ell">${s.title} · ${devShort(s.dev)}</small></span></button>`) : html`<p class="mut">别的对话都在这个频道里了</p>`}
+  return html`<aside class="people" data-part="people" aria-label="${t('chan.people')}">
+    <div class="people-h"><b>${t('chan.people')}</b><span class="sp"></span><button class="px" type="button" data-action="chan-people" aria-label="${t('chan.people.close')}">${icon('x')}</button></div>
+    <h3>${t('stage.leader')}</h3>${L ? row(L, '') : html`<div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>${t('agent.you')}</b><small>${t('chan.people.youLead')}</small></div></div>`}
+    ${devs.map(d => html`<h3>${devIc(st, d)}${t('chan.people.deviceCount', { name: st.DEV[d]?.name || d, n: byDev[d].length })}</h3>${byDev[d].map(s => row(s, ''))}`)}
+    ${isYou(st) ? '' : html`<h3>${t('agent.you')}</h3><div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>${t('agent.you')}</b><small>${t(live() ? 'chan.people.youLive' : 'chan.people.youDemo')}</small></div></div>`}
+    ${live() ? '' : html`<details class="pull"><summary class="ghost">${icon('plus')}${t('chan.people.add')}</summary>
+      ${rest.length ? rest.map(s => html`<button type="button" class="prow pick-in" data-action="chan-pull" data-s="${s.id}">${ava(s, s.state)}<span class="pmain"><b>${AG[s.agent].name}</b><small class="ell">${s.title} · ${devShort(s.dev)}</small></span></button>`) : html`<p class="mut">${t('chan.people.allHere')}</p>`}
     </details>`}</aside>`;
 }
 
@@ -423,9 +442,9 @@ function showMenu(list, at, i = 0) {
   if (!box) return;
   menu = { open: list.length > 0, list, i, at };
   if (!menu.open) { box.hidden = true; return; }
-  const row = (m, i) => html`<button type="button" class="mopt ${i === menu.i ? 'on' : ''}" role="option" aria-selected="${i === menu.i ? 'true' : 'false'}" data-action="chan-pick" data-i="${i}">${g(m.agent, 'sm')}<b>${m.label}</b><small class="ell">${m.sub}</small>${m.dev !== st.home ? html`<span class="badge">${devIc(st, m.dev)}${devShort(m.dev)}</span>` : ''}${m.lead ? html`<i class="role">指挥</i>` : ''}</button>`;
+  const row = (m, i) => html`<button type="button" class="mopt ${i === menu.i ? 'on' : ''}" role="option" aria-selected="${i === menu.i ? 'true' : 'false'}" data-action="chan-pick" data-i="${i}">${g(m.agent, 'sm')}<b>${m.label}</b><small class="ell">${m.sub}</small>${m.dev !== st.home ? html`<span class="badge">${devIc(st, m.dev)}${devShort(m.dev)}</span>` : ''}${m.lead ? html`<i class="role">${t('stage.leader')}</i>` : ''}</button>`;
   const inChan = list.filter(m => !m.fresh), fresh = list.filter(m => m.fresh);
-  patch(box, html`${inChan.length ? html`<h4>频道里的对话</h4>${inChan.map(m => row(m, list.indexOf(m)))}` : ''}${fresh.length ? html`<h4>新开一个对话</h4>${fresh.map(m => row(m, list.indexOf(m)))}` : ''}`);
+  patch(box, html`${inChan.length ? html`<h4>${t('chan.mention.existing')}</h4>${inChan.map(m => row(m, list.indexOf(m)))}` : ''}${fresh.length ? html`<h4>${t('compose.newSession')}</h4>${fresh.map(m => row(m, list.indexOf(m)))}` : ''}`);
   box.hidden = false;
   $('.mopt.on', box)?.scrollIntoView({ block: 'nearest' });
 }
@@ -474,7 +493,7 @@ const busyBtn = () => {
   const x = $('[data-action="chan-stop"]', r); if (x) x.hidden = !on;
 };
 // 这个频道正在发：改“交给”的地方都先拦下
-const locked = () => { const on = busy(); if (on) toast('正在发，发完再改交给谁'); return on; };
+const locked = () => { const on = busy(); if (on) toast(t('chan.send.locked')); return on; };
 // stop 是停止等待的函数，给了就是锁上，不给就是解开。别的频道照常能发
 const lock = (cid, stop) => {
   if (stop) sending.set(cid, stop); else sending.delete(cid);
@@ -483,8 +502,13 @@ const lock = (cid, stop) => {
   busyBtn(); if (stop) hideMenu();
   part($('#chmain', root), 'picks', picksHTML(c));
 };
-const toName = x => x.lead && !x.picked ? `指挥 ${x.label}` : `${x.label}（${x.fresh ? `${x.dev !== st.home ? devShort(x.dev) + ' 上' : ''}新开的对话` : x.sub}）`;
-const WHY_NOT = { offline: '那台连不上', no_target: '对方不在了', unknown: '还没回音，不确定有没有发出去' };
+const toName = x => {
+  const name = x.label;
+  if (x.lead && !x.picked) return t('chan.boss.named', { name });
+  if (!x.fresh) return t('notch.queue.fromIn', { name, title: x.sub });
+  return x.dev !== st.home ? t('chan.send.targetRemote', { name, dev: devShort(x.dev) }) : t('chan.send.targetLocal', { name });
+};
+const WHY_NOT = lazy({ offline: tk('chan.send.offline'), no_target: tk('reason.no_target'), unknown: tk('common.sendUnknown') });
 function send() {
   const c = current(), ta = $('#chan-input', root);
   if (!c || !ta || busy(c.id)) return;
@@ -502,7 +526,7 @@ function send() {
   // 抄一份：发的这段时间“交给”变了，结果也和这一份对上
   const targets = [...targetsOf(st, c, store.picksOf(cid))];
   if (!targets.length || (live() && !targets.some(m => canTake((st.CONN[m.dev] || []).find(x => x.a === m.agent))))) {
-    toast(live() ? '请先 @ 一个能接活的 agent（Codex、DeepSeek Harness 或 Antigravity）' : '你自己当指挥时，要 @ 一个接活的');
+    toast(t(live() ? 'chan.send.mentionFirst' : 'chan.send.mentionAsLead'));
     ta.focus();
     return;
   }
@@ -512,10 +536,18 @@ function send() {
     const rs = r.results || [], { bad, unsure, picks, clear } = afterSend(store.picksOf(cid), targets, rs);
     if (clear) done(); else store.setPicks(picks, cid);
     const ok = targets.filter((x, i) => rs[i] && !bad.includes(x) && !unsure.includes(x) && rs[i].result !== 'skip'), asking = rs.filter(x => x.result === 'asking').length;
-    const sent = ok.length ? `交给 ${ok.map(toName).join('、')}${asking ? `；跨设备的 ${asking} 件先在刘海上确认` : ' 了'}` : '';
-    const why = x => { const e = rs[targets.indexOf(x)] || {}; return `${toName(x)}：${WHY_NOT[e.result] || e.error || '没发出'}`; };
-    const msg = [sent, bad.length ? `没发给 ${bad.map(why).join('；')}` : '', unsure.length ? `${unsure.map(why).join('；')}，先在任务里看看再决定要不要重发` : ''].filter(Boolean).join('。');
-    toast(bad.length ? `${msg}。字留着，再点发出只发给没发出的` : unsure.length ? `${msg}。字留着` : msg || '没有能接活的对象');
+    const sent = ok.length ? t(asking ? 'chan.send.confirmCross' : 'chan.send.sent', { names: ok.map(toName).join(t('common.listSep')), n: asking }) : '';
+    const why = x => {
+      const e = rs[targets.indexOf(x)] || {};
+      return t('common.labelTip', { label: toName(x), tip: WHY_NOT[e.result] || e.error || t('task.refused') });
+    };
+    const sep = t('chan.send.reasonSeparator');
+    const msg = [
+      sent,
+      bad.length ? t('chan.send.notSent', { reasons: bad.map(why).join(sep) }) : '',
+      unsure.length ? t('chan.send.checkTasks', { reasons: unsure.map(why).join(sep) }) : '',
+    ].filter(Boolean).join(t('chan.send.sentenceSeparator'));
+    toast(bad.length ? t('chan.send.keepForRetry', { msg }) : unsure.length ? t('chan.send.keepDraft', { msg }) : msg || t('chan.send.noTargets'));
     if (asking) store.hud('confirm');
   };
   // 点“停止等待”：不再等，还没回的记成不确定（不当发出了），字留着
@@ -532,7 +564,7 @@ export function mountChannels(main) {
   root = main; cur = null; menu = { open: false, list: [], i: 0, at: -1 };
   // 窗口窄、成员栏只能盖在消息上时，默认不打开
   if (main.clientWidth && main.clientWidth < 1000) ui.chan.people = false;
-  patch(main, html`<div class="chan" id="chan"><aside data-part="chlist"></aside><div class="chgrip" role="separator" aria-orientation="vertical" aria-label="频道列宽度：拖动调整，拖到最左收成顶上一行" aria-valuemin="0" aria-valuemax="${CHW_MAX}" aria-valuenow="${chw}" aria-valuetext="${chwText()}" tabindex="0" data-tip="拖动调整宽度；拖到最左收成顶上一行"></div><section class="chmain" id="chmain"></section><aside data-part="people"></aside></div>`);
+  patch(main, html`<div class="chan" id="chan"><aside data-part="chlist"></aside><div class="chgrip" role="separator" aria-orientation="vertical" aria-label="${t('chan.width.aria')}" aria-valuemin="0" aria-valuemax="${CHW_MAX}" aria-valuenow="${chw}" aria-valuetext="${chwText()}" tabindex="0" data-tip="${t('chan.width.tip')}"></div><section class="chmain" id="chmain"></section><aside data-part="people"></aside></div>`);
   applyChw();
   draw();
   const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL', 'TRAIL'], draw);
@@ -544,7 +576,7 @@ export function mountChannels(main) {
     const v = c && ta && draftSync({ value: ta.value, draft: store.draftOf(c.id), cleared: true, composing });
     if (v != null) { ta.value = v; autosize(ta); }
   });
-  const offPicks = store.on(['ui.chan.picks'], () => { const c = current(); if (c) { part($('#chmain', root), 'picks', picksHTML(c)); const ta = $('#chan-input', root); if (ta) ta.placeholder = ui.chan.mode === 'note' ? '写一句留言，只记在频道里' : '@ 交给谁，写下要做的事；不 @ 就交给指挥'; } });
+  const offPicks = store.on(['ui.chan.picks'], () => { const c = current(); if (c) { part($('#chmain', root), 'picks', picksHTML(c)); const ta = $('#chan-input', root); if (ta) ta.placeholder = t(ui.chan.mode === 'note' ? 'chan.input.note' : 'chan.input.demo'); } });
   const blur = e => {
     if (!e.target.closest?.('#mention, #chan-input')) hideMenu();
     if (nowPin && !e.target.closest?.('#now')) { nowPin = false; const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); }
@@ -570,7 +602,7 @@ export function initChannels(s) {
   registerAll({
     chan: ({ d }) => store.setChan(d.id),
     'chan-wide': () => setChw(CHW_MAX),
-    'chan-new': () => toast('手动拉群要等存得下频道（0.3b）；现在频道按项目目录自动建'),
+    'chan-new': () => toast(t('chan.list.createUnavailable')),
     'chan-people': () => store.togglePeople(),
     'chan-mode': ({ d }) => { store.chanMode(d.m); $('#chan-input')?.focus(); },
     'chan-unpick': ({ d }) => { if (!locked()) store.chanUnpick(+d.i, current()?.id); },
@@ -588,13 +620,13 @@ export function initChannels(s) {
     'chan-mention': ({ d }) => {
       if (locked()) return;
       const c = current(), m = c && mentionsOf(st, c).find(x => x.session === d.s);
-      if (m) store.chanPick({ ...m, picked: true }, c.id); else toast('它现在接不了活');
+      if (m) store.chanPick({ ...m, picked: true }, c.id); else toast(t('chan.pick.unavailable'));
       $('#chan-input')?.focus();
     },
     'chan-ask': ({ d }) => {
       if (locked()) return;
       const c = current(), m = c && mentionsOf(st, c).find(x => x.session === d.s);
-      if (!m) { toast('它现在接不了活'); return; }
+      if (!m) { toast(t('chan.pick.unavailable')); return; }
       ui.chan.mode = 'task'; store.setPicks([{ ...m, picked: true }], c.id);
       $('#chan-input')?.focus();
     },
@@ -608,7 +640,7 @@ export function initChannels(s) {
       store.chanDraft(ta.value, current()?.id); autosize(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     },
-    'chan-pull': ({ d }) => { const c = current(); if (c) { store.chanPull(c.id, d.s); toast('拉进来了（原型里只记在这个页面，刷新就没了）'); } },
+    'chan-pull': ({ d }) => { const c = current(); if (c) { store.chanPull(c.id, d.s); toast(t('chan.people.added')); } },
     // 展开或收起一件的详情：只重画消息流，滚动位置不动
     // 回信看全文：读完 FULL 话题会重画
     'msg-full': ({ d }) => { const t = st.T.find(x => x.id === d.id); if (t && store.loadFull) store.loadFull(t.id); },

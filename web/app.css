@@ -904,7 +904,7 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 @media (max-width: 760px) { .flow2 { grid-template-columns: 1fr; row-gap: 12px; } .f-lines { display: none; } }
 
 /* 分派规则：规则表 */
-.t-rules .trow { grid-template-columns: 34px 14px minmax(150px, 1.4fr) 14px minmax(140px, 1fr) minmax(140px, 1fr) 76px 100px 72px 26px; gap: 10px; }
+.t-rules .trow { grid-template-columns: 34px 14px minmax(150px, 1.4fr) 14px minmax(140px, 1fr) minmax(140px, 1fr) 92px 132px 72px 26px; gap: 10px; }
 .t-rules .trow.off > :not(.sw) { opacity: .45; }
 .t-rules .trow.other > :last-child { grid-column: 5 / -1; }
 .t-rules .trow.drop { box-shadow: inset 0 2px 0 var(--accent); }

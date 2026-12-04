@@ -1,6 +1,7 @@
 // 从状态里查东西、起名字。纯函数，第一个参数都是状态对象 st（见 store.js），不碰 DOM。
 // 约定：本机是哪台一律读 st.home，不写死；指挥读 st.lead（{ kind: 'agent', agent, dev } 或 { kind: 'you' }）。
 import { AG, APP } from './labels.js';
+import { t } from '../i18n.js';
 
 // “agent@设备”这种写法：规则、额度、派活对象都用它
 export const agOf = k => k.split('@')[0];
@@ -11,7 +12,7 @@ export const keyOfEnd = e => `${e.agent}@${e.dev}`;
 export const endOf = k => ({ agent: agOf(k), dev: dvOf(k) });
 
 // 你自己：你在 Pigeon 里派的活，发件人是这个（契约里 from.agent 是 you）
-export const youOf = st => ({ id: 'you', agent: 'you', dev: st.home, title: '你在 Pigeon 里派的', state: 'idle', note: '' });
+export const youOf = st => ({ id: 'you', agent: 'you', dev: st.home, title: t('names.youSession'), state: 'idle', note: '' });
 export const by = (st, id) => (id === 'you' ? youOf(st) : st.S.find(s => s.id === id));
 export const kids = (st, s) => st.S.filter(x => x.parent === s.id);
 export const tById = (st, id) => st.T.find(t => t.id === id);
@@ -45,18 +46,36 @@ export const worst = ss => ['wait', 'error', 'run', 'done', 'idle'].find(x => ss
 
 // 设备改过名没有
 export const named = (st, d) => st.DEV[d].name !== st.DEV[d].def;
+const defaultMac = (st, d) => d === st.home && st.DEV[d]?.name === '这台 Mac';
+export const devName = (st, d) => defaultMac(st, d) ? t('device.thisMac') : (st.DEV[d]?.name ?? d);
 // 没改过名时，本机叫“本机”，别的电脑取电脑名“-”前那一段；改过名就用新名字
 export const shortDev = (st, d, full) => {
   const D = st.DEV[d];
-  if (named(st, d)) return D.name;
-  if (d === st.home) return '本机';
+  if (named(st, d) || (full && defaultMac(st, d))) return devName(st, d);
+  if (d === st.home) return t('device.here');
   return full ? D.name : D.name.split('-')[0];
 };
-export const nameOf = (st, k) => (k === 'you' ? '你' : `${AG[agOf(k)]?.name || agOf(k)}（${st.DEV[dvOf(k)] ? shortDev(st, dvOf(k), true) : '已移除的设备'}）`);
+// 界面上的“Codex（本机）”，跟着界面语言
+export const nameOf = (st, k) => {
+  if (k === 'you') return t('agent.you');
+  const a = agOf(k), d = dvOf(k), D = st.DEV[d];
+  const device = !D ? t('names.removedDevice') : d === st.home && !named(st, d) ? t('device.here') : devName(st, d);
+  return t('names.agentAt', { name: AG[a]?.name || a, device });
+};
+// 写进给指挥看的提示里的同一个名字：总是简体（提示原文不跟界面语言走，见 core/route.js 的 promptText）
+const AG_ZH = { you: '你' };
+export const promptName = (st, k) => {
+  if (k === 'you') return AG_ZH.you;
+  const a = agOf(k), d = dvOf(k), D = st.DEV[d];
+  const device = !D ? '已移除的设备' : d === st.home && !named(st, d) ? '本机' : D.name;
+  return `${a === 'you' ? AG_ZH.you : AG[a]?.name || a}（${device}）`;
+};
 export const online = (st, d) => !!st.DEV[d] && st.DEV[d].online !== false;
 
 // 回到它自己的应用里看这个对话。本机的在它自己的应用里打开，别的电脑上的经本机 Codex 的远程打开
-export const jumpLabel = (st, s) => s.cli ? '在终端里接着看' : s.dev === st.home ? `在 ${APP[s.agent] || '它的应用'} 里打开` : st.DEV[s.dev]?.link === 'codex' ? '在本机 Codex 里打开' : '打开对话';
+export const jumpLabel = (st, s) => s.cli ? t('names.jump.terminal')
+  : s.dev === st.home ? (APP[s.agent] ? t('names.jump.app', { app: APP[s.agent] }) : t('names.jump.ownApp'))
+  : st.DEV[s.dev]?.link === 'codex' ? t('names.jump.localCodex') : t('names.jump.session');
 
 // 全部暂停，或者只停这一台
 export const isPaused = (st, d) => st.paused.all || !!st.paused.dev[d];
@@ -86,17 +105,17 @@ export function qInfo(st, q) {
     return { from, to: keyOfEnd(q.to), text: t ? (t.body || t.title) : q.preview, title: t ? t.title : q.preview, t };
   }
   if (q.kind === 'relay') return { from, to: keyOfEnd(q.to), text: q.text || q.preview, title: q.preview };
-  return { from, parts: q.parts.map(p => [keyOfEnd(p.to), p.preview]), title: `把「${from.title}」拆成 ${q.parts.length} 件` };
+  return { from, parts: q.parts.map(p => [keyOfEnd(p.to), p.preview]), title: t('names.splitTitle', { title: from.title, n: q.parts.length }) };
 }
 // 这件事要送到的几台设备
 export const qDevs = q => (q.kind === 'split' ? q.parts.map(p => p.to.dev) : [q.to.dev]);
 // 跨设备那件还剩几秒
 // 正文被截过：面板里看到的比要发出去的短（chars 是插件按码点数的全长）。看不全就只能拦下，应用那边也会拒绝放行
 export const isCut = q => !!q && q.kind !== 'split' && (q.chars || 0) > Array.from(q.text || '').length;
-export const cutNote = q => `共 ${q.chars} 字，这里只收到前 ${Array.from(q.text || '').length} 字。看不全，不能放行`;
+export const cutNote = q => t('notch.queue.cut', { total: q.chars, got: Array.from(q.text || '').length });
 export const secsLeft = (q, now) => Number.isFinite(q.deadline) ? Math.max(0, Math.ceil((q.deadline - now) / 1000)) : 0;
 // 几分钟前
-export const agoZh = (t, now) => { const m = Math.floor((now - t) / 60000); return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : `${Math.floor(m / 60)} 小时前`; };
+export const agoZh = (at, now) => { const m = Math.floor((now - at) / 60000); return m < 1 ? t('time.justNow') : m < 60 ? t('time.minAgo', { n: m }) : t('time.hourAgo', { n: Math.floor(m / 60) }); };
 
 // 移除一台设备会一起去掉多少：对话、任务、等你的一队里几件
 export function removalImpact(st, d) {

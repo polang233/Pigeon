@@ -8,20 +8,23 @@
 import { fromCards, quotaSig } from '../core/quota.js';
 import { hm } from '../core/time.js';
 import { typing } from '../dom.js';
+import { t } from '../i18n.js';
+import { createMock } from './mock.js';
 
 const none = why => ({ none: true, why });
 
 export function startMagpie(store) {
   const st = store.state, live = st.mode === 'live';
-  const demo = live ? {} : structuredClone(st.SUB); // 示例数字，读到真数据时只换掉本机那几家
+  let demo = live ? {} : createMock().SUB; // 示例数字，读到真数据时只换掉本机那几家
   let sig = '', pending = null;
+  let last = { state: st.MPQ.state, data: null, ver: st.MPQ.ver };
 
   // 应用模式下没读到的那几家怎么说
   function liveSub(state, data) {
     const out = {};
     for (const d of Object.keys(st.DEV)) for (const c of st.CONN[d] || []) {
       const k = `${c.a}@${d}`;
-      out[k] = d !== st.home ? none('别的电脑上的额度还读不到') : none(state === 'off' ? 'magpie 没开，读不到额度' : '还没读到额度');
+      out[k] = none(t(d !== st.home ? 'magpie.remoteQuotaUnread' : state === 'off' ? 'magpie.quotaOffline' : 'magpie.quotaUnread'));
     }
     return state === 'live' ? { ...out, ...fromCards(data, st.home) } : out;
   }
@@ -33,13 +36,20 @@ export function startMagpie(store) {
       if (r.ok) { data = (await r.json()).data || []; state = 'live'; } else if (r.status === 502) state = 'off';
     } catch (e) { /* 连不上就按上面的默认 */ }
     if (state === 'live' && !ver) { try { ver = (await (await fetch('/api/magpie/hello', { cache: 'no-store' })).json()).version || ''; } catch (e) { /* 版本号可有可无 */ } }
+    last = { state, data, ver };
+    show();
+  }
+
+  function show(force = false) {
+    const { state, data, ver } = last;
     const sub = live ? liveSub(state, data) : { ...structuredClone(demo), ...(state === 'live' ? fromCards(data, st.home) : {}) };
     const mpq = { state, ver, cards: data ? data.length : 0, at: data && data.length ? hm(Math.max(...data.map(c => Date.parse(c.readAt || c.asOf || 0) || 0))) : '' };
     // 数字变了才通知（没变就只悄悄换上新的读取时间）；正在输入时先攒着，离开输入框再画，免得打断输入
     const s = quotaSig(state, sub);
-    if (s === sig) { if (!pending) store.setQuota(sub, mpq, true); return; }
+    if (!force && s === sig) { if (!pending) store.setQuota(sub, mpq, true); return; }
     sig = s;
-    if (typing()) { pending = [sub, mpq]; return; }
+    if (!force && typing()) { pending = [sub, mpq]; return; }
+    pending = null;
     store.setQuota(sub, mpq);
   }
   document.addEventListener('focusout', () => setTimeout(() => { if (pending && !typing()) { const [sub, mpq] = pending; pending = null; store.setQuota(sub, mpq); } }));
@@ -48,4 +58,5 @@ export function startMagpie(store) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) read(); });
   // 应用模式：设备、接了哪些 agent 变了，没读到额度的那几家也要跟着补上
   if (live) store.on(['DEV'], () => { sig = ''; read(); });
+  store.on(['lang'], () => { if (!live) demo = createMock().SUB; show(true); });
 }

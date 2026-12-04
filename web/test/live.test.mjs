@@ -225,3 +225,22 @@ test('改横条：PATCH 里 perch.bars 是完整的一份，DeepSeek 写成 deep
   assert.deepEqual(p2, { perch: { bars: null } });
   assert.ok(!('bars' in saved.perch));
 });
+
+test('界面语言：读设置里的 language；改了 PATCH 只交 language；应用推来别处改的语言，settings.lang 跟着变', async () => {
+  const r = BASE(), saved = { ...r['/api/settings'], language: 'zh-Hant' };
+  r['/api/settings'] = body => { if (body) Object.assign(saved, body); return structuredClone(saved); };
+  const { s, st, sent, push } = await boot(r);
+  assert.equal(st.settings.lang, 'zh-Hant');
+  await s.setSetting('lang', 'en');
+  assert.deepEqual(sent.filter(x => x.method === 'PATCH').at(-1).body, { language: 'en' });
+  assert.equal(saved.language, 'en');
+  const seen = [];
+  s.on(['settings.lang'], () => seen.push(st.settings.lang));
+  push({ type: 'settings', settings: { ...saved, language: 'system' } });
+  await settle();
+  assert.equal(st.settings.lang, 'system');
+  assert.deepEqual(seen, ['system']);
+  push({ type: 'settings', settings: { ...saved, language: 'klingon' } });
+  await settle();
+  assert.equal(st.settings.lang, 'system', '不认识的值当跟随系统');
+});

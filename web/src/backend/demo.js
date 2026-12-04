@@ -1,12 +1,17 @@
 // 演示后端：在内存里模拟“真的去做”。数据来自 data/mock.js，方法马上返回结果。
 // 应用模式换成 backend/live.js，方法名和返回的样子一样（那边返回 Promise）。
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
-import { AGENTS, AG } from '../core/labels.js';
+import { AGENTS, AG, APP } from '../core/labels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, askOn, isPaused, online, endOf, removalImpact, validLead, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
 import { targets, routeOf } from '../core/route.js';
 import { kindsIn } from '../core/secrets.js';
-import { APP } from '../core/labels.js';
+import { t, tk, lazy } from '../i18n.js';
 import { setAt } from './adapt.js';
+
+// 界面重画时按当前语言取词，保留状态里原有的字符串接口。
+function setText(row, field, key, vars) {
+  Object.defineProperty(row, field, { configurable: true, enumerable: true, get: () => t(key, vars) });
+}
 
 export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m }) {
   let seq = 0;
@@ -17,14 +22,14 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   function send(t) {
     const to = by(st, t.to);
     t.state = 'flying'; delete t.paused; t.dur = '0:01';
-    if (to) { to.state = 'run'; to.activity = 'thinking'; to.note = '刚收到任务'; delete to.error; }
+    if (to) { to.state = 'run'; to.activity = 'thinking'; setText(to, 'note', 'demo.session.received'); delete to.error; }
   }
   // 没发出：reason 见 labels.js 的 REASON。在等确认的那个对话回到空闲
   function refuse(t, reason) {
     if (!t) return;
     t.state = 'refused'; t.reason = reason; delete t.paused;
     const to = by(st, t.to);
-    if (to && to.state === 'wait') { to.state = 'idle'; to.note = '空闲'; delete to.activity; }
+    if (to && to.state === 'wait') { to.state = 'idle'; setText(to, 'note', 'state.idle'); delete to.activity; }
   }
   // 一件新任务按规矩走：对方不在了、连不上就没发出；跨设备且规矩要问就排进等你的一队（asking）；暂停中先排着（queued + paused）；否则送出。
   // ask 为假表示已经问过了（放行转派、拆活时）。返回走到了哪一步
@@ -35,13 +40,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     if (ask && from.dev !== to.dev && askOn(st, 'cross')) {
       t.state = 'asking';
       // 新开的、或者闲着的对话：标成等你（它在等这件确认）；正在干活的不动
-      if (fresh || to.state === 'idle' || to.state === 'done') { to.state = 'wait'; to.activity = 'waiting'; to.note = '这个任务在等你确认才发过去'; }
+      if (fresh || to.state === 'idle' || to.state === 'done') { to.state = 'wait'; to.activity = 'waiting'; setText(to, 'note', 'demo.session.waitingForApproval'); }
       const found = kindsIn(t.body || t.title), now = clock();
       st.Q.push({ id: newId('q'), kind: 'cross', band: t.id, from: end(from), to: end(to), preview: t.title.slice(0, 80), ...(t.why?.rule ? { rule: t.why.rule } : {}),
         created: now, deadline: now + st.settings.crossTimeoutSec * 1000, ...(found.length ? { secrets: found } : {}) });
       return 'asking';
     }
-    if (isPaused(st, to.dev)) { t.state = 'queued'; t.paused = true; if (fresh) to.note = '排着，暂停中'; return 'paused'; }
+    if (isPaused(st, to.dev)) { t.state = 'queued'; t.paused = true; if (fresh) setText(to, 'note', 'demo.session.queuedWhilePaused'); return 'paused'; }
     send(t);
     return 'flying';
   }
@@ -51,7 +56,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     const s = !fresh && st.S.find(x => keyOf(x) === k && !x.parent && x !== L && x.state !== 'error');
     if (s) return [s, false];
     const [a, d] = [agOf(k), dvOf(k)], c = (st.CONN[d] || []).find(x => x.a === a), gate = (st.CONN[d] || []).find(x => x.role === 'gate');
-    const n = { id: newId('n'), agent: a, dev: d, title: title.slice(0, 24), state: 'idle', model: model?.m || c?.model || '', think: model?.t ?? c?.think ?? '', note: '新开的对话', ...(c?.role === 'via' && gate ? { via: gate.a } : {}) };
+    const n = lazy({ id: newId('n'), agent: a, dev: d, title: title.slice(0, 24), state: 'idle', model: model?.m || c?.model || '', think: model?.t ?? c?.think ?? '', note: tk('demo.session.new'), ...(c?.role === 'via' && gate ? { via: gate.a } : {}) });
     st.S.push(n);
     return [n, true];
   }
@@ -68,9 +73,9 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   // 你派的活为什么给它：和规则的建议对照着打标签
   function whyFor(text, k) {
     const res = routeOf(st, text);
-    if (!res.r) return { kind: 'lead', reason: '你在 Pigeon 里自己派的' };
+    if (!res.r) return lazy({ kind: 'lead', reason: tk('demo.why.assignedByYou') });
     if (res.to === k) return res.fb ? { kind: 'quota', rule: res.r.id, suggested: endOf(res.r.to) } : { kind: 'rule', rule: res.r.id };
-    return { kind: 'override', rule: res.r.id, suggested: endOf(res.to), reason: '你在 Pigeon 里自己选的' };
+    return lazy({ kind: 'override', rule: res.r.id, suggested: endOf(res.to), reason: tk('demo.why.chosenByYou') });
   }
 
   /* ---------- 等你处理的一队 ---------- */
@@ -78,21 +83,25 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   function perform(q, ok, opt = {}) {
     const x = qInfo(st, q);
     if (q.kind === 'cross') {
-      if (!ok) { refuse(x.t, 'blocked'); return { msg: '已拦下，没有发出，也不会重发' }; }
+      if (!ok) { refuse(x.t, 'blocked'); return { msg: t('common.queueBlocked') }; }
       const d = dvOf(x.to);
-      if (!online(st, d)) { refuse(x.t, 'offline'); return { msg: `${st.DEV[d]?.name || '那台'} 连不上，没发出` }; }
+      if (!online(st, d)) {
+        refuse(x.t, 'offline');
+        const name = st.DEV[d]?.name;
+        return { msg: name ? t('demo.queue.offline', { name }) : t('demo.queue.targetOffline') };
+      }
       const masked = q.secrets?.length && (st.settings.secrets === 'mask' || opt.mask);
       if (x.t) send(x.t);
-      return { msg: `已放行，正在送往 ${st.DEV[d].name}${masked ? '，密钥打了码' : ''}`, fly: [x.from.agent, agOf(x.to)] };
+      return { msg: t(masked ? 'demo.queue.releasedMasked' : 'demo.queue.released', { name: st.DEV[d].name }), fly: [x.from.agent, agOf(x.to)] };
     }
     if (q.kind === 'relay') {
-      if (!ok) return { msg: `已拦下，${AG[x.from.agent].name} 会收到“你没同意转派”，它自己接着做` };
+      if (!ok) return { msg: t('demo.queue.relayBlocked', { name: AG[x.from.agent].name }) };
       const r = addTask(x.from, x.to, x.text, { kind: 'rule', rule: q.rule });
-      return { msg: r === 'offline' ? `${nameOf(st, x.to)} 连不上，没发出` : `已转给 ${nameOf(st, x.to)}` };
+      return { msg: t(r === 'offline' ? 'demo.queue.offline' : 'demo.queue.relayed', { name: nameOf(st, x.to) }) };
     }
-    if (!ok) return { msg: '已拦下，指挥会收到“你没同意拆活”，它自己接着做' };
-    x.parts.forEach(([k, v]) => addTask(x.from, k, v, { kind: 'lead', reason: '拆活时指挥定的，你在刘海上放行了' }));
-    return { msg: `已拆成 ${x.parts.length} 件派出去` };
+    if (!ok) return { msg: t('demo.queue.splitBlocked') };
+    x.parts.forEach(([k, v]) => addTask(x.from, k, v, lazy({ kind: 'lead', reason: tk('demo.why.splitApproved') })));
+    return { msg: t('demo.queue.splitSent', { n: x.parts.length }) };
   }
   // 暂停解除后：放行过、排着的先送出去，暂停时直接派的也送出去
   function resume() {
@@ -121,13 +130,16 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     // 出错的对话重试：那台连不上就还是出错
     retrySession(id) {
       const s = by(st, id); if (!s) return false;
-      if (!online(st, s.dev)) { s.error = `连不上：${st.DEV[s.dev].name} 现在连不上`; emit('S'); return false; }
-      s.state = 'run'; s.activity = 'thinking'; s.note = '重试中'; delete s.error;
+      if (!online(st, s.dev)) { setText(s, 'error', 'demo.session.offline', { name: st.DEV[s.dev].name }); emit('S'); return false; }
+      s.state = 'run'; s.activity = 'thinking'; setText(s, 'note', 'demo.session.retrying'); delete s.error;
       emit('S');
       return true;
     },
     // 跳回发起的对话：演示里不跳，返回一句提示
-    openSession(id) { const s = by(st, id); return s ? `会${s.dev === st.home ? `在 ${APP[s.agent]} 里打开` : '在本机 Codex 里打开'}「${s.title}」（演示里不跳转）` : ''; },
+    openSession(id) {
+      const s = by(st, id); if (!s) return '';
+      return s.dev === st.home ? t('demo.session.openLocal', { app: APP[s.agent], title: s.title }) : t('demo.session.openRemote', { title: s.title });
+    },
     // 设置里刘海的演示按钮：演示里就是网页画的刘海
     notchDemo(state) { m.hud(state); },
 
@@ -141,12 +153,12 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         if (D.name !== D.def) st.NAMES[d] = D.name; else delete st.NAMES[d];
       }
       emit('DEV');
-      return v != null && D.name !== old ? (cleanName(v) ? `改名为「${D.name}」` : `已恢复成「${D.def}」`) : null;
+      return v != null && D.name !== old ? t(cleanName(v) ? 'common.deviceRenamed' : 'common.deviceNameRestored', { name: D.name }) : null;
     },
     // 连不连得上（设置里“演示：断开”用）
     setOnline(d, on) { if (st.DEV[d]) { st.DEV[d].online = on; emit('DEV'); } },
     // 接入页、指挥台的“重试”：把那台连回来
-    reconnect(d) { be.setOnline(d, true); return `${st.DEV[d].name} 重新连上了（示例）`; },
+    reconnect(d) { be.setOnline(d, true); return t('demo.device.reconnected', { name: st.DEV[d].name }); },
     toggleConn(d, a) { const c = st.CONN[d].find(x => x.a === a); c.on = !c.on; emit('DEV'); },
     // 接入页里改一个 agent 的默认模型、思考强度。刘海派活那边记的选择跟着作废，下次按新的默认来
     setConnModel(d, a, mdl) {
@@ -164,24 +176,24 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     addCustomModel(d, a, name) {
       const m = String(name || '').trim().slice(0, 80); if (!m) return null;
       const k = `${a}@${d}`, cur = customModelsOf(st, a, d);
-      if ((st.MODELS[a] || []).some(x => x[0] === m) || cur.includes(m)) return `已经有 ${m} 了`;
+      if ((st.MODELS[a] || []).some(x => x[0] === m) || cur.includes(m)) return t('common.customModelExists', { model: m });
       st.CUSTOMM = { ...(st.CUSTOMM || {}), [k]: [...cur, m] }; emit('DEV');
-      return `加上了 ${m}（示例）`;
+      return t('demo.model.added', { model: m });
     },
     removeCustomModel(d, a, m) {
       const k = `${a}@${d}`; st.CUSTOMM = { ...(st.CUSTOMM || {}), [k]: customModelsOf(st, a, d).filter(x => x !== m) };
       const c = (st.CONN[d] || []).find(x => x.a === a); if (c && c.model === m) c.model = '';
-      emit('DEV'); return `去掉了 ${m}（示例）`;
+      emit('DEV'); return t('demo.model.removed', { model: m });
     },
-    openRelay() { return '演示里打不开 Codex'; },
+    openRelay() { return t('demo.relay.cannotOpen'); },
     // 接入页里各 agent 的设置（演示）：只记在页面上，形状和应用的设置文件一样
     setServer(path, v) { st.SRV = st.SRV && typeof st.SRV === 'object' ? st.SRV : {}; setAt(st.SRV, path, v); emit('SRV'); return null; },
     setMcp(client, enable) {
       const M = st.MCP || (st.MCP = { clients: {} }); M.clients = { ...M.clients, [client]: { ...(M.clients?.[client] || {}), installed: !!enable } };
-      emit('DEV'); return `${enable ? '接上了' : '去掉了'} ${AG[client === 'deepseek' ? 'dsh' : client]?.name || client} 的统一 MCP（示例）`;
+      emit('DEV'); return t(enable ? 'demo.mcp.enabled' : 'demo.mcp.disabled', { name: AG[client === 'deepseek' ? 'dsh' : client]?.name || client });
     },
     loadCodexHooks() { emit('HOOKS'); },
-    setCodexHooks(enable) { st.HOOKS = { ...(st.HOOKS || {}), installed: !!enable, working: !!enable, detail: enable ? '已收到 Codex 的事件（示例）' : '没装（示例）' }; emit('HOOKS'); return st.HOOKS; },
+    setCodexHooks(enable) { st.HOOKS = lazy({ ...(st.HOOKS || {}), installed: !!enable, working: !!enable, detail: tk(enable ? 'demo.hooks.received' : 'demo.hooks.notInstalled') }); emit('HOOKS'); return st.HOOKS; },
     // 中继站（演示）：示例数据在 mock 里，换、归档、删除只改页面上的
     loadRelay() { emit('RELAY'); },
     // 一件任务的过程（演示）：照任务内容编几步，在做的最后一步是“在做”
@@ -189,7 +201,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       st.TRAIL ??= {};
       const t = st.T.find(x => x.id === id);
       if (!t) return;
-      st.TRAIL[id] = { ...demoTrail(t), busy: false, err: '', state: t.state, at: Date.now() };
+      st.TRAIL[id] = lazy({ ...demoTrail(t), busy: false, err: '', state: t.state, at: Date.now() });
       emit('TRAIL');
     },
     // 一件任务的全文：演示里正文就是要发的内容或标题，回信就是 reply
@@ -205,11 +217,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         if (host) { if (id) R.byHost = { ...R.byHost, [host]: id }; else { const b = { ...R.byHost }; delete b[host]; R.byHost = b; } } else R.shared = id;
         R.relays.forEach(r => { r.shared = r.id === R.shared; r.hosts = Object.keys(R.byHost).filter(h => R.byHost[h] === r.id); });
       } else if (row) {
-        if (row.shared || row.hosts.length) return Promise.reject(new Error('这条还在当中继站用，先换一条'));
+        if (row.shared || row.hosts.length) return Promise.reject(new Error(t('demo.relay.inUse')));
         if (action === 'delete') R.relays = R.relays.filter(r => r !== row); else row.archived = action === 'archive';
       }
       emit('RELAY');
-      return (action === 'use' ? (id ? `中继站换成「${(row || {}).title || id}」` : '这台跟着共用的中继站') : { archive: '归档了', unarchive: '恢复了', delete: '删掉了' }[action]) + '（示例）';
+      if (action === 'use') return id ? t('demo.relay.changed', { title: row?.title || id }) : t('demo.relay.useShared');
+      const key = { archive: 'demo.relay.archived', unarchive: 'demo.relay.unarchived', delete: 'demo.relay.deleted' }[action];
+      return key ? t(key) : null;
     },
     // 一键接入本机全部。返回改之前的样子，撤回时交回来
     applyPlan() {
@@ -290,7 +304,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     retryTask(id) {
       const o = tById(st, id); if (!o) return null;
       const to = by(st, o.to);
-      if (to && to.state === 'error') { to.state = 'idle'; delete to.error; to.note = '空闲'; }
+      if (to && to.state === 'error') { to.state = 'idle'; delete to.error; setText(to, 'note', 'state.idle'); }
       const t = newTask(by(st, o.from) || by(st, 'you'), to || { id: o.to }, o.title, { kind: o.kind, body: o.body, why: o.why, ctx: o.ctx, retry_of: o.id });
       const r = launch(t);
       ui.tasks.open = t.id;
@@ -324,7 +338,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const k = x.k, p = m.pickOf(k), given = x.session && by(st, x.session);
         const [to, fresh] = given ? [given, false] : sessionFor(k, v, p, !!x.fresh);
         if (fresh) { to.model = p.m; to.think = p.t; const at = chan?.paths?.find(x => x.dev === to.dev) || chan?.paths?.[0]; if (at && !to.cwd) to.cwd = at.path; } // 新开的对话放进这个频道的项目目录
-        const why = x.lead && !x.picked ? { kind: 'lead', reason: '在频道里没 @ 谁，交给指挥分派' } : whyFor(v, k);
+        const why = x.lead && !x.picked ? lazy({ kind: 'lead', reason: tk('demo.why.channelLeader') }) : whyFor(v, k);
         const t = newTask(by(st, 'you'), to, v, { why, ctx: { tokens: Math.max(200, v.length * 40) + 900, window: 200000, files: [] } });
         return { result: launch(t, { fresh }), task: t, fresh };
       });
@@ -336,13 +350,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     qDo(i, ok, opt = {}) {
       const q = st.Q[i]; if (!q) return null;
       if (ok && isCut(q)) return { msg: cutNote(q) };
-      if (ok && q.paused) return { msg: '这件已经放行了，暂停中，继续后送出' };
+      if (ok && q.paused) return { msg: t('demo.queue.alreadyReleased') };
       if (ok && qDevs(q).some(d => isPaused(st, d))) {
         q.paused = true; q.opt = opt;
-        const t = q.band && tById(st, q.band);
-        if (t) { t.state = 'queued'; t.paused = true; }
+        const task = q.band && tById(st, q.band);
+        if (task) { task.state = 'queued'; task.paused = true; }
         emit('Q', 'T');
-        return { msg: '暂停中：这件先排着，继续后再送出' };
+        return { msg: t('demo.queue.heldWhilePaused') };
       }
       st.Q.splice(i, 1);
       const r = perform(q, ok, opt);
@@ -381,23 +395,24 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 }
 
 // 演示里的过程：几步读、跑、改，加一两句话。在做的停在中间某一步
-function demoTrail(t) {
+function demoTrail(task) {
+  // 示例的过程也跟着界面语言（词表的 sample.trail.*）
   const all = [
-    { k: 'say', text: `收到：${t.title}。我先看一下现在的代码是怎么写的。`, s: 'ok' },
-    { k: 'tool', text: '读 src/views/settings.js', s: 'ok' },
-    { k: 'tool', text: '搜 secrets.mode', s: 'ok' },
-    { k: 'think', text: '设置文件里已经有 secrets 这一节，开关加在它旁边，默认关。', s: 'ok' },
-    { k: 'tool', text: '改文件 views/settings.js、core/labels.js', s: 'ok' },
-    { k: 'tool', text: '跑命令 node --test web/test', s: 'err', out: '1 个没过：settings.test.mjs 第 42 行' },
-    { k: 'say', text: '有一个测试没过，是默认值没跟着改，我改一下再跑。', s: 'ok' },
-    { k: 'tool', text: '改文件 test/settings.test.mjs', s: 'ok' },
-    { k: 'tool', text: '跑命令 node --test web/test', s: 'ok' },
-    { k: 'say', text: t.reply || '改完了，测试都过了。', s: 'ok' },
+    { k: 'say', text: t('sample.trail.start', { title: task.title }), s: 'ok' },
+    { k: 'tool', text: t('sample.trail.read'), s: 'ok' },
+    { k: 'tool', text: t('sample.trail.search'), s: 'ok' },
+    { k: 'think', text: t('sample.trail.think'), s: 'ok' },
+    { k: 'tool', text: t('sample.trail.edit'), s: 'ok' },
+    { k: 'tool', text: t('sample.trail.run'), s: 'err', out: t('sample.trail.runFail') },
+    { k: 'say', text: t('sample.trail.fix'), s: 'ok' },
+    { k: 'tool', text: t('sample.trail.editTest'), s: 'ok' },
+    { k: 'tool', text: t('sample.trail.run'), s: 'ok' },
+    { k: 'say', text: task.reply || t('sample.trail.done'), s: 'ok' },
   ];
-  const live = ['queued', 'flying', 'delivered'].includes(t.state), bad = ['lost', 'failed'].includes(t.state);
-  const n = ['queued', 'asking', 'refused'].includes(t.state) ? 0 : live || bad ? 3 + (t.id.charCodeAt(t.id.length - 1) % 5) : all.length;
+  const live = ['queued', 'flying', 'delivered'].includes(task.state), bad = ['lost', 'failed'].includes(task.state);
+  const n = ['queued', 'asking', 'refused'].includes(task.state) ? 0 : live || bad ? 3 + (task.id.charCodeAt(task.id.length - 1) % 5) : all.length;
   // 在做的停在最后一步；没回音的最后一步没做完
   const steps = all.slice(0, n).map((s, i) => (i === n - 1 && (live || bad) ? { ...s, s: live ? 'run' : 'err' } : s));
-  const note = n ? (bad ? '做到这里就没了动静' : '') : t.state === 'refused' ? '没发出去，没有过程' : '还没开始';
+  const note = n ? (bad ? t('demo.trail.stopped') : '') : t(task.state === 'refused' ? 'demo.trail.notSent' : 'demo.trail.notStarted');
   return { steps, total: steps.length, source: 'demo', note };
 }

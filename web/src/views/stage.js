@@ -11,7 +11,8 @@
 //   ticker    底部轮播                               任务、对话、暂停、翻页
 //   insp      右侧详情                               选中、指挥、对话、任务、设备
 // 简洁样式不依赖 skins/ 里的任何模块；选了实验样式才按需加载。
-import { html, raw, bool } from '../html.js';
+import { html, raw, bool, fill } from '../html.js';
+import { t, fmtNum } from '../i18n.js';
 import { svg, IC, icon, Brand, brand } from '../icons.js';
 import { $, $$, patch, part, reduce } from '../dom.js';
 import { whileVisible } from '../visible.js';
@@ -66,15 +67,15 @@ const selAttrs = sel => sel.t === 'session' ? html`data-action="select" data-t="
 const selOf = d => d.t === 'session' ? { t: 'session', id: d.id } : d.t === 'you' ? { t: 'you' } : { t: 'agent', a: d.a, d: d.dev };
 const sameSel = (a, b) => a.t === b.t && (a.t === 'session' ? a.id === b.id : a.t === 'you' || (a.a === b.a && a.d === b.d));
 // 状态旁边的小标：等你、出错、入口、刚完成
-const flagOf = (s, n, err) => s === 'wait' ? html`<i class="flag wait" data-tip="有一件事等你确认">!</i>`
-  : s === 'error' ? html`<i class="flag err" data-tip="出错：${err || '看详情'}">×</i>`
-  : n.gate ? html`<i class="flag gate" data-tip="入口：这台电脑只连了 ${AG[n.a].name}，别的 agent 经它带起">${icon('door')}</i>`
-  : s === 'done' ? html`<i class="flag ok" data-tip="刚完成，回信到了">✓</i>` : '';
+const flagOf = (s, n, err) => s === 'wait' ? html`<i class="flag wait" data-tip="${t('stage.flag.wait')}">!</i>`
+  : s === 'error' ? html`<i class="flag err" data-tip="${t('stage.flag.error', { error: err || t('stage.error.details') })}">×</i>`
+  : n.gate ? html`<i class="flag gate" data-tip="${t('stage.flag.gate', { name: AG[n.a].name })}">${icon('door')}</i>`
+  : s === 'done' ? html`<i class="flag ok" data-tip="${t('stage.flag.done')}">✓</i>` : '';
 const errOf = n => n.ids.map(id => by(st, id)).find(x => x.state === 'error')?.error;
 
 const pips = ids => {
   const top = ids.map(id => by(st, id)).filter(s => !ids.includes(s.parent));
-  return html`<span class="pips">${top.slice(0, 5).map(s => html`<i class="pip ${s.state}" style="--s:${ST[s.state][1]}"></i>${kids(st, s).filter(k => ids.includes(k.id)).map(k => html`<i class="pip kid ${k.state}" style="--s:${ST[k.state][1]}"></i>`)}`)}${top.length > 5 ? html`<em>+${top.length - 5}</em>` : ''}</span>`;
+  return html`<span class="pips">${top.slice(0, 5).map(s => html`<i class="pip ${s.state}" style="--s:${ST[s.state][1]}"></i>${kids(st, s).filter(k => ids.includes(k.id)).map(k => html`<i class="pip kid ${k.state}" style="--s:${ST[k.state][1]}"></i>`)}`)}${top.length > 5 ? html`<em>+${fmtNum(top.length - 5)}</em>` : ''}</span>`;
 };
 
 // 收起来的设备：一张占两格的卡片，里面只有 logo 和框。host 是别的设备那页上，指挥所在那台收成的卡片（不能展开）
@@ -82,30 +83,32 @@ function groupHTML(n, k) {
   const s = worst(n.ids.map(id => by(st, id))), L = LINK[n.link], center = k == null, LA = n.host && !isYou(st) ? st.lead.agent : '', off = !online(st, n.dev);
   const mini = a => {
     const ss = st.S.filter(x => x.dev === n.dev && x.agent === a), s2 = ss.length ? worst(ss) : 'idle', c = st.CONN[n.dev].find(x => x.a === a) || {};
-    const role = n.host ? (a === LA ? ' · 指挥' : a === n.via ? ' · 经它连到这台' : '') : c.role === 'gate' ? ' · 入口' : '';
+    const role = n.host ? (a === LA ? t('stage.leader') : a === n.via ? t('stage.group.via') : '') : c.role === 'gate' ? t('stage.group.gate') : '';
     const badge = n.host ? (a === LA ? html`<i class="gdoor glead">${icon('stage')}</i>` : '') : c.role === 'gate' ? html`<i class="gdoor">${icon('door')}</i>` : '';
-    return html`<span class="gmini st-${s2}" data-tip="${AG[a].name}${role} · ${ST[s2][0]}">${brand(a)}${badge}</span>`;
+    const name = AG[a].name, state = ST[s2][0];
+    const tip = role ? t('stage.group.agentRole', { name, role, state }) : t('stage.group.agent', { name, state });
+    return html`<span class="gmini st-${s2}" data-tip="${tip}">${brand(a)}${badge}</span>`;
   };
-  return html`<div class="node k-group ${n.host ? 'host' : ''} ${off ? 'offline' : ''} st-${s}" ${center ? raw('data-center') : html`data-k="${k}"`} data-action="go-dev" data-dev="${n.go}" role="button" tabindex="0" aria-label="${n.label}${off ? '，连不上' : ''}，已收起，回车翻到这台">
-    <div class="gcard"><header><span class="gdev">${devIc(st, n.dev)}</span><b>${n.label}</b><span class="glink" data-tip="${L.label}：${L.tip}">${icOf(L)}</span><span class="sp"></span>${off ? html`<i class="flag err" data-tip="连不上">×</i>` : s === 'wait' || s === 'error' ? flagOf(s, n, errOf(n)) : ''}${n.host ? '' : html`<button type="button" class="gx" data-action="open-dev" data-dev="${n.dev}" data-tip="展开" aria-label="展开 ${n.label}">${icon('unfold')}</button>`}</header>
+  return html`<div class="node k-group ${n.host ? 'host' : ''} ${off ? 'offline' : ''} st-${s}" ${center ? raw('data-center') : html`data-k="${k}"`} data-action="go-dev" data-dev="${n.go}" role="button" tabindex="0" aria-label="${t(off ? 'stage.group.offlineAria' : 'stage.group.aria', { name: n.label })}">
+    <div class="gcard"><header><span class="gdev">${devIc(st, n.dev)}</span><b>${n.label}</b><span class="glink" data-tip="${t('common.labelTip', { label: L.label, tip: L.tip })}">${icOf(L)}</span><span class="sp"></span>${off ? html`<i class="flag err" data-tip="${t('common.offline')}">×</i>` : s === 'wait' || s === 'error' ? flagOf(s, n, errOf(n)) : ''}${n.host ? '' : html`<button type="button" class="gx" data-action="open-dev" data-dev="${n.dev}" data-tip="${t('stage.group.expandTip')}" aria-label="${t('stage.group.expand', { name: n.label })}">${icon('unfold')}</button>`}</header>
       <div class="gminis">${n.agents.map(mini)}</div></div></div>`;
 }
 
 // 你自己当指挥：中心是那只灰色的像素信鸽（原来停在指挥头上的那只，偶尔低头啄一下），放进卡片里，头上不再另停一只
-const youHTML = sk => html`<button type="button" class="node k-lead k-you" data-center ${selAttrs({ t: 'you' })} aria-label="你，指挥${waitText({ kind: 'you' })}">
+const youHTML = () => html`<button type="button" class="node k-lead k-you" data-center ${selAttrs({ t: 'you' })} aria-label="${waitAria({ kind: 'you' }, t('stage.you.aria'))}">
     <span class="ava"><span class="youface"><i class="youpet" aria-hidden="true"></i></span></span>
-    <span class="nm">你</span><span class="mdl"><span>自己派活</span></span>${waitTag({ kind: 'you' })}</button>`;
+    <span class="nm">${AG.you.name}</span><span class="mdl"><span>${t('stage.you.compose')}</span></span>${waitTag({ kind: 'you' })}</button>`;
 function nodeHTML(n, k, sk) {
   if (n.kind === 'group') return groupHTML(n, k);
-  if (n.kind === 'you') return youHTML(sk);
+  if (n.kind === 'you') return youHTML();
   const s = stateOf(st, n), center = k == null, pose = poseOf(st, n, s);
   const face = sk ? sk.face(n, s, pose) : plainFace(n, pose, ui.petBad);
   const flag = flagOf(s, n, s === 'error' ? errOf(n) : '');
   const away = n.kind === 'relay' || n.remote || (n.remoteOf && n.gate);
-  const corner = away ? html`<i class="corner" data-tip="在 ${st.DEV[n.dev].name}">${devIc(st, n.dev)}</i>` : '';
+  const corner = away ? html`<i class="corner" data-tip="${t('stage.node.atDevice', { name: st.DEV[n.dev].name })}">${devIc(st, n.dev)}</i>` : '';
   const perch = center && !sk ? raw('<i class="perch" aria-hidden="true"></i>') : '';
   return html`<button type="button" class="node k-${n.kind} st-${s} ${n.via ? 'via' : ''} ${n.remoteOf ? 'remote' : ''}" ${center ? raw('data-center') : html`data-k="${k}"`}
-      ${selAttrs(n.sel)} aria-label="${n.label}${waitText(n)}">
+      ${selAttrs(n.sel)} aria-label="${waitAria(n, n.label)}">
       <span class="ava">${perch}${face}${flag}${corner}${st.settings.quota === 'always' ? quotaDisc(st, n.a, n.dev || st.home) : ''}</span>
       <span class="nm">${n.label}</span>${modelTag(modelOf(st, n))}${pips(n.ids)}${waitTag(n)}
     </button>`;
@@ -115,12 +118,20 @@ const nm = a => SHORT[a] || AG[a].name;
 function waitTag(n) {
   const w = waitingOn(st, n);
   if (!w.length) return '';
-  const text = w.length === 1 ? `等 ${nm(w[0].a)}${w[0].n > 1 ? ` · ${w[0].n}` : ''}` : w.length === 2 ? `等 ${nm(w[0].a)}、${nm(w[1].a)}` : `等 ${w.length} 家`;
-  const tip = '派出去还没交回：' + w.flatMap(x => x.titles.map(t => `${AG[x.a].name}「${String(t).slice(0, 24)}」`)).join('、');
+  const text = w.length === 1
+    ? w[0].n > 1 ? t('stage.wait.agentCount', { name: nm(w[0].a), n: w[0].n }) : t('stage.wait.agent', { name: nm(w[0].a) })
+    : w.length === 2 ? t('stage.wait.twoAgents', { first: nm(w[0].a), second: nm(w[1].a) }) : t('stage.wait.agents', { n: w.length });
+  const tasks = w.flatMap(x => x.titles.map(title => t('stage.wait.taskTitle', { name: AG[x.a].name, title: String(title).slice(0, 24) })));
+  const tip = t('stage.wait.tip', { tasks: tasks.join(t('stage.wait.separator')) });
   return html`<span class="waitfor" data-tip="${tip}"><i></i><span class="ell">${text}</span></span>`;
 }
 // 读屏用：在等谁
-const waitText = n => { const w = waitingOn(st, n); return w.length ? `，在等 ${w.map(x => `${AG[x.a].name} ${x.n} 件`).join('、')}` : ''; };
+const waitAria = (n, name) => {
+  const w = waitingOn(st, n);
+  if (!w.length) return name;
+  const tasks = w.map(x => t('stage.wait.taskCount', { name: AG[x.a].name, n: x.n }));
+  return t('stage.wait.aria', { name, tasks: tasks.join(t('stage.wait.separator')) });
+};
 // 一只鸽子：会自己动的 SVG 做背景
 // k 是连到第 k 个节点的那段线；route 为真时 k 是第几条整条路线（routesOf）
 const bird = (a, cls, k, route = false) => { const p = Brand().pigeon(hex(a === 'you' ? 'accent' : a), cls === 'wait' ? 'hover' : 'fly'); return html`<i class="pg ${cls} ${route ? 'route' : ''}" ${route ? html`data-r="${k}"` : html`data-k="${k}"`} style="--sheet:${p.url};--fw:${p.w * 1.6}px;--fh:${p.h * 1.6}px"></i>`; };
@@ -130,9 +141,9 @@ function pageHTML(p, i, sk) {
   return html`<section class="page ${i === ui.stage.page ? 'on' : ''} ${isPaused(st, p.key) ? 'paused' : ''}" aria-label="${p.title}" data-i="${i}" ${i === ui.stage.page ? '' : raw('inert')}>
     <canvas class="scene" aria-hidden="true"></canvas>
     <div class="page-title"><span class="g dev">${svg(IC[p.os])}</span><h2>${p.title}</h2></div>
-    <button class="ghost relayout" type="button" data-action="reset-layout" data-dev="${p.key}" data-tip="清掉拖过的位置，按默认重新排" ${hasPins(p.key) ? '' : raw('hidden')}>${icon('undo')}自动排布</button>
-    ${off ? html`<div class="offbar" role="status">${icon('x')}<span><b>连不上 ${p.title}</b>往这台派的活发不出去，会记成“连不上，没发出”</span><button class="ghost" type="button" data-action="reconnect" data-dev="${p.key}" ${st.mode === 'live' ? raw('data-tip="经中继对话重新读一次远程电脑，要花一些 token"') : ''}>${st.mode === 'live' ? '重新读一次' : '重试'}</button></div>` : ''}
-    ${only ? html`<div class="emptyhint"><span>只有这台电脑。要把活派到别的电脑上，先添加一台。</span><button class="ghost" type="button" data-action="adddev">${icon('plus')}添加设备</button></div>` : ''}
+    <button class="ghost relayout" type="button" data-action="reset-layout" data-dev="${p.key}" data-tip="${t('stage.layout.resetTip')}" ${hasPins(p.key) ? '' : raw('hidden')}>${icon('undo')}${t('stage.layout.reset')}</button>
+    ${off ? html`<div class="offbar" role="status">${icon('x')}<span>${fill(t('stage.device.offlineNotice'), { heading: html`<b>${t('stage.device.offlineTitle', { name: p.title })}</b>`, reason: t('reason.offline') })}</span><button class="ghost" type="button" data-action="reconnect" data-dev="${p.key}" ${st.mode === 'live' ? html`data-tip="${t('common.reconnectTip')}"` : ''}>${t(st.mode === 'live' ? 'common.reconnect' : 'common.retry')}</button></div>` : ''}
+    ${only ? html`<div class="emptyhint"><span>${t('stage.device.only')}</span><button class="ghost" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button></div>` : ''}
     <div class="orbit"><svg class="wires" aria-hidden="true"></svg>
       ${p.nodes.map((n, k) => { const e = edgeOf(st, p, k); return e.st ? bird(e.a, e.st, k) : ''; })}
       ${routesOf(st, p).map((r, j) => bird(r.a, r.st, j, true))}
@@ -215,7 +226,7 @@ function wire(i) {
   N.forEach((n, k) => {
     const lk = n.link && LINK[n.link]; if (!lk || n.dev === parentOf(p, k).dev) return;
     const path = $(`path[data-k="${k}"]`, wires), pt = path.getPointAtLength(path.getTotalLength() * .72);
-    const el = document.createElement('i'); el.className = 'linkb'; el.dataset.tip = lk.label + '：' + lk.tip; el.innerHTML = String(icOf(lk));
+    const el = document.createElement('i'); el.className = 'linkb'; el.dataset.tip = t('common.labelTip', { label: lk.label, tip: lk.tip }); el.innerHTML = String(icOf(lk));
     el.style.left = pt.x + 'px'; el.style.top = pt.y + 'px'; orbit.append(el);
   });
   // 展开的远程设备：在它的几个 agent 身后铺一块底，标出是哪台电脑，右上角的按钮收起
@@ -227,7 +238,7 @@ function wire(i) {
     const y1 = Math.min(...os.map(o => o.y - o.h / 2)) - pad - 26, y2 = Math.max(...os.map(o => o.y + o.h / 2)) + pad;
     const el = document.createElement('div'); el.className = 'devzone';
     el.style.cssText = `left:${x1}px;top:${y1}px;width:${x2 - x1}px;height:${y2 - y1}px`;
-    el.innerHTML = String(html`<header><span class="gdev">${devIc(st, od)}</span><b>${st.DEV[od].name}</b><button type="button" class="gx" data-action="fold-dev" data-dev="${od}" data-tip="收起">${icon('fold')}</button></header>`);
+    el.innerHTML = String(html`<header><span class="gdev">${devIc(st, od)}</span><b>${st.DEV[od].name}</b><button type="button" class="gx" data-action="fold-dev" data-dev="${od}" data-tip="${t('common.collapse')}">${icon('fold')}</button></header>`);
     orbit.insertBefore(el, wires);
   }
   if (hot.i === i) { hot.ks.forEach(k => $(`path[data-k="${k}"]`, wires)?.classList.add('hot')); if (hot.t) $(`path[data-t="${hot.t}"]`, wires)?.classList.add('hot'); }
@@ -365,25 +376,27 @@ function ticker(reset) {
   if (!root || !$('#ticker', root)) return;
   const pi = ui.stage.page, p = PAGES[pi]; if (!p) return;
   const ev = events(st, p), ss = pageSessions(st, p);
-  const cnt = [[ss.filter(s => s.state === 'run').length, '在干活', 'run'], [ss.filter(s => s.state === 'wait').length, '等你', 'wait'], [st.T.filter(t => t.state === 'home').length, '回信', 'ok']];
-  patch($('#tk-count', root), html`${cnt.map(([v, l, c]) => html`<span data-tip="${l}"><i class="dot ${c === 'run' && v ? 'run' : ''}" style="--s:var(--${c})"></i><b>${v}</b></span>`)}`);
+  const cnt = [[ss.filter(s => s.state === 'run').length, t('state.run'), 'run'], [ss.filter(s => s.state === 'wait').length, t('state.wait'), 'wait'], [st.T.filter(t => t.state === 'home').length, t('stage.ticker.replies'), 'ok']];
+  patch($('#tk-count', root), html`${cnt.map(([v, l, c]) => html`<span data-tip="${l}"><i class="dot ${c === 'run' && v ? 'run' : ''}" style="--s:var(--${c})"></i><b>${fmtNum(v)}</b></span>`)}`);
   const orbit = $(`.page[data-i="${pi}"] .orbit`, root);
   $$('.hot', root).forEach(el => el.classList.remove('hot'));
   const el = $('#tk-text', root);
-  if (st.paused.all) { el.innerHTML = '<span class="mut">已暂停，消息都停在原地</span>'; return; }
-  if (!ev.length) { el.innerHTML = '<span class="mut">安静</span>'; return; }
+  if (st.paused.all || !ev.length) {
+    el.innerHTML = String(html`<span class="mut">${t(st.paused.all ? 'stage.ticker.paused' : 'stage.ticker.quiet')}</span>`);
+    return;
+  }
   if (reset) tkI = 0;
-  const { t, at } = ev[tkI % ev.length], a = by(st, t.from), b2 = by(st, t.to);
+  const { t: task, at } = ev[tkI % ev.length], a = by(st, task.from), b2 = by(st, task.to);
   hot = { i: pi, ks: [], t: '' };
   const hl = k => { if (k < 1) return; const n = p.nodes[k - 1]; hot.ks.push(k - 1); $(`path[data-k="${k - 1}"]`, orbit)?.classList.add('hot'); $(`.node[data-k="${k - 1}"]`, orbit)?.classList.add('hot'); hl(n.from + 1); };
-  const rt = routeOf(st, p, t);
+  const rt = routeOf(st, p, task);
   if (rt) {
     // 别的 agent 发的：亮起整条路线和沿路的节点
-    hot.t = t.id; $(`path[data-t="${t.id}"]`, orbit)?.classList.add('hot');
+    hot.t = task.id; $(`path[data-t="${task.id}"]`, orbit)?.classList.add('hot');
     rt.hops.forEach(k => (k ? $(`.node[data-k="${k - 1}"]`, orbit) : $('.node[data-center]', orbit))?.classList.add('hot'));
   } else { hl(at); $('.node[data-center]', orbit)?.classList.add('hot'); }
   el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
-  patch(el, html`<button type="button" data-action="open-task" data-id="${t.id}"><span class="g sm">${brand(a.agent)}</span><span class="arr">→</span><span class="g sm">${brand(b2.agent)}</span>${cross(st, t) ? html`<span class="badge">${devIc(st, b2.dev)}${shortDev(st, b2.dev)}</span>` : ''}<span class="ell">${t.title}</span><i class="dot ${LIVE.includes(t.state) ? 'run' : ''}" style="--s:${TS[t.state][1]}" data-tip="${TS[t.state][0]}" role="img" aria-label="${TS[t.state][0]}"></i></button>`);
+  patch(el, html`<button type="button" data-action="open-task" data-id="${task.id}"><span class="g sm">${brand(a.agent)}</span><span class="arr">→</span><span class="g sm">${brand(b2.agent)}</span>${cross(st, task) ? html`<span class="badge">${devIc(st, b2.dev)}${shortDev(st, b2.dev)}</span>` : ''}<span class="ell">${task.title}</span><i class="dot ${LIVE.includes(task.state) ? 'run' : ''}" style="--s:${TS[task.state][1]}" data-tip="${TS[task.state][0]}" role="img" aria-label="${TS[task.state][0]}"></i></button>`);
   tkI++;
   if (ev.length > 1 && !reduce) tkTimer = setTimeout(next, 3400);
 }
@@ -392,27 +405,28 @@ function next() { if (tkHold) tkTimer = setTimeout(next, 1000); else ticker();
 }
 
 /* ---------- 悬停提示：在做什么、模型、订阅额度、今天接了几件 ---------- */
+const modelSummary = (model, think) => TH[think] ? t('common.modelThinking', { model, effort: TH[think][0] }) : model;
 function tipInfo(n) {
   if (n.kind === 'group' || n.kind === 'you') return '';
   const q = st.SUB[`${n.a}@${n.dev}`], m = modelOf(st, n), c = (st.CONN[n.dev] || []).find(x => x.a === n.a), rows = [];
   const err = n.ids.map(id => by(st, id)).find(x => x.state === 'error'), act = n.ids.map(id => by(st, id)).find(x => x.state === 'run' && x.activity);
-  if (err) rows.push(['出错', err.error || '看详情', 'warn'], ['', '点一下在右边详情里重试', 'mut']);
-  if (act) rows.push(['在做', ACT[act.activity] || '在干活']);
+  if (err) rows.push([t('state.error'), err.error || t('stage.error.details'), 'warn'], ['', t('stage.error.retryTip'), 'mut']);
+  if (act) rows.push([t('stage.tip.activity'), ACT[act.activity] || t('state.run')]);
   const today = st.T.filter(t => n.ids.includes(t.to)).length;
-  if (m && m.m) rows.push(['模型', `${m.m}${TH[m.t] ? ' · 思考' + TH[m.t][0] : ''}`]);
+  if (m && m.m) rows.push([t('common.model'), modelSummary(m.m, m.t)]);
   if (q && q.left != null) {
-    rows.push(['额度', html`<span class="qbar" style="--q:${q.left}%;--qc:${qc(q.left)}"><i></i></span>${q.win}剩 ${q.left}%`]);
-    rows.push(['', `${q.plan} · ${rst(q)}${q.more ? ' · ' + q.more : ''}`, 'mut']);
-    if (q.left < st.LOW) rows.push(['', `低于 ${st.LOW}%，分派规则会先改派给别人`, 'warn']);
+    rows.push([t('common.quota'), html`<span class="qbar" style="--q:${q.left}%;--qc:${qc(q.left)}"><i></i></span>${t('stage.quota.remaining', { window: q.win, percent: q.left })}`]);
+    rows.push(['', t(q.more ? 'stage.quota.planResetMore' : 'stage.quota.planReset', { plan: q.plan, reset: rst(q), more: q.more }), 'mut']);
+    if (q.left < st.LOW) rows.push(['', t('stage.quota.low', { percent: st.LOW }), 'warn']);
   } else if (q && q.bal != null) {
-    rows.push(['额度', `按量付费 · 余额 ${q.bal}`, q.warn ? 'warn' : '']);
-    rows.push(['', `${q.plan}${q.more ? ' · ' + q.more : ''}`, 'mut']);
-  } else if (q) rows.push(['额度', q.why, 'mut']);
-  else if (c) rows.push(['额度', '按量付费，没有订阅额度', 'mut']);
-  if (q && q.src) rows.push(['', `来自本机 magpie · ${st.MPQ.at} 读的`, 'mut']);
-  else if ((q || c) && st.mode !== 'live' && st.MPQ.state !== 'demo') rows.push(['', st.MPQ.state === 'off' ? '示例数字：连不上本机 magpie' : '示例数字', 'mut']);
-  if (today) rows.push(['今天', `接了 ${today} 件`]);
-  if (isPaused(st, n.dev)) rows.push(['', '已暂停，不再往这里送消息', 'warn']);
+    rows.push([t('common.quota'), t('stage.quota.balance', { balance: q.bal }), q.warn ? 'warn' : '']);
+    rows.push(['', q.more ? t('stage.quota.planMore', { plan: q.plan, more: q.more }) : q.plan, 'mut']);
+  } else if (q) rows.push([t('common.quota'), q.why, 'mut']);
+  else if (c) rows.push([t('common.quota'), t('common.noSubscription'), 'mut']);
+  if (q && q.src) rows.push(['', t('stage.quota.magpie', { time: st.MPQ.at }), 'mut']);
+  else if ((q || c) && st.mode !== 'live' && st.MPQ.state !== 'demo') rows.push(['', t(st.MPQ.state === 'off' ? 'stage.quota.demoOffline' : 'stage.quota.demo'), 'mut']);
+  if (today) rows.push([t('common.today'), t('stage.tip.received', { n: today })]);
+  if (isPaused(st, n.dev)) rows.push(['', t('stage.tip.paused'), 'warn']);
   return rows.length ? html`<dl class="tipinfo">${rows.map(([t, v, k]) => html`<dt>${t}</dt><dd class="${k || ''}">${v}</dd>`)}</dl>` : '';
 }
 let tipFor = null;
@@ -423,13 +437,21 @@ function showNodeTip(node) {
   const p = PAGES[ui.stage.page], n = node.hasAttribute('data-center') ? p.center : p.nodes[+node.dataset.k];
   if (!n) return;
   const ss = n.ids.map(id => by(st, id)).slice(0, 5), here = st.DEV[p.key];
-  const sub = n.kind === 'you' ? '你自己当指挥 · 回信进任务页和刘海' : n.host ? `${isYou(st) ? '你在这台指挥' : '指挥在这台'}${n.via ? ` · 经它的 ${AG[n.via].name} 连到 ${here.name}` : here.link === 'magpie' ? ` · 经 magpie 连到 ${here.name}` : ''} · 点一下翻回去`
-    : n.kind === 'group' ? `${LINK[n.link].label} · 点一下翻到这台，右上角的按钮展开`
-    : n.kind === 'relay' ? `${st.DEV[n.dev].name} · 经它连到这台`
-    : n.via ? `${st.DEV[n.dev].name} · 经 ${AG[n.via].name} 带起`
-    : n.kind === 'lead' ? '指挥 · ' + st.DEV[n.dev].name : st.DEV[n.dev].name;
-  patch(tip, html`<b>${n.kind === 'group' ? st.DEV[n.dev].name : n.kind === 'you' ? '你' : AG[n.a].name}</b><small>${sub}</small>${tipInfo(n)}
-    ${ss.map(s => html`<div class="${s.parent ? 'kid' : ''}"><i class="dot ${s.state}" style="--s:${ST[s.state][1]}"></i><span>${s.title}</span></div>`)}${n.ids.length > 5 ? html`<div class="mut">还有 ${n.ids.length - 5} 个</div>` : ''}`);
+  let sub;
+  if (n.kind === 'you') sub = t('stage.tip.you');
+  else if (n.host) {
+    const where = t(isYou(st) ? 'stage.tip.hostYou' : 'stage.tip.hostLeader');
+    sub = n.via ? t('stage.tip.hostVia', { where, agent: AG[n.via].name, device: here.name })
+      : here.link === 'magpie' ? t('stage.tip.hostMagpie', { where, device: here.name }) : t('stage.tip.host', { where });
+  } else if (n.kind === 'group') sub = t('stage.tip.group', { link: LINK[n.link].label });
+  else {
+    const device = st.DEV[n.dev].name;
+    sub = n.kind === 'relay' ? t('stage.tip.relay', { device })
+      : n.via ? t('stage.tip.via', { device, agent: AG[n.via].name })
+      : n.kind === 'lead' ? t('stage.tip.leader', { device }) : device;
+  }
+  patch(tip, html`<b>${n.kind === 'group' ? st.DEV[n.dev].name : AG[n.a].name}</b><small>${sub}</small>${tipInfo(n)}
+    ${ss.map(s => html`<div class="${s.parent ? 'kid' : ''}"><i class="dot ${s.state}" style="--s:${ST[s.state][1]}"></i><span>${s.title}</span></div>`)}${n.ids.length > 5 ? html`<div class="mut">${t('stage.tip.more', { n: n.ids.length - 5 })}</div>` : ''}`);
   const v = $('.pager-view', root).getBoundingClientRect(), r = $('.ava, .gcard', node).getBoundingClientRect();
   tip.classList.add('on');
   const tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -447,50 +469,50 @@ function drawInsp() {
   const sel = ui.stage.sel;
   let h;
   // 设为指挥：只给接入页里能发出的 agent，已经是指挥的不给
-  const leadBtn = (a, d) => canLead(st, a, d) && leadKey(st) !== `${a}@${d}` ? html`<button class="ghost" type="button" data-action="lead" data-a="${a}" data-dev="${d}">设为指挥</button>` : '';
+  const leadBtn = (a, d) => canLead(st, a, d) && leadKey(st) !== `${a}@${d}` ? html`<button class="ghost" type="button" data-action="lead" data-a="${a}" data-dev="${d}">${t('stage.insp.setLeader')}</button>` : '';
   // 能不能给它派活：开着、能接收的（第一版里本机的 Claude Code 还不能接收）
   const takes = (a, d) => canTake((st.CONN[d] || []).find(c => c.a === a));
   if (sel.t === 'session' && by(st, sel.id)) {
     // 指挥那台上它的每个对话都算指挥；选中其中一个时，下面列出另外几个，好点过去
     const s = by(st, sel.id), ts = st.T.filter(t => t.from === s.id || t.to === s.id), ks = kids(st, s), LS = leadSessions(st), isLead = LS.includes(s), others = isLead ? LS.filter(x => x !== s) : [];
     h = html`<div class="who">${g(s.agent, '', s.state)}<div><b>${s.title}</b><small>${AG[s.agent].name} · ${st.DEV[s.dev].name}</small></div></div>
-      <div class="acts">${stTag(s.state)}${isLead ? html`<span class="badge">指挥</span>` : ''}${s.state === 'run' && s.activity ? html`<span class="badge">${ACT[s.activity]}</span>` : ''}${s.model ? html`<span class="badge">${s.model}${TH[s.think] ? ' · 思考' + TH[s.think][0] : ''}</span>` : ''}</div>
-      ${s.state === 'error' ? html`<div class="errbox" role="alert"><span>${s.error || '出错了'}</span>${st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="retry-session" data-id="${s.id}">重试</button>`}</div>` : ''}
-      <p class="note">${s.note}${s.via ? `。这台设备只连了 ${AG[s.via].name}，它是由 ${AG[s.via].name} 在那边带起来的` : ''}${s.parent ? `。由「${by(st, s.parent).title}」拆出来` : ''}</p>
-      ${ks.length ? html`<h3>它拆出的子对话 · ${ks.length}</h3><div class="list">${ks.map(k => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: k.id })}>${g(k.agent, 'sm')}<div><b>${k.title}</b><small>${k.note}</small></div>${stTag(k.state)}</button>`)}</div>` : ''}
-      <div class="acts">${takes(s.agent, s.dev) && !s.stub ? html`<button class="ghost" type="button" data-action="msg" data-s="${s.id}">给它发消息</button>` : ''}${s.stub && st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${s.id}">${icon('jump')}${jumpLabel(st, s)}</button>`}${s.parent ? '' : leadBtn(s.agent, s.dev)}</div>
-      <h3>它的往来 · ${ts.length}</h3><div class="list">${ts.length ? ts.map(taskRow) : html`<p class="note">还没有往来</p>`}</div>
-      ${others.length ? html`<h3>指挥的其他对话 · ${others.length}</h3><div class="list">${others.map(o => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: o.id })}>${g(o.agent, 'sm')}<div><b>${o.title}</b><small>${o.state === 'error' ? o.error : o.note}</small></div>${stTag(o.state)}</button>`)}</div>` : ''}`;
+      <div class="acts">${stTag(s.state)}${isLead ? html`<span class="badge">${t('stage.leader')}</span>` : ''}${s.state === 'run' && s.activity ? html`<span class="badge">${ACT[s.activity]}</span>` : ''}${s.model ? html`<span class="badge">${modelSummary(s.model, s.think)}</span>` : ''}</div>
+      ${s.state === 'error' ? html`<div class="errbox" role="alert"><span>${s.error || t('stage.error.session')}</span>${st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="retry-session" data-id="${s.id}">${t('common.retry')}</button>`}</div>` : ''}
+      <p class="note">${s.note}${s.via ? t('stage.insp.sessionVia', { name: AG[s.via].name }) : ''}${s.parent ? t('stage.insp.sessionParent', { title: by(st, s.parent).title }) : ''}</p>
+      ${ks.length ? html`<h3>${t('stage.insp.children', { n: ks.length })}</h3><div class="list">${ks.map(k => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: k.id })}>${g(k.agent, 'sm')}<div><b>${k.title}</b><small>${k.note}</small></div>${stTag(k.state)}</button>`)}</div>` : ''}
+      <div class="acts">${takes(s.agent, s.dev) && !s.stub ? html`<button class="ghost" type="button" data-action="msg" data-s="${s.id}">${t('stage.insp.message')}</button>` : ''}${s.stub && st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${s.id}">${icon('jump')}${jumpLabel(st, s)}</button>`}${s.parent ? '' : leadBtn(s.agent, s.dev)}</div>
+      <h3>${t('stage.insp.history', { n: ts.length })}</h3><div class="list">${ts.length ? ts.map(taskRow) : html`<p class="note">${t('stage.insp.noHistory')}</p>`}</div>
+      ${others.length ? html`<h3>${t('stage.insp.otherLeaderSessions', { n: others.length })}</h3><div class="list">${others.map(o => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: o.id })}>${g(o.agent, 'sm')}<div><b>${o.title}</b><small>${o.state === 'error' ? o.error : o.note}</small></div>${stTag(o.state)}</button>`)}</div>` : ''}`;
   } else if (sel.t === 'you') {
     const ts = st.T.filter(t => t.from === 'you');
-    h = html`<div class="who"><span class="g">${brand('you')}</span><div><b>你</b><small>指挥 · 在 Pigeon 里自己派活</small></div></div>
-      <p class="note">你派的活回信不送回任何对话，在任务页和刘海的“回信到了”里看。</p>
-      <div class="acts"><button class="btn" type="button" data-action="compose">${icon('send')}派活</button><button class="ghost" type="button" data-action="nav" data-v="conn">换指挥</button></div>
-      <h3>你派的 · ${ts.length}</h3><div class="list">${ts.length ? ts.map(taskRow) : html`<p class="note">还没派过。点“派活”，或者在刘海上快速派活</p>`}</div>`;
+    h = html`<div class="who"><span class="g">${brand('you')}</span><div><b>${AG.you.name}</b><small>${t('stage.you.role')}</small></div></div>
+      <p class="note">${t('stage.you.replyTip', { replies: t('hud.state.reply') })}</p>
+      <div class="acts"><button class="btn" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button><button class="ghost" type="button" data-action="nav" data-v="conn">${t('common.changeLeader')}</button></div>
+      <h3>${t('stage.you.history', { n: ts.length })}</h3><div class="list">${ts.length ? ts.map(taskRow) : html`<p class="note">${t('stage.you.noHistory', { compose: t('common.assign') })}</p>`}</div>`;
   } else {
     const a = sel.a, d = sel.d, ss = st.S.filter(s => s.agent === a && (!d || s.dev === d));
-    h = html`<div class="who">${g(a, '', worst(ss))}<div><b>${AG[a].name}</b><small>${d ? st.DEV[d].name : '全部设备'} · ${ss.length} 个对话</small></div></div>
-      <div class="acts">${takes(a, d || st.home) ? html`<button class="ghost" type="button" data-action="new" data-a="${a}" data-dev="${d || st.home}">新开对话派活</button>` : ''}<button class="ghost" type="button" data-action="nav" data-v="conn">接入情况</button>${d ? leadBtn(a, d) : ''}</div>
-      <h3>它的对话</h3><div class="list">${ss.length ? ss.map(s => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: s.id })}>${g(s.agent, 'sm')}<div><b>${s.title}</b><small>${s.state === 'error' ? s.error : s.note}</small></div>${d ? stTag(s.state) : devBadge(st, s.dev)}</button>`) : html`<p class="note">还没有对话。点“新开对话派活”给它一件</p>`}</div>`;
+    h = html`<div class="who">${g(a, '', worst(ss))}<div><b>${AG[a].name}</b><small>${t('stage.insp.sessionCount', { device: d ? st.DEV[d].name : t('stage.insp.allDevices'), n: ss.length })}</small></div></div>
+      <div class="acts">${takes(a, d || st.home) ? html`<button class="ghost" type="button" data-action="new" data-a="${a}" data-dev="${d || st.home}">${t('stage.insp.newSession')}</button>` : ''}<button class="ghost" type="button" data-action="nav" data-v="conn">${t('stage.insp.connection')}</button>${d ? leadBtn(a, d) : ''}</div>
+      <h3>${t('stage.insp.sessions')}</h3><div class="list">${ss.length ? ss.map(s => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: s.id })}>${g(s.agent, 'sm')}<div><b>${s.title}</b><small>${s.state === 'error' ? s.error : s.note}</small></div>${d ? stTag(s.state) : devBadge(st, s.dev)}</button>`) : html`<p class="note">${t('stage.insp.noSessions', { action: t('stage.insp.newSession') })}</p>`}</div>`;
   }
   const live = st.T.filter(t => t.state === 'asking' || LIVE.includes(t.state));
-  patch($('#insp', root), html`<button class="close" type="button" data-action="close-insp" aria-label="收起详情">×</button>${h}<h3>正在进行 · ${live.length}</h3><div class="list">${live.map(taskRow)}</div>`);
+  patch($('#insp', root), html`<button class="close" type="button" data-action="close-insp" aria-label="${t('stage.insp.close')}">×</button>${h}<h3>${t('stage.insp.inProgress', { n: live.length })}</h3><div class="list">${live.map(taskRow)}</div>`);
 }
 // 节点上的选中框
 const mark = () => $$('.node[data-action="select"]', root).forEach(n => n.setAttribute('aria-pressed', sameSel(selOf(n.dataset), ui.stage.sel)));
 
 /* ---------- 页面的几块 ---------- */
-const headHTML = () => html`<div class="head" data-part="head"><h1>指挥台</h1><span class="sp"></span>
-    <button class="ghost pausebtn ${st.paused.all ? 'on' : ''}" type="button" data-action="pause" data-tip="${st.paused.all ? '接着把停下的消息送出去' : '不再送出任何消息，在路上的停在原地，正在干活的做完这一轮就停'}">${icon(st.paused.all ? 'play' : 'pause')}${st.paused.all ? '继续' : '全部暂停'}</button>
-    <button class="btn" type="button" data-action="compose">${icon('send')}派活</button></div>`;
+const headHTML = () => html`<div class="head" data-part="head"><h1>${t('nav.stage')}</h1><span class="sp"></span>
+    <button class="ghost pausebtn ${st.paused.all ? 'on' : ''}" type="button" data-action="pause" data-tip="${t(st.paused.all ? 'stage.pause.resumeTip' : 'stage.pause.allTip')}">${icon(st.paused.all ? 'play' : 'pause')}${t(st.paused.all ? 'common.resume' : 'common.pauseAll')}</button>
+    <button class="btn" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button></div>`;
 const pausebarHTML = () => st.paused.all
-  ? html`<div class="pausebar" data-part="pausebar">${icon('pause')}<span><b>已暂停</b>agent 之间不再送消息，在路上的停在原地，正在干活的做完这一轮就停</span><button class="ghost" type="button" data-action="pause">继续</button></div>`
+  ? html`<div class="pausebar" data-part="pausebar">${icon('pause')}<span>${fill(t('stage.pause.notice'), { heading: html`<b>${t('ear.paused')}</b>` })}</span><button class="ghost" type="button" data-action="pause">${t('common.resume')}</button></div>`
   : html`<div data-part="pausebar" hidden></div>`;
-const pagerbarHTML = () => html`<div class="pagerbar" data-part="pagerbar"><button class="arrow" type="button" data-action="step" data-n="-1" aria-label="上一页">‹</button>
+const pagerbarHTML = () => html`<div class="pagerbar" data-part="pagerbar"><button class="arrow" type="button" data-action="step" data-n="-1" aria-label="${t('stage.pager.previous')}">‹</button>
     ${PAGES.map((p, i) => { const w = pageSessions(st, p).filter(s => s.state === 'wait').length;
-      return html`<button class="ptab" type="button" data-action="page" data-i="${i}" aria-pressed="${bool(i === ui.stage.page)}" data-tip="双击改名"><span class="g sm dev">${svg(IC[p.os])}</span><span>${p.title}</span>${!st.paused.all && st.paused.dev[p.key] ? html`<i class="ppause" data-tip="这台已暂停">${icon('pause')}</i>` : ''}${w ? html`<i class="flag wait">${w}</i>` : ''}</button>`; })}
-    <button class="ptab add" type="button" data-action="adddev" data-tip="添加设备">${icon('plus')}</button>
-    <button class="arrow" type="button" data-action="step" data-n="1" aria-label="下一页">›</button></div>`;
+      return html`<button class="ptab" type="button" data-action="page" data-i="${i}" aria-pressed="${bool(i === ui.stage.page)}" data-tip="${t('stage.pager.rename')}"><span class="g sm dev">${svg(IC[p.os])}</span><span>${p.title}</span>${!st.paused.all && st.paused.dev[p.key] ? html`<i class="ppause" data-tip="${t('stage.pager.paused')}">${icon('pause')}</i>` : ''}${w ? html`<i class="flag wait">${fmtNum(w)}</i>` : ''}</button>`; })}
+    <button class="ptab add" type="button" data-action="adddev" data-tip="${t('common.addDevice')}">${icon('plus')}</button>
+    <button class="arrow" type="button" data-action="step" data-n="1" aria-label="${t('stage.pager.next')}">›</button></div>`;
 
 // 翻页：只挪轨道、换选中的标签，不重画
 function slide() {
@@ -543,7 +565,7 @@ export function mountStage(main) {
       <div class="pager-view" data-part="view"></div>
       <div class="ticker" id="ticker"><span class="tk-text" id="tk-text"></span><span class="tk-count num" id="tk-count"></span></div>
       <div data-part="pagerbar"></div>
-    </div><aside class="insp" id="insp" aria-label="选中的对象"></aside></div>`);
+    </div><aside class="insp" id="insp" aria-label="${t('stage.insp.selection')}"></aside></div>`);
   drawView(); drawInsp();
   // 轮播：鼠标停在上面或者焦点在里面时不换
   const tk = $('#ticker', main), hold = v => () => { tkHold = v; };
@@ -612,8 +634,8 @@ export function initStage(s) {
       if (old && G && old.length === G.b.length) G.b.forEach((o, k) => { const [x, y] = [o.x, o.y]; [o.x, o.y] = old[k]; glide(G, i, k, x, y); });
       $$(`.relayout[data-dev="${CSS.escape(d.dev)}"]`, root).forEach(b => { b.hidden = true; });
     },
-    lead: ({ d }) => after(store.setLead({ kind: 'agent', agent: d.a, dev: d.dev }), ok => { if (ok) toast(`${AG[d.a].name}（${shortDev(st, d.dev, true)}）现在是指挥`); }),
-    'retry-session': ({ d }) => after(store.retrySession(d.id), ok => toast(ok ? '重试了，它接着干活' : '还是连不上，先看看那台开没开')),
+    lead: ({ d }) => after(store.setLead({ kind: 'agent', agent: d.a, dev: d.dev }), ok => { if (ok) toast(t('stage.insp.leaderSet', { name: AG[d.a].name, device: shortDev(st, d.dev, true) })); }),
+    'retry-session': ({ d }) => after(store.retrySession(d.id), ok => toast(t(ok ? 'stage.error.retried' : 'stage.error.retryFailed'))),
   });
   // 左右方向键翻页
   onKey(e => {

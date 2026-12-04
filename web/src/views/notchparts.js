@@ -1,6 +1,7 @@
 // 刘海收起时那一排的几块标记：两侧、环绕的光、分段横条。演示里的假刘海（hud.js）和设置页的预览（settings.js）都用它，
 // 画出来和原生刘海是同一套规矩（core/notch.js）。
 import { html } from '../html.js';
+import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { AG } from '../core/labels.js';
 import { ringGradient, barColor, barSegs } from '../core/notch.js';
@@ -8,8 +9,8 @@ import { ringGradient, barColor, barSegs } from '../core/notch.js';
 const BADGE_IC = { wait: 'hand', reply: 'mail', fly: 'send' };
 
 // 左边：暂停了写“已暂停”，否则每个在干活的 agent 一个圆点（多了排两行）。bars 是横条的设置，圆点用它定的颜色
-export const earLeftHTML = (plan, bars) => plan.paused ? html`<span class="paused">${icon('pause')}已暂停</span>`
-  : plan.pips.length ? html`<span class="pips" style="--cols:${plan.cols}">${plan.pips.map(a => html`<i class="pip run" style="--c:${barColor(bars, a)}" title="${AG[a].name} 在干活"></i>`)}</span>` : '';
+export const earLeftHTML = (plan, bars) => plan.paused ? html`<span class="paused">${icon('pause')}${t('ear.paused')}</span>`
+  : plan.pips.length ? html`<span class="pips" style="--cols:${plan.cols}">${plan.pips.map(a => html`<i class="pip run" style="--c:${barColor(bars, a)}" title="${t('ear.working', { name: AG[a].name })}"></i>`)}</span>` : '';
 
 // 右边：图标加数字。act 为真时等你的那个数能点（展开等你的一队）
 export const earRightHTML = (plan, act = false) => {

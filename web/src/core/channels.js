@@ -1,8 +1,9 @@
 // 项目频道（设计见 docs/CHANNELS.md）。纯逻辑，不碰 DOM（测试见 test/channels.test.mjs）。
 // 0.3a 不存新数据：频道从对话的项目目录推出来。目录名相同的算同一个项目（本机的 ~/Code/pigeon 和 Windows 上的
 // F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。手动拉进来的成员按频道记在 extra 里。
-import { AG, ST, LIVE } from './labels.js';
+import { AG, LIVE } from './labels.js';
 import { by, leadSession, keyOf, isYou, canTake } from './names.js';
+import { t, tk, lazy, LANGS, table } from '../i18n.js';
 
 // 目录的最后一段，Windows 路径也认
 export const baseName = p => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
@@ -53,7 +54,7 @@ export function channelsOf(st, extra = {}) {
   const map = new Map(), L = leadSession(st);
   const get = (key, path) => {
     const id = chanIdOf(key);
-    if (!map.has(id)) map.set(id, { id, key, name: key ? baseName(path) : '没有项目目录', paths: [], lead: isYou(st) ? 'you' : L?.id || '', members: [], tasks: [], waiting: 0, running: 0, live: 0, last: 0, boss: '', bossAt: -Infinity });
+    if (!map.has(id)) map.set(id, { id, key, name: key ? baseName(path) : t('chan.noProject'), paths: [], lead: isYou(st) ? 'you' : L?.id || '', members: [], tasks: [], waiting: 0, running: 0, live: 0, last: 0, boss: '', bossAt: -Infinity });
     return map.get(id);
   };
   const join = (c, s) => {
@@ -102,7 +103,7 @@ export function channelsOf(st, extra = {}) {
 export const RECENT = 15 * 60e3;
 // 每件活在哪一步：排队、在做（送出、送达都算，对方在干活）、等你放行、已交回、没做完。fail 再分 why：没发出、没回音、出错
 const PHASE = { asking: 'ask', queued: 'queue', flying: 'run', delivered: 'run', home: 'back' };
-const FAIL = { refused: '没发出', lost: '没回音', failed: '出错了' };
+const FAIL = lazy({ refused: tk('task.refused'), lost: tk('task.lost'), failed: tk('task.failed') });
 const MAX_ROWS = 8;
 // trail：{ 编号: { steps } }，有就拿最后一步当“在做什么”
 // 返回一组组：{ boss, rows: [{ t, w, phase, why?, doing, sub? }], going, back, done, lastBack, at }。
@@ -126,11 +127,11 @@ export function boardOf(st, ch, { now = Date.now(), trail = {} } = {}) {
     if (!open.length && !fresh.length) continue;
     // 在路上的一件都不能少；交回了的只留最近几件
     const keep = fresh.slice(-Math.max(2, MAX_ROWS - open.length));
-    const rows = [...open, ...keep].sort(order).map(t => {
-      const w = by(st, t.to), steps = trail[t.id]?.steps || [], last = steps[steps.length - 1];
-      const phase = PHASE[t.state] || 'fail';
-      const doing = phase === 'run' ? (last ? last.text : t.doing || (w && w.state === 'run' ? doingOf(w) : '') || '') : phase === 'fail' ? t.error || '' : '';
-      return { t, w, phase, ...(phase === 'fail' ? { why: FAIL[t.state] || '没做完' } : {}), doing: String(doing).replace(/\s+/g, ' ').trim() };
+    const rows = [...open, ...keep].sort(order).map(task => {
+      const w = by(st, task.to), steps = trail[task.id]?.steps || [], last = steps[steps.length - 1];
+      const phase = PHASE[task.state] || 'fail';
+      const doing = phase === 'run' ? (last ? last.text : task.doing || (w && w.state === 'run' ? doingOf(w) : '') || '') : phase === 'fail' ? task.error || '' : '';
+      return { t: task, w, phase, ...(phase === 'fail' ? { why: FAIL[task.state] || t('chan.phase.fail') } : {}), doing: String(doing).replace(/\s+/g, ' ').trim() };
     });
     const back = rows.filter(r => r.phase === 'back');
     built.push({ key: g.key, boss: g.boss, rows, going: open.length, back: back.length, done: !open.length,
@@ -150,23 +151,27 @@ export function boardOf(st, ch, { now = Date.now(), trail = {} } = {}) {
 }
 // 发起人那一行写什么：在执行、在等几件、收到谁的结果在接着做
 // 对话在做什么：Claude Code 报来的是工具名（Bash、mcp__xx__yy）时换成“在跑命令”“在用 yy”这种
-const TOOL_ZH = { Bash: '在跑命令', Read: '在读文件', Edit: '在改文件', Write: '在写文件', Grep: '在搜', Glob: '在找文件', Agent: '在派子代理', Task: '在派子代理', WebFetch: '在读网页', WebSearch: '在搜网页' };
+const TOOL = lazy({
+  Bash: tk('chan.tool.bash'), Read: tk('chan.tool.read'), Edit: tk('chan.tool.edit'), Write: tk('chan.tool.write'),
+  Grep: tk('chan.tool.grep'), Glob: tk('chan.tool.glob'), Agent: tk('chan.tool.agent'), Task: tk('chan.tool.agent'),
+  WebFetch: tk('chan.tool.webFetch'), WebSearch: tk('chan.tool.webSearch'),
+});
 export function doingOf(s) {
   const n = String(s?.note || '').trim();
-  if (!n || n === ST.run[0]) return '';
-  if (TOOL_ZH[n]) return TOOL_ZH[n];
-  if (/^mcp__/.test(n)) return `在用 ${n.split('__').pop().replace(/_/g, ' ')}`;
+  if (!n || LANGS.some(lang => n === table(lang)['state.run'])) return '';
+  if (TOOL[n]) return TOOL[n];
+  if (/^mcp__/.test(n)) return t('chan.tool.using', { name: n.split('__').pop().replace(/_/g, ' ') });
   return n;
 }
 export function bossLine(st, g) {
   const s = g.boss, run = s && s.state === 'run', note = doingOf(s);
   const name = r => (r.w ? AG[r.w.agent].name : '');
-  if (!s) return g.going ? `等 ${g.going} 件交回` : '这一轮都交回了';
-  if (s.state === 'wait') return '在等你回话';
-  if (run && g.lastBack) return `收到 ${name(g.lastBack)} 的结果，在接着做${note ? ' · ' + note : ''}`;
-  if (run) return `在执行${note ? ' · ' + note : ''}${g.going ? ` · 还有 ${g.going} 件在外面` : ''}`;
-  if (g.going) return `在等 ${g.going} 件交回`;
-  return '这一轮做完了';
+  if (!s) return g.going ? t('chan.boss.waitingForReturn', { n: g.going }) : t('chan.now.roundReturned');
+  if (s.state === 'wait') return t('chan.boss.awaitingYou');
+  if (run && g.lastBack) return [t('chan.boss.received', { name: name(g.lastBack) }), note].filter(Boolean).join(' · ');
+  if (run) return [t('chan.boss.executing'), note, g.going ? t('chan.boss.stillOut', { n: g.going }) : ''].filter(Boolean).join(' · ');
+  if (g.going) return t('chan.boss.waitingForTasks', { n: g.going });
+  return t('chan.boss.roundDone');
 }
 
 export const chanById = (st, id, extra) => channelsOf(st, extra).find(c => c.id === id) || null;
@@ -200,7 +205,7 @@ export function mentionsOf(st, ch, q = '') {
   }
   for (const d of Object.keys(st.DEV)) for (const c of st.CONN[d] || []) {
     if (!canTake(c) || !st.DEV[d]) continue;
-    out.push({ k: `${c.a}@${d}`, session: '', agent: c.a, dev: d, label: AG[c.a].name, sub: '新开对话', lead: false, fresh: true });
+    out.push({ k: `${c.a}@${d}`, session: '', agent: c.a, dev: d, label: AG[c.a].name, sub: t('common.newSession'), lead: false, fresh: true });
   }
   const w = q.trim().toLowerCase();
   if (!w) return out;

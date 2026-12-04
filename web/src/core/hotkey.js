@@ -1,10 +1,11 @@
 // 全局快捷键规格的解析、格式化和按键录制转换（和 mac/Sources/Pigeon/HotKey.swift 的 HotKeySpec 保持一致）。
+import { tk, lazy } from '../i18n.js';
 export const DEFAULT_HOTKEY = 'opt+space';
 
-const KEY_INFO = {
-  space: { canonical: 'space', label: '空格' },
-  return: { canonical: 'return', label: '回车' },
-  enter: { canonical: 'return', label: '回车' },
+const KEY_INFO = lazy({
+  space: { canonical: 'space', label: tk('key.space') },
+  return: { canonical: 'return', label: tk('key.return') },
+  enter: { canonical: 'return', label: tk('key.return') },
   tab: { canonical: 'tab', label: 'Tab' },
   '-': { canonical: '-', label: '-' },
   '=': { canonical: '=', label: '=' },
@@ -17,7 +18,7 @@ const KEY_INFO = {
   '/': { canonical: '/', label: '/' },
   '`': { canonical: '`', label: '`' },
   '\\': { canonical: '\\', label: '\\' },
-};
+});
 for (const c of 'abcdefghijklmnopqrstuvwxyz0123456789') {
   KEY_INFO[c] = { canonical: c, label: c.toUpperCase() };
 }

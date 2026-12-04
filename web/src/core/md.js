@@ -3,6 +3,7 @@
 // 安全：先把整段文字转义，再按规则加标签；链接只留 http(s) 和 mailto，图片只当链接显示（不从外面加载东西）。
 // 纯函数，不碰 DOM，node 里也能测（test/md.test.mjs）。返回 raw() 包好的标记。
 import { esc, raw } from '../html.js';
+import { t } from '../i18n.js';
 
 const safeUrl = u => (/^(https?:|mailto:)/i.test(u) ? u : '');
 
@@ -11,7 +12,7 @@ function inline(text) {
   const codes = [];
   let s = esc(text).replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
   // 图片 ![alt](url) 不加载，显示成链接
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, alt, u) => { const h = safeUrl(u.replace(/&amp;/g, '&')); return h ? `<a href="${esc(h)}" target="_blank" rel="noopener noreferrer">🖼 ${alt || '图片'}</a>` : m; });
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, alt, u) => { const h = safeUrl(u.replace(/&amp;/g, '&')); return h ? `<a href="${esc(h)}" target="_blank" rel="noopener noreferrer">🖼 ${alt || esc(t('md.image'))}</a>` : m; });
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, t, u) => { const h = safeUrl(u.replace(/&amp;/g, '&')); return h ? `<a href="${esc(h)}" target="_blank" rel="noopener noreferrer">${t}</a>` : t; });
   s = s.replace(/(^|[\s(（])(https?:\/\/[^\s<)）]+)/g, (m, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
