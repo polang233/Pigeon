@@ -29,6 +29,7 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
   const codexHome = path.join(root, 'codex');
   const day = path.join(codexHome, 'sessions', '2026', '11', '11');
   fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(path.join(codexHome, 'auth.json'), '{"fake":true}');
   const rows = threads || [
     { id: T.relay, title: '中转用', source: 'vscode', approval: 'on-request' },
     { id: T.local, title: '跑测试', source: 'vscode', approval: 'on-request' },
@@ -54,8 +55,11 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
   const confirmLog = path.join(root, 'confirm-calls.jsonl');
   const env = {
     ...process.env,
+    HOME: root,
     PIGEON_HOME: path.join(root, 'pigeon'),
+    PIGEON_PORT: '1',
     CODEX_HOME: codexHome,
+    OPENAI_API_KEY: '',
     PIGEON_CODEX_BIN: path.join(FIX, 'fake-codex.mjs'),
     PIGEON_NO_WAKE: '1',
     // 不碰真的 DeepSeek Harness 和 Antigravity

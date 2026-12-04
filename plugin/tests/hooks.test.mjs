@@ -22,9 +22,11 @@ test('route-codex：拦下直接的 codex exec 和 codex queue', () => {
   assert.equal(a.permissionDecision, 'deny');
   assert.match(a.permissionDecisionReason, /pigeon\.mjs" run/);
   assert.match(a.permissionDecisionReason, /pigeon:codex-delegation/);
+  assert.match(a.permissionDecisionReason, /“统一走包装层”开着，默认就是开的/);
   assert.equal(route('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex e hi').permissionDecision, 'deny');
   const q = route('codex queue --thread abc --message hi');
   assert.match(q.permissionDecisionReason, /pigeon\.mjs" send/);
+  assert.match(q.permissionDecisionReason, /“统一走包装层”开着，默认就是开的/);
 });
 
 test('route-codex：放行走 pigeon.mjs 的命令，以及无关命令', () => {

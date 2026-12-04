@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/route-codex.mjs\""
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/node-hook.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/route-codex.mjs\""
           }
         ]
       }
@@ -50,7 +50,7 @@
           },
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/prompt-hint.mjs\""
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/node-hook.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/prompt-hint.mjs\""
           }
         ]
       }

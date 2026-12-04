@@ -99,9 +99,15 @@ export const CODEX_DEFAULTS = {
   model: '',
   effort: '',
   sandbox: 'auto',
-  timeoutMin: 10,
+  timeoutMin: 0, // 0 或没写：按任务类型（见 TIMEOUT_BY_KIND）；写了正数就所有类型都用它
   maxConcurrent: 2,
   summaryChars: 300,
+};
+// pigeon run 没设超时时按任务类型给的默认分钟数：写代码、审查要读要改的多，常要七八分钟以上；生图和其他是短活
+export const TIMEOUT_BY_KIND = { code: 30, review: 30, image: 10, general: 10 };
+export const timeoutMinFor = (kind, codex = {}) => {
+  const n = Number(codex.timeoutMin);
+  return n > 0 ? n : (TIMEOUT_BY_KIND[kind] || TIMEOUT_BY_KIND.general);
 };
 // crossTimeoutSec：跨设备发送等用户确认多少秒；pauseMaxMin：暂停时一条消息最多排多久（插件自己的约定，见 post.mjs）
 export const POST_DEFAULTS = { relayThread: '', relayByHost: {}, relayUsed: [], maxHops: 10, waitTimeoutMin: 10, confirmRemote: true, askRelay: true, crossTimeoutSec: 90, pauseMaxMin: 120 };

@@ -45,12 +45,12 @@ if (!hit) process.exit(0);
 
 const reason = hit === 'queue'
   ? [
-    'Pigeon：请不要直接用 codex queue 给 Codex 对话发消息，改用 pigeon send（用户在设置里开了"统一走包装层"）。',
+    'Pigeon：请不要直接用 codex queue 给 Codex 对话发消息，改用 pigeon send（Pigeon 设置里的“统一走包装层”开着，默认就是开的）。',
     `node "${wrapper}" send --to <对话id或标题> "<要说的话>"（远程对话写成 <对话>@<设备>；先用 node "${wrapper}" lofts 看有哪些对话）`,
     'pigeon send 会记任务记录、在后台等回信、防止 agent 之间无限传话。详细流程见 pigeon:pigeon-post skill。',
   ]
   : [
-    'Pigeon：请不要直接调用 Codex，改用包装层（用户在设置里开了"统一走包装层"）。',
+    'Pigeon：请不要直接调用 Codex，改用包装层（Pigeon 设置里的“统一走包装层”开着，默认就是开的）。',
     `把任务说明写进一个临时文件，然后用 Bash 在后台运行：node "${wrapper}" run --kind <image|code|review|general> --title "<短标题>" --cwd <项目目录> --brief-file <说明文件>`,
     '需要临时任务（不在 Codex 应用里留记录）时加 --temp。详细流程见 pigeon:codex-delegation skill。',
   ];

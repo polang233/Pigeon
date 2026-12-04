@@ -94,7 +94,12 @@ export function dshEvent(line) {
   if (e.type === 'text') return { text: String(e.text || '') };
   if (e.type === 'final') {
     const ok = !e.reason || e.reason.kind === 'completed';
-    return { final: String(e.text || ''), session: e.sessionId || '', ...(ok ? {} : { error: `没有正常结束（${e.reason.kind}${e.reason.message ? '：' + e.reason.message : ''}）` }) };
+    // 原因可能在 reason.message，也可能在 reason.error.message（比如没配模型的 key：code 是 MISSING_CREDENTIAL）
+    const r = e.reason || {}, msg = r.message || (r.error && r.error.message) || '', code = r.error && r.error.code;
+    const error = code === 'MISSING_CREDENTIAL'
+      ? '还没配模型的 API key：打开 DeepSeek Harness，在模型页填上 key 再试'
+      : `没有正常结束（${r.kind}${msg ? '：' + msg : ''}）`;
+    return { final: String(e.text || ''), session: e.sessionId || '', ...(ok ? {} : { error }) };
   }
   if (e.type === 'error') return { error: String(e.message || e.error || '出错了') };
   return null;

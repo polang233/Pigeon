@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import { whyOf } from './meta.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
-import { HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy } from './common.mjs';
+import { HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy, TIMEOUT_BY_KIND, timeoutMinFor } from './common.mjs';
 
 const ASPECT = { square: '正方形（1:1）', landscape: '横版（3:2）', portrait: '竖版（2:3）' };
 const KINDS = ['image', 'code', 'review', 'general'];
@@ -99,16 +99,22 @@ export async function run(args) {
   const { codex: s, appOnline } = await loadSettings();
   const bin = codexBin();
   if (!bin) { console.log('Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。请改用子代理或自己完成。'); return 3; }
+  if (!process.env.OPENAI_API_KEY && !fs.existsSync(path.join(codexHome(), 'auth.json'))) {
+    console.log('Codex 还没登录。先打开 ChatGPT 桌面应用登录一次，或在终端运行 codex login，再派活。这次没有派出去。');
+    return 3;
+  }
 
   const taskId = 'pg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const title = oneLine(args.title || brief.split('\n')[0], 28);
-  const timeoutMs = Math.max(1, Number(s.timeoutMin) || 10) * 60000;
+  const timeoutMin = timeoutMinFor(kind, s);
+  const timeoutMs = timeoutMin * 60000;
   const t0 = Date.now();
 
-  fs.mkdirSync(runsDir(), { recursive: true });
+  fs.mkdirSync(runsDir(), { recursive: true, mode: 0o700 });
+  fs.chmodSync(runsDir(), 0o700);
   pruneArtifacts();
   if (!(await waitForSlot(Math.max(1, Number(s.maxConcurrent) || 2), taskId, t0 + timeoutMs))) {
-    console.log(`Codex 排队超时：等了 ${s.timeoutMin} 分钟仍没有空位。`); return 2;
+    console.log(`Codex 排队超时：等了 ${timeoutMin} 分钟仍没有空位。`); return 2;
   }
 
   // 这次任务保不保留会话：命令行 --temp / --keep 优先，其次是设置
@@ -138,9 +144,9 @@ export async function run(args) {
   const saveMeta = (patch = {}) => {
     Object.assign(meta, patch, { updated: Date.now() });
     try {
-      fs.mkdirSync(runsDir(), { recursive: true });
+      fs.mkdirSync(runsDir(), { recursive: true, mode: 0o700 });
       const tmp = `${metaFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(meta));
+      fs.writeFileSync(tmp, JSON.stringify(meta), { mode: 0o600 });
       fs.renameSync(tmp, metaFile);
     } catch {}
   };
@@ -161,7 +167,7 @@ export async function run(args) {
   await report({ phase: 'start', task_id: taskId, title, kind, prompt: oneLine(brief, 160), cwd, model, temp: !keep, why });
   if (kind === 'image') report({ phase: 'activity', task_id: taskId, activity: 'image' });
 
-  const log = fs.createWriteStream(logFile);
+  const log = fs.createWriteStream(logFile, { mode: 0o600 });
   log.on('error', e => errs.push('写运行记录失败：' + oneLine(e.message, 120)));
   // stdin 必须关掉，否则 codex exec 会一直等“更多输入”
   // PIGEON_TASK_ID 给 Codex 自己的 hook 认任务
@@ -205,27 +211,39 @@ export async function run(args) {
   await new Promise(r => log.end(r));
   } finally { releaseSlot(taskId); }
 
-  try { const m = fs.readFileSync(lastFile, 'utf8').trim(); if (m) lastMsg = m; } catch {}
+  try {
+    fs.chmodSync(lastFile, 0o600);
+    const m = fs.readFileSync(lastFile, 'utf8').trim();
+    if (m) lastMsg = m;
+  } catch {}
   const files = kind === 'image' ? collectImages(threadId, cwd, s, t0) : [];
   // Codex 有时这一轮失败了还是退出码 0：看到 turn.failed / error 就算出错
   const ok = code === 0 && !timedOut && !failed;
   const status = ok ? 'done' : 'failed';
-  const summary = oneLine(timedOut ? `超时：${s.timeoutMin} 分钟内没完成` : ok ? lastMsg : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
+  const noImages = ok && kind === 'image' && files.length === 0;
+  const summary = oneLine(timedOut ? `超时：${timeoutMin} 分钟内没完成` : ok ? lastMsg : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
 
   saveMeta({ status, summary, files, thread: threadId || meta.thread, ended: Date.now(), ...(usage ? { usage } : {}), ...(model ? { model } : {}) });
   await report({ phase: 'end', task_id: taskId, status, summary, files, thread_id: threadId, usage, model });
   if (ok && threadId && keep && openWhen === 'end') { try { execFileSync('open', [`codex://threads/${threadId}`]); } catch {} }
 
-  const lines = [
-    `${ok ? 'Codex 完成' : timedOut ? 'Codex 超时' : 'Codex 出错'}（用时 ${fmtDur(Date.now() - t0)}）`,
-    `摘要：${summary || '（没有回复）'}`,
-  ];
-  if (files.length) lines.push(`产出文件：\n${files.map(f => '  ' + f).join('\n')}`);
-  if (threadId) lines.push(keep ? `Codex 会话：codex://threads/${threadId}（保留在 Codex 应用里，可以接着聊）` : 'Codex 会话：临时任务，没有保留');
-  if (usage) lines.push(`用量：输入 ${usage.input_tokens}（缓存 ${usage.cached_input_tokens || 0}），输出 ${usage.output_tokens}`);
-  lines.push(`完整记录：${logFile}`);
-  if (!appOnline) lines.push('提示：Pigeon 应用没开，这次没有画面，设置用的是保存的值或默认值。');
-  console.log(lines.join('\n'));
+  if (args.json) {
+    console.log(JSON.stringify({ id: taskId, status, summary, files, thread_id: threadId, usage, log_file: logFile, ...(noImages ? { warning: 'no_images' } : {}) }));
+  } else {
+    const outcome = noImages ? 'Codex 结束了，但没有产出图片' : ok ? 'Codex 完成' : timedOut ? 'Codex 超时' : 'Codex 出错';
+    const lines = [
+      `${outcome}（用时 ${fmtDur(Date.now() - t0)}）`,
+      `摘要：${summary || '（没有回复）'}`,
+    ];
+    if (noImages) lines.push(`没在 ${path.resolve(cwd, s.imageDir)} 里找到这次新生成的图。可以看摘要和完整记录，确认 Codex 有没有调用生图，需要的话换个说法重派。`);
+    if (files.length) lines.push(`产出文件：\n${files.map(f => '  ' + f).join('\n')}`);
+    if (threadId) lines.push(keep ? `Codex 会话：codex://threads/${threadId}（保留在 Codex 应用里，可以接着聊）` : 'Codex 会话：临时任务，没有保留');
+    if (usage) lines.push(`用量：输入 ${usage.input_tokens}（缓存 ${usage.cached_input_tokens || 0}），输出 ${usage.output_tokens}`);
+    lines.push(`完整记录：${logFile}`);
+    if (!appOnline) lines.push('提示：Pigeon 应用没开，这次没有画面，设置用的是保存的值或默认值。');
+    console.log(lines.join('\n'));
+  }
+  if (noImages) return 4;
   return ok ? 0 : timedOut ? 2 : 1;
 }
 
@@ -268,7 +286,7 @@ export async function settingsCmd() {
     `- 对话记录：${keepOf(s) ? '保留到 Codex 应用' : '临时任务，不保留'}${keepOf(s) ? OPEN_WHEN[openWhenOf(s)] : ''}；单次可用 --temp / --keep 改`,
     `- 统一走包装层：${s.routeAll !== false ? '是（直接跑 codex exec 会被拦下）' : '否'}`,
     `- 模型：${s.model || 'Codex 默认'}；推理档位：${s.effort || 'Codex 默认'}；沙箱：${s.sandbox === 'auto' ? '按任务类型自动' : s.sandbox}`,
-    `- 超时 ${s.timeoutMin} 分钟；同时最多 ${s.maxConcurrent} 个；摘要最长 ${s.summaryChars} 字`,
+    `- 超时：${Number(s.timeoutMin) > 0 ? `${s.timeoutMin} 分钟（自己设的，所有类型都用它）` : `按任务类型，写代码、审查 ${TIMEOUT_BY_KIND.code} 分钟，生图和其他 ${TIMEOUT_BY_KIND.image} 分钟`}；同时最多 ${s.maxConcurrent} 个；摘要最长 ${s.summaryChars} 字`,
     '送信（send / new）：',
     `- 中继站对话：${post.relayThread || '还没设置（远程发送要先 pigeon relay use <对话id|latest>）'}`,
     `- 往返上限：${post.maxHops} 程；等待超时：${post.waitTimeoutMin} 分钟`,
@@ -277,6 +295,25 @@ export async function settingsCmd() {
   ];
   console.log(lines.join('\n'));
   return 0;
+}
+
+function claudeDesktopCommand() {
+  const dir = path.join(HOME, 'Library/Application Support/Claude/claude-code');
+  const entries = d => { try { return fs.readdirSync(d); } catch { return []; } };
+  const versions = entries(dir).filter(v => /^\d+\.\d+\.\d+$/.test(v))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  for (const version of versions) {
+    const release = path.join(dir, version);
+    for (const hash of entries(release)) {
+      const p = path.join(release, hash, 'claude.app/Contents/MacOS/claude');
+      try {
+        if (!fs.statSync(p).isFile()) continue;
+        fs.accessSync(p, fs.constants.X_OK);
+        return `Claude 桌面应用自带（${p}）`;
+      } catch {}
+    }
+  }
+  return fs.existsSync('/Applications/Claude.app') ? '没在 PATH 里，可以在 Claude 桌面应用的 Code 页里用' : '没找到命令';
 }
 
 function claudeSetup() {
@@ -288,7 +325,7 @@ function claudeSetup() {
   }
   const read = f => { try { return fs.readFileSync(path.join(claudeDir, f), 'utf8'); } catch { return ''; } };
   const plugin = /"pigeon(@|")/.test(read('plugins/installed_plugins.json')) || /forward\.sh/.test(read('settings.json') + read('settings.local.json'));
-  return { cmd, plugin };
+  return { cmd: cmd || claudeDesktopCommand(), plugin };
 }
 
 export async function doctor() {
@@ -303,7 +340,7 @@ export async function doctor() {
   const agyLive = agyApp ? agyHub() : null;
   const lines = [
     `Node.js：${process.version}${zstdOk ? '' : '（提示：低于 v22.15，读取 DeepSeek Harness 对话需要 v22.15+）'}`,
-    `Claude Code：${claude.cmd || '没找到命令'}；Pigeon 插件/hook：${claude.plugin ? '已配置' : '未检测到（请在 Claude Code 里安装 pigeon 插件）'}`,
+    `Claude Code：${claude.cmd}；Pigeon 插件/hook：${claude.plugin ? '已配置' : '未检测到（请在 Claude Code 里安装 pigeon 插件）'}`,
     `codex 命令：${bin || '没找到'}`,
     `Codex 登录：${fs.existsSync(path.join(codexHome(), 'auth.json')) ? '已登录（有 auth.json）' : '没找到登录信息'}`,
     `Codex 桌面应用：${codexAppRunning() ? '在运行' : '没开（本机消息会排队等它打开；远程发送用不了）'}`,
