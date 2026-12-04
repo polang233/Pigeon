@@ -217,6 +217,10 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 | `~/.pigeon/journal.json` | 任务记录。插件写，应用读。保留最近 7 天。 |
 | `~/.pigeon/lofts.json` | 设备和对话的缓存。插件写，应用读。 |
 | `~/.pigeon/runs/` | `pigeon run` 的记录。 |
+| `~/.pigeon/changes/` | Pigeon 改过的别的应用的文件：一笔一个 `<id>.json`，加 `<id>.before`、`<id>.after` 原文。插件和应用都写，见「Pigeon 改过的文件」。 |
+| `~/.pigeon/pigeon-mcp` | MCP 入口脚本（`0755`），应用维护，指向“应用程序”里那份 `mcp.mjs`。 |
+| `~/.pigeon/mcp-seen.json` | 每家最近一次和 MCP 服务握手：`{ "<agent>": { at, clientName, clientVersion, place, from, protocol } }`，认不出的记在 `_unknown`。MCP 服务写，“试一下”读。 |
+| `~/.pigeon/reads.jsonl` | 经 MCP 读别家对话的记录，一行一次：`{ at, reader, agent, id, title, count, masked }`。 |
 | `~/Library/Application Support/Pigeon/settings.json` | 设置，应用写。 |
 
 `journal.json`：
@@ -308,7 +312,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 - `preview` 只在第一条里带（最多 80 字）；`answer_preview` 只在 `home` 那条里带（最多 160 字）。
 - `new` 类型的消息，`to.session` 在对方对话建好之前是空串，建好后的事件里补上。
 - 应用端把超过 2 小时没有任何新消息的消息视为过期，不再计入"进行中"的数字。
-- 发件人 `from.agent`：优先识别统一 MCP 等传来的 `PIGEON_FROM_AGENT`（`codex` / `antigravity` / `cursor` / `deepseek` / `claude` / `you`），其次环境变量 `CLAUDE_CODE_SESSION_ID` 存在时是 `claude`，否则是 `you`。
+- 发件人 `from.agent`：优先识别统一 MCP 等传来的 `PIGEON_FROM_AGENT`（`codex` / `antigravity` / `cursor` / `deepseek` / `claude` / `you`，以及描述里后加的 `gemini`、`windsurf`、`copilot`、`cline` 和自己接的 `x-<名字>`），其次环境变量 `CLAUDE_CODE_SESSION_ID` 存在时是 `claude`，否则是 `you`。经 MCP 来的 Claude（桌面应用）和别家一样看是不是指挥；经插件来的 Claude Code 照旧不问。
 
 ### 新增的 HTTP 接口
 
@@ -464,7 +468,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 | 事情 | 当前实现 |
 |---|---|
-| 指挥 | 本机的 Claude Code 或你自己；开启统一 MCP 后，Codex / Antigravity / Cursor 也可读规则并主动派活 |
+| 指挥 | 你自己，或任何一家已添加、能发出的 agent（Claude Code 经插件；Codex、Antigravity、Cursor、Gemini CLI……经 MCP） |
 | 接活 | 本机和远程电脑上的 Codex，以及本机的 DeepSeek Harness、Antigravity；Cursor 暂不支持收活 |
 | 等你的一队 | 跨设备发送（`cross`）；经统一 MCP 来、又不是指挥的 agent 派活（`relay`，本机的也问，等待上限同 `crossTimeoutSec`）；`split` 接口留着，还不会产生 |
 | 添加设备 | "Codex 应用内"经中继站读取远程电脑；SSH、经 magpie 暂置灰 |
@@ -643,12 +647,91 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 - `perch.hotkey`：布尔值，是否开启全局快速派活热键（默认 `true`）。
 - `perch.hotkeySpec`：字符串，全局热键规格（默认 `"opt+space"`，支持 `ctrl` / `opt` / `shift` / `cmd` 搭配字母、数字、`space` / `return` / `tab` / `f1`–`f12`）。
 
-### 统一 Pigeon MCP 与配置接口
+### 统一 Pigeon MCP 与配置接口（旧接口）
 
 | 请求 | 说明 |
 |---|---|
 | `GET /api/mcp` | 返回包装脚本路径 `~/.pigeon/pigeon-mcp`、`mcp.mjs` 路径、`nodeOk`，以及 `clients`（`codex`、`antigravity`、`cursor`）各自的 `{ installed, configPath, detail }` |
-| `POST /api/mcp` | 请求体 `{ "client": "codex" \| "antigravity" \| "cursor", "enable": true \| false }`。开启时生成/更新 `~/.pigeon/pigeon-mcp`（`0755`），保留其他已有配置安全写入对应客户端配置文件；关闭时仅移除 `pigeon` 条目。成功回 `200` 并通过 SSE 广播 `{"type":"mcp","mcp":{...}}`；JSON 格式损坏或参数非法回 `400` |
+| `POST /api/mcp` | 请求体 `{ "client": "codex" \| "antigravity" \| "cursor", "enable": true \| false }`。现在等于添加、移除那一家（`pigeon agents add|remove`，只加只删那一项、记台账）。成功回 `200` 和上面的状态，广播 `{"type":"mcp",…}` 和 `{"type":"agents"}`；参数非法、配置读不懂回 `400`。网页已经不用它，留给老的命令行和脚本 |
+
+### 接入 agent（0.6 起）
+
+接入页不再固定列出几家加开关，而是“添加”：每家一份描述（插件的 `plugin/scripts/lib/catalog.mjs`：名字、颜色、怎么检测、命令行和桌面端各自的配置文件、格式、容器键、能不能接活），改配置、记台账、迁移都在插件里（`plugin/scripts/lib/connect.mjs`），应用只是调命令行：
+
+| 请求 | 命令行 | 说明 |
+|---|---|---|
+| `GET /api/agents` | `pigeon agents list --json` | `{ wrapper, wrapperOk, lead, agents: [...], custom: [...], other, unknownSeen }`。`agents` 每家：描述里的字段（`id`、`name`、`short`、`color`、`letter`、`blurb`、`receive`、`places`）加 `detected`、`detectedBy`、`added`（设置里的 `agents.<id>.added`）、`prefs`（`{ send, read }`）、`seen`（`mcp-seen.json` 里它那一条）、`status`（每个位置：`{ kind, file, fileExists, present, ours, identity, old, error? }`，`old` 是没有 `--place` 的旧写法）。`custom` 是“别的客户端”里自己起名的，带 `snippets` |
+| `POST /api/agents/plan` | `pigeon agents plan <id> [--places a,b] [--name 名字] --json` | 不写，只算：`{ ok, agent, name, files: [{ place, label, file, kind, before, after, exists, already, same, restart }], manual: [{ id, label, how, commands, json?, toml?, command? }] }`。`agent` 是 `other` 时按 `name` 起 `x-<名字>`，`files` 为空 |
+| `POST /api/agents/add` | `pigeon agents add <id> [--places] [--send] [--read] [--name] --json` | 先由应用写好入口脚本，再逐个位置只加那一项、记台账，最后在设置里记 `agents.<id>.added = { at, places, by }`、`agents.<id>.mcp`。回 `{ ok, agent, results: [{ place, file, ok, changed, change, error? }], manual }`，广播 `{"type":"agents"}` |
+| `POST /api/agents/remove` | `pigeon agents remove <id> [--places] --json` | 只去掉 Pigeon 加的那一项（加的时候是 Pigeon 新建的容器、文件也一并去掉，原来是空白文件就写回那几个空白），设置里 `added` 置 `null`，别的设置留着 |
+| `POST /api/agents/test` | `pigeon agents test <id> --json` | 经入口脚本自己当一回 MCP 客户端握手：`{ ok, server, tools, who, seen, error? }`。“试一下”自己的握手不记进 `mcp-seen.json` |
+
+请求体都是 `{ agent, places?, name?, send?, read? }`。`agent` 只收小写字母、数字、连字符；`places` 里不能有逗号、不能以 `-` 开头。退出码 0 → `200`，64 → `400`，别的非 0 → `409`（照样回 JSON，里面有 `error`），命令没回 JSON → `500`。
+
+要加的那一项（JSON 文件是 `<容器>.pigeon`，Codex 是 `[mcp_servers.pigeon]` 表）：
+
+```json
+{ "command": "/Users/<你>/.pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
+```
+
+VS Code 的多一个 `"type": "stdio"`。改的规矩（`plugin/scripts/lib/cfgedit.mjs`）：按文字改，只动这一项和它旁边那个逗号；缩进、换行（`\n` / `\r\n`）照原文件；注释、键的顺序、别的服务原样；已有 `pigeon` 就原位换值；是链接就改它指向的文件，权限照旧。读不懂的（坏 JSON、容器不是对象、重复的键、TOML 里用别的写法写了 pigeon）不改，回错。
+
+几个位置：
+
+| 一家 | 位置 | 文件 |
+|---|---|---|
+| Claude | `plugin`（手动：装插件） / `desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` 的 `mcpServers` |
+| Codex | `config`（应用和命令行共用） | `$CODEX_HOME/config.toml` |
+| DeepSeek Harness | `mcp`（手动，可选） | 配置文件位置没有公开说明，给命令自己加 |
+| Antigravity | `config` | `~/.gemini/config/mcp_config.json` 的 `mcpServers` |
+| Cursor | `config` | `~/.cursor/mcp.json` 的 `mcpServers` |
+| Gemini CLI | `config` | `~/.gemini/settings.json` 的 `mcpServers` |
+| Windsurf | `config` | `~/.codeium/windsurf/mcp_config.json` 的 `mcpServers` |
+| GitHub Copilot（VS Code） | `config` | `~/Library/Application Support/Code/User/mcp.json` 的 `servers` |
+| Cline | `config` | `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` 的 `mcpServers` |
+
+设置里新加的字段：
+
+- `agents.<id>.added`：`{ at, places: [...], by: "app" | "cli" | "migrated" }`，`null` 或没有是没添加。`<id>` 是描述里的 id（DeepSeek Harness 是 `deepseek`），自己接的是 `x-<名字>`，还多 `name`、`custom: true`。
+- `agents.<id>.mcp`：`{ send: "ask" | "yes" | "no", read: "off" | "masked" }`，默认 `ask`、`off`。`send` 是它不是指挥时经 MCP 往外派活：`ask` 先排进等你的一队（`relay`），`yes` 直接派，`no` 拒绝；往别的电脑发照样先问你。`read` 是能不能用 `pigeon_conversation` 读别家的对话。
+- `connect.v`：`1` 表示 0.5.0 及以前的“开关”已经迁移过。第一次读 agent 列表时，把检测到的 Claude Code、Codex、DeepSeek Harness、Antigravity 和配置里已经有 `pigeon` 的几家记成已添加（`by: "migrated"`），`devices.off` 这些原来的设置不动；迁移只做一次，之后移除的不会又冒出来。
+- `lead.agent` 可以是任何一家已添加、能发出的（配置里那一项在）的 agent，比如 `gemini`。
+
+### Pigeon 改过的文件
+
+每一次改别的应用的文件（添加、移除 agent，开关 Codex 事件回调，还原）都先存原文、再记一笔，放在 `~/.pigeon/changes/`，不在别人的目录里留备份：
+
+```json
+{ "v": 1, "id": "20261204-211123-f8112c", "at": 1796389883796, "file": "~/.cursor/mcp.json", "real": "/Users/you/.cursor/mcp.json",
+  "by": "app", "agent": "cursor", "place": "config", "why": "添加 Cursor：……", "op": "add", "effect": "add",
+  "kind": "json", "container": ["mcpServers"], "name": "pigeon", "value": { "command": "…", "args": ["…"] },
+  "created": { "file": false, "container": false, "levels": 0 },
+  "before": { "exists": true, "sha": "…", "size": 120, "mode": 384 }, "after": { "exists": true, "sha": "…", "size": 260 },
+  "restoredBy": "20261204-211142-665a2e", "restoredAt": 1796389902000 }
+```
+
+`op`：`add`、`remove`、`restore`、`legacy`（0.5.0 之前的 `.pigeon-bak`，第一次用台账时挪进来，原文件旁边的删掉）。`effect` 是这一笔对 Pigeon 那一项做了什么（`add` / `remove`），还原时据此只撤那一项。`kind`：`json`、`toml`、`hooks`（应用写的 Codex 事件回调，`value.script` 是转发脚本路径）、`legacy`。最多留 300 笔。
+
+| 请求 | 命令行 | 说明 |
+|---|---|---|
+| `GET /api/changes` | `pigeon changes list --json` | `{ ok, changes: [...] }`，新的在前，每笔多一个 `now`：`same` 文件和改完时一样、`changed` 后来又改过、`gone` 文件不在了、`unknown` 旧备份 |
+| `GET /api/changes/<id>` | `pigeon changes show <id> --json` | 这一笔加 `beforeText`、`afterText`、`currentText`（不存在是 `null`） |
+| `POST /api/changes/<id>/restore` | `pigeon changes restore <id> [--force] --json` | 请求体 `{ force? }`。`now` 是 `same`：整份换回改之前（逐字节，原来没有的文件删掉）；`changed`：只撤 Pigeon 那一项，后来的改动留着；Pigeon 那一项已经不在：不改；旧备份、文件不在了、不知道怎么只撤那一项：要 `force` 才整份换回，不然回 `409` 和 `needForce: true`。回 `{ ok, how: "whole" \| "surgical" \| "nothing", note, entry }`，还原本身也记一笔，广播 `{"type":"agents"}` |
+
+`<id>` 只收 `yyyymmdd-hhmmss-六位十六进制`。还原了一笔“添加”或“移除”后，设置里的 `added.places` 跟着文件现在的样子变。
+
+### 统一 MCP 服务（`pigeon mcp`）
+
+stdio JSON-RPC 2.0，协议版本认 `2025-06-18`、`2025-03-26`、`2024-11-05`。能力：`tools`、`resources`（`subscribe: true`）、`prompts`。
+
+- 认身份：参数 `--client <id> --place <位置>`（添加时写进对方配置）；没有 `--client` 时按握手的 `clientInfo.name` 对描述里的 `clientNames`（`cursor`、`gemini-cli`、`visual studio code`……）。都认不出的不当成你：发件人记成 `you` 但带 `PIGEON_VIA_MCP`，派的活一律先等你放行，当不了指挥。`--probe` 是“试一下”，不记握手。
+- `instructions`：Pigeon 是什么、你是谁、现在谁是指挥、你能不能直接派活、什么时候该派、怎么派，后面接分派规则原文（`dispatch.json` 的 `text`）和能接活的对象。
+- 工具：`pigeon_whoami`、`pigeon_agents`、`pigeon_rules`、`pigeon_lofts`、`pigeon_new`、`pigeon_send`、`pigeon_wait`、`pigeon_read`、`pigeon_conversation`、`pigeon_log`、`pigeon_models`。`pigeon_new`、`pigeon_send` 在这一家 `send` 是 `no` 时回错。`pigeon_wait`（和带 `wait` 的 `pigeon_new`、`pigeon_send`）收到请求里的 `_meta.progressToken` 时每 10 秒发一次 `notifications/progress`（`progress` 是已等的秒数，`message` 是任务现在的状态）。
+- `pigeon_conversation { id, agent?, limit? }`：读这台 Mac 上 Codex、Claude Code、DeepSeek Harness 的一个对话（Antigravity 读不了）。`read` 不是 `masked` 时回错。只给最近 `limit`（默认 20、最多 50）条用户的话和回答，不含工具调用和输出，每条最多 2000 字；先按 `secrets.mjs` 的规则打码，再把 `api_key=…`、`token: …`、`password=…` 这类“名字像密钥、后面一长串”的值打掉。每次读记进 `reads.jsonl`。
+- 资源：`pigeon://rules`、`pigeon://lofts`。订阅 `pigeon://rules` 后 `dispatch.json` 变了发 `notifications/resources/updated`。
+- prompts：`delegate { task, agent? }`（把这件事交给别的 agent）、`status`（看看别的 agent 在干什么）、`rules { text }`（这件事该交给谁）。
+
+没做：应用的本机服务直接给一个 HTTP 的 MCP 端点（给只支持远程 MCP 的客户端）。方案见 `docs/TODO.md`。
 
 ### 界面语言（`GET /api/lang`）
 
@@ -685,8 +768,9 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 |---|---|---|
 | `data` | `~/.pigeon/`（`PIGEON_HOME` 改到别处时另有 `data-custom`，名字里带 pigeon 才删） | 删掉 |
 | `settings` | `~/Library/Application Support/Pigeon/`（设置、`usage.json`） | 删掉 |
-| `backups` | Codex、Antigravity、Cursor 配置旁边的 `*.pigeon-bak` | 删掉 |
-| `mcp-codex` / `mcp-antigravity` / `mcp-cursor` | `~/.codex/config.toml` 的 `[mcp_servers.pigeon]`；`~/.gemini/config/mcp_config.json`、`~/.cursor/mcp.json` 的 `mcpServers.pigeon` | 只去掉这一段（和关开关同一套代码）；`config.toml` 去掉后是空的就删文件 |
+| `changes` | `~/.pigeon/changes/`（台账） | 跟着数据目录删；列出来是让你先去“改过的文件”里还原 |
+| `backups` | 描述里每个配置文件旁边还没挪进台账的旧 `*.pigeon-bak` | 删掉 |
+| `mcp-<id>`（几个位置的是 `mcp-<id>-<位置>`） | 描述里每个配置文件里 Pigeon 加的那一项；Codex、Antigravity、Cursor 一直列着，别的有了才列（插件的 `pigeon agents footprint`） | 只去掉那一项（`pigeon agents remove --all --keep-added --drop-shell`，和“移除”同一套）；去掉后只剩空壳（空 TOML、`{}`、只剩一个空容器）就删文件。没有 node 时退回应用里只认三家的老办法 |
 | `codex-hooks` | `~/.codex/hooks.json` 里指向 `~/.pigeon/codex-hook.sh` 的条目 | 只去掉这几条；去掉后只剩 `{}` 就删文件 |
 | `login` | 登录项（`SMAppService.mainApp`） | 取消 |
 | `prefs` | `~/Library/Preferences/dev.polang.pigeon.plist` | 删掉（真主目录时还 `defaults delete`） |

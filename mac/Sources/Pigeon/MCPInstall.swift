@@ -78,6 +78,17 @@ enum MCPInstall {
         try? writeWrapper(nodePath: nodePath, scriptPath: script.url.path)
     }
 
+    /// 添加 agent 前先写好入口脚本。写不了时回一句给人看的原因
+    static func prepareWrapper(scriptsDir: URL?) -> String? {
+        guard let nodePath = Detector.which("node"), !nodePath.isEmpty else { return "没找到 node，写不了 MCP 入口脚本：先装 Node.js" }
+        guard let script = stableScript(scriptsDir: scriptsDir) else { return "没找到 mcp.mjs，写不了 MCP 入口脚本" }
+        if script.transient { return "Pigeon 现在是从安装包里或临时位置打开的，关掉后路径就没了。先把 Pigeon 拖进“应用程序”再添加" }
+        do { try writeWrapper(nodePath: nodePath, scriptPath: script.url.path) } catch {
+            return switch error { case let .io(m): m }
+        }
+        return nil
+    }
+
     static func statusObject(scriptsDir: URL?) -> [String: Any] {
         let nodePath = Detector.which("node") ?? ""
         let script = scriptURL(scriptsDir: scriptsDir)?.path ?? ""

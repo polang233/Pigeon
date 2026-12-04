@@ -140,7 +140,20 @@ enum DataReset {
 
     // MARK: 清单
 
-    static func inventory(busy: Int = 0) -> [String: Any] {
+    /// 插件那边按 catalog.mjs、台账算出来的：别的应用的配置里 Pigeon 加的那一项、台账几笔、旧备份在哪（`pigeon agents footprint`）。
+    /// 没有 node 或插件脚本时是 nil，退回只认 Codex、Antigravity、Cursor 三家的老办法
+    static func footprint(scripts: URL?) -> [String: Any]? {
+        guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
+        var env = ProcessInfo.processInfo.environment
+        env["PIGEON_HOME"] = Paths.dataDir.path
+        let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "footprint", "--json"],
+                           stdin: nil, environment: env, cwd: home, timeout: 20)
+        guard r.status == 0, let obj = (try? JSONSerialization.jsonObject(with: r.stdout)) as? [String: Any], obj["items"] is [Any] else { return nil }
+        return obj
+    }
+
+    static func inventory(busy: Int = 0, scripts: URL? = nil) -> [String: Any] {
+        let fp = footprint(scripts: scripts)
         var items: [Item] = []
         let sys = touchesSystem
         let sysNote = !realHome ? tr("data.sys.testHome")
@@ -170,12 +183,24 @@ enum DataReset {
         let sm = measure(settingsDir)
         items.append(Item(id: "settings", group: "ours", title: tr("data.item.settings"), what: tr("data.item.settings.what"),
                           paths: [settingsDir.path], action: .delete, exists: exists(settingsDir), size: sm.size, count: sm.files))
-        let backups = configBackups.filter(exists)
-        items.append(Item(id: "backups", group: "ours", title: tr("data.item.backups"), what: tr("data.item.backups.what"),
+        if let ch = fp?["changes"] as? [String: Any] {
+            let n = ch["count"] as? Int ?? 0, d = ch["dir"] as? String ?? Ledger.dir.path
+            items.append(Item(id: "changes", group: "ours", title: tr("data.item.changes"), what: tr("data.item.changes.what"),
+                              paths: [d], action: .delete, exists: exists(URL(fileURLWithPath: d)), count: n,
+                              detail: n > 0 ? tr("data.item.changes.detail", ["n": n]) : ""))
+        }
+        let backups = (fp?["backups"] as? [String]).map { $0.map { URL(fileURLWithPath: $0) } } ?? configBackups.filter(exists)
+        items.append(Item(id: "backups", group: "ours", title: tr("data.item.backupsOld"), what: tr("data.item.backupsOld.what"),
                           paths: backups.map(\.path), action: .delete, exists: !backups.isEmpty, count: backups.count))
 
         // 别的应用的配置里我们加的
-        for c in MCPInstall.Client.allCases {
+        for o in fp?["items"] as? [[String: Any]] ?? [] {
+            items.append(Item(id: o["id"] as? String ?? "mcp", group: "others", title: o["title"] as? String ?? "Pigeon MCP",
+                              what: tr("data.item.mcp.whatEntry"), paths: o["paths"] as? [String] ?? [],
+                              action: .strip, exists: o["exists"] as? Bool ?? false,
+                              detail: tr("data.item.mcp.detailRest", ["detail": o["detail"] as? String ?? ""])))
+        }
+        for c in MCPInstall.Client.allCases where fp == nil {
             let f = c.configFile
             items.append(Item(id: "mcp-\(c.rawValue)", group: "others", title: tr("data.item.mcp", ["name": c.displayName]),
                               what: c == .codex ? tr("data.item.mcp.whatCodex") : tr("data.item.mcp.what"),
@@ -330,13 +355,34 @@ enum DataReset {
     /// 退出前做的那部分。返回每一项的结果；退出后要再删一遍的路径放在 `after` 里
     /// 别人的配置里有一处没去掉（写法不认得、文件坏了、写不进去），就整个停下：什么都不删、不退出。
     /// 不然那份配置还指着 ~/.pigeon 里的 pigeon-mcp、codex-hook.sh，删了以后 Codex 每次都报错。此时 after 是 nil
-    static func perform(_ opt: Options) -> (results: [[String: Any]], after: [URL]?) {
+    /// 插件的 `pigeon agents remove --all`：按 catalog.mjs 把每家配置里 Pigeon 那一项去掉（和接入页“移除”同一套），去掉后只剩空壳的删掉。
+    /// 没有 node 时是 nil
+    static func stripViaPlugin(scripts: URL?) -> [[String: Any]]? {
+        guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
+        var env = ProcessInfo.processInfo.environment
+        env["PIGEON_HOME"] = Paths.dataDir.path
+        env["PIGEON_CHANGE_BY"] = "app"
+        let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "remove", "--all", "--keep-added", "--drop-shell", "--json"],
+                           stdin: nil, environment: env, cwd: home, timeout: 60)
+        guard let obj = (try? JSONSerialization.jsonObject(with: r.stdout)) as? [String: Any], let rs = obj["results"] as? [[String: Any]] else {
+            return [["id": "mcp", "ok": false, "detail": "去掉各家配置里的 Pigeon 时出错了：\(r.stderrText.prefix(200))"]]
+        }
+        return rs.filter { ($0["changed"] as? Bool) == true || ($0["ok"] as? Bool) == false }.map { x in
+            let ok = x["ok"] as? Bool ?? false, file = x["file"] as? String ?? ""
+            return ["id": "mcp-\(x["agent"] as? String ?? "")", "ok": ok, "detail": ok ? "去掉了 \(file) 里的 pigeon" : (x["error"] as? String ?? "\(file) 没去掉")]
+        }
+    }
+
+    static func perform(_ opt: Options, scripts: URL? = nil) -> (results: [[String: Any]], after: [URL]?) {
         var out: [[String: Any]] = []
         func note(_ id: String, _ ok: Bool, _ text: String) { out.append(["id": id, "ok": ok, "detail": text]) }
         let fm = FileManager.default
+        let fp = footprint(scripts: scripts)
 
-        // 1. 别人的配置：只去掉我们那一段（和关掉开关时同一套代码）
-        for c in MCPInstall.Client.allCases where MCPInstall.isInstalled(client: c) {
+        // 1. 别人的配置：只去掉我们那一项（和接入页“移除”同一套代码）
+        let viaPlugin = stripViaPlugin(scripts: scripts)
+        out += viaPlugin ?? []
+        for c in MCPInstall.Client.allCases where viaPlugin == nil && MCPInstall.isInstalled(client: c) {
             do {
                 try MCPInstall.uninstall(client: c)
                 note("mcp-\(c.rawValue)", true, tr("data.done.mcp", ["path": c.configFile.path]))
@@ -366,7 +412,7 @@ enum DataReset {
         if let t = try? String(contentsOf: toml, encoding: .utf8), t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, deletable(toml) {
             try? fm.removeItem(at: toml)
         }
-        for c in [MCPInstall.Client.antigravity, .cursor] {
+        for c in [MCPInstall.Client.antigravity, .cursor] where viaPlugin == nil {
             let f = c.configFile
             guard let obj = readJSON(f), deletable(f) else { continue }
             let servers = obj["mcpServers"] as? [String: Any]
@@ -398,7 +444,8 @@ enum DataReset {
         }
 
         // 5. 我们自己的文件
-        var after: [URL] = [pigeonDir, settingsDir, prefsFile] + webData + configBackups
+        let backups = (fp?["backups"] as? [String]).map { $0.map { URL(fileURLWithPath: $0) } } ?? configBackups
+        var after: [URL] = [pigeonDir, settingsDir, prefsFile] + webData + backups
         if let d = customDataDir, customDataDirSafe(d) { after.append(d) }
         if opt.devLeftover { after += devLeftovers }
         after = after.filter { $0 == customDataDir || deletable($0) }
@@ -456,7 +503,7 @@ extension Hub {
         let q = queue
         let hub = self
         DispatchQueue.global(qos: .userInitiated).async {
-            let body = Hub.jsonData(DataReset.inventory(busy: DataReset.busyCount()))
+            let body = Hub.jsonData(DataReset.inventory(busy: DataReset.busyCount(), scripts: hub.pluginScriptsOverride))
             q.async { hub.respondStatus(conn, 200, body, keepAlive: keepAlive) }
         }
     }
@@ -471,7 +518,7 @@ extension Hub {
                                     devLeftover: obj["devLeftover"] as? Bool ?? false)
         let q = queue, quit = quitter, hub = self
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = DataReset.perform(opt)
+            let r = DataReset.perform(opt, scripts: hub.pluginScriptsOverride)
             let quitting = r.after != nil
             let body = Hub.jsonData(["ok": true, "quitting": quitting, "results": r.results])
             let after = r.after

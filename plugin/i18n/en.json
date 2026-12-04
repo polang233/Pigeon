@@ -7,6 +7,12 @@
   "cli.action.unregister": "Unregister",
   "cli.data.app": "The Pigeon app itself: drag it to the Trash if you're done with it",
   "cli.data.backups": "Config file backups (.pigeon-bak)",
+  "cli.data.backupsOld": "Old config backups (.pigeon-bak)",
+  "cli.data.backupsOld.detail": "Left in other apps' folders before 0.5.0; they move into the change record next time you open Connections",
+  "cli.data.changes": {
+    "one": "{n} change with the text from before it (in the data folder and deleted with it; to restore it first, use Connections → Changed files)",
+    "other": "{n} changes with the text from before each (in the data folder and deleted with it; to restore any first, use Connections → Changed files)"
+  },
   "cli.data.claude": "Pigeon plugin in Claude Code (you installed it; the app has never written to ~/.claude)",
   "cli.data.claudeCli": "Add --claude-plugin to have Pigeon remove it with Claude Code's official commands",
   "cli.data.confirm": "Items marked Delete or Remove will be handled. To go ahead, add --yes.",
@@ -99,6 +105,7 @@
   "data.done.files": "Deleted Pigeon's data folder, settings, preferences, web data and config backups",
   "data.done.hooks": "Removed Pigeon's entries from {path}",
   "data.done.mcp": "Removed pigeon from {path}",
+  "data.item.changes": "Record of files Pigeon changed",
   "data.item.data": "Pigeon data folder",
   "data.item.dataCustom": "Pigeon data folder (PIGEON_HOME)",
   "data.item.hooks": "Codex event hooks",

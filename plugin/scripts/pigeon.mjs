@@ -7,6 +7,7 @@ import { run, settingsCmd, doctor } from './lib/run.mjs';
 import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
 import { dataCmd } from './lib/reset.mjs';
+import { agentsCmd, changesCmd } from './lib/agentscmd.mjs';
 import { t } from './lib/i18n.mjs';
 
 // 帮助是给人看的，跟着界面语言走（lib/i18n.mjs）；原文在 plugin/i18n/zh-Hans.json 的 cli.help
@@ -20,6 +21,8 @@ export async function main(argv) {
     case 'settings': return settingsCmd();
     case 'doctor': return doctor();
     case 'data': return dataCmd(args);
+    case 'agents': return agentsCmd(args);
+    case 'changes': return changesCmd(args);
     case 'open':
       if (!args._[0]) { console.error(t('cli.usage.open')); return 64; }
       execFileSync('open', [`codex://threads/${args._[0]}`]);

@@ -74,7 +74,8 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     const inv = (await app.call('GET', '/api/data')).json;
     assert.equal(inv.testHome, true);
     const by = Object.fromEntries(inv.items.map(i => [i.id, i]));
-    for (const id of ['data', 'settings', 'mcp-codex', 'codex-hooks', 'backups']) assert.equal(by[id].exists, true, id);
+    for (const id of ['data', 'settings', 'mcp-codex', 'codex-hooks', 'changes']) assert.equal(by[id].exists, true, id);
+    assert.equal(by.changes.count, 2, '开 MCP、开事件回调各记了一笔');
     assert.match(by.data.detail, /派活记录 2 份/);
     assert.equal(by.login.action, 'manual', '测试环境不动登录项');
     assert.equal(by.images.action, 'keep');

@@ -1,0 +1,169 @@
+// 能接进 Pigeon 的 agent：一家一份描述。接入页的“添加 agent”、改配置、认 MCP 客户端的身份都按这份走，
+// 以后多接一家只在这里加一份。
+//
+// 一家（family）可以有几个“位置”（place）：同一家的命令行和桌面应用配置分开时各算一个位置，身份算同一家。
+// 位置的 kind：
+//   json   往一个 JSON（可以带注释）文件的某个对象里加一项 "pigeon": {...}
+//   toml   往 TOML 文件里加一张 [mcp_servers.pigeon] 表（Codex）
+//   manual Pigeon 不替你改文件：给出命令或那几行，你自己加（Claude Code 的插件、DeepSeek Harness 的 MCP 设置）
+// 路径里的 ~ 是 HOME，$CODEX_HOME 没设时是 ~/.codex。配置位置拿不准的不写进来。
+//
+// receive：Pigeon 能不能把活交给它，以及怎么交（codex-app 经 Codex 应用、cli 经它自己的命令行、none 还不能）。
+// clientNames：MCP 握手时 clientInfo.name 里出现这些字就认成这一家（配置里没写 --client 时才用得上）。
+import os from 'node:os';
+import path from 'node:path';
+
+export const CATALOG = [
+  {
+    id: 'claude', name: 'Claude Code', short: 'Claude', color: '#d97757', letter: 'C',
+    blurb: 'Anthropic 的编程 agent。装 Pigeon 插件后能当指挥、往外派活；桌面应用里的 Claude 也能接 MCP。',
+    receive: 'none', clientNames: ['claude-code', 'claude code', 'claude-ai', 'claude'],
+    detect: { apps: ['Claude.app'], bins: ['claude'], dirs: ['~/.claude'] },
+    places: [
+      { id: 'plugin', label: 'Claude Code（命令行和应用里的）', kind: 'manual', surface: 'cli',
+        how: '装 Pigeon 插件：带 hook、pigeon 命令和两个 skill，它当指挥时每一轮把分派规则写进提示。',
+        commands: ['/plugin marketplace add <Pigeon 应用里的插件目录>', '/plugin install pigeon@pigeon'] },
+      { id: 'desktop', label: 'Claude 桌面应用（聊天）', kind: 'json', surface: 'desktop',
+        file: '~/Library/Application Support/Claude/claude_desktop_config.json', container: ['mcpServers'],
+        detect: { apps: ['Claude.app'] }, restart: '退出 Claude 桌面应用再打开' },
+    ],
+  },
+  {
+    id: 'codex', name: 'Codex', short: 'Codex', color: '#3fc7a4', letter: 'X',
+    blurb: 'OpenAI 的编程 agent。Pigeon 能给它的对话发消息、新开对话；接上 MCP 后它也能往外派活。',
+    receive: 'codex-app', clientNames: ['codex'],
+    detect: { apps: ['ChatGPT.app', 'Codex.app'], bins: ['codex'], dirs: ['$CODEX_HOME'] },
+    places: [
+      { id: 'config', label: 'Codex 应用和 codex 命令行（共用这一份）', kind: 'toml', surface: 'both',
+        file: '$CODEX_HOME/config.toml', table: ['mcp_servers', 'pigeon'], restart: '在 Codex 里新开一个对话' },
+    ],
+  },
+  {
+    id: 'deepseek', name: 'DeepSeek Harness', short: 'DSH', color: '#6f8dff', letter: 'D',
+    blurb: 'DeepSeek 的编程 agent。Pigeon 用它自带的命令行在后台跑活、取回回信，不用改它的配置。',
+    receive: 'cli', clientNames: ['deepseek', 'dsh'],
+    detect: { apps: ['DeepSeek Harness.app'], bins: ['dsh'], dirs: ['~/.dsh'] },
+    places: [
+      { id: 'mcp', label: 'DeepSeek Harness 的 MCP 设置（可选）', kind: 'manual', surface: 'desktop', optional: true,
+        how: '想让它也能往外派活：在它的 MCP 设置里加一个命令行服务，命令填下面这条。它的配置文件在哪没有公开说明，Pigeon 不替你改。',
+        commands: ['<入口> --client deepseek --place mcp'] },
+    ],
+  },
+  {
+    id: 'antigravity', name: 'Antigravity', short: 'AGY', color: '#8ab4f8', letter: 'A',
+    blurb: 'Google 的编程 agent。Pigeon 经它的命令行 agy 或应用派活；接上 MCP 后它也能往外派活。',
+    receive: 'cli', clientNames: ['antigravity', 'agy', 'jetski'],
+    detect: { apps: ['Antigravity.app'], bins: ['agy'], dirs: ['~/.gemini/antigravity'] },
+    places: [
+      { id: 'config', label: 'Antigravity 应用', kind: 'json', surface: 'desktop',
+        file: '~/.gemini/config/mcp_config.json', container: ['mcpServers'], restart: '在 Antigravity 里新开一个对话' },
+    ],
+  },
+  {
+    id: 'cursor', name: 'Cursor', short: 'Cursor', color: '#c3c7d1', letter: 'Cu',
+    blurb: '编辑器里的 agent。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进 Cursor。',
+    receive: 'none', clientNames: ['cursor'],
+    detect: { apps: ['Cursor.app'], bins: ['cursor'], dirs: ['~/.cursor'] },
+    places: [
+      { id: 'config', label: 'Cursor（编辑器和 cursor-agent 命令行共用）', kind: 'json', surface: 'both',
+        file: '~/.cursor/mcp.json', container: ['mcpServers'], restart: '在 Cursor 里新开一个对话' },
+    ],
+  },
+  {
+    id: 'gemini', name: 'Gemini CLI', short: 'Gemini', color: '#4f8df5', letter: 'G',
+    blurb: 'Google 的命令行 agent。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
+    receive: 'none', clientNames: ['gemini-cli', 'gemini'],
+    detect: { bins: ['gemini'], files: ['~/.gemini/settings.json'] },
+    places: [
+      { id: 'config', label: 'Gemini CLI', kind: 'json', surface: 'cli',
+        file: '~/.gemini/settings.json', container: ['mcpServers'], restart: '重新打开 gemini' },
+    ],
+  },
+  {
+    id: 'windsurf', name: 'Windsurf', short: 'Windsurf', color: '#2fb8a3', letter: 'W',
+    blurb: '编辑器里的 agent（Cascade）。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
+    receive: 'none', clientNames: ['windsurf', 'cascade', 'codeium'],
+    detect: { apps: ['Windsurf.app'], dirs: ['~/.codeium/windsurf'] },
+    places: [
+      { id: 'config', label: 'Windsurf', kind: 'json', surface: 'desktop',
+        file: '~/.codeium/windsurf/mcp_config.json', container: ['mcpServers'], restart: '在 Windsurf 的 MCP 面板里点刷新' },
+    ],
+  },
+  {
+    id: 'copilot', name: 'GitHub Copilot（VS Code）', short: 'Copilot', color: '#a371f7', letter: 'Co',
+    blurb: 'VS Code 里 Copilot 的 agent 模式。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
+    receive: 'none', clientNames: ['visual studio code', 'vscode', 'copilot'],
+    detect: { apps: ['Visual Studio Code.app'], bins: ['code'], dirs: ['~/Library/Application Support/Code/User'] },
+    places: [
+      { id: 'config', label: 'VS Code（用户级 MCP 配置）', kind: 'json', surface: 'desktop',
+        file: '~/Library/Application Support/Code/User/mcp.json', container: ['servers'], extra: { type: 'stdio' },
+        restart: '在 VS Code 里打开 Copilot 的 agent 模式，服务列表里会出现 pigeon' },
+    ],
+  },
+  {
+    id: 'cline', name: 'Cline', short: 'Cline', color: '#e6b34a', letter: 'Cl',
+    blurb: 'VS Code 里的 Cline 插件。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
+    receive: 'none', clientNames: ['cline'],
+    detect: { dirs: ['~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev'] },
+    places: [
+      { id: 'config', label: 'Cline（VS Code 插件）', kind: 'json', surface: 'desktop',
+        file: '~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json',
+        container: ['mcpServers'], restart: '在 Cline 的 MCP 面板里重新连一下' },
+    ],
+  },
+];
+
+// “别的支持 MCP 的客户端”：Pigeon 不替你写文件，只给出那几行。自己起的名字记成 x-<名字>
+export const OTHER = { id: 'other', name: '别的支持 MCP 的客户端', color: '#9aa0a6', letter: '?' };
+export const isCustomId = id => /^x-[a-z0-9-]{1,24}$/.test(String(id || ''));
+export const customId = name => {
+  const slug = String(name || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  return slug ? `x-${slug}` : '';
+};
+
+export const familyOf = id => CATALOG.find(f => f.id === id) || null;
+// 旧名字：dsh、agy 这些
+const ALIAS = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude', vscode: 'copilot' };
+export const canonId = v => {
+  const s = String(v || '').trim().toLowerCase();
+  if (!s) return '';
+  if (familyOf(s)) return s;
+  if (ALIAS[s]) return ALIAS[s];
+  if (isCustomId(s)) return s;
+  return '';
+};
+
+// 握手的 clientInfo.name → 哪一家。按描述里写的顺序找，长的词先比（“claude-code”比“claude”具体）
+export function familyFromClientName(name) {
+  const s = String(name || '').toLowerCase();
+  if (!s) return '';
+  let best = '', len = 0;
+  for (const f of CATALOG) for (const n of f.clientNames || []) if (s.includes(n) && n.length > len) { best = f.id; len = n.length; }
+  return best;
+}
+
+export const codexHomeDir = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+export function expand(p) {
+  const s = String(p || '');
+  if (s === '$CODEX_HOME' || s.startsWith('$CODEX_HOME/')) return path.join(codexHomeDir(), s.slice('$CODEX_HOME'.length));
+  if (s === '~' || s.startsWith('~/')) return path.join(os.homedir(), s.slice(1));
+  return s;
+}
+// 给人看的路径：HOME 换成 ~
+export const tilde = p => { const h = os.homedir(); return p === h ? '~' : p.startsWith(h + '/') ? '~' + p.slice(h.length) : p; };
+
+// 这一项写成什么。--client 是哪一家，--place 是哪个位置：服务端靠它认身份
+export function entryValue(family, place, wrapper) {
+  const v = { ...(place.extra || {}), command: wrapper, args: ['--client', family.id, '--place', place.id] };
+  return v;
+}
+export const serverName = 'pigeon';
+
+// 给网页、命令行看的样子（不带函数，不带展开后的路径以外的东西）
+export function publicFamily(f) {
+  return {
+    id: f.id, name: f.name, short: f.short, color: f.color, letter: f.letter, blurb: f.blurb, receive: f.receive,
+    places: f.places.map(p => ({ id: p.id, label: p.label, kind: p.kind, surface: p.surface, optional: !!p.optional,
+      ...(p.file ? { file: tilde(expand(p.file)) } : {}), ...(p.how ? { how: p.how } : {}), ...(p.restart ? { restart: p.restart } : {}) })),
+  };
+}

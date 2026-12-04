@@ -6,7 +6,8 @@ import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById,
 import { targets, routeOf } from '../core/route.js';
 import { kindsIn } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
-import { setAt } from './adapt.js';
+import { setAt, agentsFromWire, fromWire, toWire } from './adapt.js';
+import { CATALOG, FILES, WRAPPER, demoAfter, demoAgents, demoChanges } from '../data/agents-demo.js';
 
 // 界面重画时按当前语言取词，保留状态里原有的字符串接口。
 function setText(row, field, key, vars) {
@@ -15,6 +16,7 @@ function setText(row, field, key, vars) {
 
 export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m }) {
   let seq = 0;
+  const ag = { wire: null, chg: demoChanges(clock()) }; // 演示里的 agent 列表和改过的文件
   const end = s => ({ dev: s.dev, agent: s.agent, session: s.id === 'you' ? '' : s.id });
 
   /* ---------- 任务怎么发出去 ---------- */
@@ -191,6 +193,87 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     setMcp(client, enable) {
       const M = st.MCP || (st.MCP = { clients: {} }); M.clients = { ...M.clients, [client]: { ...(M.clients?.[client] || {}), installed: !!enable } };
       emit('DEV'); return t(enable ? 'demo.mcp.enabled' : 'demo.mcp.disabled', { name: AG[client === 'deepseek' ? 'dsh' : client]?.name || client });
+    },
+    /* ---------- 接入 agent（演示）：在页面上模拟添加、移除、试一下和改过的文件，不碰任何文件 ---------- */
+    reloadAgents() {
+      ag.wire ??= demoAgents(clock());
+      st.AGS = agentsFromWire(ag.wire);
+      // 本机一行行的接入跟着“已添加”走：加了的出现，移除的去掉（原来就有的几家用 mock 里写好的那一行）
+      const home = st.CONN[st.home] || (st.CONN[st.home] = []);
+      for (const f of [...st.AGS.list, ...st.AGS.custom]) {
+        const i = home.findIndex(c => c.a === f.a);
+        if (f.added && i < 0) home.push({ a: f.a, how: ['mcp'], out: 'yes', inn: f.receive === 'none' ? 'nope' : 'yes', on: true, model: '', think: '' });
+        if (!f.added && i >= 0) home.splice(i, 1);
+      }
+      emit('DEV');
+      return st.AGS;
+    },
+    planAgent({ agent, places = [], name = '' }) {
+      if (agent === 'other' || /^x-/.test(agent)) {
+        const id = /^x-/.test(agent) ? agent : 'x-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
+        if (id === 'x-') return { ok: false, error: '给它起个名字（字母或数字），Pigeon 用它认出是谁' };
+        const args = ['--client', id];
+        return { ok: true, agent: id, custom: true, name, files: [], manual: [{ id: 'manual', label: '自己加进它的 MCP 配置',
+          json: JSON.stringify({ mcpServers: { pigeon: { command: WRAPPER, args } } }, null, 2), command: `${WRAPPER} ${args.join(' ')}`,
+          toml: `[mcp_servers.pigeon]\ncommand = "${WRAPPER}"\nargs = ["--client", "${id}"]\n` }] };
+      }
+      const f = CATALOG.find(x => x.id === agent); if (!f) return { ok: false, error: `不认识这个 agent：${agent}` };
+      const pick = f.places.filter(p => p.kind !== 'manual' && (places.length ? places.includes(p.id) : !p.optional));
+      const files = pick.map(p => { const before = FILES[p.file] ?? null; return { place: p.id, label: p.label, file: p.file, kind: p.kind, before, after: demoAfter(f, p, before), exists: before != null, already: false, same: false, restart: p.restart || '' }; });
+      const manual = f.places.filter(p => p.kind === 'manual' && (!places.length || places.includes(p.id) || !p.optional)).map(p => ({ id: p.id, label: p.label, how: p.how || '',
+        commands: f.id === 'claude' ? ['/plugin marketplace add /Applications/Pigeon.app/Contents/Resources/plugin', '/plugin install pigeon@pigeon'] : [`${WRAPPER} --client ${f.id} --place ${p.id}`] }));
+      return { ok: true, agent: f.id, name: f.name, files, manual };
+    },
+    addAgent(body) {
+      const p = be.planAgent(body); if (!p.ok) return p;
+      ag.wire ??= demoAgents(clock());
+      const now = clock(), places = [...p.files.map(x => x.place), ...p.manual.map(x => x.id)];
+      if (p.custom) ag.wire.custom.push({ id: p.agent, name: p.name, custom: true, color: '#9aa0a6', letter: String(p.name).slice(0, 2), receive: 'none', added: { at: now, places: [], by: 'app' }, prefs: { send: body.send || 'ask', read: 'off' }, seen: null, places: [], status: {}, snippets: p.manual[0] });
+      else {
+        const w = ag.wire.agents.find(x => x.id === p.agent);
+        w.added = { at: now, places, by: 'app' }; w.prefs = { ...w.prefs, ...(body.send ? { send: body.send } : {}), ...(body.read ? { read: body.read } : {}) };
+        for (const fp of p.files) { w.status[fp.place] = { ...w.status[fp.place], present: true }; ag.chg.unshift({ id: `demo-${++seq}`, at: now, file: fp.file, why: `添加 ${p.name}：在「${fp.label}」的配置里加上 Pigeon MCP`, agent: p.agent, op: 'add', effect: 'add', now: 'same', beforeText: fp.before, afterText: fp.after }); }
+      }
+      be.reloadAgents(); if (st.CHG) be.loadChanges();
+      return { ok: true, agent: p.agent, results: p.files.map(x => ({ place: x.place, file: x.file, ok: true, changed: true })), manual: p.manual };
+    },
+    removeAgent({ agent }) {
+      ag.wire ??= demoAgents(clock());
+      const c = ag.wire.custom.findIndex(x => x.id === agent);
+      if (c >= 0) ag.wire.custom.splice(c, 1);
+      const w = ag.wire.agents.find(x => x.id === agent);
+      if (w) {
+        for (const [pid, s0] of Object.entries(w.status)) if (s0.present) {
+          s0.present = false; const fp = CATALOG.find(x => x.id === agent).places.find(x => x.id === pid);
+          const before = FILES[fp.file] ?? '';
+          ag.chg.unshift({ id: `demo-${++seq}`, at: clock(), file: fp.file, why: `移除 ${w.name}：去掉「${fp.label}」配置里的 Pigeon MCP`, agent, op: 'remove', effect: 'remove', now: 'same', beforeText: demoAfter(w, fp, before), afterText: before });
+        }
+        w.added = null;
+      }
+      if (st.lead.kind === 'agent' && toWire(st.lead.agent) === agent) { st.lead = { kind: 'you' }; emit('lead'); }
+      be.reloadAgents(); if (st.CHG) be.loadChanges();
+      return { ok: true, agent, results: [] };
+    },
+    testAgent(agent) {
+      const w = (ag.wire?.agents || []).find(x => x.id === agent) || (ag.wire?.custom || []).find(x => x.id === agent);
+      return { ok: true, agent, tools: ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models'], seen: w?.seen || null };
+    },
+    setAgentPref(id, k, v) {
+      ag.wire ??= demoAgents(clock());
+      const w = [...ag.wire.agents, ...ag.wire.custom].find(x => x.id === id); if (w) w.prefs = { ...w.prefs, [k]: v };
+      be.reloadAgents(); return null;
+    },
+    loadChanges() { st.CHG = { ...(st.CHG || {}), list: ag.chg.map(({ beforeText, afterText, currentText, ...e }) => e), busy: false, err: '' }; emit('CHG'); },
+    showChange(id) { const e = ag.chg.find(x => x.id === id); return e ? { ...e, currentText: e.currentText ?? (e.now === 'same' ? e.afterText : e.currentText) } : null; },
+    restoreChange(id, force = false) {
+      const e = ag.chg.find(x => x.id === id); if (!e) return { ok: false, error: '没有这一笔' };
+      if (e.op === 'legacy' && !force) return { ok: false, needForce: true, error: '这是 0.5.0 之前留的旧备份，不知道当时改了哪几行。要整份换回旧的样子（会盖掉之后的改动），请确认后再来' };
+      e.restoredBy = `demo-${++seq}`;
+      const how = e.now === 'same' || e.op === 'legacy' ? 'whole' : 'surgical';
+      ag.chg.unshift({ id: e.restoredBy, at: clock(), file: e.file, why: `还原 ${e.id}：${e.why}`, agent: e.agent, op: 'restore', effect: e.effect === 'add' ? 'remove' : 'add', now: 'same', beforeText: e.currentText ?? e.afterText, afterText: how === 'whole' ? e.beforeText : (e.currentText || '').replace(/,\n\s*"pigeon"[\s\S]*?\n\s*\]\n\s*\}/, '') });
+      if (e.effect === 'add' && e.agent) { const w = ag.wire?.agents.find(x => x.id === e.agent); if (w) for (const s0 of Object.values(w.status)) if (s0.file === e.file) s0.present = false; be.reloadAgents(); }
+      be.loadChanges();
+      return { ok: true, how, note: how === 'whole' ? '文件从那以后没被动过，整份换回了改之前的样子（示例）' : '文件在那之后改过，只撤掉了 Pigeon 加的那几行，别的照现在的样子留着（示例）' };
     },
     loadCodexHooks() { emit('HOOKS'); },
     setCodexHooks(enable) { st.HOOKS = lazy({ ...(st.HOOKS || {}), installed: !!enable, working: !!enable, detail: tk(enable ? 'demo.hooks.received' : 'demo.hooks.notInstalled') }); emit('HOOKS'); return st.HOOKS; },

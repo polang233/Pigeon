@@ -110,7 +110,8 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
     });
     assert.equal(init.result.serverInfo.name, 'pigeon');
     assert.equal(init.result.protocolVersion, '2025-03-26');
-    assert.match(init.result.instructions, /当前身份：codex/);
+    assert.match(init.result.instructions, /你是：Codex/);
+    assert.match(init.result.instructions, /你就是指挥/);
     assert.match(init.result.instructions, /派活建议：复审改动交给本机 DeepSeek Harness/);
 
     // 2. notification (no response emitted) + ping + tools/list
@@ -120,7 +121,7 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
 
     const list = await client.call({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     const names = list.result.tools.map(t => t.name);
-    assert.deepEqual(names, ['pigeon_rules', 'pigeon_lofts', 'pigeon_send', 'pigeon_new', 'pigeon_wait', 'pigeon_read', 'pigeon_log', 'pigeon_models']);
+    assert.deepEqual(names, ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models']);
 
     // 3. resources/list & resources/read
     const resList = await client.call({ jsonrpc: '2.0', id: 4, method: 'resources/list' });

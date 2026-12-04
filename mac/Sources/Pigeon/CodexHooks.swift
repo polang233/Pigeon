@@ -51,7 +51,7 @@ enum CodexHooks {
             groups.append(["hooks": [["type": "command", "command": command]]])
             root[event] = groups
         }
-        try writeHooks(root)
+        try writeHooks(root, effect: "add")
     }
 
     static func uninstall() throws(Failure) {
@@ -60,7 +60,7 @@ enum CodexHooks {
             let groups = strip(root[event])
             root[event] = groups.isEmpty ? nil : groups
         }
-        try writeHooks(root)
+        try writeHooks(root, effect: "remove")
     }
 
     // MARK: 文件
@@ -91,18 +91,26 @@ enum CodexHooks {
         return obj["hooks"] as? [String: Any] ?? [:]
     }
 
-    private static func writeHooks(_ hooks: [String: Any]) throws(Failure) {
+    /// 写之前、写之后都记进台账（~/.pigeon/changes），接入页“改过的文件”里能看对比、能还原
+    private static func writeHooks(_ hooks: [String: Any], effect: String) throws(Failure) {
         var top: [String: Any] = [:]
         if let data = try? Data(contentsOf: hooksFile),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { top = obj }
         top["hooks"] = hooks.isEmpty ? nil : hooks
-        do {
-            let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
-            try data.write(to: hooksFile, options: .atomic)
-        } catch {
-            throw .io("写 \(hooksFile.path) 失败：\(error.localizedDescription)")
+        var failed: String?
+        let why = effect == "add" ? "打开“接收 Codex 自己的事件”：在 hooks.json 里加上 \(events.count) 条指向 Pigeon 转发脚本的回调"
+            : "关掉“接收 Codex 自己的事件”：去掉 hooks.json 里 Pigeon 的回调"
+        Ledger.tracked(hooksFile, meta: ["agent": "codex", "place": "hooks", "op": effect, "effect": effect, "kind": "hooks",
+                                         "why": why, "value": ["script": script.path]]) {
+            do {
+                let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+                try data.write(to: hooksFile, options: .atomic)
+            } catch {
+                failed = "写 \(hooksFile.path) 失败：\(error.localizedDescription)"
+            }
         }
+        if let failed { throw .io(failed) }
     }
 
     /// 转发脚本：把 Codex 的 hook JSON 原样发给 Pigeon，带上包装层设的任务 id。后台发送，不拖慢 Codex。

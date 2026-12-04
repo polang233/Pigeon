@@ -4,6 +4,7 @@
 //   node tools/i18n.mjs check            三份的键是否一样、占位是否一样、命令行和网页共有的键译法是否一样
 //   node tools/i18n.mjs table [前缀]     三种语言并排的 Markdown 表，通读译文用（只看某一块就给键的前缀）
 //   node tools/i18n.mjs add <文件.tsv>   一次往三份里加（或改）几句：每行 键<Tab>简体<Tab>繁體<Tab>English（Tab 也可以写成“ || ”），
+//                                        加 --new-only 时已经有的键不动（只加新的，免得把别人译好的盖回占位）
 //                                        英文要分单复数时写成 单数¦复数；\n 是换行，\s 是空格（行尾的空格会被编辑器吃掉时用）。加到 plugin/ 的词表用 --plugin
 //
 // 写回时按键排序，缩进两格，末尾一个换行，免得每次改动的差异乱成一片。
@@ -93,6 +94,7 @@ function main([cmd, ...args]) {
     for (const line of readFileSync(file, 'utf8').split('\n')) {
       if (!line.trim() || line.startsWith('#')) continue;
       const [k, ...vals] = line.split(/\t| \|\| /);
+      if (args.includes('--new-only') && k.trim() in T[LANGS[0]]) continue;
       if (vals.length !== 3) throw new Error(`这行不是 4 列：${line}`);
       LANGS.forEach((l, i) => {
         const v = un(vals[i]);

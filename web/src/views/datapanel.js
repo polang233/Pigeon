@@ -42,10 +42,11 @@ const DEMO = lazy({
     { id: 'data', group: 'ours', title: tk('data.item.data'), what: tk('data.item.data.what'), paths: ['/Users/you/.pigeon'], action: 'delete', exists: true, size: 2412000, count: 186,
       get detail() { return [t('data.count.journal', { n: 42 }), t('data.count.runs', { n: 17 }), t('data.count.answers', { n: 30 })].join(t('common.listSep')); } },
     { id: 'settings', group: 'ours', title: tk('data.item.settings'), what: tk('data.item.settings.what'), paths: ['/Users/you/Library/Application Support/Pigeon'], action: 'delete', exists: true, size: 9800, count: 2 },
-    { id: 'backups', group: 'ours', title: tk('data.item.backups'), what: tk('data.item.backups.what'), paths: ['/Users/you/.codex/config.toml.pigeon-bak'], action: 'delete', exists: true, count: 1 },
-    { id: 'mcp-codex', group: 'others', get title() { return t('data.item.mcp', { name: 'Codex' }); }, what: tk('data.item.mcp.whatCodex'), paths: ['/Users/you/.codex/config.toml'], action: 'strip', exists: true, detail: tk('data.item.mcp.detail') },
-    { id: 'mcp-antigravity', group: 'others', get title() { return t('data.item.mcp', { name: 'Antigravity' }); }, what: tk('data.item.mcp.what'), paths: ['/Users/you/.gemini/config/mcp_config.json'], action: 'strip', exists: false },
-    { id: 'mcp-cursor', group: 'others', get title() { return t('data.item.mcp', { name: 'Cursor' }); }, what: tk('data.item.mcp.what'), paths: ['/Users/you/.cursor/mcp.json'], action: 'strip', exists: false },
+    { id: 'changes', group: 'ours', title: tk('data.item.changes'), what: tk('data.item.changes.what'), paths: ['/Users/you/.pigeon/changes'], action: 'delete', exists: true, count: 4, get detail() { return t('data.item.changes.detail', { n: 4 }); } },
+    { id: 'backups', group: 'ours', title: tk('data.item.backupsOld'), what: tk('data.item.backupsOld.what'), paths: [], action: 'delete', exists: false, count: 0 },
+    { id: 'mcp-codex', group: 'others', get title() { return t('data.item.mcp', { name: t('agents.codex.place.config') }); }, what: tk('data.item.mcp.whatEntry'), paths: ['/Users/you/.codex/config.toml'], action: 'strip', exists: true, detail: tk('data.item.mcp.detailToml') },
+    { id: 'mcp-antigravity', group: 'others', get title() { return t('data.item.mcp', { name: t('agents.antigravity.place.config') }); }, what: tk('data.item.mcp.whatEntry'), paths: ['/Users/you/.gemini/config/mcp_config.json'], action: 'strip', exists: false },
+    { id: 'mcp-cursor', group: 'others', get title() { return t('data.item.mcp', { name: t('agents.cursor.place.config') }); }, what: tk('data.item.mcp.whatEntry'), paths: ['/Users/you/.cursor/mcp.json'], action: 'strip', exists: true, get detail() { return t('data.item.mcp.detailJson', { key: 'mcpServers.pigeon' }); } },
     { id: 'codex-hooks', group: 'others', title: tk('data.item.hooks'), get what() { return t('data.item.hooks.what', { n: 8 }); }, paths: ['/Users/you/.codex/hooks.json'], action: 'strip', exists: true, detail: tk('data.item.hooks.detail') },
     { id: 'login', group: 'system', title: tk('data.item.login'), what: tk('data.item.login.what'), paths: [], action: 'unregister', exists: true },
     { id: 'prefs', group: 'system', title: tk('data.item.prefs'), what: tk('data.item.prefs.what'), paths: ['/Users/you/Library/Preferences/dev.polang.pigeon.plist'], action: 'delete', exists: true, size: 4000 },
@@ -78,7 +79,8 @@ const pick = it => html`<button class="sw" type="button" role="switch" aria-chec
 
 const itemRow = it => html`<div class="srow dp-row ${it.exists ? '' : 'off'}">
   <div class="sl"><b>${it.title}</b><small>${it.what}</small>${facts(it) ? html`<small class="dp-facts">${facts(it)}</small>` : ''}${pathList(it.paths)}
-    ${it.commands?.length ? html`<span class="dp-cmds">${it.commands.map(cmdBox)}</span>` : ''}</div>
+    ${it.commands?.length ? html`<span class="dp-cmds">${it.commands.map(cmdBox)}</span>` : ''}
+    ${it.id === 'changes' && it.exists ? html`<span><button class="ghost sm" type="button" data-action="goto-changes">${t('data.gotoChanges')}</button></span>` : ''}</div>
   <div class="sc">${it.optional ? html`<span class="dp-opt">${t(it.action === 'manual' ? 'data.opt.uninstall' : 'data.opt.delete')}${pick(it)}</span>` : tag(it)}</div>
 </div>`;
 

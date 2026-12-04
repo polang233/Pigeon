@@ -16,7 +16,7 @@ import { lazy, t, tk } from '../i18n.js';
 // 等多久没回就算失败（毫秒，0 是不限）。派活、经中继站读远程电脑要等对方，不限；应用要跑命令的（全文、过程、模型列表、中继站、接入）给 70 秒；别的 10 秒。
 // SSE（/events）不走这里
 const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/];
-const SLOW = [/^\/api\/(notes|trail)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/];
+const SLOW = [/^\/api\/(notes|trail)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/];
 export const waitOf = path => (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
@@ -56,10 +56,10 @@ export const relayMsg = (action, r, host) => action === 'use'
 
 // 读一遍全部，建好后端。notify(文字) 用来说后台出的错（底部提示）。sendWait：频道派活一件最多等几毫秒（测试里改短）
 export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) {
-  const raw = { lofts: lofts0, detect: null, settings: {}, queue: [], codexModels: [], mpModels: [], usage: null, hooks: null, setup: null, autostart: null, mcp: null };
+  const raw = { lofts: lofts0, detect: null, settings: {}, queue: [], codexModels: [], mpModels: [], usage: null, hooks: null, setup: null, autostart: null, mcp: null, agents: null };
   const notes = new Map(), runs = new Map();
   // 每样数据推来（或者本机改了）一次记一笔：读全部的回来时，这期间推来过新的那几样不用读到的旧快照盖掉
-  const gen = { lofts: 0, detect: 0, settings: 0, queue: 0, autostart: 0, mcp: 0 };
+  const gen = { lofts: 0, detect: 0, settings: 0, queue: 0, autostart: 0, mcp: 0, agents: 0 };
   let loadSeq = 0;
   const hook = { soon: () => {} }; // 后端建好后换成它的 rebuildSoon：补读回来的要重画
   const view = () => ({ ...raw, notes: [...notes.values()], runs: [...runs.values()] });
@@ -109,7 +109,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
     const want = {
       lofts: get('/api/lofts'), detect: get('/api/detect'), settings: get('/api/settings'), notes: get('/api/notes').catch(() => new Promise(r => setTimeout(r, 1500)).then(() => get('/api/notes'))), queue: get('/api/queue'),
       usage: get('/api/usage'), codexModels: get('/api/codex/models'), mpModels: get('/api/magpie/models'), agentModels: get('/api/agents/models'),
-      setup: get('/api/setup'), runs: get('/api/runs'), autostart: get('/api/autostart'), mcp: get('/api/mcp'),
+      setup: get('/api/setup'), runs: get('/api/runs'), autostart: get('/api/autostart'), mcp: get('/api/mcp'), agents: get('/api/agents'),
     };
     const keys = Object.keys(want), got = await Promise.allSettled(Object.values(want)), bad = [];
     if (my !== loadSeq) return false;
@@ -117,7 +117,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
       const k = keys[i];
       if (k in gen && gen[k] !== g0[k]) return;
       if (k === 'detect' && !(g.status === 'fulfilled' && g.value && typeof g.value === 'object')) detectAgain();
-      if (g.status !== 'fulfilled') { if (!['mpModels', 'usage', 'codexModels', 'agentModels', 'setup', 'runs', 'autostart', 'mcp'].includes(k)) bad.push(k); return; }
+      if (g.status !== 'fulfilled') { if (!['mpModels', 'usage', 'codexModels', 'agentModels', 'setup', 'runs', 'autostart', 'mcp', 'agents'].includes(k)) bad.push(k); return; }
       const v = g.value;
       if (k === 'lofts' && v && Array.isArray(v.lofts)) raw.lofts = v;
       else if (k === 'detect' && v && typeof v === 'object') raw.detect = v;
@@ -132,6 +132,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
       else if (k === 'setup') raw.setup = v && typeof v === 'object' ? v : null;
       else if (k === 'autostart') raw.autostart = v && typeof v === 'object' ? v : null;
       else if (k === 'mcp') raw.mcp = v && typeof v === 'object' ? v : null;
+      else if (k === 'agents') raw.agents = v && typeof v === 'object' && Array.isArray(v.agents) ? v : null;
     });
     if (bad.length) notify(t('live.load.partial', { items: bad.join(t('common.listSeparator')) }));
     return true;
@@ -151,7 +152,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
 
   /* ---------- 整份换一遍：只发真的变了的话题；正在打字的地方先不重画 ---------- */
   const sigs = {};
-  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
+  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP', 'AGS'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
   const noDur = (k, v) => (k === 'dur' || k === 'time' ? undefined : v);
   let held = new Set();
   const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpage, [data-part="rules"]')); };
@@ -185,6 +186,10 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
 
   /* ---------- 改设置：本机先改（界面马上换），再 GET 完整设置、改、PUT 回去 ---------- */
   let lastWritten = '';
+  // agent 列表（GET /api/agents）：添加、移除、设置变了以后重读。同时来几次只认最后一次
+  const obj0 = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  let lastAgentsSig = JSON.stringify(obj0(raw.settings.agents)), agentsSeq = 0;
+  const reloadAgents = () => { const my = ++agentsSeq; return get('/api/agents').then(v => { if (my === agentsSeq && v && Array.isArray(v.agents)) { raw.agents = v; gen.agents++; rebuild(); } }, () => {}); };
   const local = new Set(); // 本机已经改了、还没写进应用的
   const timers = new Map();
   function settle(saved) {
@@ -247,10 +252,14 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       case 'usage': if (msg.usage && msg.usage.agents) { st.USAGE = msg.usage; emit('USAGE'); } break;
       case 'autostart': if (msg.autostart && typeof msg.autostart === 'object') { raw.autostart = msg.autostart; gen.autostart++; rebuildSoon(); } break;
       case 'mcp': if (msg.mcp && typeof msg.mcp === 'object') { raw.mcp = msg.mcp; gen.mcp++; rebuildSoon(); } break;
+      // 添加、移除了 agent，或者还原了一笔改动：重读 agent 列表和改过的文件
+      case 'agents': reloadAgents(); if (st.CHG) be.loadChanges(); break;
       case 'settings': {
         const s = msg.settings;
         if (!s || typeof s !== 'object' || JSON.stringify(s) === lastWritten) break;
         raw.settings = s; gen.settings++; local.forEach(f => f(raw.settings)); rebuildSoon();
+        // 已添加、能不能派活这些记在设置里：变了就重读 agent 列表（它要合上配置文件现在的样子）
+        if (JSON.stringify(obj0(s.agents)) !== lastAgentsSig) { lastAgentsSig = JSON.stringify(obj0(s.agents)); reloadAgents(); }
         break;
       }
       case 'hook': {
@@ -301,6 +310,22 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   const be = {
     // 换了界面语言：界面数据里有些字是这里按语言算出来的，整份重算一遍
     relang() { rebuild(); },
+    /* ---------- 接入 agent：添加、移除、试一下（都经应用调插件的 pigeon agents，见 CONTRACT「接入 agent」） ---------- */
+    reloadAgents,
+    planAgent(body) { return api('/api/agents/plan', { method: 'POST', body }); },
+    addAgent(body) { return api('/api/agents/add', { method: 'POST', body }).then(async r => { await reloadAgents(); return r; }); },
+    removeAgent(body) { return api('/api/agents/remove', { method: 'POST', body }).then(async r => { await reloadAgents(); return r; }); },
+    testAgent(agent) { return api('/api/agents/test', { method: 'POST', body: { agent } }); },
+    // 能不能派活、能不能读别家的对话：记在设置的 agents.<id>.mcp 里
+    setAgentPref(id, k, v) { return patch(s => { s.agents = obj0(s.agents); s.agents[id] = obj0(s.agents[id]); s.agents[id].mcp = { ...obj0(s.agents[id].mcp), [k]: v }; }).then(() => reloadAgents()); },
+    /* ---------- Pigeon 改过的文件 ---------- */
+    loadChanges() {
+      st.CHG = { ...(st.CHG || {}), busy: true }; emit('CHG');
+      return get('/api/changes').then(r => { st.CHG = { ...st.CHG, list: Array.isArray(r?.changes) ? r.changes : [], busy: false, err: '' }; emit('CHG'); },
+        e => { st.CHG = { ...st.CHG, busy: false, err: t('live.hooks.readError', { error: e.message }) }; emit('CHG'); });
+    },
+    showChange(id) { return get(`/api/changes/${encodeURIComponent(id)}`); },
+    restoreChange(id, force = false) { return api(`/api/changes/${encodeURIComponent(id)}/restore`, { method: 'POST', body: { force } }).then(async r => { await Promise.all([be.loadChanges(), reloadAgents()]); return r; }); },
     /* ---------- 暂停：POST /api/pause { on } 或 { loft, on } ---------- */
     togglePause() {
       const on1 = !st.paused.all;

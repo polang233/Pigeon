@@ -226,7 +226,7 @@ extension Hub {
         case "deepseek": "DeepSeek Harness"
         case "antigravity": "Antigravity"
         case "codex": "Codex"
-        default: agent
+        default: AgentNames.name(agent) ?? agent
         }
     }
 

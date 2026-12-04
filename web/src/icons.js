@@ -1,6 +1,7 @@
 // 界面里的线条小图标，和各家 agent 的像素标志（画法在 art/brand.js，它是普通脚本，挂在 window.Pigeon 上）。
 // 返回的都是 raw()，可以直接插进 html``。
-import { raw } from './html.js';
+import { raw, esc } from './html.js';
+import { AG, LETTER } from './core/labels.js';
 
 export const svg = d => raw(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`);
 
@@ -66,4 +67,6 @@ export const icon = name => svg(IC[name]);
 // 各家 agent 的像素标志；you（你自己）用信鸽的线条图标
 export const Brand = () => window.Pigeon.Brand;
 // 你自己（在 Pigeon 里派活）用 Pigeon 的彩色标志（assets/glyph*.svg，深浅色界面各一版，见 app.css 的 --mark）
-export const brand = a => (a === 'you' ? raw('<i class="youmark" aria-hidden="true"></i>') : raw(Brand().svg(a)));
+// 没有像素标志的（后加的几家、自己接的客户端）：一块它的颜色，上面一两个字母
+const mono = a => { const c = (AG[a] && AG[a].c) || 'var(--mut)', l = LETTER[a] || String((AG[a] && AG[a].name) || a).replace(/^x-/, '').slice(0, 2); return raw(`<i class="agmono" style="--c:${esc(c)}" aria-hidden="true">${esc(l)}</i>`); };
+export const brand = a => (a === 'you' ? raw('<i class="youmark" aria-hidden="true"></i>') : (Brand().svg(a) ? raw(Brand().svg(a)) : mono(a)));
