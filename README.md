@@ -7,7 +7,7 @@
 <p align="center">让你的 AI agent 互相派活、传话：跨工具，也跨电脑。每一件事去了哪、做到哪，你都看得见、拦得住。</p>
 
 <p align="center">
-  <img alt="版本 0.4.0" src="https://img.shields.io/badge/版本-0.4.0-e3262a">
+  <img alt="版本 0.5.0" src="https://img.shields.io/badge/版本-0.5.0-e3262a">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-242426">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-f05138">
   <img alt="Claude Code 插件" src="https://img.shields.io/badge/Claude%20Code-插件-d97757">
@@ -22,7 +22,7 @@ Pigeon 是一个 Mac 小应用，加一个 Claude Code 插件。它让 agent（�
 
 应用的窗口有四页：指挥台（谁在给谁派活）、频道（按项目看每一件事的状态和回信）、分派规则（哪类活交给谁）、接入（有哪些设备和 agent）。你不盯着窗口也行：刘海下沿（没有刘海的屏幕在菜单栏下沿居中）有一个原生的小面板，鼠标移上去就展开，显示几件事在做、几件事等你；跨设备发送前的确认，也在这个面板里点。
 
-> **现在的状态：** 0.4.0，早期版本，只有 Mac 版。安装包没有经过 Apple 公证，第一次打开要在系统设置里点一次“仍要打开”（见下面"安装和第一次派活"）；也可以自己从源码构建（见"从源码构建"）。产品路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，细节待办见 [docs/TODO.md](docs/TODO.md)，界面方案见 [docs/DESIGN.md](docs/DESIGN.md)。
+> **现在的状态：** 0.5.0，第一个能直接下载安装的版本（[发布页](https://github.com/polang233/pigeon/releases)），只有 Mac 版。安装包没有经过 Apple 公证，第一次打开要在系统设置里点一次“仍要打开”（见下面"安装和第一次派活"）；也可以自己从源码构建（见"从源码构建"）。产品路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，细节待办见 [docs/TODO.md](docs/TODO.md)，界面方案见 [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 能做什么
 

@@ -111,7 +111,7 @@ let hooks = { installed: true, working: true, detail: '已收到 Codex 的事件
 let usageOn = true;
 // 新装检查清单（GET /api/setup）和统一 MCP（GET/POST /api/mcp）
 let plugin = { installed: true, hookReceived: true };
-const setupOf = () => ({ version: { app: '0.4.0', build: '4', plugin: '0.4.0', claudePlugin: '0.2.0' }, node: { ok: true, path: '/usr/local/bin/node', version: 'v22.15.0', zstd: true }, claudePlugin: plugin, codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', pigeonScript: '', localSessions: 3 });
+const setupOf = () => ({ version: { app: '0.5.0', build: '5', plugin: '0.5.0', claudePlugin: '0.2.0' }, node: { ok: true, path: '/usr/local/bin/node', version: 'v22.15.0', zstd: true }, claudePlugin: plugin, codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', pigeonScript: '', localSessions: 3 });
 const mcp = { wrapper: '~/.pigeon/pigeon-mcp', script: '', nodeOk: true, clients: {
   codex: { installed: true, configPath: '~/.codex/config.toml', detail: '' },
   antigravity: { installed: false, configPath: '~/.gemini/config/mcp_config.json', detail: '' },

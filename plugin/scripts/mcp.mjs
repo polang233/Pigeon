@@ -424,7 +424,7 @@ export function createMcpHandler({ client = '', cliRunner = runPigeonCli } = {})
         return reply({
           protocolVersion,
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'pigeon', version: '0.4.0' },
+          serverInfo: { name: 'pigeon', version: '0.5.0' },
           instructions: buildInstructions(activeClient),
         });
       }
