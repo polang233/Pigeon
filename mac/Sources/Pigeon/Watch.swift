@@ -218,7 +218,7 @@ struct Watch {
             guard let id = p["task_id"] as? String else { return nil }
             switch p["phase"] as? String {
             case "start":
-                let title = (p["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Codex 任务"
+                let title = (p["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("notify.codexTask")
                 running[id] = Running(id: id, title: title, kind: .codex, session: session, since: now)
                 alert = nil
             case "end":

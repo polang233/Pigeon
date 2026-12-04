@@ -460,7 +460,8 @@ final class Hub: @unchecked Sendable {
     }
 
     func settingsChanged(_ body: Data) {
-        Lang.apply()
+        // 换了界面语言：检测结果里的说明是按语言写好的，重新检测一次
+        if Lang.apply() { detectNow() }
         notify = NotifyPrefs.load()
         broadcast(Self.envelope(type: "settings", key: "settings", json: Self.singleLine(body)))
         syncDispatchFileIfNeeded()

@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 
 /// 接入 agent 和“Pigeon 改过的文件”：都交给插件的 `pigeon agents …`、`pigeon changes …`
 /// （plugin/scripts/lib/connect.mjs、ledger.mjs，描述在 catalog.mjs），只有一份实现，命令行和应用看到的一样。
@@ -11,10 +12,10 @@ extension Hub {
     func performPigeonJSON(_ args: [String], timeout: TimeInterval = Hub.agentsTimeout, broadcastAfter: Bool = false,
                            completion: @escaping @Sendable (Int, Data) -> Void) {
         guard let node = Detector.which("node") else {
-            return completion(500, Self.jsonData(["ok": false, "error": "没找到 node：Pigeon 的 MCP 服务和接入 agent 要用 Node.js，装上后再试"]))
+            return completion(500, Self.jsonData(["ok": false, "error": tr("agentsApi.noNode")]))
         }
         guard let scripts = pluginScriptsOverride ?? PluginScripts.locate() else {
-            return completion(500, Self.jsonData(["ok": false, "error": "没找到 pigeon.mjs，应用里没带上插件脚本"]))
+            return completion(500, Self.jsonData(["ok": false, "error": tr("send.err.noScriptsBundled")]))
         }
         var env = childEnvironment(nodePath: node)
         env["PIGEON_CHANGE_BY"] = "app"
@@ -31,7 +32,7 @@ extension Hub {
             } else {
                 let said = r.stderrText.split(whereSeparator: \.isNewline).last.map { String($0.prefix(240)) } ?? ""
                 status = 500
-                body = Self.jsonData(["ok": false, "error": said.isEmpty ? "命令没回结果（退出码 \(r.status)）" : said])
+                body = Self.jsonData(["ok": false, "error": said.isEmpty ? tr("agentsApi.noResult", ["code": "\(r.status)"]) : said])
             }
             if status == 200, args.first == "agents", args.dropFirst().first == "list" { AgentNames.learn(from: body) }
             q.async {
@@ -101,7 +102,7 @@ extension Hub {
         let restore = rest.hasSuffix("/restore")
         if restore { rest = String(rest.dropLast("/restore".count)) }
         guard let id = Self.changeArg(rest) else {
-            return respondStatus(conn, 404, Self.jsonData(["ok": false, "error": "没有这一笔"]), keepAlive: keepAlive)
+            return respondStatus(conn, 404, Self.jsonData(["ok": false, "error": tr("agentsApi.noChange")]), keepAlive: keepAlive)
         }
         switch (method, restore) {
         case ("GET", false):
@@ -129,7 +130,7 @@ extension Hub {
         performPigeonJSON(["agents", enable ? "add" : "remove", client], broadcastAfter: true) { [weak self] status, body in
             guard let self else { return }
             if status != 200 {
-                let err = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["error"] as? String ?? "没改成"
+                let err = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["error"] as? String ?? tr("agentsApi.notChanged")
                 return self.respondStatus(conn, 400, Self.jsonData(["error": err]), keepAlive: keepAlive)
             }
             let res = MCPInstall.body(scriptsDir: scripts)

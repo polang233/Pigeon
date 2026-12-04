@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 
 /// 往 Codex 的 ~/.codex/hooks.json 里装 / 卸 Pigeon 的转发 hook。
 ///
@@ -34,9 +35,9 @@ enum CodexHooks {
         }
         let installed = any { isScript($0, script) }
         let working = installed && lastEventAt != nil
-        let detail = !installed ? "没装"
-            : working ? "已生效，收到过 Codex 的事件"
-            : "已装好。下次打开 Codex 时会弹出 hook 审查，选“全部信任”一次就行；之后在 Codex 里干活会在这里出现"
+        let detail = !installed ? tr("about.plugin.none")
+            : working ? tr("hooks.working")
+            : tr("hooks.installed")
         return Status(installed: installed, working: working, detail: detail)
     }
 
@@ -98,8 +99,8 @@ enum CodexHooks {
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { top = obj }
         top["hooks"] = hooks.isEmpty ? nil : hooks
         var failed: String?
-        let why = effect == "add" ? "打开“接收 Codex 自己的事件”：在 hooks.json 里加上 \(events.count) 条指向 Pigeon 转发脚本的回调"
-            : "关掉“接收 Codex 自己的事件”：去掉 hooks.json 里 Pigeon 的回调"
+        let why = effect == "add" ? tr("hooks.why.add", ["n": events.count])
+            : tr("hooks.why.remove")
         Ledger.tracked(hooksFile, meta: ["agent": "codex", "place": "hooks", "op": effect, "effect": effect, "kind": "hooks",
                                          "why": why, "value": ["script": script.path]]) {
             do {
@@ -107,7 +108,7 @@ enum CodexHooks {
                 try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
                 try data.write(to: hooksFile, options: .atomic)
             } catch {
-                failed = "写 \(hooksFile.path) 失败：\(error.localizedDescription)"
+                failed = tr("common.writeFailed", ["path": hooksFile.path, "error": error.localizedDescription])
             }
         }
         if let failed { throw .io(failed) }
@@ -133,7 +134,7 @@ enum CodexHooks {
             try Data(body.utf8).write(to: script, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         } catch {
-            throw .io("写 \(script.path) 失败：\(error.localizedDescription)")
+            throw .io(tr("common.writeFailed", ["path": script.path, "error": error.localizedDescription]))
         }
     }
 }

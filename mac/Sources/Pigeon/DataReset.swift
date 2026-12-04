@@ -365,11 +365,11 @@ enum DataReset {
         let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "remove", "--all", "--keep-added", "--drop-shell", "--json"],
                            stdin: nil, environment: env, cwd: home, timeout: 60)
         guard let obj = (try? JSONSerialization.jsonObject(with: r.stdout)) as? [String: Any], let rs = obj["results"] as? [[String: Any]] else {
-            return [["id": "mcp", "ok": false, "detail": "去掉各家配置里的 Pigeon 时出错了：\(r.stderrText.prefix(200))"]]
+            return [["id": "mcp", "ok": false, "detail": tr("data.done.mcpError", ["error": String(r.stderrText.prefix(200))])]]
         }
         return rs.filter { ($0["changed"] as? Bool) == true || ($0["ok"] as? Bool) == false }.map { x in
             let ok = x["ok"] as? Bool ?? false, file = x["file"] as? String ?? ""
-            return ["id": "mcp-\(x["agent"] as? String ?? "")", "ok": ok, "detail": ok ? "去掉了 \(file) 里的 pigeon" : (x["error"] as? String ?? "\(file) 没去掉")]
+            return ["id": "mcp-\(x["agent"] as? String ?? "")", "ok": ok, "detail": ok ? tr("data.done.mcp", ["path": file]) : (x["error"] as? String ?? tr("data.done.mcpNotRemoved", ["path": file]))]
         }
     }
 

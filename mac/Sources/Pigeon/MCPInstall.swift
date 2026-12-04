@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 
 /// 把统一的 Pigeon MCP 服务（`~/.pigeon/pigeon-mcp`）一键写进 Codex / Antigravity / Cursor 的配置里，或者安全移除。
 /// 注意：所有路径都用计算属性读 `Paths.*`，不在静态初始化期提前求值，方便测试用临时 `HOME`。
@@ -80,9 +81,9 @@ enum MCPInstall {
 
     /// 添加 agent 前先写好入口脚本。写不了时回一句给人看的原因
     static func prepareWrapper(scriptsDir: URL?) -> String? {
-        guard let nodePath = Detector.which("node"), !nodePath.isEmpty else { return "没找到 node，写不了 MCP 入口脚本：先装 Node.js" }
-        guard let script = stableScript(scriptsDir: scriptsDir) else { return "没找到 mcp.mjs，写不了 MCP 入口脚本" }
-        if script.transient { return "Pigeon 现在是从安装包里或临时位置打开的，关掉后路径就没了。先把 Pigeon 拖进“应用程序”再添加" }
+        guard let nodePath = Detector.which("node"), !nodePath.isEmpty else { return tr("mcp.err.noNode") }
+        guard let script = stableScript(scriptsDir: scriptsDir) else { return tr("mcp.err.noScript") }
+        if script.transient { return tr("mcp.err.transientAdd") }
         do { try writeWrapper(nodePath: nodePath, scriptPath: script.url.path) } catch {
             return switch error { case let .io(m): m }
         }
@@ -97,8 +98,8 @@ enum MCPInstall {
             let file = c.configFile
             let installed = isInstalled(client: c)
             let detail = installed
-                ? "已接入（\(file.path)），重开对话即可主动派活"
-                : "未接入：开启后会写入 \(file.path)"
+                ? tr("mcp.status.on", ["path": file.path])
+                : tr("mcp.status.off", ["path": file.path])
             clients[c.rawValue] = [
                 "installed": installed,
                 "configPath": file.path,
@@ -150,13 +151,13 @@ enum MCPInstall {
 
     static func install(client: Client, scriptsDir: URL?) throws(Failure) {
         guard let nodePath = Detector.which("node"), !nodePath.isEmpty else {
-            throw .io("没找到 node，无法写入 MCP 入口脚本")
+            throw .io(tr("mcp.err.noNode"))
         }
         guard let script = stableScript(scriptsDir: scriptsDir) else {
-            throw .io("没找到 mcp.mjs，无法写入 MCP 入口脚本")
+            throw .io(tr("mcp.err.noScript"))
         }
         if script.transient {
-            throw .io("Pigeon 现在是从安装包里或临时位置打开的，关掉后路径就没了。先把 Pigeon 拖进“应用程序”再开启")
+            throw .io(tr("mcp.err.transientOn"))
         }
         try writeWrapper(nodePath: nodePath, scriptPath: script.url.path)
         let wp = wrapperURL.path
@@ -201,7 +202,7 @@ enum MCPInstall {
             try Data(content.utf8).write(to: wrapperURL, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapperURL.path)
         } catch {
-            throw .io("写 \(wrapperURL.path) 失败：\(error.localizedDescription)")
+            throw .io(tr("common.writeFailed", ["path": wrapperURL.path, "error": error.localizedDescription]))
         }
     }
 
@@ -337,7 +338,7 @@ enum MCPInstall {
     }
 
     private static func otherFormError(_ file: URL) -> Failure {
-        .io("\(file.path) 里的 pigeon 不是用 [mcp_servers.pigeon] 这张表写的，Pigeon 不自动改，请手动删掉后再开关")
+        .io(tr("mcp.err.tomlOther", ["path": file.path]))
     }
 
     private static func tomlEscape(_ s: String) -> String {
@@ -352,7 +353,7 @@ enum MCPInstall {
             do {
                 old = try String(contentsOf: file, encoding: .utf8)
             } catch {
-                throw .io("读 \(file.path) 失败：\(error.localizedDescription)")
+                throw .io(tr("common.readFailed", ["path": file.path, "error": error.localizedDescription]))
             }
         }
         if scanCodex(old).other { throw otherFormError(file) }
@@ -366,7 +367,7 @@ enum MCPInstall {
         """
         let after = scanCodex(next)
         guard after.tables == 1, !after.other else {
-            throw .io("改写 \(file.path) 的结果不对（pigeon 表出现 \(after.tables) 次），没有写入")
+            throw .io(tr("mcp.err.tomlCheck", ["path": file.path, "n": after.tables]))
         }
         try safeWrite(Data(next.utf8), to: file)
     }
@@ -378,7 +379,7 @@ enum MCPInstall {
         do {
             old = try String(contentsOf: file, encoding: .utf8)
         } catch {
-            throw .io("读 \(file.path) 失败：\(error.localizedDescription)")
+            throw .io(tr("common.readFailed", ["path": file.path, "error": error.localizedDescription]))
         }
         let scan = scanCodex(old)
         if scan.other { throw otherFormError(file) }
@@ -404,7 +405,7 @@ enum MCPInstall {
             try data.write(to: target, options: .atomic)
             if let perms { try fm.setAttributes([.posixPermissions: perms], ofItemAtPath: target.path) }
         } catch {
-            throw .io("写 \(file.path) 失败：\(error.localizedDescription)")
+            throw .io(tr("common.writeFailed", ["path": file.path, "error": error.localizedDescription]))
         }
     }
 
@@ -416,12 +417,12 @@ enum MCPInstall {
         do {
             data = try Data(contentsOf: file)
         } catch {
-            throw .io("读 \(file.path) 失败：\(error.localizedDescription)")
+            throw .io(tr("common.readFailed", ["path": file.path, "error": error.localizedDescription]))
         }
         let trimmed = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return [:] }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw .io("\(file.path) 不是有效的 JSON 对象，为避免覆盖原有配置已取消操作")
+            throw .io(tr("mcp.err.notJson", ["path": file.path]))
         }
         return obj
     }
@@ -432,7 +433,7 @@ enum MCPInstall {
         do {
             data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         } catch {
-            throw .io("写 \(file.path) 失败：\(error.localizedDescription)")
+            throw .io(tr("common.writeFailed", ["path": file.path, "error": error.localizedDescription]))
         }
         try safeWrite(data, to: file)
     }
@@ -443,7 +444,7 @@ enum MCPInstall {
         var servers: [String: Any] = [:]
         if let existing = root["mcpServers"] {
             guard let dict = existing as? [String: Any] else {
-                throw .io("\(file.path) 中的 mcpServers 不是对象，为避免覆盖已取消操作")
+                throw .io(tr("mcp.err.serversNotObject", ["path": file.path]))
             }
             servers = dict
         }
@@ -461,7 +462,7 @@ enum MCPInstall {
         var root = try readJSONConfig(at: file)
         guard let existing = root["mcpServers"] else { return }
         guard var servers = existing as? [String: Any] else {
-            throw .io("\(file.path) 中的 mcpServers 不是对象，为避免覆盖已取消操作")
+            throw .io(tr("mcp.err.serversNotObject", ["path": file.path]))
         }
         guard servers["pigeon"] != nil else { return }
         servers.removeValue(forKey: "pigeon")
