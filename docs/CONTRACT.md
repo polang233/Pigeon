@@ -88,6 +88,7 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 ```json
 {
   "version": 1,
+  "language": "system",
   "notify": { "done": true, "failed": true, "waiting": true, "turnEnd": true, "turnMinSec": 60, "noteHome": true, "noteLost": true },
   "scene": {
     "theme": "loft",
@@ -118,6 +119,8 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
   "perch": { "enabled": true }
 }
 ```
+
+`language`：界面语言。`"system"` 跟随系统（默认，没写或写了不认识的值也当它），或者 `"zh-Hans"`、`"zh-Hant"`、`"en"`。网页、原生的刘海面板、菜单栏、应用菜单、通知、提示框、命令行 `pigeon` 给人看的输出都跟着它（见 [i18n.md](i18n.md)）。跟随系统时按系统的语言列表找第一个认得的（`zh-Hant` / `zh-TW` / `zh-HK` / `zh-MO` 是繁体，别的 `zh` 是简体，`en` 开头是英文），一个都不认得用英文；三处实现跑同一份用例 `tests/fixtures/lang-cases.json`。网页设置页改它用 `PATCH /api/settings`，应用收到后马上换。
 
 `codex.timeoutMin`：`pigeon run` 的超时（分钟）。0 或没写时按任务类型：写代码（`code`）、审查（`review`）30 分钟，生图（`image`）和其他（`general`）10 分钟（`plugin/scripts/lib/common.mjs` 的 `TIMEOUT_BY_KIND`）；写了正数就所有类型都用它。0.5.0 之前默认是所有类型 10 分钟，存过自定义值的照旧。
 
@@ -203,6 +206,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 | `PIGEON_CODEX_BIN` | 指定 `codex` 命令 |
 | `PIGEON_WEB_ROOT` | 应用使用的网页目录 |
 | `PIGEON_TASK_ID` | `pigeon run` 给 Codex 子进程设置的任务 id |
+| `PIGEON_SYSTEM_LANGS` | 命令行当成系统语言列表用的值（逗号分隔，比如 `ja-JP,en`），测试用；不设时读 macOS 的 `AppleLanguages`，再不行看 `LANG` 这类变量 |
 
 `pigeon run` 的并发槽位放在 `~/.pigeon/running`。
 
@@ -645,6 +649,12 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 |---|---|
 | `GET /api/mcp` | 返回包装脚本路径 `~/.pigeon/pigeon-mcp`、`mcp.mjs` 路径、`nodeOk`，以及 `clients`（`codex`、`antigravity`、`cursor`）各自的 `{ installed, configPath, detail }` |
 | `POST /api/mcp` | 请求体 `{ "client": "codex" \| "antigravity" \| "cursor", "enable": true \| false }`。开启时生成/更新 `~/.pigeon/pigeon-mcp`（`0755`），保留其他已有配置安全写入对应客户端配置文件；关闭时仅移除 `pigeon` 条目。成功回 `200` 并通过 SSE 广播 `{"type":"mcp","mcp":{...}}`；JSON 格式损坏或参数非法回 `400` |
+
+### 界面语言（`GET /api/lang`）
+
+回 `{ "setting": "system", "system": "en", "lang": "en" }`：`setting` 是设置里的 `language`（规整过），`system` 是应用照 macOS 的语言列表挑出来的那种，`lang` 是现在实际用的。网页在设置是“跟随系统”时用 `system`（WKWebView 里 `navigator.languages` 不一定是系统的列表）。词表是网页目录里的 `i18n/<语言>.json`，`GET /i18n/en.json` 这样读，原生也读这三份。
+
+应用接口回给页面的错误（`error` 字段）和清单的说明（`GET /api/data` 的 `title`、`what`、`detail`）按当前语言写；结构不变。
 
 ### 只起本机服务
 

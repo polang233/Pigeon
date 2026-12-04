@@ -35,7 +35,7 @@ node tools/fake-hub.mjs 47421    # 打开 http://127.0.0.1:47421
 node --test web/test
 ```
 
-纯逻辑的测试：接入页用量的占比和数字写法、规则匹配和共用用例（`tests/fixtures/` 里分派、查密钥两份，应用和插件跑同样的）、额度改派、排布、形象动作、额度卡映射、转义；store 里的等你的一队、暂停、重发、派活、换指挥、移除设备；应用模式的适配（接口的数据 → 界面的状态）、规则命中次数、设置的读改写（不认识的字段原样留着）；刘海的外形、两侧、灯效和横条 `perch.bars`（数和规矩跟原生 `mac/Notch` 的测试对得上）。打包进应用时不带 `test/`。
+纯逻辑的测试：三份词表的键和占位一致、代码里写的键都在词表里、选语言（`tests/fixtures/lang-cases.json`）、取词和换语言；接入页用量的占比和数字写法、规则匹配和共用用例（`tests/fixtures/` 里分派、查密钥两份，应用和插件跑同样的）、额度改派、排布、形象动作、额度卡映射、转义；store 里的等你的一队、暂停、重发、派活、换指挥、移除设备；应用模式的适配（接口的数据 → 界面的状态）、规则命中次数、设置的读改写（不认识的字段原样留着）；刘海的外形、两侧、灯效和横条 `perch.bars`（数和规矩跟原生 `mac/Notch` 的测试对得上）。打包进应用时不带 `test/`。
 
 ## 文件
 
@@ -43,7 +43,9 @@ node --test web/test
 |---|---|
 | `index.html` | 页面骨架：假的菜单栏和刘海（应用模式下拿掉）、窗口、侧栏。先加载 `art/` 下的三个普通脚本，最后 `<script type="module" src="src/main.js">` |
 | `app.css` | 全部样式。颜色只留给 agent 身份和状态，明暗两套 |
-| `src/main.js` | 启动：看是谁打开的页面、读浏览器里存的外观设置、建 store（带对应的后端）、注册各页、挂事件、第一次绘制；切页。还挂了 `window.PigeonApp.open(page)`：原生刘海面板的“在窗口里看”调它让页面翻到某一页，`page` 是 `stage`（指挥台）、`tasks`（任务）、`rules`（分派规则）、`devices`（接入）、`settings`（设置页） |
+| `i18n/` | 三种语言的词表：`zh-Hans.json`（源语言）、`zh-Hant.json`、`en.json`。原生（`mac/Notch` 的 `L10n.swift`）也读这三份。怎么加一句话、术语表见 [`docs/i18n.md`](../docs/i18n.md) |
+| `src/i18n.js` | 多语言：`t(键, 变量)` 取词（`{名字}` 变量、按 `n` 分单复数、缺词退回简体），`tk` + `lazy` 给加载时就建好的说法表用，`pickLang` 按设置和系统语言挑语言，`fmtTime`、`fmtDay`、`fmtDate`、`fmtNum`、`fmtList` 照当前语言写日期和数字。加载时读好三份词表 |
+| `src/main.js` | 启动：看是谁打开的页面、读浏览器里存的外观设置、定界面语言（设置里的 `lang`，跟随系统时应用模式问 `GET /api/lang`，演示看浏览器）、建 store（带对应的后端）、注册各页、挂事件、第一次绘制；切页。换语言时换词表、填 `index.html` 里标了 `data-i18n` 的字、把当前页重新挂一遍、发 `lang` 话题；演示模式下把示例数据里没动过的字也换成新语言的。还挂了 `window.PigeonApp.open(page)`：原生刘海面板的“在窗口里看”调它让页面翻到某一页，`page` 是 `stage`（指挥台）、`tasks`（任务）、`rules`（分派规则）、`devices`（接入）、`settings`（设置页） |
 | `src/store.js` | 唯一的状态对象和改它的方法，`on()` 订阅、`set()` 改界面状态。话题列表写在文件开头。只管界面状态，“真的去做”的方法来自后端 |
 | `src/backend/demo.js` | 演示后端：在内存里模拟派活、放行、超时、暂停、改名…… 方法马上返回结果 |
 | `src/backend/live.js` | 应用后端：经 HTTP 读写、经 SSE 收更新，方法返回 Promise；接口回错就交给页面提示，不假装成功。也管 `PUT /api/dispatch` |
@@ -73,6 +75,7 @@ node --test web/test
 
 - **本机 id。** 本机是哪台一律读 `store.state.home`（core 里的函数读 `st.home`），不写死。示例数据里本机叫 `mac`，应用里叫 `local`；`IC.mac`、`os: 'mac'` 是系统图标，跟设备 id 无关。
 - **叫法。** 接口里的 `loft`（设备）在界面里叫 `dev`，`deepseek` 叫 `dsh`，只在 `src/backend/adapt.js` 里换（`fromWire`、`toWire`、`keyFromWire`、`keyToWire`）。界面上的字用设备、消息、任务、对话、编号；队列和任务页里的按钮叫“放行”“拦下”“打码后放行”“原样放行”（不叫“放飞”）；状态叫等你确认、排队、进行中、已送达、已回信、没发出、没回音。
+- **界面上的字。** 不写死在代码里，一律 `t('键')`（加载时就建好的表用 `tk` + `lazy`），句子里要嵌标记用 `html.js` 的 `fill()`，不要把一句话拆开取词。`index.html` 里的字写 `data-i18n`。用户的内容（对话标题、消息、规则里用户写的字）、写进给模型看的提示的文字不翻。见 [`docs/i18n.md`](../docs/i18n.md)。
 - **转义。** 拼页面一律用 `` html`` ``，数据里来的字符串（标题、回信、设备名、用户输入、规则文字）直接插，包括写在 `data-tip`、`value` 这些属性里的，都会转义。图标、嵌套的 `` html`` `` 结果原样放；别的可信标记用 `raw()` 包。不要把数据拼进字符串再交给 `innerHTML`。
 - **动作注册。** 能点、能输入的元素写 `data-action="名字"`，参数放在别的 `data-*` 上；处理函数在各页的 `init*()` 里用 `registerAll` 注册，调 store 的方法改数据，不直接改 state。后端的方法可能马上返回、也可能返回 Promise，一律用 `toast.js` 的 `after(结果, 拿到以后做什么)`，失败时它把错误说出来。
 - **两种模式。** 只在演示里有的按钮（演示断开、来一件转派、一键接入……）由页面按 `state.mode` 决定画不画；应用模式下没有后端的功能置灰并写一句原因，或者不显示，不假装成功。界面上不写“原型”“示例”。
@@ -83,10 +86,12 @@ node --test web/test
 
 都在 `src/backend/live.js`，字段照 `docs/CONTRACT.md`：
 
-- 读：`GET /api/lofts`、`/api/detect`、`/api/settings`、`/api/notes`、`/api/queue`、`/api/usage`、`/api/codex/models`、`/api/codex/hooks`、`/api/magpie/models`、`/api/magpie/quotas`、`/api/magpie/hello`；`GET /events` 收 `detect`、`lofts`、`queue`、`usage`、`settings`、`hook`（`PigeonNote`、`PigeonRun`）。
+- 读：`GET /api/lang`（界面语言跟随系统时用）、`GET /api/lofts`、`/api/detect`、`/api/settings`、`/api/notes`、`/api/queue`、`/api/usage`、`/api/codex/models`、`/api/codex/hooks`、`/api/magpie/models`、`/api/magpie/quotas`、`/api/magpie/hello`；`GET /events` 收 `detect`、`lofts`、`queue`、`usage`、`settings`、`hook`（`PigeonNote`、`PigeonRun`）。
 - 写：`PATCH /api/settings`（先 GET 完整设置，在上面改，算出改了哪几处，只把这几处交给应用去合并）、`POST /api/pause`、`POST /api/queue/<id>`、`POST /api/send`（只用来重发）、`POST /api/open`、`POST /api/notch`、`POST /api/lofts/refresh`、`POST /api/codex/hooks`、`PUT /api/dispatch`。
 
 ## 存在浏览器里的东西
+
+界面语言在应用模式下存进应用的设置文件（`language`），演示模式记在 `pigeon-demo-settings` 的 `lang`。
 
 应用模式：外观（明暗、配色、场景、连线、场景样式）存在 `localStorage` 的 `pigeon-settings`，哪些远程设备在指挥台上展开着存在 `pigeon-open`；别的都以应用的设置文件为准。
 
