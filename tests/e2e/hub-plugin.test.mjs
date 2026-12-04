@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeEnv, T, until } from '../../plugin/tests/helpers.mjs';
@@ -12,7 +13,8 @@ import { makeEnv, T, until } from '../../plugin/tests/helpers.mjs';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BIN = path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
 const skip = fs.existsSync(BIN) ? false : '没有 mac/.build/debug/Pigeon，先 cd mac && swift build';
-let nextPort = 47430;
+// 每次起应用前向系统要一个空闲端口（固定的端口号会撞上本机开着的别的服务，比如演示页、假后端）
+const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); }); });
 
 const LOFTS = { version: 1, updated: 1, lofts: [
   { id: 'local', name: '这台 Mac', online: true, sessions: [], projects: [] },
@@ -21,7 +23,7 @@ const LOFTS = { version: 1, updated: 1, lofts: [
 // 起一个没有界面的应用。设置文件用临时 HOME 下的默认位置，这样应用和命令行读的是同一份
 async function start({ mode = 'reply', settings = {} } = {}) {
   const e = makeEnv({ mode });
-  const port = nextPort++;
+  const port = await freePort();
   const env = { ...e.env, HOME: e.root, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1', PIGEON_WEB_ROOT: e.root, PIGEON_PLUGIN_ROOT: path.join(ROOT, 'plugin') };
   delete env.PIGEON_SETTINGS_FILE; delete env.CLAUDE_CODE_SESSION_ID; delete env.MAGPIE_PORT;
   const settingsFile = path.join(e.root, 'Library', 'Application Support', 'Pigeon', 'settings.json');
