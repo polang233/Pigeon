@@ -298,7 +298,7 @@ Pigeon 让一个 agent 指挥别的 agent 干活，包括别的电脑上的 agen
 ## 参考了什么
 
 - **magpie**（usemagpie.ai）：一行一个 agent 的配置面板、流向图式的路由画面、改配置只动自己那几行。
-- **clawd-on-desk**（github.com/rullerzhou-afk/clawd-on-desk）：盯着 Claude Code、Codex 等 20 多个 agent 的像素桌宠，12 种状态由 agent 的回调驱动，能导入 Codex 宠物。它的状态划分值得照着做；它的美术保留所有权利，不能拿。它只看状态，不在 agent 之间派活、传消息，这是和 Pigeon 的主要区别。README 里有一张对比表。
+- **clawd-on-desk**（github.com/rullerzhou-afk/clawd-on-desk）：盯着 Claude Code、Codex 等 20 多个 agent 的像素桌宠，12 种状态由 agent 的回调驱动，能导入 Codex 宠物。它的状态划分值得照着做；它的美术保留所有权利，不能拿。它只看状态，不在 agent 之间派活、传消息，这是和 Pigeon 的主要区别。[使用说明](GUIDE.md)里有一张对比表。
 - **clawd-tank**（github.com/marciogranzotto/clawd-tank）：Clawd 的像素 SVG 动画，MIT 许可，Claude Code 直接用它。
 - **petdex**（petdex.dev）：5000 多只 Codex 宠物，统一的精灵图格式。试过给 Codex 和 DeepSeek 用其中两只，后来都换掉了；宠物的版权归投稿人，大多没写许可证。
 - **vibe-svgs**（github.com/imMamdouhaboammar/vibe-svgs）：AI 编程工具的社区形象 SVG，MIT 许可。试过，画风不合适，没用。

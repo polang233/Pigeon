@@ -1,10 +1,10 @@
 // 给 README 截演示页的图：用无界面的 Microsoft Edge 打开演示（python3 tools/serve.py），按步骤点几下，存成 PNG。
-// 用法（在仓库根目录）：node tools/shots.mjs [演示地址，默认 http://localhost:5189/] [输出目录，默认 docs/images/demo] [只截哪几张，逗号分隔]
+// 用法（在仓库根目录）：node tools/shots.mjs [演示地址，默认 http://localhost:5189/] [输出目录，默认 docs/images] [只截哪几张，逗号分隔]
 import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-const url = process.argv[2] || 'http://localhost:5189/', out = process.argv[3] || 'docs/images/demo';
+const url = process.argv[2] || 'http://localhost:5189/', out = process.argv[3] || 'docs/images';
 mkdirSync(out, { recursive: true });
 const PORT = 9333, W = 1280, H = 820;
 const prof = join(process.env.TMPDIR || '/tmp', 'pigeon-shots-profile');
@@ -27,7 +27,10 @@ const click = sel => js(`(() => { const e = document.querySelector(${JSON.string
 
 await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: false });
 await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-const fresh = async () => { await cdp('Page.navigate', { url }); await sleep(800); await js('localStorage.clear(); sessionStorage.clear()'); await cdp('Page.navigate', { url }); await sleep(2500); };
+const fresh = async () => { await cdp('Page.navigate', { url }); await sleep(800); await js('localStorage.clear(); sessionStorage.clear()'); await cdp('Page.navigate', { url });
+  // 浏览器刚起来时第一页常常还没画出侧栏就截了，等到侧栏的导航出来再多等一会儿
+  for (let i = 0; i < 50 && !(await js("!!document.querySelector('[data-action=nav]')")); i++) await sleep(200);
+  await sleep(2500); };
 const shot = async (name, clip) => {
   const r = await cdp('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
   const f = join(out, name + '.png'); writeFileSync(f, Buffer.from(r.result.data, 'base64'));
@@ -35,16 +38,16 @@ const shot = async (name, clip) => {
   console.log('存了', name);
 };
 
+// 刘海的两张只截面板本身（连着下沿的横条），不带后面的指挥台
+const NOTCH = { x: 420, y: 0, width: 440 };
 const steps = [
-  ['stage-lead', async () => {}],
-  ['stage-expanded', async () => { await click('[data-action=open-dev][data-dev=win]'); await sleep(1800); }],
-  ['stage-remote', async () => { await click('[data-action=go-dev][data-dev=win]'); await sleep(2200); }],
+  ['stage', async () => {}],
   ['channels', async () => { await click('[data-action=nav][data-v=tasks]'); await sleep(1500); }],
-  ['route', async () => { await click('[data-action=nav][data-v=route]'); await sleep(1500); }],
-  ['conn', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
-  ['conn-device', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(800); await click('[data-action=dev-panel][data-dev=win]'); await sleep(500); await click('[data-action=model-panel][data-dev=win][data-a=codex]'); await sleep(500); await js("document.querySelector('.devpanel').closest('.dcard').scrollIntoView({ block: 'start' })"); await sleep(600); }],
-  ['notch-confirm', async () => { await click('#ear-r .need'); await sleep(1200); }, { x: 340, y: 0, width: 600, height: 470 }],
-  ['notch-compose', async () => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click('[data-action=hud-demo][data-state=compose]'); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); }, { x: 340, y: 0, width: 600, height: 470 }],
+  ['rules', async () => { await click('[data-action=nav][data-v=route]'); await sleep(1500); }],
+  ['connect', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
+  ['relay', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(800); await click('[data-action=dev-panel][data-dev=win]'); await sleep(500); await click('[data-action=model-panel][data-dev=win][data-a=codex]'); await sleep(500); await js("document.querySelector('.devpanel').closest('.dcard').scrollIntoView({ block: 'start' })"); await sleep(600); }],
+  ['notch-approve', async () => { await click('#ear-r .need'); await sleep(1200); }, { ...NOTCH, height: 386 }],
+  ['notch-compose', async () => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click('[data-action=hud-demo][data-state=compose]'); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); }, { ...NOTCH, height: 361 }],
 ];
 const only = process.argv[4]?.split(',');
 for (const [name, run, clip] of steps) {

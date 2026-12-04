@@ -122,6 +122,6 @@
 
 - 真的 Codex 这一轮没有端到端试过：发送、中继、回信、补取回信、退回系统对话框。
 - 网页的 `node --test` 只测纯逻辑，没有界面测试。可以用 `tools/fake-hub.mjs` 加浏览器做几条冒烟测试。
-- 没有持续集成。测试命令都写在 `README.md` 里。
+- 没有持续集成。测试命令都写在 `docs/DEVELOPMENT.md` 里。
 - 主窗口关掉或最小化后释放网页、再打开时重建，只自动测了"释放"这一半（最小化 30 秒后 WebContent 进程退出）；从 Dock、菜单栏、刘海的"在窗口里看"、取消最小化回到窗口时重建网页并翻到对应那页，还没有人手试过。
 - `web/src/data/mock.js`、`web/src/backend/demo.js` 还打在正式包里：`main.js`、`store.js`、`live.js` 静态 import 它们。要改成只在演示模式下动态 import，才能从包里拿掉。
