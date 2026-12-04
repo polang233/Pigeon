@@ -64,6 +64,8 @@ final class NotchViewModel {
     @ObservationIgnored var demoLog: (String) -> Void = { _ in }
 
     var model: NotchModel { demo ? demoModel : realModel }
+    /// 界面语言。换了就整块重画（RootView 用它当 id）
+    var language = L10n.language
 
     // MARK: 面板
     var machine = PanelMachine()
@@ -275,7 +277,7 @@ final class NotchViewModel {
             if isDemo {
                 self?.demoLog("send \(req.to) session=\(req.session) model=\(req.model) effort=\(req.effort?.rawValue ?? "-") text=\(req.text)")
                 try? await Task.sleep(for: .milliseconds(600))
-                out = req.text.contains("失败") ? .failed("演示：那台没回应，没发出") : .sent(band: "t-demo")
+                out = req.text.contains("失败") ? .failed(tr("notch.demo.failed")) : .sent(band: "t-demo")
             } else {
                 out = await actions.send(req)
             }

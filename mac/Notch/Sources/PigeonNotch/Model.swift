@@ -53,7 +53,7 @@ public struct Endpoint: Sendable, Hashable, Codable {
     public var session: String
     public var sessionTitle: String
 
-    public init(agent: AgentKind, device: String = "local", deviceName: String = "本机", isLocal: Bool = true,
+    public init(agent: AgentKind, device: String = "local", deviceName: String = tr("device.here"), isLocal: Bool = true,
                 session: String = "", sessionTitle: String = "") {
         self.agent = agent
         self.device = device
@@ -93,7 +93,7 @@ public struct SessionInfo: Sendable, Hashable, Identifiable, Codable {
     /// 子对话从哪个对话拆出来的；总览里只列顶层的
     public var parent: String
 
-    public init(id: String, agent: AgentKind, device: String = "local", deviceName: String = "本机", isLocal: Bool = true,
+    public init(id: String, agent: AgentKind, device: String = "local", deviceName: String = tr("device.here"), isLocal: Bool = true,
                 title: String, state: RunState, detail: String = "", parent: String = "") {
         self.id = id
         self.agent = agent

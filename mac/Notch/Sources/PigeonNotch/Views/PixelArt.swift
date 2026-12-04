@@ -107,7 +107,7 @@ struct AgentLogo: View {
                 }
             } else {
                 Circle().fill(Theme.chipOn)
-                    .overlay(Text("你").font(.system(size: size * 0.55, weight: .semibold)).foregroundStyle(Theme.text))
+                    .overlay(Text(tr("avatar.you")).font(.system(size: size * (tr("avatar.you").count > 1 ? 0.4 : 0.55), weight: .semibold)).foregroundStyle(Theme.text))
             }
         }
         .frame(width: size, height: size)

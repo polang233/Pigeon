@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 
 /// 新界面要的接口：对话状态、等你处理的一队、暂停、分派建议、magpie、刘海。
 extension Hub {
@@ -71,12 +72,12 @@ extension Hub {
             return respondStatus(conn, 400, Self.jsonData(["error": "action 只能是 release、release_masked、block"]), keepAlive: keepAlive)
         }
         if action != "block", asks.isCut(id: id) {
-            return respondStatus(conn, 409, Self.jsonData(["error": "正文太长，面板里看不全，不能放行，只能拦下"]), keepAlive: keepAlive)
+            return respondStatus(conn, 409, Self.jsonData(["error": tr("queue.err.tooLong")]), keepAlive: keepAlive)
         }
         if asks.resolve(id: id, action: action) {
             respondStatus(conn, 200, Self.jsonData(["ok": true, "action": action]), keepAlive: keepAlive)
         } else {
-            respondStatus(conn, 404, Self.jsonData(["error": "没有这一条，可能已经处理过了"]), keepAlive: keepAlive)
+            respondStatus(conn, 404, Self.jsonData(["error": tr("queue.err.gone")]), keepAlive: keepAlive)
         }
     }
 
@@ -232,7 +233,7 @@ extension Hub {
                 body = Self.jsonData(Magpie.slim(route, json))
                 status = 200
             } catch {
-                body = Self.jsonData(["error": "连不上本机 magpie"])
+                body = Self.jsonData(["error": tr("magpie.unreachable")])
                 status = 502
             }
             queue.async { [weak self] in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
@@ -295,7 +296,7 @@ extension Hub {
         let payload: [String: Any] = [
             "version": versionInfo(installedPlugins: installedPlugins),
             "node": ["ok": node.ok, "path": node.path, "version": node.version, "zstd": node.zstd,
-                     "hint": node.ok ? "" : "到 https://nodejs.org 下载 LTS 安装包装上（22.15 或更新），或者用 Homebrew：brew install node。装好后重开 Pigeon 和 Claude Code"],
+                     "hint": node.ok ? "" : tr("setup.node.hint")],
             "claudePlugin": ["installed": pluginInstalled, "hookReceived": lastHookAt != nil],
             "codexHooks": ["installed": codex.installed, "working": codex.working, "detail": codex.detail],
             "marketplacePath": marketplacePath,

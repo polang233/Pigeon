@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 
 /// 从 hook 里判断一个工具调用大概在做什么，给形象挑动作。纯函数，方便测试。
 enum Activity {
@@ -129,7 +130,7 @@ struct SessionTracker {
             e.state = "wait"; e.activity = "waiting"; e.detail = String(message.prefix(80)); e.endedAt = nil
         case "PermissionRequest":
             e.state = "wait"; e.activity = "waiting"; e.endedAt = nil
-            e.detail = tool.isEmpty ? "等你批准" : "要用 \(tool)"
+            e.detail = tool.isEmpty ? tr("session.approve") : tr("notify.wait.uses", ["tool": tool])
         case "Stop":
             guard fromMain else { break }
             e.state = "done"; e.activity = ""; e.detail = ""; e.endedAt = now
@@ -143,7 +144,7 @@ struct SessionTracker {
                 e.detail = Activity.detail(tool: tool, input: input)
                 if (tool == "Agent" || tool == "Task"), !toolUse.isEmpty {
                     let desc = (input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? (input["subagent_type"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "子代理任务"
+                        ?? (input["subagent_type"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("notify.subagentTask")
                     var c = Entry(agent: "claude", id: "\(sid):\(toolUse)", started: now, lastHook: now)
                     c.parent = sid; c.cwd = e.cwd; c.title = String(desc.prefix(60))
                     c.state = "run"; c.activity = "thinking"
@@ -173,7 +174,7 @@ struct SessionTracker {
                         }
                     } else {
                         c.state = event == "PostToolUse" ? "done" : "error"
-                        if c.state == "error" { c.error = "子代理没有完成" }
+                        if c.state == "error" { c.error = tr("session.subagentUnfinished") }
                         c.activity = ""; c.detail = ""; c.endedAt = now
                     }
                     c.lastHook = now
@@ -261,11 +262,11 @@ struct SessionTracker {
     static func failureText(_ p: [String: Any]) -> String {
         let raw = (p["error"] as? String) ?? (p["error_message"] as? String) ?? (p["message"] as? String) ?? ""
         switch raw {
-        case "rate_limit": return "额度用完或被限流了"
-        case "authentication_failed": return "登录失效了"
-        case "billing_error": return "账号额度或账单有问题"
-        case "server_error": return "服务那边出错了"
-        case "": return "这一轮没有做完"
+        case "rate_limit": return tr("session.err.rateLimit")
+        case "authentication_failed": return tr("session.err.auth")
+        case "billing_error": return tr("session.err.billing")
+        case "server_error": return tr("session.err.server")
+        case "": return tr("session.err.unfinished")
         default: return String(raw.prefix(120))
         }
     }
@@ -355,7 +356,7 @@ enum LoftsComposer {
 
     private static func make(_ e: SessionTracker.Entry, tracker: SessionTracker, now: Date) -> [String: Any] {
         var s: [String: Any] = ["id": e.id, "agent": e.agent, "relay": false, "cwd": e.cwd,
-                                "title": e.title.isEmpty ? (Watch.folder(e.cwd).isEmpty ? "Claude Code 对话" : Watch.folder(e.cwd)) : e.title]
+                                "title": e.title.isEmpty ? (Watch.folder(e.cwd).isEmpty ? tr("session.claudeUntitled") : Watch.folder(e.cwd)) : e.title]
         overlay(&s, e, tracker: tracker, now: now)
         return s
     }

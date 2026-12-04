@@ -25,7 +25,7 @@ public struct NotchActions: Sendable {
         resolve: @escaping @MainActor @Sendable (String, QueueDecision) -> Void = { _, _ in },
         jump: @escaping @MainActor @Sendable (Endpoint) -> Void = { _ in },
         setPaused: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
-        send: @escaping @MainActor @Sendable (SendRequest) async -> SendOutcome = { _ in .failed("还没接上应用") },
+        send: @escaping @MainActor @Sendable (SendRequest) async -> SendOutcome = { _ in .failed(tr("notch.notWired")) },
         suggest: @escaping @MainActor @Sendable (String) async -> TargetKey? = { _ in nil },
         autoRelay: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         markReplyRead: @escaping @MainActor @Sendable (String) -> Void = { _ in },

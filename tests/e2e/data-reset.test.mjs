@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeEnv, until, PIGEON } from '../../plugin/tests/helpers.mjs';
@@ -12,7 +13,8 @@ import { makeEnv, until, PIGEON } from '../../plugin/tests/helpers.mjs';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BIN = path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
 const skip = fs.existsSync(BIN) ? false : '没有 mac/.build/debug/Pigeon，先 cd mac && swift build';
-let nextPort = 47460;
+// 每次起应用前向系统要一个空闲端口（固定的端口号会撞上本机开着的别的服务，比如演示页、假后端）
+const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); }); });
 
 const USER_TOML = `# 我自己的 Codex 配置
 model = "gpt-6.2-sol"
@@ -33,7 +35,7 @@ function setup() {
 }
 
 async function start(env) {
-  const port = nextPort++;
+  const port = await freePort();
   const penv = { ...env, PIGEON_PORT: String(port) };
   const child = spawn(BIN, [], { env: penv, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = ''; child.stderr.on('data', d => (err += d));
@@ -74,7 +76,8 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     const inv = (await app.call('GET', '/api/data')).json;
     assert.equal(inv.testHome, true);
     const by = Object.fromEntries(inv.items.map(i => [i.id, i]));
-    for (const id of ['data', 'settings', 'mcp-codex', 'codex-hooks', 'backups']) assert.equal(by[id].exists, true, id);
+    for (const id of ['data', 'settings', 'mcp-codex', 'codex-hooks', 'changes']) assert.equal(by[id].exists, true, id);
+    assert.equal(by.changes.count, 2, '开 MCP、开事件回调各记了一笔');
     assert.match(by.data.detail, /派活记录 2 份/);
     assert.equal(by.login.action, 'manual', '测试环境不动登录项');
     assert.equal(by.images.action, 'keep');

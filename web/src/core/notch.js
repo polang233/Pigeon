@@ -1,18 +1,19 @@
 // 刘海收起时长什么样：外形、两侧多宽、灯效怎么亮。纯函数，不碰 DOM。
 // 和原生刘海是同一套规矩（mac/Notch 的 NotchGeometry、EarLayout、LightLogic），网页里的演示刘海和设置页的预览照它画。
+import { t, tk, lazy } from '../i18n.js';
 import { AGENTS, AG, LIVE } from './labels.js';
 import { worst } from './names.js';
 
 // 设置里的选项：[值, 名字, 一句说明]
-export const LIGHTS = [
-  ['bars', '分段横条', '下沿一条，每个 agent 一段'],
-  ['aurora', '流光', '一圈渐变的光绕着刘海流动'],
-  ['pixel', '像素流光', '一圈像素块，一格一格地走'],
-  ['off', '关', '不要灯效'],
-];
-export const LIGHT_WHEN = [['always', '一直亮'], ['active', '有动静才亮']];
-export const EARS = [['full', '都显示'], ['urgent', '有事等你才长'], ['off', '不长']];
-export const SHAPES = [['auto', '自动'], ['notch', '刘海'], ['island', '灵动岛']];
+export const LIGHTS = lazy([
+  ['bars', tk('notch.light.bars'), tk('notch.light.bars.tip')],
+  ['aurora', tk('notch.light.aurora'), tk('notch.light.aurora.tip')],
+  ['pixel', tk('notch.light.pixel'), tk('notch.light.pixel.tip')],
+  ['off', tk('common.off'), tk('notch.light.off.tip')],
+]);
+export const LIGHT_WHEN = lazy([['always', tk('notch.when.always')], ['active', tk('notch.when.active')]]);
+export const EARS = lazy([['full', tk('notch.ears.full')], ['urgent', tk('notch.ears.urgent')], ['off', tk('notch.ears.off')]]);
+export const SHAPES = lazy([['auto', tk('notch.shape.auto')], ['notch', tk('notch.shape.notch')], ['island', tk('notch.shape.island')]]);
 export const NOTCH0 = { light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto', bars: [] };
 // 读进来的设置里写了不认识的值：用默认
 const pick = (list, v, def) => (list.some(([k]) => k === v) ? v : def);
@@ -53,12 +54,12 @@ export function litAgents(bars, agents, keepUrgent) {
 }
 
 // 预览用的几种屏幕。w、h 是开孔（刘海）的宽和菜单栏的高，都是示意：应用里按系统报的实际尺寸画，不靠这张表
-export const DEVICES = {
-  air: { name: 'MacBook Air', note: '刘海', w: 179, h: 32, cut: true },
-  pro: { name: 'MacBook Pro 14 / 16', note: '刘海，菜单栏更高', w: 185, h: 38, cut: true },
-  hole: { name: '新款 MacBook Pro', note: '屏幕里一个小圆孔', w: 46, h: 32, cut: true },
-  none: { name: '外接显示器', note: '没有刘海', w: 12, h: 24, cut: false },
-};
+export const DEVICES = lazy({
+  air: { name: 'MacBook Air', note: tk('notch.dev.air.note'), w: 179, h: 32, cut: true },
+  pro: { name: 'MacBook Pro 14 / 16', note: tk('notch.dev.pro.note'), w: 185, h: 38, cut: true },
+  hole: { name: tk('notch.dev.hole'), note: tk('notch.dev.hole.note'), w: 46, h: 32, cut: true },
+  none: { name: tk('notch.dev.none'), note: tk('notch.dev.none.note'), w: 12, h: 24, cut: false },
+});
 // 开孔比这窄就当成小圆孔（原生那边的 NotchGeometry.holeMaxWidth）
 export const HOLE_MAX = 110;
 // 没有刘海的屏幕上什么事都没有时，留这么宽一小段当入口
@@ -76,9 +77,9 @@ const LEAD = 10, TRAIL = 6, PIP = 8, GAP = 4, SYM = 13, DIGIT = 7.5, PAUSED_W = 
 export const pipColumns = (n, row) => (n <= 2 || row < 22 ? n : Math.ceil(n / 2));
 // 右边那个数：等你 > 回信 > 在路上
 export function badgeOf(info) {
-  if (info.waiting > 0) return { kind: 'wait', n: info.waiting, urgent: true, help: `${info.waiting} 件等你` };
-  if (info.replies > 0) return { kind: 'reply', n: info.replies, urgent: false, help: `${info.replies} 封回信` };
-  if (info.flying > 0) return { kind: 'fly', n: info.flying, urgent: false, help: `${info.flying} 件在路上` };
+  if (info.waiting > 0) return { kind: 'wait', n: info.waiting, urgent: true, help: t('ear.wait', { n: info.waiting }) };
+  if (info.replies > 0) return { kind: 'reply', n: info.replies, urgent: false, help: t('ear.reply', { n: info.replies }) };
+  if (info.flying > 0) return { kind: 'fly', n: info.flying, urgent: false, help: t('ear.fly', { n: info.flying }) };
   return null;
 }
 // info：{ running: [agent…], paused, waiting, replies, flying }。open 展开后两侧总是画全、两边一样宽
@@ -136,7 +137,7 @@ export function notchInfo(st) {
   };
 }
 // 设置页预览里的三种场面：都闲着、在干活、有事等你
-export const SCENES = [['idle', '都闲着'], ['busy', '在干活'], ['wait', '有事等你']];
+export const SCENES = lazy([['idle', tk('notch.scene.idle')], ['busy', tk('notch.scene.busy')], ['wait', tk('notch.scene.wait')]]);
 export function sceneInfo(scene) {
   const st = { idle: ['idle', 'done', 'idle', 'idle'], busy: ['run', 'run', 'idle', 'run'], wait: ['run', 'wait', 'idle', 'idle'] }[scene] || [];
   const agents = ['claude', 'codex', 'dsh', 'antigravity'].map((a, i) => ({ a, state: st[i] || 'idle' }));

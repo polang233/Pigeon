@@ -55,8 +55,8 @@ public final class NotchController {
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.becomesKeyOnlyIfNeeded = false
-        panel.title = "Pigeon 刘海"
-        panel.setAccessibilityLabel("Pigeon 刘海面板")
+        panel.title = tr("notch.panel.title")
+        panel.setAccessibilityLabel(tr("notch.panel.aria"))
         // 刘海永远是黑底：窗口固定深色外观。不然系统是浅色时，灰白色的图标会被当成浅色外观画成黑的
         panel.appearance = NSAppearance(named: .darkAqua)
 
@@ -116,6 +116,15 @@ public final class NotchController {
     }
 
     // MARK: 对外：长什么样
+
+    /// 换了界面语言（L10n.setLanguage 之后调）：整块重画，演示内容换成新语言的，两侧按新的字重新量宽度
+    public func relang() {
+        vm.language = L10n.language
+        vm.demoModel = NotchModel.sample()
+        panel.title = tr("notch.panel.title")
+        panel.setAccessibilityLabel(tr("notch.panel.aria"))
+        layout()
+    }
 
     /// 灯效、两侧、外形（设置里选的）
     public var appearance: NotchAppearance {

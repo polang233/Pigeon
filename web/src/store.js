@@ -38,6 +38,7 @@ import { by, keyOf, agOf, levelsOf, midLevel, leadSession, isYou, validLead } fr
 import { routeOf, takes } from './core/route.js';
 import { taskChan, seqNow } from './core/channels.js';
 import { createDemo } from './backend/demo.js';
+import { fmtTime } from './i18n.js';
 
 const matches = (sub, changed) => changed === sub || changed.startsWith(sub + '.');
 
@@ -190,8 +191,13 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     chanPull(id, sid) { const xs = (ui.chan.extra[id] ??= []); if (!xs.includes(sid)) xs.push(sid); emit('ui.chan'); },
     // 留言：只记在频道里，不送给任何 agent
     chanNote(id, text) {
-      const now = clock(), d = new Date(now), time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      (st.NOTES[id] ??= []).push({ id: newId('n-'), seq: seqNow(st, now) + (st.NOTES[id].length * 1e-3), time: st.mode === 'live' ? time : st.DEMO.clock, text });
+      const now = clock(), live = st.mode === 'live', demoTime = live ? '' : st.DEMO.clock;
+      (st.NOTES[id] ??= []).push({
+        id: newId('n-'),
+        seq: seqNow(st, now) + (st.NOTES[id].length * 1e-3),
+        get time() { return live ? fmtTime(now) : demoTime; },
+        text,
+      });
       emit('NOTES');
     },
     setTaskFilter(f) { ui.tasks.filter = f; emit('ui.tasks'); },

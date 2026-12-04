@@ -115,7 +115,7 @@ test('设置：指挥、暂停、阈值、额度显示、查密钥、刘海、�
   assert.equal(st.LOW, 30);
   // 刘海的灯效、两侧、外形没写过：用默认
   const { bars, ...rest } = st.settings;
-  assert.deepEqual(rest, { notch: 'off', quota: 'always', secrets: 'mask', crossTimeoutSec: 120, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto' });
+  assert.deepEqual(rest, { lang: 'system', notch: 'off', quota: 'always', secrets: 'mask', crossTimeoutSec: 120, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto' });
   // 横条没写过：五个 agent 默认顺序、全开、默认色
   assert.deepEqual(bars.map(x => [x.a, x.on, x.c]), [['claude', true, undefined], ['codex', true, undefined], ['cursor', true, undefined], ['dsh', true, undefined], ['antigravity', true, undefined]]);
   // 写过：deepseek 换成 dsh，坏的颜色当没写，没写到的接在后面

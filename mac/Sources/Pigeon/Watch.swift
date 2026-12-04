@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 
 /// 从 hook 事件里整理出"谁在干活、谁在等你"，并决定要不要发系统通知。
 /// 和网页里的 Store 规则一致，但只留菜单栏和通知需要的那一小部分。只在 Hub 的 queue 上调用。
@@ -42,14 +43,14 @@ struct Watch {
         /// 例如 `Claude`、`Codex「问候」`、`Codex「问候」@CHEN-PC`
         var label: String {
             var s = Self.agentName(agent)
-            if !title.isEmpty { s += "「\(title.count > 16 ? String(title.prefix(16)) + "…" : title)」" }
-            if isRemote { s += "@" + (loftName.isEmpty ? "远程" : loftName) }
+            if !title.isEmpty { s = tr("notify.party.titled", ["name": s, "title": title.count > 16 ? String(title.prefix(16)) + "…" : title]) }
+            if isRemote { s += "@" + (loftName.isEmpty ? tr("device.remote") : loftName) }
             return s
         }
 
         /// 不带对话标题的短名字，例如 `Codex@CHEN-PC`
         var name: String {
-            Self.agentName(agent) + (isRemote ? "@" + (loftName.isEmpty ? "远程" : loftName) : "")
+            Self.agentName(agent) + (isRemote ? "@" + (loftName.isEmpty ? tr("device.remote") : loftName) : "")
         }
 
         var codexURL: URL? {
@@ -64,8 +65,8 @@ struct Watch {
             case "deepseek": "DeepSeek Harness"
             case "antigravity": "Antigravity"
             case "cursor": "Cursor"
-            case "you", "": "你"
-            default: agent
+            case "you", "": tr("agent.you")
+            default: AgentNames.name(agent) ?? agent
             }
         }
 
@@ -181,7 +182,7 @@ struct Watch {
             guard let start = turnStart.removeValue(forKey: session) else { return nil }
             let took = now.timeIntervalSince(start)
             guard notify.turnEnd, took >= Double(notify.turnMinSec) else { return nil }
-            alert = Alert(title: "Claude 说完了", body: Self.join(folder, "这一轮用了 \(Self.duration(took))，轮到你了"))
+            alert = Alert(title: tr("notify.turnEnd.title"), body: Self.join(folder, tr("notify.turnEnd.body", ["took": Self.duration(took)])))
             if !watching { lastTurnAlert[session] = now }
         case "PreToolUse":
             if fromMain { waiting[session] = nil }
@@ -189,10 +190,10 @@ struct Watch {
             guard let id = p["tool_use_id"] as? String else { return nil }
             let input = p["tool_input"] as? [String: Any] ?? [:]
             if name == "Agent" || name == "Task" {
-                let title = (input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "子代理任务"
+                let title = (input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("notify.subagentTask")
                 running[id] = Running(id: id, title: title, kind: .subagent, session: session, since: now)
             } else if Self.isCodexCall(name, input) {
-                running[id] = Running(id: id, title: "Codex 任务", kind: .codex, session: session, since: now)
+                running[id] = Running(id: id, title: tr("notify.codexTask"), kind: .codex, session: session, since: now)
             }
             alert = nil
         case "PostToolUse", "PostToolUseFailure":
@@ -217,7 +218,7 @@ struct Watch {
             guard let id = p["task_id"] as? String else { return nil }
             switch p["phase"] as? String {
             case "start":
-                let title = (p["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Codex 任务"
+                let title = (p["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("notify.codexTask")
                 running[id] = Running(id: id, title: title, kind: .codex, session: session, since: now)
                 alert = nil
             case "end":
@@ -244,13 +245,13 @@ struct Watch {
             waiting[key] = nil
             guard !viaWrapper else { return nil }
             let prompt = (p["prompt"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
-            let title = prompt.isEmpty ? "Codex 对话" : String(prompt.prefix(24))
+            let title = prompt.isEmpty ? tr("notify.codexSession") : String(prompt.prefix(24))
             running[key] = Running(id: key, title: title, kind: .codex, session: session, since: now)
         case "PermissionRequest":
             let tool = p["tool_name"] as? String ?? ""
-            let message = tool.isEmpty ? "Codex 等你批准" : "Codex 要用 \(tool)"
-            waiting[key] = Waiting(title: "Codex 等你批准", session: key, folder: folder, message: message, kind: .permission, since: now)
-            return notify.waiting ? Alert(title: "Codex 等你批准", body: Self.join(folder, message)) : nil
+            let message = tool.isEmpty ? tr("notify.codexApprove") : tr("notify.codexUses", ["tool": tool])
+            waiting[key] = Waiting(title: tr("notify.codexApprove"), session: key, folder: folder, message: message, kind: .permission, since: now)
+            return notify.waiting ? Alert(title: tr("notify.codexApprove"), body: Self.join(folder, message)) : nil
         case "PreToolUse", "PostToolUse":
             waiting[key] = nil
         case "Stop":
@@ -304,18 +305,18 @@ struct Watch {
             replies.insert(Reply(band: band, from: n.from, to: n.to, preview: n.preview, answer: answer, at: now, took: took), at: 0)
             if replies.count > Self.keepReplies { replies.removeLast(replies.count - Self.keepReplies) }
             guard notify.noteHome else { return nil }
-            let tail = answer.isEmpty ? "用了 \(Self.duration(took))" : answer
-            return Alert(title: "回信到了", body: "\(route) · \(tail)", url: n.url)
+            let tail = answer.isEmpty ? tr("notify.took", ["took": Self.duration(took)]) : answer
+            return Alert(title: tr("hud.state.reply"), body: "\(route) · \(tail)", url: n.url)
         case "refused":
             // 你自己点的拦下不用再提醒一遍
             let reason = p["reason"] as? String ?? ""
             guard notify.noteLost, reason != "blocked" else { return nil }
             let error = (p["error"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let why = Self.refusedText(reason) ?? (error.isEmpty ? "对方没有收下" : error)
-            return Alert(title: "消息没发出", body: "\(route) · \(why)", url: n.url)
+            let why = Self.refusedText(reason) ?? (error.isEmpty ? tr("notify.refused.unknown") : error)
+            return Alert(title: tr("notify.refused.title"), body: "\(route) · \(why)", url: n.url)
         default:
             guard notify.noteLost else { return nil }
-            return Alert(title: "消息没回音", body: "\(route) · 一直没等到结果，没有自动重发", url: n.url)
+            return Alert(title: tr("notify.lost.title"), body: "\(route) · \(tr("notify.lost.body"))", url: n.url)
         }
     }
 
@@ -338,24 +339,14 @@ struct Watch {
     /// 没发出的原因（接口里的 reason）怎么说；不认识的返回 nil
     static func refusedText(_ reason: String) -> String? {
         switch reason {
-        case "blocked": "你拦下了"
-        case "timeout": "没人理，没发出"
-        case "no_target": "对方不在了"
-        case "max_hops": "来回超过上限"
-        case "offline": "连不上，没发出"
+        case "blocked", "timeout", "no_target", "max_hops", "offline": tr("reason.\(reason)")
         default: nil
         }
     }
 
     static func noteStateText(_ state: String) -> String {
         switch state {
-        case "asking": "等你确认"
-        case "queued": "排队"
-        case "flying": "进行中"
-        case "delivered": "已送达"
-        case "home": "已回信"
-        case "refused": "没发出"
-        case "lost": "没回音"
+        case "asking", "queued", "flying", "delivered", "home", "refused", "lost": tr("task.\(state)")
         default: state
         }
     }
@@ -382,9 +373,9 @@ struct Watch {
 
     private func finished(_ task: Running, ok: Bool, folder: String, notify: NotifyPrefs) -> Alert? {
         guard ok ? notify.done : notify.failed else { return nil }
-        let who = task.kind == .codex ? "Codex" : "子代理"
+        let who = task.kind == .codex ? "Codex" : tr("notify.subagent")
         let took = Self.duration(Date().timeIntervalSince(task.since))
-        return Alert(title: ok ? "\(who)完成了" : "\(who)出错了", body: Self.join(folder, "\(task.title) · \(took)"))
+        return Alert(title: tr(ok ? "notify.finished" : "notify.failed", ["who": who]), body: Self.join(folder, "\(task.title) · \(took)"))
     }
 
     /// 两小时还没收尾的任务多半是丢了结束事件（会话被关掉等），不再算在跑。
@@ -415,20 +406,20 @@ struct Watch {
 
     static func waitTitle(_ kind: WaitKind) -> String {
         switch kind {
-        case .permission: "Claude 等你批准"
-        case .question: "Claude 有问题问你"
-        case .idle: "轮到你了"
-        case .other: "Claude 在等你"
+        case .permission: tr("notify.wait.permission")
+        case .question: tr("notify.wait.question")
+        case .idle: tr("notify.wait.idle")
+        case .other: tr("notify.wait.other")
         }
     }
 
     private static func waitBody(_ kind: WaitKind, _ message: String) -> String {
-        // Claude Code 的提示是英文固定句，常见的翻成中文，其余原样显示
-        if kind == .idle { return "Claude 在等你回复" }
+        // Claude Code 的提示是英文固定句，常见的按界面语言换个说法，其余原样显示
+        if kind == .idle { return tr("notify.wait.idleBody") }
         if let range = message.range(of: "Claude needs your permission to use ") {
-            return "要用 \(message[range.upperBound...])"
+            return tr("notify.wait.uses", ["tool": String(message[range.upperBound...])])
         }
-        return message.isEmpty ? "去看看吧" : message
+        return message.isEmpty ? tr("notify.wait.look") : message
     }
 
     private static func join(_ folder: String, _ text: String) -> String {
@@ -442,7 +433,7 @@ struct Watch {
 
     static func duration(_ seconds: TimeInterval) -> String {
         let s = max(1, Int(seconds.rounded()))
-        return s < 60 ? "\(s) 秒" : "\(s / 60) 分 \(s % 60) 秒"
+        return s < 60 ? tr("time.secs", ["n": s]) : tr("time.minSecs", ["m": s / 60, "s": s % 60])
     }
 
     private static func failed(_ resp: Any?) -> Bool {

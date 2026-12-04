@@ -4,7 +4,8 @@
 // 接口上和界面里叫法不同的两处，只在这里换：
 //   - 设备：接口里是 loft（本机固定是 local），界面里是 dev
 //   - DeepSeek Harness：接口里是 deepseek，界面里是 dsh（图片文件名也用 dsh）
-import { AG, ST, ACT, TH } from '../core/labels.js';
+import { LANG_SETTING, t } from '../i18n.js';
+import { AG, ST, ACT, TH, registerAgent } from '../core/labels.js';
 import { cleanName } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
@@ -87,7 +88,7 @@ export function mergeNote(prev, p, ts = Date.now()) {
 
 /* ---------- pigeon run：Claude Code 经包装层交给 Codex 的活（SSE 的 PigeonRun） ---------- */
 export function mergeRun(prev, p, ts = Date.now()) {
-  if (p.phase === 'start') return { id: p.task_id, title: oneLine(p.title, 40) || 'Codex 任务', kind: p.kind || '', model: p.model || '', cwd: p.cwd || '', session: p.session_id || '', status: 'running', started: Number(p.ts) || ts, updated: ts, thread: '', detail: '', summary: '', files: [] };
+  if (p.phase === 'start') return { id: p.task_id, title: oneLine(p.title, 40), kind: p.kind || '', model: p.model || '', cwd: p.cwd || '', session: p.session_id || '', status: 'running', started: Number(p.ts) || ts, updated: ts, thread: '', detail: '', summary: '', files: [] };
   if (!prev) return null;
   const r = { ...prev, updated: ts };
   if (p.phase === 'thread') r.thread = p.thread_id || r.thread;
@@ -117,7 +118,10 @@ export const rulesFromWire = (list, hits = {}) => (Array.isArray(list) ? list : 
 // Antigravity 的模型：GET /api/agents/models 的 antigravity.models（应用跑 pigeon models 读它本机服务）→ [系列 id, 几档思考强度, 显示名]
 // 思考强度只留界面认得的几档；Leaving Soon 这类标签写在名字后面
 export const agyModelsOf = am => (Array.isArray(obj(obj(am).antigravity).models) ? am.antigravity.models : [])
-  .filter(m => m && m.id).map(m => [String(m.id), (Array.isArray(m.efforts) ? m.efforts : []).filter(e => TH[e]).join(' '), String(m.name || m.id) + (m.tag && m.tag !== 'New' ? `（${m.tag}）` : '')]);
+  .filter(m => m && m.id).map(m => {
+    const name = String(m.name || m.id);
+    return [String(m.id), (Array.isArray(m.efforts) ? m.efforts : []).filter(e => TH[e]).join(' '), m.tag && m.tag !== 'New' ? t('live.model.tagged', { name, tag: String(m.tag) }) : name];
+  });
 // 第一次用这一版时加上的几条规则（线上的样子）。原来“生图先交给 Codex”是 Codex 设置里的开关，现在是第一条规则，开关关着的这条也关着。
 // 交给的那家没装时这条不往提示里写（见 promptText），装上了自己就生效。交给的正好是指挥时，提示里写成“你自己做”
 export function defaultRules(settings) {
@@ -160,12 +164,12 @@ const withV = (opts, v) => (opts.includes(v) ? opts : [...opts, v].sort((x, y) =
 export function rules2Of(settings) {
   const p = obj(settings.post), xto = Number(p.crossTimeoutSec) || 90, hops = Number(p.maxHops) || 10, wait = Number(p.waitTimeoutMin) || 10;
   return [
-    { id: 'cross', t: '跨设备发送前先问我', tip: `往别的电脑发消息或新开对话前，排进刘海里等你的一队，点“放行”才发。关掉后 agent 可以不经你同意往别的电脑发`, kind: 'sw', on: p.confirmRemote !== false },
-    { id: 'xto', t: '跨设备发送等多久没人点就不发', tip: '到点没人点，就记成“没人理，没发出”，和你点“拦下”分开记。最多 100 秒：Claude Code 跑一条命令默认只等 120 秒', kind: 'pick', v: xto, opts: withV([30, 60, 90, 100], xto), unit: '秒' },
-    { id: 'relay', t: '接活的 agent 往下转派前问我', tip: '经 Pigeon MCP 接入的 agent（不是指挥）想把活再交给别人时，先排进刘海里等你放行，本机的也问', kind: 'sw', on: p.askRelay !== false },
-    { id: 'split', t: '指挥一次拆给 3 件以上时问我', tip: '指挥想同时派出好几件时，先排进刘海里等你看一眼。第一版里还不会这样问，这条先记着', kind: 'sw', on: p.askSplit !== false },
-    { id: 'hops', t: '连续来回上限', tip: '同一件事在 agent 之间最多传几次，到了就不再发，免得来回没完', kind: 'pick', v: hops, opts: withV([3, 5, 10, 20, 50], hops), unit: '次' },
-    { id: 'wait', t: '等回信多久算没回音', tip: '发出去这么久还没有结果，就记成“没回音”，不会自动重发', kind: 'pick', v: wait, opts: withV([5, 10, 20, 30, 60, 120], wait), unit: '分钟' },
+    { id: 'cross', t: t('live.rules.cross'), tip: t('live.rules.cross.tip'), kind: 'sw', on: p.confirmRemote !== false },
+    { id: 'xto', t: t('live.rules.crossTimeout'), tip: t('live.rules.crossTimeout.tip'), kind: 'pick', v: xto, opts: withV([30, 60, 90, 100], xto), unit: t('unit.sec') },
+    { id: 'relay', t: t('live.rules.relay'), tip: t('live.rules.relay.tip'), kind: 'sw', on: p.askRelay !== false },
+    { id: 'split', t: t('live.rules.split'), tip: t('live.rules.split.tip'), kind: 'sw', on: p.askSplit !== false },
+    { id: 'hops', t: t('live.rules.hops'), tip: t('live.rules.hops.tip'), kind: 'pick', v: hops, opts: withV([3, 5, 10, 20, 50], hops), unit: t('unit.times') },
+    { id: 'wait', t: t('live.rules.wait'), tip: t('live.rules.wait.tip'), kind: 'pick', v: wait, opts: withV([5, 10, 20, 30, 60, 120], wait), unit: t('unit.min') },
   ];
 }
 // 协作的规矩里每一条写在设置的哪里
@@ -188,11 +192,32 @@ function osOf(l) {
 const effortOk = e => (TH[e] ? e : '');
 const modelOf = (models, k) => { const m = obj(obj(models)[keyToWire(k)]); return { model: String(m.model || ''), think: m.model && String(m.model).startsWith('group/') ? '' : effortOk(m.effort) }; };
 
-// 本机：检测到装了的才列；还不知道检测结果（detect 是 null）就一个都不列。Claude Code 能发出、还不能接收；Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 接入 MCP 后能作为指挥发出。
-function localConn(detect, off, models, agyCli = false, mcp = null) {
-  const d = obj(detect), det = a => obj(d[toWire(a)]), has = a => !!det(a).installed, out = [];
+// GET /api/agents 给的（插件的 pigeon agents list）→ 界面用的：每家的描述、加没加、配置里那一项在不在、最近一次连上来。
+// 顺带把后加的几家（Gemini CLI……）登记进 AG，别处照常用名字和颜色
+export function agentsFromWire(v) {
+  const o = obj(v);
+  if (!Array.isArray(o.agents)) return null;
+  const fam = x => {
+    const a = fromWire(String(x.id || '')), places = (Array.isArray(x.places) ? x.places : []).map(p => ({ ...obj(p), st: obj(obj(x.status)[p.id]) }));
+    registerAgent(a, { name: x.name, short: x.short, color: x.color, letter: x.letter });
+    return { a, id: String(x.id || ''), name: String(x.name || a), color: String(x.color || ''), blurb: String(x.blurb || ''), receive: String(x.receive || 'none'),
+      detected: !!x.detected, detectedBy: Array.isArray(x.detectedBy) ? x.detectedBy.map(String) : [], added: x.added && typeof x.added === 'object' ? x.added : null,
+      prefs: { send: ['ask', 'yes', 'no'].includes(obj(x.prefs).send) ? x.prefs.send : 'ask', read: obj(x.prefs).read === 'masked' ? 'masked' : 'off' },
+      seen: x.seen && typeof x.seen === 'object' ? x.seen : null, places, custom: !!x.custom, snippets: obj(x.snippets) };
+  };
+  return { list: o.agents.map(fam), custom: (Array.isArray(o.custom) ? o.custom : []).map(fam), other: obj(o.other), wrapper: String(o.wrapper || ''), unknownSeen: o.unknownSeen || null };
+}
+// 这一家在本机的配置里有没有 Pigeon 那一项（任何一个位置）
+export const mcpPresent = f => !!f && f.places.some(p => p.st && p.st.present);
+
+// 本机：添加了的才列（接口给了 agent 列表时）；还没有列表（旧版应用、读失败）时照旧按检测到的列，还不知道检测结果就一个都不列。
+// Claude Code 能发出、还不能接收；Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 和后加的几家接上 MCP 后能当指挥。
+function localConn(detect, off, models, agyCli = false, mcp = null, ags = null) {
+  const d = obj(detect), det = a => obj(d[toWire(a)]), out = [];
+  const fam = a => ags && [...ags.list, ...ags.custom].find(f => f.a === a);
+  const has = ags ? a => !!fam(a)?.added : a => !!det(a).installed;
   const isOff = a => (Array.isArray(off) ? off : []).includes(toWire(a));
-  const hasMcp = a => !!obj(obj(mcp).clients)[a]?.installed;
+  const hasMcp = ags ? a => mcpPresent(fam(a)) : a => !!obj(obj(mcp).clients)[a]?.installed;
   if (has('claude')) out.push({ a: 'claude', how: ['plugin', 'hook'], out: 'yes', inn: 'nope', on: !isOff('claude'), model: '', think: '', det: det('claude') });
   if (has('codex')) out.push({ a: 'codex', how: hasMcp('codex') ? ['codexapp', 'mcp'] : ['codexapp'], out: hasMcp('codex') ? 'yes' : 'nope', inn: 'yes', on: !isOff('codex'), ...modelOf(models, `codex@${HOME}`), det: det('codex') });
   // DeepSeek Harness 经它的命令行、Antigravity 经 agentapi/命令行：能收活、能回信
@@ -202,8 +227,14 @@ function localConn(detect, off, models, agyCli = false, mcp = null) {
     out.push({ a: 'antigravity', how: hasMcp('antigravity') ? [...base, 'mcp'] : base, out: hasMcp('antigravity') ? 'yes' : 'nope', inn: 'yes', on: !isOff('antigravity'), ...modelOf(models, `antigravity@${HOME}`), det: det('antigravity') });
   }
   if (has('cursor')) {
-    if (hasMcp('cursor')) out.push({ a: 'cursor', how: ['mcp'], out: 'yes', inn: 'nope', on: !isOff('cursor'), model: '', think: '', det: det('cursor') });
+    if (hasMcp('cursor') || ags) out.push({ a: 'cursor', how: ['mcp'], out: hasMcp('cursor') ? 'yes' : 'nope', inn: 'nope', on: !isOff('cursor'), model: '', think: '', det: det('cursor') });
     else out.push({ a: 'cursor', how: [], out: 'nope', inn: 'nope', on: false, na: true, det: det('cursor') });
+  }
+  // 后加的几家和自己接的：只经 MCP，能当指挥、往外派活；配置里那一项不在（或者是自己接的、还没连上来过）就先不能发出
+  for (const f of ags ? [...ags.list, ...ags.custom] : []) {
+    if (!f.added || ['claude', 'codex', 'dsh', 'antigravity', 'cursor'].includes(f.a)) continue;
+    const ok = f.custom ? !!f.seen : mcpPresent(f);
+    out.push({ a: f.a, how: ['mcp'], out: ok ? 'yes' : 'nope', inn: 'nope', on: !isOff(f.a), model: '', think: '', det: {} });
   }
   return out;
 }
@@ -213,11 +244,11 @@ const remoteConn = (id, off, models) => [{ a: 'codex', role: 'gate', how: ['inap
 /* ---------- 对话 ---------- */
 function sessionOf(s, dev) {
   const state = ST[s.state] ? s.state : 'idle', agent = fromWire(s.agent || 'codex');
-  const note = state === 'error' ? (s.error || '出错了') : s.detail ? oneLine(s.detail, 80) : state === 'run' && ACT[s.activity] ? ACT[s.activity] : ST[state][0];
+  const note = state === 'error' ? (s.error || t('stage.error.session')) : s.detail ? oneLine(s.detail, 80) : state === 'run' && ACT[s.activity] ? ACT[s.activity] : ST[state][0];
   return {
-    id: String(s.id), agent, dev, title: oneLine(s.title, 40) || baseName(s.cwd) || '对话', state, ...(state === 'run' || state === 'wait' ? { activity: s.activity || (state === 'wait' ? 'waiting' : '') } : {}),
+    id: String(s.id), agent, dev, title: oneLine(s.title, 40) || baseName(s.cwd) || t('live.session.untitled'), state, ...(state === 'run' || state === 'wait' ? { activity: s.activity || (state === 'wait' ? 'waiting' : '') } : {}),
     ...(s.error ? { error: String(s.error) } : {}), model: String(s.model || ''), think: effortOk(s.effort), ...(s.parent ? { parent: String(s.parent) } : {}),
-    note: s.relay ? `中继对话：往别的电脑发消息都经过它${note ? ' · ' + note : ''}` : note, cwd: s.cwd || '', ...(s.relay ? { relay: true } : {}), updated: Number(s.updated) || 0,
+    note: s.relay ? (note ? t('live.session.relayWithNote', { note }) : t('live.session.relay')) : note, cwd: s.cwd || '', ...(s.relay ? { relay: true } : {}), updated: Number(s.updated) || 0,
     // Antigravity 命令行 agy 里的对话：Antigravity 应用里看不到，在终端里用 agy -r 接着看
     ...(agent === 'antigravity' && s.via === 'cli' ? { cli: true } : {}),
   };
@@ -242,12 +273,13 @@ export function mapLive(raw, now = Date.now()) {
   const lofts = (Array.isArray(raw.lofts?.lofts) ? raw.lofts.lofts : []).filter(l => l && l.id);
   if (!lofts.some(l => l.id === HOME)) lofts.unshift({ id: HOME, name: '这台 Mac', online: true, sessions: [] });
 
-  const DEV = {}, CONN = {}, S = [], HIDDEN = [], NAMES = {};
+  const DEV = {}, CONN = {}, S = [], HIDDEN = [], NAMES = {}, AGS = agentsFromWire(raw.agents);
   const addDev = (id, name, l) => {
-    const def = name || (id === HOME ? '这台 Mac' : id), nm = cleanName(names[id]);
-    DEV[id] = { name: nm || def, def, host: name || id, os: osOf(l || { id }), link: id === HOME ? 'local' : 'codex', online: (l ? l.online : true) !== false };
+    // 本机没改过名时，插件写的默认名“这台 Mac”按界面语言显示
+    const def = id === HOME && (!name || name === '这台 Mac') ? t('device.thisMac') : name || id, nm = cleanName(names[id]);
+    DEV[id] = { name: nm || def, def, host: id === HOME && name === '这台 Mac' ? def : name || id, os: osOf(l || { id }), link: id === HOME ? 'local' : 'codex', online: (l ? l.online : true) !== false };
     if (nm && nm !== def) NAMES[id] = nm;
-    CONN[id] = id === HOME ? localConn(raw.detect, off[HOME], models, !!obj(obj(raw.agentModels).antigravity).cli, raw.mcp) : remoteConn(id, off[id], models);
+    CONN[id] = id === HOME ? localConn(raw.detect, off[HOME], models, !!obj(obj(raw.agentModels).antigravity).cli, raw.mcp, AGS) : remoteConn(id, off[id], models);
   };
   for (const l of lofts) {
     if (l.id !== HOME && hidden.has(l.id)) { HIDDEN.push({ id: l.id, name: cleanName(names[l.id]) || l.name || l.id }); continue; }
@@ -269,7 +301,7 @@ export function mapLive(raw, now = Date.now()) {
     if (!DEV[dev]) addDev(dev, e.loft_name || '', null);
     if (e.session) { const s = find(dev, e.session); if (s) { if (e.cwd && !s.cwd) s.cwd = e.cwd; return s.id; } }
     const id = e.session || `${a}@${dev}#${tag}`;
-    if (!S.some(s => s.id === id)) S.push({ id, agent: a, dev, title: oneLine(e.title || title, 40) || (e.session ? '没列出的对话' : '新开的对话'), state, model: '', think: '', note: e.session ? '这个对话不在最近的对话列表里' : '还没建好的对话', stub: true, ...(e.cwd ? { cwd: e.cwd } : {}) });
+    if (!S.some(s => s.id === id)) S.push({ id, agent: a, dev, title: oneLine(e.title || title, 40) || t(e.session ? 'live.session.unlisted' : 'live.session.new'), state, model: '', think: '', note: t(e.session ? 'live.session.unlisted.tip' : 'live.session.new.tip'), stub: true, ...(e.cwd ? { cwd: e.cwd } : {}) });
     else if (e.cwd) { const s = S.find(s => s.id === id); if (!s.cwd) s.cwd = e.cwd; }
     return id;
   }
@@ -290,7 +322,7 @@ export function mapLive(raw, now = Date.now()) {
     T.push({
       id: n.band, time: whenZh(created, now), created, from, to, kind: n.reply_to ? '回信' : n.kind === 'new' ? '新开对话' : '发消息',
       // 任务记录里不存正文，预览只在应用开着时经事件送到；应用重启后只剩对话标题，再没有就照实说
-      title: n.preview || n.to?.title || '（内容没保存）', state, dur: durZh(ended - created), ...(live(state) ? {} : { ended }),
+      title: n.preview || n.to?.title || t('live.note.unsaved'), state, dur: durZh(ended - created), ...(live(state) ? {} : { ended }),
       ...(state === 'refused' && n.reason ? { reason: n.reason } : {}),
       ...(w && !n.reply_to ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
       ...(c && Number(c.tokens) >= 0 ? { ctx: { tokens: Number(c.tokens) || 0, window: Number(c.window) || 0, files: Array.isArray(c.files) ? c.files.map(String) : [] } } : {}),
@@ -308,17 +340,18 @@ export function mapLive(raw, now = Date.now()) {
     const from = party(endpoint(q.from), `${q.id}:from`), to = party(endpoint(q.to), q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
-    T.push({ id: q.band || q.id, time: whenZh(created, now), created, from, to, kind: '发消息', title: q.preview || '（没有内容预览）', state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
+    T.push({ id: q.band || q.id, time: whenZh(created, now), created, from, to, kind: '发消息', title: q.preview || t('live.note.noPreview'), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
   }
   // pigeon run：只在应用开着时从 SSE 收到的
   for (const r of Array.isArray(raw.runs) ? raw.runs : []) {
     if (!r || !r.id) continue;
     const recent = r.ended && now - r.ended < DONE_FOR, sstate = r.status === 'running' ? 'run' : recent ? 'done' : 'idle';
-    const from = r.session && find(HOME, r.session) ? r.session : party({ loft: HOME, agent: 'claude', session: '' }, 'run-lead', { title: 'Claude Code 的对话' });
-    const to = r.thread && find(HOME, r.thread) ? r.thread : party({ loft: HOME, agent: 'codex', session: '' }, `run:${r.id}`, { title: r.title, state: sstate });
+    const title = r.title || t('notify.codexTask');
+    const from = r.session && find(HOME, r.session) ? r.session : party({ loft: HOME, agent: 'claude', session: '' }, 'run-lead', { title: t('live.run.leadSession') });
+    const to = r.thread && find(HOME, r.thread) ? r.thread : party({ loft: HOME, agent: 'codex', session: '' }, `run:${r.id}`, { title, state: sstate });
     if (!from || !to) continue;
-    const ss = S.find(s => s.id === to); if (ss?.stub) { ss.state = sstate; ss.note = r.status === 'running' ? (r.detail || '经 pigeon run 在跑') : r.summary || '跑完了'; if (r.model) ss.model = r.model; if (r.cwd && !ss.cwd) ss.cwd = r.cwd; }
-    T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title: r.title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
+    const ss = S.find(s => s.id === to); if (ss?.stub) { ss.state = sstate; ss.note = r.status === 'running' ? (r.detail || t('live.run.running')) : r.summary || t('live.run.finished'); if (r.model) ss.model = r.model; if (r.cwd && !ss.cwd) ss.cwd = r.cwd; }
+    T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
       state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : 'failed', ...(r.summary ? { reply: r.summary } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}) });
   }
   T.sort((a, b) => b.created - a.created);
@@ -344,17 +377,18 @@ export function mapLive(raw, now = Date.now()) {
     mode: 'live', home: HOME, DEV, CONN, NAMES, HIDDEN, S, T, Q, lead,
     RULES: rulesFromWire(obj(S0.dispatch).rules, ruleHits(notes, now)), LOW: Number(q0.low) || 20, RULES2: rules2Of(S0),
     paused: { all: !!P.all, dev: { ...obj(P.lofts) } },
-    settings: { ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
+    settings: { lang: LANG_SETTING.includes(S0.language) ? S0.language : 'system', ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
     AGY_CLI: !!obj(obj(raw.agentModels).antigravity).cli,
     CUSTOMM: Object.fromEntries(Object.entries(obj(dv.customModels)).filter(([k]) => k.lastIndexOf('@') > 0).map(([k, v]) => { const i = k.lastIndexOf('@'); return [`${fromWire(k.slice(0, i))}@${k.slice(i + 1)}`, (Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(Boolean)]; }).filter(([, v]) => v.length)),
     MODELS: { claude: [], codex: (Array.isArray(raw.codexModels) ? raw.codexModels : []).filter(m => m && m.slug).map(m => [String(m.slug), efforts(m), String(m.name || m.slug)]), cursor: [], dsh: [], antigravity: agyModelsOf(raw.agentModels) },
     DEF_MODEL: { claude: ['', ''], codex: ['', ''], cursor: ['', ''], dsh: ['', ''], antigravity: ['', ''] },
     CODEXM: (Array.isArray(raw.codexModels) ? raw.codexModels : []).filter(m => m && m.slug).map(m => ({ slug: String(m.slug), name: String(m.name || m.slug), efforts: (Array.isArray(m.efforts) ? m.efforts : []).map(String) })),
-    MAGPIE: { on: groups.length > 0, groups: groups.map(m => [String(m.id), m.context_window ? `magpie 的路由组 · 上下文 ${Math.round(m.context_window / 1000)}k` : 'magpie 的路由组']) },
+    MAGPIE: { on: groups.length > 0, groups: groups.map(m => [String(m.id), m.context_window ? t('magpie.group.context', { n: Math.round(m.context_window / 1000) }) : t('magpie.group')]) },
     CTXW: Object.fromEntries(mpModels.filter(m => m.id && m.context_window).map(m => [String(m.id), Number(m.context_window)])),
     SETUP: raw.setup && typeof raw.setup === 'object' ? raw.setup : null,
     AUTOSTART: raw.autostart && typeof raw.autostart === 'object' ? raw.autostart : null,
     MCP: raw.mcp && typeof raw.mcp === 'object' ? raw.mcp : null,
+    AGS,
     FOUND: [], MP_FOUND: [], PLAN: [], DEMO: { openTask: '', reply: '', target: `codex@${HOME}`, clock: '' },
   };
 }

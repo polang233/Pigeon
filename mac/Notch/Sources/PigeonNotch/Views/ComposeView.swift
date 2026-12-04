@@ -13,7 +13,7 @@ struct ComposeView: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 7) {
                 ForEach(data.devices) { d in
                     GridRow {
-                        label(d.name + (d.online ? "" : " · 连不上"))
+                        label(d.online ? d.name : tr("compose.nameOffline", ["name": d.name]))
                         FlowChips(spacing: 6) {
                             ForEach(d.agents, id: \.agent) { a in
                                 TargetChip(agent: a, selected: s.target == TargetKey(agent: a.agent, device: d.id)) {
@@ -27,36 +27,36 @@ struct ComposeView: View {
                     let agent = found.agent
                     if !agent.sessions.isEmpty {
                         GridRow {
-                            label("发到")
-                            Picker("发到", selection: Binding(get: { vm.compose.session },
+                            label(tr("compose.sendTo"))
+                            Picker(tr("compose.sendTo"), selection: Binding(get: { vm.compose.session },
                                                             set: { ComposeLogic.selectSession(&vm.compose, $0, in: data) })) {
-                                Text("新开一个对话").tag("")
+                                Text(tr("compose.newSession")).tag("")
                                 // 标题太长的截一下：这个下拉的宽度跟着最长的那一项走，不截会把面板撑宽
                                 ForEach(agent.sessions) { r in
-                                    Text("已有对话：\(r.title.count > 22 ? String(r.title.prefix(22)) + "…" : r.title)").tag(r.id)
+                                    Text(tr("compose.existing", ["title": r.title.count > 22 ? String(r.title.prefix(22)) + "…" : r.title])).tag(r.id)
                                 }
                             }
                             .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize().frame(maxWidth: 310, alignment: .leading)
-                            .accessibilityLabel("发到新对话还是已有对话")
+                            .accessibilityLabel(tr("compose.sendTo.aria"))
                         }
                     }
                     if s.session.isEmpty, found.device.isLocal, !data.projects.isEmpty {
                         GridRow {
-                            label("目录")
-                            Picker("目录", selection: Binding(get: { vm.compose.cwd },
+                            label(tr("compose.folder"))
+                            Picker(tr("compose.folder"), selection: Binding(get: { vm.compose.cwd },
                                                             set: { ComposeLogic.selectCwd(&vm.compose, $0, in: data) })) {
-                                Text("默认目录").tag("")
+                                Text(tr("compose.folder.default")).tag("")
                                 ForEach(data.projects) { p in
                                     Text(p.name.count > 26 ? String(p.name.prefix(26)) + "…" : p.name).tag(p.path)
                                 }
                             }
                             .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize().frame(maxWidth: 310, alignment: .leading)
-                            .accessibilityLabel("新开对话的工作目录")
+                            .accessibilityLabel(tr("compose.folder.aria"))
                         }
                     }
                     let pick = ComposeLogic.pick(s, for: t, in: data)
                     GridRow {
-                        label("模型")
+                        label(tr("compose.model"))
                         FlowChips(spacing: 5) {
                             ForEach(agent.models) { m in
                                 ModelChip(model: m, selected: pick?.model == m.id) {
@@ -68,7 +68,7 @@ struct ComposeView: View {
                     // magpie 的路由组自己定思考强度，这一行就不出现
                     if !ComposeLogic.isRouted(agent, model: pick?.model ?? "") {
                         GridRow {
-                            label("思考")
+                            label(tr("compose.effort"))
                             EffortPicker(levels: ComposeLogic.levels(agent, model: pick?.model ?? ""), current: pick?.effort) {
                                 ComposeLogic.selectEffort(&vm.compose, $0, in: data)
                             }
@@ -76,7 +76,7 @@ struct ComposeView: View {
                     }
                 }
             }
-            TextField("让它做什么…", text: Binding(get: { vm.compose.draft }, set: { vm.draftChanged($0) }), axis: .vertical)
+            TextField(tr("compose.placeholder"), text: Binding(get: { vm.compose.draft }, set: { vm.draftChanged($0) }), axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...5)
                 .font(.system(size: 13))
@@ -87,21 +87,21 @@ struct ComposeView: View {
                 .onSubmit { vm.send() }
                 .disabled(s.sending)
                 .padding(.top, 10).padding(.bottom, 8)
-                .accessibilityLabel("让它做什么")
+                .accessibilityLabel(tr("compose.text.aria"))
             suggestion
             if let e = s.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(Theme.red)
                     .padding(.bottom, 6)
             } else if s.sentBand != nil {
-                Label("已发出", systemImage: "checkmark").font(.system(size: 11.5)).foregroundStyle(Theme.go).padding(.bottom, 6)
+                Label(tr("compose.sent"), systemImage: "checkmark").font(.system(size: 11.5)).foregroundStyle(Theme.go).padding(.bottom, 6)
             }
             HudFooter(vm: vm, pause: false) {
-                Button("取消") { vm.collapse() }.buttonStyle(.hud())
-                Button { vm.send() } label: { Label(s.sending ? "发送中…" : "发出", systemImage: "paperplane.fill") }
+                Button(tr("common.cancel")) { vm.collapse() }.buttonStyle(.hud())
+                Button { vm.send() } label: { Label(s.sending ? tr("compose.sending") : tr("compose.send"), systemImage: "paperplane.fill") }
                     .buttonStyle(.hud(.go))
                     .disabled(s.sending || ComposeLogic.blockReason(s, in: data) != nil)
                     // 发到哪、要不要先确认，放在悬停提示里
-                    .help(ComposeLogic.blockReason(s, in: data) ?? "\(ComposeLogic.footer(s, in: data))。回车发出")
+                    .help(ComposeLogic.blockReason(s, in: data) ?? tr("compose.footerHelp", ["footer": ComposeLogic.footer(s, in: data)]))
             }
         }
         .onAppear { if vm.machine.keyAllowed { fieldFocused = true } }
@@ -118,7 +118,7 @@ struct ComposeView: View {
         if let k = vm.compose.suggestion, let found = ComposeLogic.lookup(k, in: data) {
             let name = found.agent.agent.displayName + (found.device.isLocal ? "" : " @ \(found.device.name)")
             if k != vm.compose.target {
-                Button { ComposeLogic.selectTarget(&vm.compose, k, in: data) } label: { Label("按分派规则改给 \(name)", systemImage: "arrow.triangle.branch") }
+                Button { ComposeLogic.selectTarget(&vm.compose, k, in: data) } label: { Label(tr("compose.switchTo", ["name": name]), systemImage: "arrow.triangle.branch") }
                     .buttonStyle(.hud(.link))
                     .padding(.bottom, 6)
             }
@@ -151,7 +151,7 @@ struct TargetChip: View {
         .disabled(!agent.enabled)
         .onHover { hover = $0 }
         .help(agent.enabled ? agent.agent.displayName : agent.disabledReason)
-        .accessibilityLabel(agent.agent.displayName + (agent.enabled ? "" : "，不能选：\(agent.disabledReason)"))
+        .accessibilityLabel(agent.enabled ? agent.agent.displayName : tr("compose.agentDisabled", ["name": agent.agent.displayName, "reason": agent.disabledReason]))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -176,7 +176,7 @@ struct ModelChip: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .help(model.note)
-        .accessibilityLabel("模型 \(model.id)")
+        .accessibilityLabel(tr("compose.model.aria", ["id": model.id]))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -189,7 +189,7 @@ struct EffortPicker: View {
 
     var body: some View {
         if levels.isEmpty {
-            Text("不分思考强度").font(.system(size: 11.5)).foregroundStyle(Color(hex: 0x7d7f88))
+            Text(tr("compose.noEffort")).font(.system(size: 11.5)).foregroundStyle(Color(hex: 0x7d7f88))
         } else {
             let ci = current.flatMap { levels.firstIndex(of: $0) } ?? -1
             HStack(alignment: .bottom, spacing: 2) {
@@ -204,7 +204,7 @@ struct EffortPicker: View {
                     }
                     .buttonStyle(.plain)
                     .help(l.label)
-                    .accessibilityLabel("思考强度 \(l.label)")
+                    .accessibilityLabel(tr("compose.effort.aria", ["label": l.label]))
                     .accessibilityAddTraits(l == current ? .isSelected : [])
                 }
                 Text(current?.label ?? "").font(.system(size: 11.5)).foregroundStyle(Theme.mut).padding(.leading, 5).padding(.bottom, 3)

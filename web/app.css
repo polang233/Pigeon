@@ -904,7 +904,7 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 @media (max-width: 760px) { .flow2 { grid-template-columns: 1fr; row-gap: 12px; } .f-lines { display: none; } }
 
 /* 分派规则：规则表 */
-.t-rules .trow { grid-template-columns: 34px 14px minmax(150px, 1.4fr) 14px minmax(140px, 1fr) minmax(140px, 1fr) 76px 100px 72px 26px; gap: 10px; }
+.t-rules .trow { grid-template-columns: 34px 14px minmax(150px, 1.4fr) 14px minmax(140px, 1fr) minmax(140px, 1fr) 92px 132px 72px 26px; gap: 10px; }
 .t-rules .trow.off > :not(.sw) { opacity: .45; }
 .t-rules .trow.other > :last-child { grid-column: 5 / -1; }
 .t-rules .trow.drop { box-shadow: inset 0 2px 0 var(--accent); }
@@ -1713,3 +1713,72 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .dp-list ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .dp-list code { font: 11px/1.45 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--mut); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 860px) { .dp-cmds { max-width: 100%; } }
+
+/* ---------- 接入 agent：添加的面板、改动对比、Pigeon 改过的文件 ---------- */
+.agmono { display: grid; place-items: center; width: 100%; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--c) 22%, transparent); color: var(--c); font: 700 11px/1 ui-rounded, system-ui, sans-serif; font-style: normal; letter-spacing: -.02em; }
+.g:has(> .agmono) { overflow: hidden; }
+.g.sm { width: 18px; height: 18px; border-radius: 5px; }
+.agsheet { width: min(720px, calc(100vw - 32px)); }
+.agp-lead { margin: 4px 0 12px; font-size: 12.5px; }
+.agpicks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 620px) { .agpicks { grid-template-columns: 1fr; } }
+.agpick { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: center; text-align: left; border: 1px solid var(--line2); background: var(--card); border-radius: 12px; padding: 10px 12px; color: var(--text); transition: border-color .15s, transform .2s, box-shadow .2s; }
+.agpick:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 8px 20px rgba(0,0,0,.1); }
+.agpick:disabled { opacity: .55; cursor: default; }
+.agpick .g { grid-row: span 2; width: 32px; height: 32px; border-radius: 9px; }
+.agp-t { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.agp-t b { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agp-t em { font-style: normal; font-size: 10.5px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.agp-t em.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.agpick small { color: var(--mut); font-size: 11.5px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.agpick.other { border-style: dashed; }
+.agsum { display: flex; gap: 12px; align-items: center; padding: 6px 0 2px; }
+.agsum .g { width: 40px; height: 40px; border-radius: 11px; }
+.agsum div { display: grid; gap: 2px; } .agsum small { font-size: 12px; }
+.sheet h3 small { font-weight: 400; }
+.agplaces { display: grid; gap: 6px; }
+.agplace { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line2); border-radius: 10px; padding: 8px 10px; background: var(--card); }
+.agplace input { margin-top: 3px; accent-color: var(--accent); }
+.agplace span { display: grid; gap: 2px; } .agplace small { font-size: 11.5px; }
+.agfile { border: 1px solid var(--line2); border-radius: 12px; background: var(--card); padding: 10px 12px; margin: 0 0 10px; display: grid; gap: 8px; }
+.agfile.bad { border-color: color-mix(in srgb, var(--wait) 50%, var(--line2)); }
+.agfile p { margin: 0; font-size: 12.5px; }
+.agf-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.agf-head .mono { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agf-head .sp { flex: 1; }
+.agf-head small { font-size: 11px; white-space: nowrap; }
+.dfwrap { display: grid; gap: 4px; min-width: 0; }
+.dfhead { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--mut); } .dfhead .sp { flex: 1; }
+.dfn b { font-weight: 600; } .dfn .add { color: var(--ok); } .dfn .del { color: var(--wait); }
+.diff { margin: 0; padding: 6px 0; border-radius: 8px; background: var(--card2); overflow: auto; max-height: 340px; font: 11.5px/1.55 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
+.diff .dl { display: block; white-space: pre; padding: 0 12px 0 0; min-width: max-content; }
+.diff .dl i { display: inline-block; width: 22px; text-align: center; font-style: normal; color: var(--faint); user-select: none; }
+.diff .dl.add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.diff .dl.add i { color: var(--ok); }
+.diff .dl.del { background: color-mix(in srgb, var(--wait) 14%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--wait) 45%, transparent); }
+.diff .dl.del i { color: var(--wait); }
+.diff .dl.skip { color: var(--faint); padding-left: 22px; font-size: 11px; }
+.dfnone { margin: 0; font-size: 12px; }
+.snip { position: relative; } .snip pre { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--card2); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.snip button { position: absolute; top: 6px; right: 6px; }
+.rmask { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wait) 9%, var(--card)); border: 1px solid color-mix(in srgb, var(--wait) 28%, transparent); font-size: 12.5px; }
+.rmask p { margin: 0; flex: 1 1 280px; } .rmask span { display: inline-flex; gap: 6px; }
+.agempty { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 16px 18px; flex-wrap: wrap; }
+.agempty p { margin: 0; color: var(--mut); font-size: 13px; }
+.acard header .ghost.icon { width: 26px; height: 26px; }
+.chgs { padding: 4px 0; }
+.chg { border-top: 1px solid var(--line); padding: 8px 14px; } .chg:first-child { border-top: 0; }
+.chg.done { opacity: .72; }
+.chg-row { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.chg-row .sp { flex: 1; }
+.chg-when { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.chg-main { display: grid; gap: 1px; min-width: 0; flex: 1 1 260px; }
+.chg-main b { font-size: 12px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg-main small { font-size: 11.5px; }
+.chip2.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.chip2.warn { color: var(--run); background: color-mix(in srgb, var(--run) 14%, transparent); }
+.chg-body { display: grid; gap: 8px; padding: 8px 0 4px; }
+.chg-body .seg { justify-self: start; } .chg-body .seg button { padding: 2px 10px; font-size: 12px; }
+.chgfilt { margin: 0 0 8px; } .chgfilt .chip2 { gap: 6px; } .chgfilt .mx { border: 0; background: none; color: inherit; padding: 0; display: grid; } .chgfilt .mx svg { width: 11px; height: 11px; }
+#sec-chg { margin-top: 28px; }
+.agsheet .bad, #sec-chg + [data-part="chg"] .bad, .rmask .bad { color: var(--wait); } .cpanel.aset .ok { color: var(--ok); }

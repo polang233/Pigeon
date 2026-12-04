@@ -1,7 +1,7 @@
 // 指挥台一台设备一页：页上有哪些节点、谁连谁、连线上在发生什么、头像该做什么动作。纯函数，不碰 DOM。
 // 节点：kind 是 lead（指挥）、you（你自己当指挥）、agent、group（收起的设备卡片）；from 是它挂在哪个节点下（-1 是中心）；ids 是它的对话。
 import { AG, LIVE } from './labels.js';
-import { by, kids, worst, isYou, leadDev, leadSession } from './names.js';
+import { by, kids, worst, isYou, leadDev, leadSession, devName } from './names.js';
 
 // 一组对话连同它们拆出的子对话
 export const family = (st, ss) => ss.flatMap(s => [s.id, ...kids(st, s).map(k => k.id)]);
@@ -33,20 +33,20 @@ export function devicePage(st, d) {
   // 别的设备：经 Codex 连的，线从本机的 Codex 出去；SSH 从指挥直接出去。默认收成一张卡片
   if (here) for (const od of Object.keys(st.DEV)) if (od !== d) {
     const R = st.DEV[od], ron = (st.CONN[od] || []).filter(c => c.on), from = R.link === 'codex' && at.codex != null ? at.codex : -1;
-    if (!st.ui.open[od]) { add({ kind: 'group', key: `g:${od}`, dev: od, label: R.name, link: R.link, from, ids: family(st, st.S.filter(s => s.dev === od && !s.parent)), agents: ron.map(c => c.a), go: od }); continue; }
+    if (!st.ui.open[od]) { add({ kind: 'group', key: `g:${od}`, dev: od, label: devName(st, od), link: R.link, from, ids: family(st, st.S.filter(s => s.dev === od && !s.parent)), agents: ron.map(c => c.a), go: od }); continue; }
     const rg = ron.find(c => c.role === 'gate'), rat = {};
     for (const c of ron.filter(c => c.role !== 'via'))
       rat[c.a] = add({ kind: 'agent', key: `r:${od}:${c.a}`, a: c.a, dev: od, label: AG[c.a].name, ids: family(st, sess(od, c.a)), from, gate: c.role === 'gate', link: R.link, remoteOf: od, sel: { t: 'agent', a: c.a, d: od } });
     for (const c of ron.filter(c => c.role === 'via'))
       add({ kind: 'agent', key: `r:${od}:${c.a}`, via: rg ? rg.a : '', a: c.a, dev: od, label: AG[c.a].name, ids: family(st, sess(od, c.a)), from: rg ? rat[rg.a] : from, remoteOf: od, sel: { t: 'agent', a: c.a, d: od } });
   }
-  const H = st.DEV[LD] || { name: LD, link: 'local' }, hon = (st.CONN[LD] || []).filter(c => c.on).map(c => c.a);
+  const H = st.DEV[LD] || { link: 'local' }, hon = (st.CONN[LD] || []).filter(c => c.on).map(c => c.a);
   const center = !here
-    ? { kind: 'group', host: true, key: 'host', dev: LD, label: H.name, link: H.link, go: LD, via: D.link === 'codex' && hon.includes('codex') ? 'codex' : '',
+    ? { kind: 'group', host: true, key: 'host', dev: LD, label: devName(st, LD), link: H.link, go: LD, via: D.link === 'codex' && hon.includes('codex') ? 'codex' : '',
       ids: family(st, st.S.filter(s => s.dev === LD && !s.parent)), agents: LA ? [LA, ...hon.filter(a => a !== LA)] : hon }
-    : you ? { kind: 'you', key: 'you', a: 'you', dev: LD, label: '你', ids: [], sel: { t: 'you' } }
+    : you ? { kind: 'you', key: 'you', a: 'you', dev: LD, label: AG.you.name, ids: [], sel: { t: 'you' } }
     : { kind: 'lead', key: 'lead', a: LA, dev: LD, label: AG[LA].name, ids: family(st, leadSessions(st)), sel: L ? { t: 'session', id: L.id } : { t: 'agent', a: LA, d: LD } };
-  return { key: d, os: D.os, title: D.name, nodes, center };
+  return { key: d, os: D.os, title: devName(st, d), nodes, center };
 }
 export const pagesOf = st => Object.keys(st.DEV).map(d => devicePage(st, d));
 

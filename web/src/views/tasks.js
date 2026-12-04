@@ -1,10 +1,12 @@
 // 全部任务（频道页里的“全部”，见 views/channels.js）：agent 之间发出的每一件事，谁给谁、什么状态、走到哪一步、回信、为什么给它、交出去多少上下文。
 // 跨设备的任务在这里放行或拦下；没回音、没人理、连不上的可以重发。几块：head 页头和筛选、list 列表、drawer 展开的那件。
 // 状态和原因照契约：asking / queued / flying / delivered / home / refused（reason）/ lost，暂停是 paused 叠在上面。
-import { html } from '../html.js';
+import { whenOf } from '../core/route.js';
+import { html, fill } from '../html.js';
+import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
-import { AG, REASON, LIVE } from '../core/labels.js';
+import { AG, REASON, TS, LIVE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
 import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll } from '../actions.js';
@@ -14,7 +16,7 @@ import { mdToHtml, looksMd } from '../core/md.js';
 
 let store, st, ui, shown = '';
 
-const FILTERS = [['all', '全部', () => true], ['mine', '等我', t => t.state === 'asking'], ['cross', '跨设备', t => cross(st, t)]];
+const FILTERS = lazy([['all', tk('common.all'), () => true], ['mine', tk('tasks.filter.mine'), t => t.state === 'asking'], ['cross', tk('queue.kind.cross'), t => cross(st, t)]]);
 const listOf = () => st.T.filter(FILTERS.find(f => f[0] === ui.tasks.filter)[2]);
 // 能重发的：没回音、没人理、连不上。应用模式下只有应用自己发的（retryable，应用留着原文）
 export const canRetry = t => (st.mode !== 'live' || t.retryable) && (t.state === 'lost' || (t.state === 'refused' && ['timeout', 'offline'].includes(t.reason)));
@@ -23,42 +25,54 @@ const durOf = t => (st.mode === 'live' && t.created && (LIVE.includes(t.state) |
 const isReply = t => !t.why && t.kind === '回信';
 
 // 为什么交给它：一个小标签放在任务那一行，详细的写在下面。why.kind：rule、quota、override、lead
-export function whyChip(t) {
-  const w = t.why; if (!w) return '';
-  const r = w.rule && ruleById(st, w.rule), n = r ? st.RULES.indexOf(r) + 1 : 0, sug = w.suggested && keyOfEnd(w.suggested);
-  if (w.kind === 'override') return html`<i class="why over" data-tip="规则建议给 ${nameOf(st, sug)}，${t.from === 'you' ? '你' : '指挥'}没照做">${t.from === 'you' ? '你改判' : '指挥改判'}</i>`;
-  if (w.kind === 'quota') return html`<i class="why fb" data-tip="规则本该给 ${nameOf(st, sug)}，它额度不够，改派了">额度改派</i>`;
-  if (w.kind === 'rule' && r) return html`<i class="why" data-tip="命中规则 ${n}：${r.when}">规则 ${n}</i>`;
-  if (w.kind === 'lead') return html`<i class="why lead" data-tip="没有规则命中，${t.from === 'you' ? '你自己派的' : '指挥自己判断的'}">${t.from === 'you' ? '你派的' : '指挥判断'}</i>`;
+export function whyChip(task) {
+  const w = task.why; if (!w) return '';
+  const r = w.rule && ruleById(st, w.rule), sug = w.suggested && keyOfEnd(w.suggested), you = task.from === 'you';
+  if (w.kind === 'override') return html`<i class="why over" data-tip="${t('tasks.why.overrideTip', { suggested: nameOf(st, sug), who: t(you ? 'tasks.who.you' : 'tasks.who.lead') })}">${t(you ? 'tasks.why.overrideYou' : 'tasks.why.overrideLead')}</i>`;
+  if (w.kind === 'quota') return html`<i class="why fb" data-tip="${t('tasks.why.quotaTip', { suggested: nameOf(st, sug) })}">${t('tasks.why.quotaLabel')}</i>`;
+  if (w.kind === 'rule' && r) {
+    const index = st.RULES.indexOf(r) + 1;
+    return html`<i class="why" data-tip="${t('tasks.why.ruleTip', { index, rule: whenOf(r) })}">${t('tasks.why.ruleLabel', { index })}</i>`;
+  }
+  if (w.kind === 'lead') return html`<i class="why lead" data-tip="${t(you ? 'tasks.why.leadTipYou' : 'tasks.why.leadTip')}">${t(you ? 'tasks.why.leadYou' : 'tasks.why.leadLabel')}</i>`;
   return '';
 }
-export function whyHTML(t) {
-  const w = t.why;
-  if (!w) return isReply(t) ? html`<h4>为什么给它</h4><p class="why-p">这是回信，原路送回给发活的那一方，不走分派规则。</p>` : '';
-  const to = keyOf(by(st, t.to)), r = w.rule && ruleById(st, w.rule), rl = r ? `命中规则「${r.when}」` : '', sug = w.suggested && keyOfEnd(w.suggested);
-  const who = t.from === 'you' ? '你' : '指挥';
+// 应用自己写进任务记录的理由（mac/Sources/Pigeon/NotchBridge.swift，存的是简体）：显示时换成当前语言
+const APP_REASON = { '你在 Pigeon 里自己派的': 'demo.why.assignedByYou', '你在频道里派的': 'tasks.why.channel' };
+export function whyHTML(task) {
+  const w = task.why;
+  if (!w) return isReply(task) ? html`<h4>${t('tasks.why.title')}</h4><p class="why-p">${t('tasks.why.reply')}</p>` : '';
+  const to = keyOf(by(st, task.to)), r = w.rule && ruleById(st, w.rule), sug = w.suggested && keyOfEnd(w.suggested);
+  // 句子中间提到的“你”“指挥”（英文要小写、带冠词），和单独显示的 agent.you、stage.leader 分开
+  const who = t(task.from === 'you' ? 'tasks.who.you' : 'tasks.who.lead');
   let p;
-  if (w.kind === 'override') p = `${rl}，规则建议给 ${nameOf(st, sug)}；${who}没照做，给了 ${nameOf(st, to)}。${w.reason ? `理由：${w.reason}` : ''}`;
-  else if (w.kind === 'quota') { const q = st.SUB[sug]; p = `${rl}，规则写的是交给 ${nameOf(st, sug)}，但它的${q && q.left != null ? `${q.win}只剩 ${q.left}%` : '额度不够'}，低于 ${st.LOW}%，按规则改派给 ${nameOf(st, to)}。`; }
-  else if (w.kind === 'rule') p = `${rl || '命中一条规则'}，规则写的就是交给 ${nameOf(st, to)}。`;
-  else p = `没有规则命中，${who}自己判断的。${w.reason ? `理由：${w.reason}` : ''}`;
-  const act = r ? html`<button class="ghost" type="button" data-action="see-rule" data-id="${t.id}">在分派规则里看</button>`
-    : w.kind === 'lead' ? html`<button class="ghost" type="button" data-action="rule-from" data-id="${t.id}">照这件加一条规则</button>` : '';
-  return html`<h4>为什么给它</h4><p class="why-p">${p}</p>${act ? html`<div class="acts">${act}</div>` : ''}`;
+  if (w.kind === 'override') p = t(r ? 'tasks.why.overrideRule' : 'tasks.why.override', { rule: whenOf(r), suggested: nameOf(st, sug), who, to: nameOf(st, to) });
+  else if (w.kind === 'quota') {
+    const q = st.SUB[sug], vars = { rule: whenOf(r), suggested: nameOf(st, sug), to: nameOf(st, to), threshold: st.LOW };
+    p = q?.left != null
+      ? t(r ? 'tasks.why.quotaLeftRule' : 'tasks.why.quotaLeft', { ...vars, window: q.win, pct: q.left })
+      : t(r ? 'tasks.why.quotaRule' : 'tasks.why.quota', vars);
+  } else if (w.kind === 'rule') p = t(r ? 'tasks.why.matchedRule' : 'tasks.why.matched', { rule: whenOf(r), to: nameOf(st, to) });
+  else p = t('tasks.why.noMatch', { who });
+  if (w.reason && w.kind !== 'quota' && w.kind !== 'rule') p = t('tasks.why.withReason', { detail: p, reason: APP_REASON[w.reason] ? t(APP_REASON[w.reason]) : w.reason });
+  const act = r ? html`<button class="ghost" type="button" data-action="see-rule" data-id="${task.id}">${t('tasks.why.seeRule')}</button>`
+    : w.kind === 'lead' ? html`<button class="ghost" type="button" data-action="rule-from" data-id="${task.id}">${t('tasks.why.addRule')}</button>` : '';
+  return html`<h4>${t('tasks.why.title')}</h4><p class="why-p">${p}</p>${act ? html`<div class="acts">${act}</div>` : ''}`;
 }
-export function ctxHTML(t) {
-  if (!t.ctx) return '';
-  const { tokens, files } = t.ctx, b = by(st, t.to), win = t.ctx.window || (st.CTXW || {})[b.model] || 0, k = +(tokens / 1000).toFixed(1);
+export function ctxHTML(task) {
+  if (!task.ctx) return '';
+  const { tokens, files } = task.ctx, b = by(st, task.to), win = task.ctx.window || (st.CTXW || {})[b.model] || 0, k = +(tokens / 1000).toFixed(1);
   const pct = win ? Math.round(tokens / win * 100) : 0, big = pct >= 25;
-  return html`<h4>交出去的上下文</h4><div class="ctx">${win ? html`<span class="ctxbar ${big ? 'big' : ''}" style="--p:${Math.max(2, pct)}%"><i></i></span><span>约 ${k}k token，占 ${b.model || AG[b.agent].name} 上下文的 ${pct < 1 ? '不到 1' : pct}%</span>` : html`<span>约 ${k}k token</span>`}</div>
-    <div class="cfiles">${files.length ? files.map(f => html`<code>${f}</code>`) : html`<span class="mut">只有这一句说明，没带文件</span>`}</div>
-    ${big ? html`<p class="warn-p">偏大：对方一开始就用掉 ${pct}% 的上下文，可以只带摘要和改过的文件。${st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="slim">以后只带摘要</button>`}</p>` : ''}`;
+  const model = b.model || AG[b.agent].name;
+  return html`<h4>${t('tasks.ctx.title')}</h4><div class="ctx">${win ? html`<span class="ctxbar ${big ? 'big' : ''}" style="--p:${Math.max(2, pct)}%"><i></i></span><span>${t(pct < 1 ? 'tasks.ctx.underOne' : 'tasks.ctx.share', { n: k, model, pct })}</span>` : html`<span>${t('tokens.about', { n: `${fmtNum(k)}k` })}</span>`}</div>
+    <div class="cfiles">${files.length ? files.map(f => html`<code>${f}</code>`) : html`<span class="mut">${t('tasks.ctx.noFiles')}</span>`}</div>
+    ${big ? html`<p class="warn-p">${fill(t('tasks.ctx.big', { pct }), { action: st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="slim">${t('tasks.ctx.slim')}</button>` })}</p>` : ''}`;
 }
 
 const headHTML = () => {
   const n = Object.fromEntries(FILTERS.map(([k, , f]) => [k, st.T.filter(f).length]));
-  return html`<div class="head" data-part="head"><h1>全部任务</h1><p>所有频道里的每一件事，只记谁给谁、什么状态、为什么给它</p><span class="sp"></span>
-    <div class="seg">${FILTERS.map(([k, l]) => html`<button type="button" data-action="task-filter" data-f="${k}" aria-pressed="${ui.tasks.filter === k ? 'true' : 'false'}">${l} <span class="num mut">${n[k]}</span></button>`)}</div></div>`;
+  return html`<div class="head" data-part="head"><h1>${t('tasks.title')}</h1><p>${t('tasks.desc')}</p><span class="sp"></span>
+    <div class="seg">${FILTERS.map(([k, l]) => html`<button type="button" data-action="task-filter" data-f="${k}" aria-pressed="${ui.tasks.filter === k ? 'true' : 'false'}">${l} <span class="num mut">${fmtNum(n[k])}</span></button>`)}</div></div>`;
 };
 function listHTML(list) {
   const row = t => { const a = by(st, t.from), b = by(st, t.to);
@@ -67,18 +81,25 @@ function listHTML(list) {
       <span class="tcell"><span class="ell">${t.title}</span>${whyChip(t)}</span>${taskSt(t)}<span class="num mut">${durOf(t)}</span></button>`; };
   // 筛选后没有：说一句，给回到全部的按钮
   const empty = ui.tasks.filter === 'all'
-    ? html`<div class="empty pad"><p>还没有任务。指挥派活、或者你自己派活之后，这里一件一件记下来。</p><button class="ghost" type="button" data-action="compose">${icon('send')}派活</button></div>`
-    : html`<div class="empty pad"><p>${ui.tasks.filter === 'mine' ? '现在没有等你确认的任务。' : '现在没有跨设备的任务。'}</p><button class="ghost" type="button" data-action="task-filter" data-f="all">看全部</button></div>`;
-  return html`<div class="panel t-tasks" data-part="list"><div class="trow head-row"><span>时间</span><span>谁给谁</span><span>内容</span><span>状态</span><span>用时</span></div>${list.length ? list.map(row) : empty}</div>`;
+    ? html`<div class="empty pad"><p>${t('tasks.empty.all')}</p><button class="ghost" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button></div>`
+    : html`<div class="empty pad"><p>${t(ui.tasks.filter === 'mine' ? 'tasks.empty.mine' : 'tasks.empty.cross')}</p><button class="ghost" type="button" data-action="task-filter" data-f="all">${t('tasks.filter.seeAll')}</button></div>`;
+  return html`<div class="panel t-tasks" data-part="list"><div class="trow head-row"><span>${t('tasks.col.time')}</span><span>${t('tasks.col.parties')}</span><span>${t('tasks.col.content')}</span><span>${t('tasks.col.state')}</span><span>${t('tasks.col.duration')}</span></div>${list.length ? list.map(row) : empty}</div>`;
 }
 // 走到哪一步：跨设备的多一步“你确认”。failed 是经 pigeon run 交出去的活跑失败了，停在“送达”
-const STEPS = { asking: ['你确认', '跨设备才需要'], queued: ['排队', '等对方空闲，不打断'], flying: ['送出', '在路上'], delivered: ['送达', '对方在做'], home: ['回信', ''] };
-export function stepsHTML(t, x) {
+const STEPS = lazy({
+  asking: [tk('tasks.step.confirm'), tk('tasks.step.confirmTip')],
+  queued: [tk('task.queued'), tk('tasks.step.queueTip')],
+  flying: [tk('tasks.step.send'), tk('tasks.step.sendTip')],
+  delivered: [tk('tasks.step.deliver'), tk('tasks.step.deliverTip')],
+  home: [tk('notch.over.reply'), ''],
+});
+export function stepsHTML(task, x) {
   const order = [...(x ? ['asking'] : []), 'queued', 'flying', 'delivered', 'home'];
   // 没发出停在哪一步：拦下、没人理停在“你确认”，其余停在“排队”；没回音停在“送达”
-  const bad = t.state === 'refused' ? (['blocked', 'timeout'].includes(t.reason) && x ? 0 : order.indexOf('queued')) : t.state === 'lost' || t.state === 'failed' ? order.indexOf('delivered') : -1;
-  const at = bad >= 0 ? bad : order.indexOf(t.state);
-  return html`<div class="steps">${order.map((k, i) => html`<div class="${i === bad ? 'bad' : i < at || t.state === 'home' ? 'done' : i === at ? 'now' : ''}"><b>${STEPS[k][0]}</b>${i === bad ? (t.state === 'lost' ? '没回音' : t.state === 'failed' ? '出错了' : REASON[t.reason] || '没发出') : i === at && t.paused ? '暂停中，继续后送出' : STEPS[k][1]}</div>`)}</div>`;
+  const bad = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && x ? 0 : order.indexOf('queued')) : task.state === 'lost' || task.state === 'failed' ? order.indexOf('delivered') : -1;
+  const at = bad >= 0 ? bad : order.indexOf(task.state);
+  const failure = task.state === 'refused' && REASON[task.reason] ? REASON[task.reason] : TS[task.state]?.[0];
+  return html`<div class="steps">${order.map((k, i) => html`<div class="${i === bad ? 'bad' : i < at || task.state === 'home' ? 'done' : i === at ? 'now' : ''}"><b>${STEPS[k][0]}</b>${i === bad ? failure : i === at && task.paused ? t('tasks.step.paused') : STEPS[k][1]}</div>`)}</div>`;
 }
 // 全文：像 Markdown 的按 Markdown 画，不像的照原样（保留换行）
 export const mdBlock = s => html`<div class="md ${looksMd(s) ? '' : 'plain'}">${looksMd(s) ? mdToHtml(s) : s}</div>`;
@@ -90,27 +111,30 @@ export function wantFull(t) {
   if (!f || (!f.busy && !f.err && f.state !== t.state)) store.loadFull(t.id);
 }
 // 发出去的内容和回信的全文；还在读时先用预览
-export function fullHTML(t, { body = true, reply = true } = {}) {
-  const F = fullOf(t.id);
-  const sent = body ? (F && F.body ? html`<h4>发出的内容</h4>${mdBlock(F.body)}` : F && F.busy ? html`<p class="note mut">在读全文…</p>`
-    : F && !F.err ? html`<h4>发出的内容</h4>${mdBlock(t.title)}<p class="note mut">这件发得早，当时只记了开头，没存全文</p>` : '') : '';
-  const ans = reply ? (F && F.answer ? html`<h4>${t.state === 'failed' ? '出错的说法' : '回信'}</h4>${mdBlock(F.answer)}` : t.reply ? html`<h4>${t.state === 'failed' ? '出错的说法' : '回信'}</h4>${mdBlock(t.reply)}` : '') : '';
+export function fullHTML(task, { body = true, reply = true } = {}) {
+  const F = fullOf(task.id);
+  const sent = body ? (F && F.body ? html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(F.body)}` : F && F.busy ? html`<p class="note mut">${t('common.readFullBusy')}</p>`
+    : F && !F.err ? html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(task.title)}<p class="note mut">${t('tasks.full.previewOnly')}</p>` : '') : '';
+  const answer = F?.answer || task.reply;
+  const ans = reply && answer ? html`<h4>${t(task.state === 'failed' ? 'tasks.full.failure' : 'notch.over.reply')}</h4>${mdBlock(answer)}` : '';
   return html`${sent}${F && F.err ? html`<p class="note">${F.err}</p>` : ''}${ans}`;
 }
-function drawerHTML(t) {
-  if (!t) return html`<div data-part="drawer" hidden></div>`;
-  const a = by(st, t.from), b = by(st, t.to), x = cross(st, t), q = st.Q.find(q => q.band === t.id);
-  const ask = decideHTML(st, t, q);
-  const body = t.body || (q && q.text) || '';
-  return html`<div class="panel drawer" data-part="drawer"><h3>${t.title}</h3><p class="meta"><span class="mono">${t.id}</span> · ${AG[a.agent].name}${a.id === 'you' ? '' : `（${a.title}）`} → ${AG[b.agent].name}（${b.title}）${x ? ' · 跨设备到 ' + st.DEV[b.dev].name : ''}${t.via === 'run' ? ' · 经 pigeon run 交给 Codex' : ''}${t.retry_of ? html` · 重发自 <button class="linkbtn mono" type="button" data-action="open-task" data-id="${t.retry_of}">${t.retry_of}</button>` : ''}</p>
-    ${stepsHTML(t, x)}
+function drawerHTML(task) {
+  if (!task) return html`<div data-part="drawer" hidden></div>`;
+  const a = by(st, task.from), b = by(st, task.to), x = cross(st, task), q = st.Q.find(q => q.band === task.id);
+  const ask = decideHTML(st, task, q);
+  const body = task.body || (q && q.text) || '';
+  const from = a.id === 'you' ? AG[a.agent].name : t('tasks.meta.session', { agent: AG[a.agent].name, title: a.title });
+  const to = t('tasks.meta.session', { agent: AG[b.agent].name, title: b.title });
+  return html`<div class="panel drawer" data-part="drawer"><h3>${task.title}</h3><p class="meta"><span class="mono">${task.id}</span> · ${from} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
+    ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
-    ${body && t.state === 'asking' ? html`<h4>要发的内容</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : t.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>发送前查到像 ${q.secrets.join('、')} 的字符串</span></p>` : ''}
-    ${t.error && ['refused', 'lost', 'failed'].includes(t.state) ? html`<p class="note">${t.error}</p>` : t.stale ? html`<p class="note">两个多小时没有新消息，当成没回音</p>` : ''}
-    ${LIVE.includes(t.state) && t.error ? html`<p class="note warn">${t.error}</p>` : ''}${LIVE.includes(t.state) && t.doing ? html`<p class="note">正在：${t.doing}</p>` : ''}
-    ${t.state === 'asking' ? (t.reply ? html`<h4>回信</h4>${mdBlock(t.reply)}` : '') : fullHTML(t)}
-    ${whyHTML(t)}${ctxHTML(t)}
-    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${canRetry(t) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${t.id}">重发</button>` : ''}${b.id === 'you' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${t.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">把回信转给指挥</button>` : ''}</div></div>
+    ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}
+    ${task.error && ['refused', 'lost', 'failed'].includes(task.state) ? html`<p class="note">${task.error}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
+    ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: task.doing })}</p>` : ''}
+    ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdBlock(task.reply)}` : '') : fullHTML(task)}
+    ${whyHTML(task)}${ctxHTML(task)}
+    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
 }
 
@@ -133,12 +157,15 @@ export function mountTasks(main) {
 
 export function initTasks(s) {
   store = s; st = s.state; ui = st.ui;
-  const RETRIED = { asking: '重发了，跨设备的先在刘海上确认一次', flying: '重发了', paused: '重发了，暂停中先排着', offline: '那台还是连不上，没发出', no_target: '对方不在了，没发出', sent: '重发了，跨设备的会先在刘海上问你', unknown: '还没回音，不确定有没有重发出去，先在任务里看看' };
+  const RETRIED = lazy({
+    asking: tk('tasks.retry.asking'), flying: tk('tasks.retry.done'), paused: tk('tasks.retry.paused'),
+    offline: tk('tasks.retry.offline'), no_target: tk('tasks.retry.noTarget'), sent: tk('tasks.retry.sent'), unknown: tk('tasks.retry.unknown'),
+  });
   registerAll({
     // 点开一件任务：在看“全部”就展开它，在看某个频道就翻到它所在的频道、滚过去
     'open-task': ({ d }) => { store.openTask(d.id); store.chanFocus(d.id); if (ui.view !== 'tasks') store.setView('tasks'); },
     'task-filter': ({ d }) => store.setTaskFilter(d.f),
-    'retry-task': ({ d }) => after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || '重发了'); }),
+    'retry-task': ({ d }) => after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
     // 在分派规则里看：把这件的标题填进试算框
     'see-rule': ({ d }) => { store.setTry(tById(st, d.id).title); store.setView('route'); },
     // 照这件加一条规则：交给的就是这件交给的那家，接着去写“当任务是”和关键词
@@ -146,8 +173,8 @@ export function initTasks(s) {
       const r = store.addRule(keyOf(by(st, tById(st, d.id).to)));
       store.setTry(''); store.setView('route'); store.flush();
       document.querySelector(`[data-focus="rule-when:${r.id}"]`)?.focus();
-      toast('照这件加了一条，写一下“当任务是”和关键词');
+      toast(t('tasks.ruleAdded'));
     },
-    slim: () => toast('以后派给它时只带摘要和改过的文件（示例）'),
+    slim: () => toast(t('tasks.ctx.slimDone')),
   });
 }

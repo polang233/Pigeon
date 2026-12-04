@@ -1,7 +1,21 @@
 // 分派规则怎么判、写进指挥提示里的原文。纯函数，不碰 DOM（测试见 test/route.test.mjs）。
 // 规则是给指挥看的建议：从上到下找第一条命中的；交给的那家额度低于 st.LOW 时，按“额度不够时”那一栏改派。
 // 交给的正好是指挥自己：这条的意思是“指挥自己做”，不派出去，也不问用户（提示里写成“你自己做”）。
-import { agOf, dvOf, isYou, askOn, nameOf, canTake, leadKey } from './names.js';
+import { agOf, dvOf, isYou, askOn, nameOf, promptName, canTake, leadKey } from './names.js';
+import { t } from '../i18n.js';
+
+// 预置的七条规则（backend/adapt.js 的 seedRules 写进设置的）在设置里存的是简体原文，写进指挥提示的也是它。
+// 显示时：规则还是预置那句话就按界面语言显示（rule.seed.*），用户改过的就照用户写的
+export const SEED_WHEN = {
+  'seed-image': '生图、改图（插画、图标、头图、像素图、抠图）',
+  'seed-audio-make': '做声音：音效、提示音、配乐、配音、语音（要能听成品）',
+  'seed-audio': '听音频、分析音频：有几段、有没有爆音、听感怎么样',
+  'seed-create': '创作内容、设计新东西：文案、故事、起名、新界面、新玩法这类要创想的活',
+  'seed-review': '复审、复核：让另一个 agent 再看一遍改动，审查可以宽松些',
+  'seed-quick': '简单、要快的小活',
+  'seed-plan': '规划、统筹、拆解任务：定方案、排步骤、把大活拆成几件分给别人',
+};
+export const whenOf = r => (r && SEED_WHEN[r.id] && r.when === SEED_WHEN[r.id] ? t(`rule.${r.id}`) : r?.when || '');
 
 // 关键词按空格、顿号、逗号分开，任意一个出现就算命中（不分大小写）。没写关键词的规则永远不命中
 export const kwRe = r => {
@@ -51,10 +65,10 @@ export function suggest(st, text, to) {
 export function promptText(st) {
   if (isYou(st)) return null;
   // 提示是写给指挥看的：交给它自己的写成“你自己做”
-  const who = k => (isSelf(st, k) ? '你自己做' : nameOf(st, k));
+  const who = k => (isSelf(st, k) ? '你自己做' : promptName(st, k));
   const lines = st.RULES.filter(r => r.on && r.when && alive(st, r.to)).map(r => {
     const self = isSelf(st, r.to);
-    let v = `- ${r.when} → ${self ? '你自己做，不用交出去' : nameOf(st, r.to)}`;
+    let v = `- ${r.when} → ${self ? '你自己做，不用交出去' : promptName(st, r.to)}`;
     if (lowQ(st, r.to)) v += alive(st, r.fb) ? `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%，先${isSelf(st, r.fb) ? '你自己做' : `交给 ${who(r.fb)}`}` : `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%`;
     else if (isSelf(st, r.fb)) v += '。它额度不够时你自己做';
     if (asks(st, r, r.to)) v += '。发之前要用户确认';

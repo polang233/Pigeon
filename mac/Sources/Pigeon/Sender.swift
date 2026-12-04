@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 
 /// 找 `pigeon.mjs` 所在的脚本目录。
 enum PluginScripts {
@@ -126,7 +127,7 @@ extension Hub {
         if !retryOf.isEmpty {
             // 重发：原文只在内存里，界面不会再传
             guard let old = sentBodies[retryOf], let saved = bodyObject(old) else {
-                return completion(400, fail(400, "找不到这条消息的原文（应用重启过，或不是在这里发的），不能重发").1)
+                return completion(400, fail(400, tr("send.err.noOriginal")).1)
             }
             for (k, v) in saved where (req[k] == nil || (req[k] as? String)?.isEmpty == true) { req[k] = v }
         }
@@ -138,14 +139,14 @@ extension Hub {
         let text = req["text"] as? String ?? ""
         guard !agent.isEmpty else { return completion(400, fail(400, "没有写发给哪个 agent").1) }
         guard Self.receivers.contains(agent) else {
-            return completion(501, fail(501, "现在只能给 Codex、DeepSeek Harness、Antigravity 派活，\(Self.agentLabel(agent)) 还没接上").1)
+            return completion(501, fail(501, tr("send.err.unsupported", ["name": Self.agentLabel(agent)])).1)
         }
         guard agent == "codex" || loft == "local" else {
-            return completion(400, fail(400, "\(Self.agentLabel(agent)) 只能在这台 Mac 上派活").1)
+            return completion(400, fail(400, tr("send.err.localOnly", ["name": Self.agentLabel(agent)])).1)
         }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return completion(400, fail(400, "消息是空的").1) }
-        guard let node = Detector.which("node") else { return completion(500, fail(500, "没找到 node，发不出去").1) }
-        guard let scripts = scriptsDir() else { return completion(500, fail(500, "没找到 pigeon.mjs，应用里没带上插件脚本").1) }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return completion(400, fail(400, tr("send.err.empty")).1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
 
         var args = [scripts.appendingPathComponent("pigeon.mjs").path]
         if session.isEmpty {
@@ -199,7 +200,7 @@ extension Hub {
 
     /// 命令行 `--json` 的最后一行 JSON → 回应。没有 JSON 时用退出码和错误输出说明。
     static func interpretSend(_ r: Runner.Result) -> (Int, Data) {
-        if r.timedOut { return (200, jsonData(["ok": false, "error": "等了很久没有结果，已经放弃"])) }
+        if r.timedOut { return (200, jsonData(["ok": false, "error": tr("send.err.gaveUp")])) }
         let lines = r.stdoutText.split(whereSeparator: \.isNewline).reversed()
         for line in lines {
             guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
@@ -209,7 +210,7 @@ extension Hub {
             return (200, jsonData(out))
         }
         let err = r.stderrText.split(whereSeparator: \.isNewline).last.map { String($0.prefix(200)) } ?? ""
-        return (200, jsonData(["ok": false, "error": err.isEmpty ? "发送失败（退出码 \(r.status)）" : err]))
+        return (200, jsonData(["ok": false, "error": err.isEmpty ? tr("send.err.exit", ["code": "\(r.status)"]) : err]))
     }
 
     private func remember(band: String, body: Data) {
@@ -225,7 +226,7 @@ extension Hub {
         case "deepseek": "DeepSeek Harness"
         case "antigravity": "Antigravity"
         case "codex": "Codex"
-        default: agent
+        default: AgentNames.name(agent) ?? agent
         }
     }
 
@@ -266,14 +267,14 @@ extension Hub {
         guard let req = bodyObject(body) else { return completion(400, fail(400, "请求体必须是 JSON 对象").1) }
         var (args, error) = Self.openArguments(agent: req["agent"] as? String ?? "", session: req["session"] as? String ?? "")
         if req["agent"] as? String == "antigravity", req["via"] as? String == "cli" {
-            guard let agy = Self.agyPath() else { return completion(400, fail(400, "没找到 Antigravity 的命令行 agy").1) }
+            guard let agy = Self.agyPath() else { return completion(400, fail(400, tr("send.err.noAgy")).1) }
             guard let script = Self.agyTerminalScript(session: req["session"] as? String ?? "", cwd: req["cwd"] as? String ?? "", agy: agy) else { return completion(400, fail(400, "对话 id 里有不能用的字符").1) }
             let dir = Paths.dataDir.appendingPathComponent("tmp", isDirectory: true), file = dir.appendingPathComponent("agy-resume.command")
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try script.write(to: file, atomically: true, encoding: .utf8)
                 try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-            } catch { return completion(500, fail(500, "没能写出打开用的小脚本").1) }
+            } catch { return completion(500, fail(500, tr("send.err.script")).1) }
             args = ["-a", "Terminal", file.path]; error = ""
         }
         guard let args else { return completion(400, fail(400, error).1) }
@@ -290,15 +291,15 @@ extension Hub {
                            environment: ProcessInfo.processInfo.environment, timeout: 10)
         if r.status == 0 { return (true, "") }
         let line = r.stderrText.split(whereSeparator: \.isNewline).first.map { String($0.prefix(160)) } ?? ""
-        return (false, line.isEmpty ? "没能打开" : "没能打开：\(line)")
+        return (false, line.isEmpty ? tr("send.err.open") : tr("send.err.openWhy", ["why": line]))
     }
 
     // MARK: 别家的模型列表
 
     /// GET /api/agents/models：`pigeon models --json`（现在只有 Antigravity：读它本机服务，没开时是上次存的）
     func performAgentModels(completion: @escaping @Sendable (Int, Data) -> Void) {
-        guard let node = Detector.which("node") else { return completion(500, fail(500, "没找到 node").1) }
-        guard let scripts = scriptsDir() else { return completion(500, fail(500, "没找到 pigeon.mjs").1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
         let env = childEnvironment(nodePath: node), queue = self.queue
         let full = [scripts.appendingPathComponent("pigeon.mjs").path, "models", "--json"]
         DispatchQueue.global(qos: .userInitiated).async {
@@ -313,9 +314,9 @@ extension Hub {
     static let bandPattern = try! NSRegularExpression(pattern: #"^[a-z]-[0-9a-f]{6,16}$"#)
     /// GET /api/notes/<编号>：`pigeon read <编号> --json`，发出去的正文和完整回信（原样的 Markdown），任务详情和频道里看全文用
     func performNoteFull(band: String, completion: @escaping @Sendable (Int, Data) -> Void) {
-        guard Self.bandPattern.firstMatch(in: band, range: NSRange(band.startIndex..., in: band)) != nil else { return completion(400, fail(400, "编号不对").1) }
-        guard let node = Detector.which("node") else { return completion(500, fail(500, "没找到 node").1) }
-        guard let scripts = scriptsDir() else { return completion(500, fail(500, "没找到 pigeon.mjs").1) }
+        guard Self.bandPattern.firstMatch(in: band, range: NSRange(band.startIndex..., in: band)) != nil else { return completion(400, fail(400, tr("send.err.badBand")).1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
         let env = childEnvironment(nodePath: node), queue = self.queue
         let full = [scripts.appendingPathComponent("pigeon.mjs").path, "read", band, "--json"]
         DispatchQueue.global(qos: .userInitiated).async {
@@ -342,9 +343,9 @@ extension Hub {
     func performTrail(id: String, completion: @escaping @Sendable (Int, Data) -> Void) {
         let range = NSRange(id.startIndex..., in: id)
         guard Self.bandPattern.firstMatch(in: id, range: range) != nil || Self.runIdPattern.firstMatch(in: id, range: range) != nil
-        else { return completion(400, fail(400, "编号不对").1) }
-        guard let node = Detector.which("node") else { return completion(500, fail(500, "没找到 node").1) }
-        guard let scripts = scriptsDir() else { return completion(500, fail(500, "没找到 pigeon.mjs").1) }
+        else { return completion(400, fail(400, tr("send.err.badBand")).1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
         let env = childEnvironment(nodePath: node), queue = self.queue
         let full = [scripts.appendingPathComponent("pigeon.mjs").path, "trail", id, "--json"]
         DispatchQueue.global(qos: .userInitiated).async {
@@ -375,13 +376,13 @@ extension Hub {
 
     /// 命令行最后一行是 JSON：退出码 0 原样回 200；用法错误 400；别的失败 409，正文里有 error
     static func interpretRelay(_ r: Runner.Result) -> (Int, Data) {
-        if r.timedOut { return (504, jsonData(["ok": false, "error": "等太久，已经放弃"])) }
+        if r.timedOut { return (504, jsonData(["ok": false, "error": tr("send.err.gaveUp")])) }
         let last = r.stdoutText.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
         if let d = last.data(using: .utf8), (try? JSONSerialization.jsonObject(with: d)) is [String: Any] {
             return (r.status == 0 ? 200 : r.status == 64 ? 400 : 409, d)
         }
         let said = r.stderrText.split(whereSeparator: \.isNewline).last.map { String($0.prefix(200)) } ?? ""
-        return (500, jsonData(["ok": false, "error": said.isEmpty ? "中继站命令失败（退出码 \(r.status)）" : said]))
+        return (500, jsonData(["ok": false, "error": said.isEmpty ? tr("send.err.relay", ["code": "\(r.status)"]) : said]))
     }
 
     /// GET（body 为 nil）：`pigeon relay list --json`；POST：换中继站、归档、恢复、删除用过的
@@ -393,8 +394,8 @@ extension Hub {
             guard let a else { return completion(400, fail(400, error).1) }
             args = a
         }
-        guard let node = Detector.which("node") else { return completion(500, fail(500, "没找到 node").1) }
-        guard let scripts = scriptsDir() else { return completion(500, fail(500, "没找到 pigeon.mjs").1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
         let env = childEnvironment(nodePath: node), queue = self.queue, changes = body != nil
         let full = [scripts.appendingPathComponent("pigeon.mjs").path] + args
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -415,8 +416,8 @@ extension Hub {
     func performRefresh(completion: @escaping @Sendable (Int, Data) -> Void) {
         refreshWaiters.append(completion)
         guard refreshWaiters.count == 1 else { return }
-        guard let node = Detector.which("node") else { return finishRefresh(500, fail(500, "没找到 node").1) }
-        guard let scripts = scriptsDir() else { return finishRefresh(500, fail(500, "没找到 pigeon.mjs").1) }
+        guard let node = Detector.which("node") else { return finishRefresh(500, fail(500, tr("send.err.noNode")).1) }
+        guard let scripts = scriptsDir() else { return finishRefresh(500, fail(500, tr("send.err.noScripts")).1) }
         let args = [scripts.appendingPathComponent("pigeon.mjs").path, "lofts", "--refresh"]
         let env = childEnvironment(nodePath: node)
         let queue = self.queue
@@ -429,8 +430,8 @@ extension Hub {
             } else {
                 // 命令行把原因写在错误输出或标准输出里（比如还没设中继站），哪边有就用哪边的最后一行
                 let said = r.stderrText.split(whereSeparator: \.isNewline).last ?? r.stdoutText.split(whereSeparator: \.isNewline).last
-                let err = r.timedOut ? "等太久，已经放弃" : (said.map { String($0.prefix(200)) } ?? "重读失败")
-                out = Self.jsonData(["ok": false, "error": err.isEmpty ? "重读失败" : err])
+                let err = r.timedOut ? tr("send.err.gaveUp") : (said.map { String($0.prefix(200)) } ?? tr("send.err.reread"))
+                out = Self.jsonData(["ok": false, "error": err.isEmpty ? tr("send.err.reread") : err])
             }
             queue.async { [weak self] in
                 self?.finishRefresh(200, out)
@@ -450,16 +451,16 @@ extension Hub {
     /// `pigeon lofts`（不带 `--refresh`，只扫本机，零 token 成本）。同时来了几次就合并成一次。
     func performLocalLoftsRefresh(completion: (@Sendable (Int, Data) -> Void)? = nil) {
         queue.async { [weak self] in
-            guard let self else { completion?(500, Self.jsonData(["ok": false, "error": "应用正在退出"])); return }
+            guard let self else { completion?(500, Self.jsonData(["ok": false, "error": tr("app.quitting")])); return }
             if let completion { self.localRefreshWaiters.append(completion) }
             guard !self.localRefreshing else { return }
             self.localRefreshing = true
             guard let node = Detector.which("node") else {
-                self.finishLocalRefresh(500, self.fail(500, "没找到 node").1)
+                self.finishLocalRefresh(500, self.fail(500, tr("send.err.noNode")).1)
                 return
             }
             guard let scripts = self.scriptsDir() else {
-                self.finishLocalRefresh(500, self.fail(500, "没找到 pigeon.mjs").1)
+                self.finishLocalRefresh(500, self.fail(500, tr("send.err.noScripts")).1)
                 return
             }
             let args = [scripts.appendingPathComponent("pigeon.mjs").path, "lofts"]
@@ -473,8 +474,8 @@ extension Hub {
                     out = Self.jsonData(["ok": true])
                 } else {
                     let said = r.stderrText.split(whereSeparator: \.isNewline).last ?? r.stdoutText.split(whereSeparator: \.isNewline).last
-                    let err = r.timedOut ? "扫描本机对话超时" : (said.map { String($0.prefix(200)) } ?? "扫描失败")
-                    out = Self.jsonData(["ok": false, "error": err.isEmpty ? "扫描失败" : err])
+                    let err = r.timedOut ? tr("send.err.scanTimeout") : (said.map { String($0.prefix(200)) } ?? tr("send.err.scan"))
+                    out = Self.jsonData(["ok": false, "error": err.isEmpty ? tr("send.err.scan") : err])
                 }
                 queue.async { [weak self] in
                     self?.finishLocalRefresh(200, out)

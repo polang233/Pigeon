@@ -12,13 +12,15 @@
 // - 转义：拼页面一律用 html``，插进去的值默认转义（包括属性），可信的标记用 raw()。
 // - 动作注册：能点、能输入的元素写 data-action，处理函数用 actions.js 的 register 注册；处理函数调 store 的方法，不直接改数据。
 // - 局部重画：每页分几块（data-part），按 store 的话题只重画受影响的那块；重画后焦点还给同一个元素（dom.js 的 patch）。
+import { t, setLang, pickLang, lang } from './i18n.js';
 import { createMock } from './data/mock.js';
 import { startMagpie } from './data/magpie.js';
 import { probeLive, connectLive } from './backend/live.js';
 import { createStore } from './store.js';
 import { LOOKS } from './core/labels.js';
 import { listen, setFallback, onKey } from './actions.js';
-import { $ } from './dom.js';
+import { $, $$ } from './dom.js';
+import { demoClock } from './core/time.js';
 import { toast } from './views/toast.js';
 import { initShared } from './views/shared.js';
 import { mountTooltip } from './views/tooltip.js';
@@ -35,7 +37,6 @@ import { initConn, mountConn } from './views/conn.js';
 const lofts = await probeLive();
 const live = !!lofts;
 document.documentElement.dataset.mode = live ? 'live' : 'demo';
-document.title = live ? 'Pigeon' : 'Pigeon 演示';
 if (live) { $('.menubar')?.remove(); $('.traffic')?.remove(); }
 
 /* ---------- 应用的窗口没有标题栏：标了 data-drag 的空白处和各页标题行，按住拖窗口、双击缩放 ---------- */
@@ -59,11 +60,61 @@ let data, backend;
 if (live) {
   const hub = await connectLive(lofts, { notify: m => toast(m) });
   data = hub.data; backend = hub.backend;
-} else data = createMock();
+} else {
+  // 示例数据里的字跟着界面语言：先按存下的设置和浏览器的语言定好语言再建
+  setLang(pickLang(load(KEY.settings)?.lang, navigator.languages));
+  data = createMock();
+}
+// 演示：和 data 同一种语言的一份原样，换语言时拿来比哪些示例字没被动过（动过的照留）
+let sample = live ? null : createMock();
+// 把 cur 里还和 old 一样的字换成 fresh 里的：对象按键、有 id 的数组按 id、别的数组按位置
+function relabel(cur, old, fresh) {
+  if (typeof old === 'string') return cur === old && typeof fresh === 'string' ? fresh : cur;
+  if (!cur || !old || !fresh || typeof cur !== 'object' || typeof old !== 'object') return cur;
+  if (Array.isArray(cur)) {
+    const byId = a => (Array.isArray(a) && a.every(x => x && typeof x === 'object' && 'id' in x) ? new Map(a.map(x => [x.id, x])) : null);
+    const o = byId(old), f = byId(fresh);
+    cur.forEach((x, i) => { cur[i] = o && f && x && typeof x === 'object' ? relabel(x, o.get(x.id), f.get(x.id)) : relabel(x, old[i], fresh[i]); });
+    return cur;
+  }
+  for (const k of Object.keys(cur)) {
+    const d = Object.getOwnPropertyDescriptor(cur, k);
+    if (d && d.get) continue; // 取词的 getter（lazy）本来就跟着语言走
+    cur[k] = relabel(cur[k], old[k], fresh[k]);
+  }
+  return cur;
+}
 const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead) };
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;
 if (live) st.MPQ.state = 'wait';
+
+/* ---------- 界面语言 ---------- */
+// 系统的语言：应用模式问应用（它照 macOS 的语言列表算好，和原生的菜单、刘海一致）；演示模式看浏览器。
+// 设置里的 lang 是 system 时跟着它，否则用设置的（i18n.js 的 pickLang）
+const sysLangs = live ? await fetch('/api/lang').then(r => (r.ok ? r.json() : null)).then(x => (x?.system ? [x.system] : navigator.languages), () => navigator.languages) : navigator.languages;
+store.sysLang = () => pickLang('system', sysLangs);
+// 页面骨架（index.html）里写死的字：data-i18n 换文字，data-i18n-attr="属性:键;属性:键" 换属性
+function applyStatic() {
+  document.documentElement.lang = lang();
+  document.title = live ? 'Pigeon' : t('demo.title');
+  for (const el of $$('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const el of $$('[data-i18n-attr]')) for (const pair of el.dataset.i18nAttr.split(';')) { const [a, k] = pair.split(':'); el.setAttribute(a, t(k)); }
+  const clock = $('#mb-clock'); if (clock) clock.textContent = demoClock();
+}
+// 换语言：换词表，应用模式下让后端按新语言重新算一遍界面数据，再发 lang 话题让各块整个重画
+function applyLang() {
+  if (!setLang(pickLang(st.settings.lang, sysLangs))) return;
+  applyStatic();
+  if (sample) {
+    try { const fresh = createMock(); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], fresh[k]); sample = fresh; }
+    catch (e) { console.error('示例数据没换成新语言', e); }
+  }
+  store.relang?.();
+  store.emit('lang');
+}
+if (setLang(pickLang(st.settings.lang, sysLangs))) store.relang?.();
+applyStatic();
 
 /* ---------- 设置：写到 <html> 上让样式表用，顺带存起来 ---------- */
 function applySettings() {
@@ -76,6 +127,7 @@ function applySettings() {
 applySettings();
 // 先于各页订阅，各页重画时读到的已经是新配色
 store.on(['settings'], applySettings);
+store.on(['settings.lang'], applyLang);
 if (!live) {
   store.on(['DEV'], () => save(KEY.names, st.NAMES));
   store.on(['lead'], () => save(KEY.lead, st.lead));
@@ -86,7 +138,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 
 /* ---------- 动作和按键 ---------- */
 listen(document);
-setFallback(() => toast(live ? '这个按钮还没接上' : '演示里这个按钮还没接功能'));
+setFallback(() => toast(live ? t('app.notWired') : t('demo.notWired')));
 initShared(store);
 // Esc：收起添加设备的面板和刘海
 onKey(e => {
@@ -122,6 +174,8 @@ function show() {
 }
 store.on(['ui.view'], show);
 show();
+// 换了语言：当前这页整个重新挂一遍（各页挂载时才读的字也换掉）
+store.on(['lang'], () => { unmount?.(); unmount = PAGES[st.ui.view](main) || null; });
 // 应用（原生刘海上的“在窗口里看”）让页面翻到某一页：stage 指挥台、tasks 任务、rules 分派规则、devices 接入、settings 设置
 window.PigeonApp = {
   open(page) {

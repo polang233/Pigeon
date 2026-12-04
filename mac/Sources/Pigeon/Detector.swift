@@ -1,4 +1,5 @@
 import AppKit
+import PigeonNotch
 import Darwin
 
 struct AgentStatus: Codable, Equatable, Sendable {
@@ -46,14 +47,14 @@ enum Detector {
         let running = hookRecent || appRunning
         let detail: String
         switch (hookRecent, appRunning) {
-        case (true, true): detail = "收到过 hook，Claude 桌面应用也开着"
-        case (true, false): detail = "收到过 hook"
-        case (false, true): detail = "Claude 桌面应用在运行"
+        case (true, true): detail = tr("detect.claude.hookAndApp")
+        case (true, false): detail = tr("detect.claude.hook")
+        case (false, true): detail = tr("detect.claude.app")
         default:
             if cli || app {
-                detail = lastHookAt == nil ? "已安装，还没收到 hook" : "已安装，最近 10 分钟没有 hook"
+                detail = lastHookAt == nil ? tr("detect.claude.noHookYet") : tr("detect.claude.quiet")
             } else {
-                detail = "没找到 claude 命令或 Claude 应用"
+                detail = tr("detect.claude.none")
             }
         }
         return AgentStatus(installed: cli || app || running, running: running, detail: detail)
@@ -74,17 +75,17 @@ enum Detector {
         let running = appRunning || cliRunning
         let detail: String
         if appRunning {
-            detail = framework ? "ChatGPT 应用内置 Codex" : "Codex 应用在运行"
+            detail = framework ? tr("detect.codex.chatgpt") : tr("detect.codex.app")
         } else if cliRunning {
-            detail = "codex 命令行在运行"
+            detail = tr("detect.codex.cliRunning")
         } else if framework {
-            detail = "ChatGPT 应用内置 Codex，没打开"
+            detail = tr("detect.codex.chatgptClosed")
         } else if codexApp {
-            detail = "Codex 应用已安装，没打开"
+            detail = tr("detect.codex.appClosed")
         } else if cli {
-            detail = "已安装 codex 命令行，没在运行"
+            detail = tr("detect.codex.cliIdle")
         } else {
-            detail = "没找到 Codex"
+            detail = tr("detect.codex.none")
         }
         return AgentStatus(installed: cli || framework || codexApp || running, running: running, detail: detail)
     }
@@ -92,7 +93,7 @@ enum Detector {
     private static func detectCursor(runningIDs: Set<String>) -> AgentStatus {
         let installed = appExists("Cursor.app") || which("cursor") != nil
         let running = runningIDs.contains(cursorBundleID)
-        let detail = running ? "Cursor 正在运行" : (installed ? "已安装，没打开" : "没找到 Cursor")
+        let detail = running ? tr("detect.running", ["name": "Cursor"]) : (installed ? tr("detect.installedClosed") : tr("detect.notFound", ["name": "Cursor"]))
         return AgentStatus(installed: installed || running, running: running, detail: detail)
     }
 
@@ -102,13 +103,13 @@ enum Detector {
         let running = runningIDs.contains(deepseekBundleID)
         let detail: String
         if running {
-            detail = "DeepSeek Harness 正在运行"
+            detail = tr("detect.running", ["name": "DeepSeek Harness"])
         } else if cli {
-            detail = app ? "命令行 dsh 可用，不用开应用" : "已安装 dsh 命令行"
+            detail = app ? tr("detect.dsh.cli") : tr("detect.dsh.cliInstalled")
         } else if app {
-            detail = "已安装，没打开"
+            detail = tr("detect.installedClosed")
         } else {
-            detail = "没找到 DeepSeek Harness"
+            detail = tr("detect.notFound", ["name": "DeepSeek Harness"])
         }
         return AgentStatus(installed: app || cli || running, running: running, detail: detail)
     }
@@ -119,15 +120,15 @@ enum Detector {
         let running = runningIDs.contains(antigravityBundleID)
         let detail: String
         if running && agy {
-            detail = "Antigravity 正在运行（命令行 agy 也可用）"
+            detail = tr("detect.agy.runningCli")
         } else if running {
-            detail = "Antigravity 正在运行"
+            detail = tr("detect.running", ["name": "Antigravity"])
         } else if agy {
-            detail = "命令行 agy 可用，不用开应用"
+            detail = tr("detect.agy.cli")
         } else if app {
-            detail = "已安装，没打开：给它派活前要先打开（或装命令行 agy）"
+            detail = tr("detect.agy.closed")
         } else {
-            detail = "没找到 Antigravity 或 agy 命令"
+            detail = tr("detect.agy.none")
         }
         return AgentStatus(installed: app || agy || running, running: running, detail: detail)
     }

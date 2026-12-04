@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import Foundation
+import PigeonNotch
 
 /// 可配置的全局快捷键规格（如 `opt+space`、`cmd+shift+p`）。纯值类型，主线程与测试均可直接校验。
 struct HotKeySpec: Sendable, Equatable {
@@ -10,9 +11,9 @@ struct HotKeySpec: Sendable, Equatable {
     static let defaultSpec = HotKeySpec(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), raw: "opt+space")
 
     private static let keyTable: [String: (code: Int, canonical: String, label: String)] = [
-        "space": (kVK_Space, "space", "空格"),
-        "return": (kVK_Return, "return", "回车"),
-        "enter": (kVK_Return, "return", "回车"),
+        "space": (kVK_Space, "space", "key.space"),
+        "return": (kVK_Return, "return", "key.return"),
+        "enter": (kVK_Return, "return", "key.return"),
         "tab": (kVK_Tab, "tab", "Tab"),
         "a": (kVK_ANSI_A, "a", "A"), "b": (kVK_ANSI_B, "b", "B"), "c": (kVK_ANSI_C, "c", "C"),
         "d": (kVK_ANSI_D, "d", "D"), "e": (kVK_ANSI_E, "e", "E"), "f": (kVK_ANSI_F, "f", "F"),
@@ -77,7 +78,8 @@ struct HotKeySpec: Sendable, Equatable {
         if (modifiers & UInt32(shiftKey)) != 0 { parts.append("⇧") }
         if (modifiers & UInt32(cmdKey)) != 0 { parts.append("⌘") }
         let keyTok = raw.split(separator: "+").last.map(String.init) ?? "space"
-        let label = Self.keyTable[keyTok]?.label ?? keyTok.uppercased()
+        // 空格、回车写的是词表的键，按当前语言取词
+        let label = Self.keyTable[keyTok].map { $0.label.hasPrefix("key.") ? tr($0.label) : $0.label } ?? keyTok.uppercased()
         parts.append(label)
         return parts.joined(separator: " ")
     }

@@ -3,6 +3,7 @@
 import { registerAll } from '../actions.js';
 import { by, keyOf, secsLeft, isCut, cutNote } from '../core/names.js';
 import { $$ } from '../dom.js';
+import { t } from '../i18n.js';
 import { toast, after } from './toast.js';
 
 let fly = null;
@@ -24,16 +25,26 @@ export function doQ(store, i, ok, opt) {
 export function initShared(store) {
   const st = store.state;
   // 倒计时：每秒改一下“剩几秒”；演示里到点的跨设备那件不发（应用里由应用判，结果经推送回来）
+  const drawDeadlines = now => {
+    for (const el of $$('[data-deadline]')) {
+      const n = secsLeft({ deadline: +el.dataset.deadline }, now);
+      el.textContent = t(el.dataset.long ? 'time.leftLong' : 'time.left', { n });
+    }
+  };
+  store.on(['lang'], () => drawDeadlines(store.clock()));
   setInterval(() => {
     const now = store.clock();
-    $$('[data-deadline]').forEach(el => { const s = secsLeft({ deadline: +el.dataset.deadline }, now); el.textContent = el.dataset.long ? `还剩 ${s} 秒，不点就不发` : `剩 ${s} 秒`; });
-    after(store.expire(now), gone => { if (gone?.length) toast(`没人理，没发出：${gone.map(t => t.title).join('、').slice(0, 40)}`); });
+    drawDeadlines(now);
+    after(store.expire(now), gone => {
+      if (gone?.length) toast(t('shared.expired', { titles: gone.map(note => note.title).join(t('common.listSep')).slice(0, 40) }));
+    });
   }, 1000);
   const say = v => after(v, msg => { if (msg) toast(msg); });
   registerAll({
     // 切页。从刘海、详情里跳过去的顺手收起刘海；点侧栏的不动刘海
     nav: ({ d }) => { if (!d.side) store.hud('idle'); store.setView(d.v); },
-    pause: () => after(store.togglePause(), r => toast(r.paused ? '已全部暂停：不再送出任何消息，正在干活的做完这一轮就停' : `继续了，停下的消息接着送${r.sent ? `（送出 ${r.sent} 件）` : ''}`)),
+    pause: () => after(store.togglePause(), r => toast(r.paused ? t('shared.paused')
+      : r.sent ? t('shared.resumedSent', { n: r.sent }) : t('shared.resumed'))),
     // 跳回发起的对话：回到它自己的应用里
     jump: ({ d }) => say(store.openSession(d.s)),
     // 派活：指挥台的“派活”、总览里的“派活”。应用模式打开原生刘海

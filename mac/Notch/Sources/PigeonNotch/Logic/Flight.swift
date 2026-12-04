@@ -107,10 +107,10 @@ enum GlowStyle {
 enum EarText {
     /// 右边：几件等你；没有就写几封新回信、几件在路上，都没有就空
     static func right(_ m: NotchModel) -> (text: String, urgent: Bool) {
-        if m.waitingCount > 0 { return ("\(m.waitingCount) 件等你", true) }
-        if m.unreadReplies > 0 { return ("\(m.unreadReplies) 封回信", false) }
+        if m.waitingCount > 0 { return (tr("ear.wait", ["n": m.waitingCount]), true) }
+        if m.unreadReplies > 0 { return (tr("ear.reply", ["n": m.unreadReplies]), false) }
         let live = m.notes.filter { $0.state != .home }.count
-        if live > 0 { return ("\(live) 件在路上", false) }
+        if live > 0 { return (tr("ear.fly", ["n": live]), false) }
         return ("", false)
     }
 
@@ -122,12 +122,12 @@ enum EarText {
     /// 两侧合起来读给 VoiceOver 听
     static func summary(_ m: NotchModel) -> String {
         var parts: [String] = []
-        if m.paused { parts.append("已暂停") }
+        if m.paused { parts.append(tr("ear.paused")) }
         let run = m.runningAgents
-        if !run.isEmpty { parts.append(run.map(\.displayName).joined(separator: "、") + " 在干活") }
+        if !run.isEmpty { parts.append(tr("notch.summary.working", ["n": run.count, "names": L10n.list(run.map(\.displayName))])) }
         let r = right(m).text
         if !r.isEmpty { parts.append(r) }
-        return parts.isEmpty ? "Pigeon：都闲着" : "Pigeon：" + parts.joined(separator: "，")
+        return parts.isEmpty ? tr("notch.summary.idle") : tr("notch.summary", ["parts": parts.joined(separator: tr("common.sep"))])
     }
 }
 

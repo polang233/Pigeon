@@ -1,4 +1,5 @@
 import Foundation
+import PigeonNotch
 import Network
 
 /// 本机 HTTP 服务 + SSE 广播 + 检测状态。所有可变状态只在 `queue` 上访问。
@@ -139,9 +140,9 @@ final class Hub: @unchecked Sendable {
 
     private static func describe(_ error: Error, port: UInt16) -> String {
         if let nwError = error as? NWError, case let .posix(code) = nwError, code == .EADDRINUSE {
-            return "端口 \(port) 已被占用。可能已经开着另一个 Pigeon，或者有别的程序在用这个端口。"
+            return tr("app.portBusy", ["port": "\(port)"])
         }
-        return "无法在 127.0.0.1:\(port) 上启动本机服务：\(error.localizedDescription)"
+        return tr("app.listenFailed", ["port": "\(port)", "error": error.localizedDescription])
     }
 
     private func startTimers() {
@@ -290,7 +291,7 @@ final class Hub: @unchecked Sendable {
         case ("GET", "/api/mcp"):
             respondJSON(conn, MCPInstall.body(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()), keepAlive: keepAlive)
         case ("POST", "/api/mcp"):
-            handleMCP(req, conn: conn, keepAlive: keepAlive)
+            handleMCPCompat(req, conn: conn, keepAlive: keepAlive)
         case (_, "/api/mcp"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/lofts"):
@@ -301,6 +302,14 @@ final class Hub: @unchecked Sendable {
             performAgentModels { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         case (_, "/api/agents/models"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("GET", "/api/agents"):
+            performPigeonJSON(["agents", "list"]) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+        case ("POST", "/api/agents/plan"), ("POST", "/api/agents/add"), ("POST", "/api/agents/remove"), ("POST", "/api/agents/test"):
+            handleAgentsPost(String(path.dropFirst("/api/agents/".count)), req, conn: conn, keepAlive: keepAlive)
+        case (_, "/api/agents"), (_, "/api/agents/plan"), (_, "/api/agents/add"), (_, "/api/agents/remove"), (_, "/api/agents/test"):
+            methodNotAllowed(conn, keepAlive: keepAlive)
+        case (_, _) where path == "/api/changes" || path.hasPrefix("/api/changes/"):
+            handleChanges(req.method, path, req, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/relay"):
             performRelay(nil) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         case ("POST", "/api/relay"):
@@ -327,6 +336,8 @@ final class Hub: @unchecked Sendable {
             }
         case ("GET", "/api/version"):
             respondJSON(conn, versionBody(), keepAlive: keepAlive)
+        case ("GET", "/api/lang"):
+            respondJSON(conn, Self.jsonData(Lang.body()), keepAlive: keepAlive)
         case (_, "/api/setup"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/queue"):
@@ -395,7 +406,7 @@ final class Hub: @unchecked Sendable {
         ["http://127.0.0.1:\(port)", "http://localhost:\(port)", "http://[::1]:\(port)"]
     }
 
-    private func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool) {
+    func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool) {
         conn.respond(status: 405, headers: Self.cors, body: Data("Method Not Allowed".utf8),
                      contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
     }
@@ -449,6 +460,8 @@ final class Hub: @unchecked Sendable {
     }
 
     func settingsChanged(_ body: Data) {
+        // 换了界面语言：检测结果里的说明是按语言写好的，重新检测一次
+        if Lang.apply() { detectNow() }
         notify = NotifyPrefs.load()
         broadcast(Self.envelope(type: "settings", key: "settings", json: Self.singleLine(body)))
         syncDispatchFileIfNeeded()
@@ -538,7 +551,7 @@ final class Hub: @unchecked Sendable {
                 obj["updated"] = nowMs
                 let curSummary = (obj["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if curSummary.isEmpty {
-                    obj["summary"] = "上次任务意外中断（进程已退出）"
+                    obj["summary"] = tr("run.interrupted")
                 }
                 if let fixed = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]) {
                     try? fixed.write(to: url, options: .atomic)
@@ -564,17 +577,6 @@ final class Hub: @unchecked Sendable {
         respondStatus(conn, res.status, res.body, keepAlive: keepAlive)
         if res.status == 200 {
             broadcast(Self.envelope(type: "autostart", key: "autostart", json: res.body))
-        }
-    }
-
-    private func handleMCP(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
-        let body = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
-        let clientName = body?["client"] as? String ?? ""
-        let enable = (body?["enable"] as? Bool) ?? true
-        let res = MCPInstall.setEnabled(clientName: clientName, enable: enable, scriptsDir: pluginScriptsOverride ?? PluginScripts.locate())
-        respondStatus(conn, res.status, res.body, keepAlive: keepAlive)
-        if res.status == 200 {
-            broadcast(Self.envelope(type: "mcp", key: "mcp", json: Self.singleLine(res.body)))
         }
     }
 

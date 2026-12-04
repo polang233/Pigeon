@@ -514,13 +514,12 @@ import Testing
         try fm.createDirectory(at: cursorFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"mcpServers":{"other":{"command":"echo"}}}"#.utf8).write(to: cursorFile)
 
-        // 提供虚假脚本目录 + fake node 检查
-        let fakeScripts = TestEnv.root.appendingPathComponent("mcp-scripts", isDirectory: true)
-        try fm.createDirectory(at: fakeScripts, withIntermediateDirectories: true)
-        try Data("#!/usr/bin/env node\n".utf8).write(to: fakeScripts.appendingPathComponent("mcp.mjs"))
+        // 改配置交给插件的 pigeon agents（只加只删、记台账），用仓库里那份脚本
+        let scripts = Paths.packageDir.appendingPathComponent("../plugin/scripts").standardizedFileURL
+        guard Detector.which("node") != nil else { return }
 
         let hub = try await Client.startHub(port: 47417)
-        hub.pluginScriptsOverride = fakeScripts
+        hub.pluginScriptsOverride = scripts
         defer { hub.stop() }
         let c = Client(port: 47417)
 
@@ -544,7 +543,7 @@ import Testing
         let (stAgyOn, _) = try await c.post("/api/mcp", ["client": "antigravity", "enable": true])
         #expect(stAgyOn == 200)
         let agyObj = json(try Data(contentsOf: agyFile))
-        #expect(((agyObj["mcpServers"] as? [String: Any])?["pigeon"] as? [String: Any])?["args"] as? [String] == ["--client", "antigravity"])
+        #expect(((agyObj["mcpServers"] as? [String: Any])?["pigeon"] as? [String: Any])?["args"] as? [String] == ["--client", "antigravity", "--place", "config"])
 
         let (stCurOn, _) = try await c.post("/api/mcp", ["client": "cursor", "enable": true])
         #expect(stCurOn == 200)
@@ -562,6 +561,18 @@ import Testing
         #expect(try await c.post("/api/mcp", ["client": "cursor", "enable": false]).0 == 200)
         let curAfter = json(try Data(contentsOf: cursorFile))["mcpServers"] as? [String: Any]
         #expect(curAfter?["other"] != nil && curAfter?["pigeon"] == nil)
+        // 去掉后文件和加之前逐字节一样，每次改动都记在台账里
+        #expect(try String(contentsOf: cursorFile, encoding: .utf8) == #"{"mcpServers":{"other":{"command":"echo"}}}"#)
+        #expect(try String(contentsOf: codexFile, encoding: .utf8) == initialToml)
+        let (stCh, chData) = try await c.get("/api/changes")
+        #expect(stCh == 200)
+        #expect((json(chData)["changes"] as? [Any])?.count == 5)
+        let (stAg, agData) = try await c.get("/api/agents")
+        #expect(stAg == 200)
+        let ids = (json(agData)["agents"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        #expect(ids.contains("gemini") && ids.contains("codex"))
+        #expect(try await c.post("/api/agents/plan", ["agent": "--evil"]).0 == 400)
+        #expect(try await c.get("/api/changes/../../x").0 == 404)
 
         // 非法 client 与损坏的 JSON 均回 400 且不覆盖
         #expect(try await c.post("/api/mcp", ["client": "bogus", "enable": true]).0 == 400)

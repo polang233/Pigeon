@@ -61,7 +61,7 @@ enum EarLayout {
 
     /// 左边：暂停时是"已暂停"，否则每个在干活的 agent 一个圆点
     static func leftNeed(_ m: NotchModel, ears: NotchEars = .full, rowHeight: CGFloat = 32) -> CGFloat {
-        if showsPaused(m, ears: ears) { return lead + symbolWidth + symbolGap + textWidth("已暂停", weight: .semibold) + trail }
+        if showsPaused(m, ears: ears) { return lead + symbolWidth + symbolGap + textWidth(tr("ear.paused"), weight: .semibold) + trail }
         guard showsPips(m, ears: ears) else { return 0 }
         let cols = CGFloat(pipColumns(m.runningAgents.count, rowHeight: rowHeight))
         return lead + cols * pip + (cols - 1) * pipGap + trail

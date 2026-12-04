@@ -117,7 +117,7 @@ enum Dispatch {
             case "cursor": "Cursor"
             case "deepseek", "dsh": "DeepSeek Harness"
             case "antigravity": "Antigravity"
-            default: a
+            default: AgentNames.name(a) ?? a
             }
         }
         func nameOf(_ key: String) -> String {

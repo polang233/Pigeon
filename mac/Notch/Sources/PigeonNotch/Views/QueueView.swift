@@ -11,8 +11,8 @@ struct QueueView: View {
             if m.queue.isEmpty && m.prompts.isEmpty {
                 EmptyActions(vm: vm)
             } else {
-                HudHeader(title: "等你 · \(m.waitingCount)") { EmptyView() }
-                    .help(m.queue.isEmpty ? "" : "↑↓ 选，回车放行，删除键拦下")
+                HudHeader(title: tr("notch.queue.title", ["n": m.waitingCount])) { EmptyView() }
+                    .help(m.queue.isEmpty ? "" : tr("notch.queue.keys"))
                 ForEach(m.prompts) { p in PromptRow(vm: vm, prompt: p) }
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -30,7 +30,7 @@ struct QueueView: View {
                     }
                 }
                 HudFooter(vm: vm) {
-                    Button("打开 Pigeon") { vm.openMain(.tasks) }.buttonStyle(.hud())
+                    Button(tr("notch.open")) { vm.openMain(.tasks) }.buttonStyle(.hud())
                 }
             }
         }
@@ -42,9 +42,9 @@ struct PauseButton: View {
     @Bindable var vm: NotchViewModel
     var body: some View {
         let p = vm.model.paused
-        Button { vm.setPaused(!p) } label: { Label(p ? "继续" : "全部暂停", systemImage: p ? "play.fill" : "pause.fill") }
+        Button { vm.setPaused(!p) } label: { Label(p ? tr("common.resume") : tr("common.pauseAll"), systemImage: p ? "play.fill" : "pause.fill") }
             .buttonStyle(.hud(p ? .go : .no))
-            .help(p ? "继续送出排着的消息" : "Pigeon 不再送出任何消息，在路上的停在原地")
+            .help(p ? tr("common.resume.tip") : tr("common.pauseAll.tip"))
     }
 }
 
@@ -61,7 +61,7 @@ struct QueueRow: View {
             Button { vm.select(item) } label: { head }
                 .buttonStyle(.plain)
                 .accessibilityLabel(QueueA11y.rowLabel(item, now: Date()))
-                .accessibilityHint(selected ? "回车放行，删除键拦下" : "选中这件")
+                .accessibilityHint(selected ? tr("notch.queue.rowKeys") : tr("notch.queue.select"))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             if selected {
                 QueueDetail(vm: vm, item: item, focus: focus)
@@ -135,12 +135,11 @@ struct QueueDetail: View {
                         .padding(.bottom, 6)
                 }
             case .relay:
-                (Text("\(item.from.agent.displayName)\(item.from.sessionTitle.isEmpty ? "" : "（\(item.from.sessionTitle)）") 想把这件转给 ")
-                 + Text(item.to.whoText).fontWeight(.semibold))
+                Text(relayLine(item))
                     .font(.system(size: 12.5)).foregroundStyle(Theme.soft).padding(.top, 2)
                 fullText(mode)
             case .split:
-                Text("指挥想把「\(item.from.sessionTitle.isEmpty ? item.preview : item.from.sessionTitle)」拆成 \(item.parts.count) 件，同时派出去")
+                Text(tr("notch.queue.split", ["title": item.from.sessionTitle.isEmpty ? item.preview : item.from.sessionTitle, "n": item.parts.count]))
                     .font(.system(size: 12.5)).foregroundStyle(Theme.soft).padding(.top, 2)
                 VStack(spacing: 4) {
                     ForEach(Array(item.parts.enumerated()), id: \.offset) { _, p in
@@ -175,9 +174,9 @@ struct QueueDetail: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.well))
         .padding(.top, 7).padding(.bottom, 8)
-        .accessibilityLabel("原文：\(mode == .off ? body : Secrets.masked(body))")
+        .accessibilityLabel(tr("notch.queue.textAria", ["text": mode == .off ? body : Secrets.masked(body)]))
         if QueueLogic.isCut(item) {
-            Label("共 \(item.chars) 字，这里只收到前 \(item.text.unicodeScalars.count) 字。看不全，不能放行", systemImage: "exclamationmark.triangle.fill")
+            Label(tr("notch.queue.cut", ["total": item.chars, "got": item.text.unicodeScalars.count]), systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.red)
                 .padding(.bottom, 6)
         }
@@ -205,24 +204,38 @@ struct QueueDetail: View {
         }
         .buttonStyle(.hud(style))
         .focused(focus, equals: b)
-        .help(b == .autoRelay ? "以后接活的 agent 转派不再问你，在“接入 → 协作的规矩”里能改回来" : "")
+        .help(b == .autoRelay ? tr("notch.queue.autoRelay.tip") : "")
     }
+}
+
+/// 转派那件的说明：“Codex（某对话）想把这件转给 Claude Code @ CHEN”，对象加粗
+private func relayLine(_ item: QueueItem) -> AttributedString {
+    let who = item.from.sessionTitle.isEmpty ? item.from.agent.displayName : tr("notch.queue.fromIn", ["name": item.from.agent.displayName, "title": item.from.sessionTitle])
+    let marker = "\u{1}"
+    let line = tr("notch.queue.relay", ["from": who, "to": marker])
+    var out = AttributedString()
+    let pieces = line.components(separatedBy: marker)
+    for (i, p) in pieces.enumerated() {
+        out += AttributedString(p)
+        if i < pieces.count - 1 { var b = AttributedString(item.to.whoText); b.font = .system(size: 12.5, weight: .semibold); out += b }
+    }
+    return out
 }
 
 /// 读给 VoiceOver 听的句子，以及跨设备那件的说明行
 enum QueueA11y {
     static func rowLabel(_ item: QueueItem, now: Date) -> String {
-        let to = item.kind == .split ? item.parts.map(\.to.agent.displayName).joined(separator: "、") : item.to.whoText
-        var s = "\(item.kind.label)，\(item.from.agent.displayName) 发给 \(to)：\(item.preview)"
-        if item.kind == .cross, let d = item.deadline { s += "，" + TimeText.countdownShort(d, now: now) } else { s += "，" + TimeText.ago(item.created, now: now) }
+        let to = item.kind == .split ? L10n.list(item.parts.map(\.to.agent.displayName)) : item.to.whoText
+        let when = item.kind == .cross ? item.deadline.map { TimeText.countdownShort($0, now: now) } : nil
+        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": item.from.agent.displayName, "to": to, "preview": item.preview, "when": when ?? TimeText.ago(item.created, now: now)])
         return s
     }
 
     /// 跨设备：带几个文件、多少上下文、倒计时
     static func crossNote(_ item: QueueItem, now: Date) -> String {
         var parts: [String] = []
-        parts.append(item.files.isEmpty ? "不带文件" : "带 \(item.files.count) 个文件")
-        if item.chars > 0 { parts.append("\(item.chars) 字") }
+        parts.append(item.files.isEmpty ? tr("notch.queue.noFiles") : tr("notch.queue.files", ["n": item.files.count]))
+        if item.chars > 0 { parts.append(tr("notch.queue.chars", ["n": item.chars])) }
         if let t = item.contextTokens { parts.append(TimeText.tokens(t)) }
         if let d = item.deadline { parts.append(TimeText.countdownLong(d, now: now)) }
         return parts.joined(separator: " · ")
