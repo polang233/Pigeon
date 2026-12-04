@@ -86,7 +86,7 @@ test('添加 Cursor：只多那一项，注释格式都在；移除后逐字节�
 });
 
 test('还原：文件没被动过就整份换回；用户后来改过就只撤 Pigeon 那一项', () => {
-  const e = env0();
+  const e = env0({ connect: { v: 1 }, agents: { codex: { added: { at: 1, places: [], by: 'migrated' } } } });
   try {
     fs.writeFileSync(path.join(e.codexHome, 'config.toml'), TOML, { mode: 0o600 });
     fs.mkdirSync(e.file('.cursor'));
@@ -112,7 +112,8 @@ test('还原：文件没被动过就整份换回；用户后来改过就只撤 P
     assert.equal(r2.how, 'surgical', JSON.stringify(r2));
     assert.equal(fs.readFileSync(e.file('.cursor/mcp.json'), 'utf8'), CURSOR.replace('"theme": "dark"', '"theme": "light"'), '用户后来的改动留着');
     assert.equal(e.settings().agents.cursor.added, null, '还原掉添加，Cursor 就不算已添加了');
-    assert.ok(e.settings().agents.codex.added, 'Codex 不靠 MCP 也能接活，还算已添加');
+    assert.ok(e.settings().agents.codex.added, '早就添加了的 Codex 不靠 MCP 也能接活，还算已添加');
+    assert.deepEqual(e.settings().agents.codex.added.places, []);
     const again = e.cli('changes', 'restore', cur.id, '--json');
     assert.equal(again.json.ok, false, '同一笔不还原两次');
     assert.equal(e.cli('changes', 'list', '--json').json.changes.length, 4, '还原也记一笔');

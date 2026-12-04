@@ -190,7 +190,8 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
   const failed = results.filter(r => !r.ok);
   if (failed.length && !results.some(r => r.ok) && !p0.manual.length) return { ok: false, agent: id, results, error: failed.map(r => r.error).join('；') };
   const saved = await patchAgent(id, a => {
-    a.added = { at: Date.now(), places: okPlaces, by };
+    // 本来就添加了的（再接一个位置、重新加上）：留着原来的时间，位置合起来
+    a.added = a.added ? { ...a.added, places: [...new Set([...(a.added.places || []), ...okPlaces])] } : { at: Date.now(), places: okPlaces, by };
     if (p0.custom) { a.custom = true; a.name = p0.name; }
     const prefs = cleanPrefs({ send, read });
     if (Object.keys(prefs).length) a.mcp = { ...(a.mcp || {}), ...prefs };
@@ -341,6 +342,9 @@ export async function syncAfterRestore(id) {
     const places = new Set(a.added?.places || []);
     if (present) places.add(p.id); else places.delete(p.id);
     const fileLeft = [...places].some(x => f.places.find(y => y.id === x)?.kind !== 'manual');
-    a.added = fileLeft || [...places].length || (a.added && f.receive !== 'none') ? { ...(a.added || { at: Date.now(), by: 'restore' }), places: [...places] } : null;
+    // 还原的正是“添加”那一下（时间对得上）、又没剩下别的位置：整个算没添加；
+    // 早就添加了的（比如迁移来的 Codex）不靠 MCP 也能接活的，还算已添加
+    const sameAdd = e.op === 'add' && a.added?.at && Math.abs(a.added.at - e.at) < 60000;
+    a.added = fileLeft || [...places].length || (a.added && f.receive !== 'none' && !sameAdd) ? { ...(a.added || { at: Date.now(), by: 'restore' }), places: [...places] } : null;
   });
 }
