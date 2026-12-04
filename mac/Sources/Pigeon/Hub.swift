@@ -290,7 +290,7 @@ final class Hub: @unchecked Sendable {
         case ("GET", "/api/mcp"):
             respondJSON(conn, MCPInstall.body(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()), keepAlive: keepAlive)
         case ("POST", "/api/mcp"):
-            handleMCP(req, conn: conn, keepAlive: keepAlive)
+            handleMCPCompat(req, conn: conn, keepAlive: keepAlive)
         case (_, "/api/mcp"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/lofts"):
@@ -301,6 +301,14 @@ final class Hub: @unchecked Sendable {
             performAgentModels { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         case (_, "/api/agents/models"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("GET", "/api/agents"):
+            performPigeonJSON(["agents", "list"]) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+        case ("POST", "/api/agents/plan"), ("POST", "/api/agents/add"), ("POST", "/api/agents/remove"), ("POST", "/api/agents/test"):
+            handleAgentsPost(String(path.dropFirst("/api/agents/".count)), req, conn: conn, keepAlive: keepAlive)
+        case (_, "/api/agents"), (_, "/api/agents/plan"), (_, "/api/agents/add"), (_, "/api/agents/remove"), (_, "/api/agents/test"):
+            methodNotAllowed(conn, keepAlive: keepAlive)
+        case (_, _) where path == "/api/changes" || path.hasPrefix("/api/changes/"):
+            handleChanges(req.method, path, req, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/relay"):
             performRelay(nil) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         case ("POST", "/api/relay"):
@@ -395,7 +403,7 @@ final class Hub: @unchecked Sendable {
         ["http://127.0.0.1:\(port)", "http://localhost:\(port)", "http://[::1]:\(port)"]
     }
 
-    private func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool) {
+    func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool) {
         conn.respond(status: 405, headers: Self.cors, body: Data("Method Not Allowed".utf8),
                      contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
     }
@@ -564,17 +572,6 @@ final class Hub: @unchecked Sendable {
         respondStatus(conn, res.status, res.body, keepAlive: keepAlive)
         if res.status == 200 {
             broadcast(Self.envelope(type: "autostart", key: "autostart", json: res.body))
-        }
-    }
-
-    private func handleMCP(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
-        let body = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
-        let clientName = body?["client"] as? String ?? ""
-        let enable = (body?["enable"] as? Bool) ?? true
-        let res = MCPInstall.setEnabled(clientName: clientName, enable: enable, scriptsDir: pluginScriptsOverride ?? PluginScripts.locate())
-        respondStatus(conn, res.status, res.body, keepAlive: keepAlive)
-        if res.status == 200 {
-            broadcast(Self.envelope(type: "mcp", key: "mcp", json: Self.singleLine(res.body)))
         }
     }
 

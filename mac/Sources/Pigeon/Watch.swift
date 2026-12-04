@@ -65,7 +65,7 @@ struct Watch {
             case "antigravity": "Antigravity"
             case "cursor": "Cursor"
             case "you", "": "你"
-            default: agent
+            default: AgentNames.name(agent) ?? agent
             }
         }
 

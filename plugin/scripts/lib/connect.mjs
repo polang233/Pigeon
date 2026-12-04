@@ -177,7 +177,9 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
         };
         const { changed, entry } = writeTracked(expand(p.file), meta, text => {
           const r = editFor(p, text, value);
-          meta.created = { file: !!r.createdFile, container: !!r.createdContainer, levels: r.createdLevels || 0 };
+          meta.created = { file: !!r.createdFile, container: !!r.createdContainer, levels: r.createdLevels || 0,
+            // 原来的 TOML 最后没有换行：加的时候补了一个，去掉时再拿掉
+            ...(p.kind === 'toml' && text && !text.endsWith('\n') ? { noEol: true } : {}) };
           return r.text;
         });
         results.push({ place: p.id, file: fp.file, ok: true, changed, change: entry?.id || '' });
@@ -203,7 +205,7 @@ function createdFlags(real, place) {
   const c = hit?.created || {};
   let blank = null;
   if (c.file && hit.before?.exists) { try { blank = fs.readFileSync(path.join(pigeonDir(), 'changes', `${hit.id}.before`), 'utf8'); } catch {} }
-  return { dropEmptyContainer: c.levels ?? !!c.container, dropEmptyFile: !!c.file, blank };
+  return { dropEmptyContainer: c.levels ?? !!c.container, dropEmptyFile: !!c.file, blank, noEol: !!c.noEol };
 }
 
 // dropShell：去掉后只剩空壳（空的 TOML、{} 或只有一个空 mcpServers）就把文件删掉。设置 → 数据清理时用：
@@ -234,7 +236,8 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
         }, text => {
           const t = editFor(p, text, null, flags).text;
           if (t === null && cf.blank != null) return cf.blank;
-          return dropShell && isShell(p, t) ? null : t;
+          if (dropShell && isShell(p, t)) return null;
+          return cf.noEol && t && t.endsWith('\n') && !text.endsWith('\n\n') ? t.slice(0, -1) : t;
         });
         results.push({ place: p.id, file: tilde(file), ok: true, changed, change: entry?.id || '' });
       } catch (e) { results.push({ place: p.id, file: tilde(file), ok: false, error: e.message || String(e) }); }

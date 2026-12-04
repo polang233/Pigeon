@@ -4,6 +4,9 @@ import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore } f
 import { listChanges, showChange, restoreChange, lineDiff, hunks } from './ledger.mjs';
 import { CATALOG, familyOf, canonId, isCustomId } from './catalog.mjs';
 import { patchSettings } from './common.mjs';
+import { mcpItems, legacyBackups } from './reset.mjs';
+import { changesDir } from './ledger.mjs';
+import fs from 'node:fs';
 
 const out = (args, obj, text) => { if (args.json) console.log(JSON.stringify(obj)); else console.log(text()); return obj && obj.ok === false ? 1 : 0; };
 const csv = v => (typeof v === 'string' && v.trim() ? v.split(',').map(s => s.trim()).filter(Boolean) : []);
@@ -55,7 +58,8 @@ export async function agentsCmd(args) {
       if (args.all) {
         // 设置 → 数据的清理：所有位置里 Pigeon 加的那一项都去掉（不管记没记成已添加）
         const rs = [];
-        for (const f of CATALOG) rs.push(await remove(f.id, { by: by() }));
+        // --keep-added：不改设置（数据清理时设置随后整个删掉）；--drop-shell：去掉后只剩空壳的文件删掉
+        for (const f of CATALOG) rs.push(await remove(f.id, { by: by(), keepAdded: !!args['keep-added'], dropShell: !!args['drop-shell'] }));
         const r = { ok: rs.every(x => x.ok), results: rs.flatMap(x => (x.results || []).map(y => ({ ...y, agent: x.agent }))) };
         return out(args, r, () => r.results.filter(x => x.changed || !x.ok).map(x => `${x.ok ? '✓ 去掉了' : '✗'} ${x.file}${x.ok ? '' : '：' + x.error}`).join('\n') || '哪里都没有 Pigeon 加的那一项');
       }
@@ -77,6 +81,12 @@ export async function agentsCmd(args) {
       if (!cid) { console.error('用法：pigeon agents set <id> [--send ask|yes|no] [--read off|masked]'); return 64; }
       const r = await patchSettings(s => { s.agents = s.agents || {}; const a = (s.agents[cid] = s.agents[cid] || {}); a.mcp = { ...(a.mcp || {}), ...(args.send ? { send: args.send } : {}), ...(args.read ? { read: args.read } : {}) }; });
       return out(args, r, () => (r.ok ? '改好了' : r.error));
+    }
+    case 'footprint': {
+      // 设置 → 数据要的：别的应用的配置里 Pigeon 加的那一项、台账有几笔、旧备份在哪（不碰设置，应用可以同步调）
+      let count = 0; try { count = fs.readdirSync(changesDir()).filter(n => n.endsWith('.json')).length; } catch {}
+      const r = { ok: true, items: mcpItems(), changes: { dir: changesDir(), count }, backups: legacyBackups().filter(p => fs.existsSync(p)) };
+      return out(args, r, () => JSON.stringify(r, null, 2));
     }
     case 'migrate': { const r = await migrate(); return out(args, r, () => (r.migrated ? `记成已添加：${r.added.join('、') || '（没有）'}` : '迁移过了')); }
     default:
