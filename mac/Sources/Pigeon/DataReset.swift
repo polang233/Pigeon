@@ -103,7 +103,9 @@ enum DataReset {
     }
     static func customDataDirSafe(_ d: URL) -> Bool {
         let p = d.path, h = home.standardizedFileURL.path
-        return d.lastPathComponent.lowercased().contains("pigeon") && p != "/" && p != h && !h.hasPrefix(p + "/")
+        // 里面真有 Pigeon 的文件才算（防止 PIGEON_HOME 指到一个名字里恰好带 pigeon 的别的目录，比如源码仓库）
+        let ours = ["journal.json", "lofts.json", "dispatch.json", "runs"].contains { exists(d.appendingPathComponent($0)) }
+        return ours && d.lastPathComponent.lowercased().contains("pigeon") && p != "/" && p != h && !h.hasPrefix(p + "/")
     }
 
     // MARK: 大小和条数
@@ -325,17 +327,14 @@ enum DataReset {
     }
 
     /// 退出前做的那部分。返回每一项的结果；退出后要再删一遍的路径放在 `after` 里
-    static func perform(_ opt: Options) -> (results: [[String: Any]], after: [URL]) {
+    /// 别人的配置里有一处没去掉（写法不认得、文件坏了、写不进去），就整个停下：什么都不删、不退出。
+    /// 不然那份配置还指着 ~/.pigeon 里的 pigeon-mcp、codex-hook.sh，删了以后 Codex 每次都报错。此时 after 是 nil
+    static func perform(_ opt: Options) -> (results: [[String: Any]], after: [URL]?) {
         var out: [[String: Any]] = []
         func note(_ id: String, _ ok: Bool, _ text: String) { out.append(["id": id, "ok": ok, "detail": text]) }
         let fm = FileManager.default
 
-        // 1. 停掉后台的派活、等回信进程
-        let pids = backgroundPIDs()
-        for p in pids { kill(p, SIGTERM) }
-        if !pids.isEmpty { note("busy", true, "停掉了 \(pids.count) 个还在跑的 Pigeon 后台进程") }
-
-        // 2. 别人的配置：只去掉我们那一段（和关掉开关时同一套代码）
+        // 1. 别人的配置：只去掉我们那一段（和关掉开关时同一套代码）
         for c in MCPInstall.Client.allCases where MCPInstall.isInstalled(client: c) {
             do {
                 try MCPInstall.uninstall(client: c)
@@ -354,6 +353,10 @@ enum DataReset {
                 note("codex-hooks", false, m)
             }
         }
+        if out.contains(where: { ($0["ok"] as? Bool) == false }) {
+            note("stopped", false, "上面这处没能自动去掉，所以这次什么都没删、Pigeon 也没退出（删了的话那份配置会指着不存在的文件，那个应用每次都会报错）。照提示手动删掉那一段，再点一次清理")
+            return (out, nil)
+        }
         // 去掉后只剩空壳的，多半是 Pigeon 新建的：删掉，和没装过一样
         if let obj = readJSON(CodexHooks.hooksFile), obj.isEmpty, deletable(CodexHooks.hooksFile) {
             try? fm.removeItem(at: CodexHooks.hooksFile)
@@ -362,6 +365,17 @@ enum DataReset {
         if let t = try? String(contentsOf: toml, encoding: .utf8), t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, deletable(toml) {
             try? fm.removeItem(at: toml)
         }
+        for c in [MCPInstall.Client.antigravity, .cursor] {
+            let f = c.configFile
+            guard let obj = readJSON(f), deletable(f) else { continue }
+            let servers = obj["mcpServers"] as? [String: Any]
+            if obj.isEmpty || (obj.count == 1 && servers?.isEmpty == true) { try? fm.removeItem(at: f) }
+        }
+
+        // 2. 停掉后台的派活、等回信进程
+        let pids = backgroundPIDs()
+        for p in pids { kill(p, SIGTERM) }
+        if !pids.isEmpty { note("busy", true, "停掉了 \(pids.count) 个还在跑的 Pigeon 后台进程") }
 
         // 3. 登录项
         if touchesSystem, (LoginItem.snapshot()["enabled"] as? Bool) == true {
@@ -457,11 +471,12 @@ extension Hub {
         let q = queue, quit = quitter, hub = self
         DispatchQueue.global(qos: .userInitiated).async {
             let r = DataReset.perform(opt)
-            let body = Hub.jsonData(["ok": true, "quitting": true, "results": r.results])
+            let quitting = r.after != nil
+            let body = Hub.jsonData(["ok": true, "quitting": quitting, "results": r.results])
             let after = r.after
             q.async {
                 hub.respondStatus(conn, 200, body, keepAlive: false)
-                q.asyncAfter(deadline: .now() + 0.4) { quit(after) }
+                if let after { q.asyncAfter(deadline: .now() + 0.4) { quit(after) } }
             }
         }
     }

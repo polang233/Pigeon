@@ -143,3 +143,30 @@ test('没有 sh 路径拼接：HOME 带空格、引号也只删清单里的', ()
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+
+test('有一处配置去不掉就整个停下：什么都不删，免得那份配置指着不存在的文件', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-'));
+  try {
+    fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.pigeon'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.pigeon/pigeon-mcp'), '#!/bin/sh\n');
+    fs.writeFileSync(path.join(home, '.codex/config.toml'), '[mcp_servers]\npigeon = { command = "x" }\n');
+    const r = run(home, '--reset', '--yes');
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /什么都没删/);
+    assert.ok(fs.existsSync(path.join(home, '.pigeon/pigeon-mcp')), '入口脚本要留着');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('Cursor、Antigravity 的配置去掉 pigeon 后只剩空壳就删掉；还有别的服务就留着', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-'));
+  try {
+    fs.mkdirSync(path.join(home, '.cursor'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.gemini/config'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.cursor/mcp.json'), JSON.stringify({ mcpServers: { pigeon: { command: 'x' } } }));
+    fs.writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { pigeon: { command: 'x' }, other: { command: 'o' } } }));
+    assert.equal(run(home, '--reset', '--yes').status, 0);
+    assert.equal(fs.existsSync(path.join(home, '.cursor/mcp.json')), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, '.gemini/config/mcp_config.json'), 'utf8')), { mcpServers: { other: { command: 'o' } } });
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

@@ -121,3 +121,19 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     e.cleanup();
   }
 });
+
+test('应用：有一处配置去不掉就整个停下，什么都不删、不退出', { skip, timeout: 60000 }, async () => {
+  const { e, env } = setup();
+  fs.writeFileSync(path.join(e.codexHome, 'config.toml'), '[mcp_servers]\npigeon = { command = "x" }\n');
+  const app = await start(env);
+  try {
+    assert.equal((await app.call('PATCH', '/api/settings', { notify: { done: false } })).status, 200);
+    const r = await app.call('POST', '/api/data/reset', { confirm: 'reset' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.quitting, false);
+    assert.ok(r.json.results.some(x => x.id === 'stopped' && !x.ok));
+    await new Promise(res => setTimeout(res, 1500));
+    assert.equal((await app.call('GET', '/api/settings')).status, 200, '应用应该还开着');
+    assert.ok(fs.existsSync(path.join(e.root, 'Library/Application Support/Pigeon/settings.json')), '设置不该被删');
+  } finally { await app.stop(); e.cleanup(); }
+});

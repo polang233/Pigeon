@@ -91,14 +91,16 @@ test('run：没登录时不调用 Codex、不占位、不写记录，设置 API 
   const r = await pigeon(args, e.env);
   assert.equal(r.code, 3, r.stdout + r.stderr);
   assert.match(r.stdout, /还没登录/);
-  assert.equal(fs.existsSync(e.log), false);
+  // 只问过 codex login status，没有真的派出去
+  assert.ok(e.calls().every(c => c.argv[0] !== 'exec'), JSON.stringify(e.calls()));
+  assert.ok(e.calls().some(c => c.argv[0] === 'login' && c.argv[1] === 'status'));
   assert.equal(fs.existsSync(path.join(e.pigeonHome, 'runs')), false);
   assert.equal(fs.existsSync(path.join(e.pigeonHome, 'running')), false);
   assert.deepEqual(app.events, []);
 
   const withKey = await pigeon(args, { ...e.env, OPENAI_API_KEY: 'fake-key' });
   assert.equal(withKey.code, 0, withKey.stdout + withKey.stderr);
-  assert.equal(e.calls()[0].argv[0], 'exec');
+  assert.ok(e.calls().some(c => c.argv[0] === 'exec'));
 });
 
 test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 done', async t => {
@@ -225,4 +227,13 @@ test('DeepSeek Harness 没配 key 时把原因说清楚，不只写“没有正�
   const other = JSON.stringify({ type: 'final', reason: { kind: 'error', error: { message: 'boom', code: 'X' } }, text: '' });
   assert.equal(dshEvent(other).error, '没有正常结束（error：boom）');
   assert.equal(dshEvent(JSON.stringify({ type: 'final', reason: { kind: 'completed' }, text: 'ok' })).error, undefined);
+});
+
+test('run：没有 auth.json 但 codex login status 说登录了（凭据在钥匙串里）时照常派出去', async t => {
+  const e = makeEnv();
+  t.after(e.cleanup);
+  fs.unlinkSync(path.join(e.codexHome, 'auth.json'));
+  const r = await pigeon(['run', '--cwd', e.root, '--', '检查登录'], { ...e.env, FAKE_CODEX_LOGIN: 'keyring' });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.ok(e.calls().some(c => c.argv[0] === 'exec'));
 });

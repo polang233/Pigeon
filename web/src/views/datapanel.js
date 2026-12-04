@@ -10,7 +10,7 @@ import { toast } from './toast.js';
 
 let store, st;
 // inv 清单，err 读失败的原因，loading 在读，ask 展开了确认，busy 正在清，done 清完了（应用在退出），opt 勾选的可选项
-const S = { inv: null, err: '', loading: false, ask: false, busy: false, done: null, opt: {} };
+const S = { inv: null, err: '', loading: false, ask: false, busy: false, done: null, quitting: false, opt: {} };
 const live = () => st?.mode === 'live';
 const redraw = () => store?.emit('settings');
 
@@ -83,9 +83,10 @@ const confirmHTML = items => {
   </div></section>`;
 };
 
-const doneHTML = () => html`<section class="setsec"><h2>清理完了</h2><div class="panel"><div class="dp-list">
+const doneHTML = () => html`<section class="setsec"><h2>${S.quitting ? '清理完了' : '没有清理'}</h2><div class="panel"><div class="dp-list">
   <ul>${S.done.map(r => html`<li class="${r.ok ? '' : 'warn-t'}">${r.ok ? '✓' : '✗'} ${r.detail}</li>`)}</ul>
-  <p class="mut">Pigeon 正在退出，退出后会再扫一遍。再打开就和刚装好时一样。</p></div></div></section>`;
+  ${S.quitting ? html`<p class="mut">Pigeon 正在退出，退出后会再扫一遍。再打开就和刚装好时一样。</p>`
+    : html`<p><button class="ghost" type="button" data-action="data-reload">处理好了，重新读一遍</button></p>`}</div></div></section>`;
 
 /* ---------- 画 ---------- */
 export function dataHTML() {
@@ -109,7 +110,7 @@ export function dataHTML() {
 export function initData(s) {
   store = s; st = s.state;
   registerAll({
-    'data-reload': () => { S.inv = null; S.err = ''; S.ask = false; load(); redraw(); },
+    'data-reload': () => { S.inv = null; S.err = ''; S.ask = false; S.done = null; load(); redraw(); },
     'data-opt': ({ d }) => { S.opt[d.id] = !S.opt[d.id]; redraw(); },
     'data-ask': () => { S.ask = true; redraw(); },
     'data-cancel': () => { S.ask = false; redraw(); },
@@ -118,7 +119,7 @@ export function initData(s) {
       S.busy = true; redraw();
       try {
         const r = await api('/api/data/reset', { method: 'POST', body: { confirm: 'reset', claudePlugin: !!S.opt['claude-plugin'], devLeftover: !!S.opt.devleftover } });
-        S.done = r.results || [];
+        S.done = r.results || []; S.quitting = r.quitting !== false;
       } catch (e) { toast('没清成：' + (e.message || e)); }
       S.busy = false; S.ask = false; redraw();
     },

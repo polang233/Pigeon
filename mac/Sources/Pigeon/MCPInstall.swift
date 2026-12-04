@@ -45,7 +45,20 @@ enum MCPInstall {
     /// 应用一关这些路径就没了，入口脚本不能指向这里
     static func isTransient(_ url: URL) -> Bool {
         let p = url.resolvingSymlinksInPath().path
-        return p.hasPrefix("/Volumes/") || p.contains("/AppTranslocation/")
+        if p.contains("/AppTranslocation/") { return true }
+        // /Volumes 下面的不一定是安装包：放在外接盘上的应用是长期的，只有挂着的磁盘映像才算临时
+        guard p.hasPrefix("/Volumes/") else { return false }
+        return diskImageMounts().contains { p == $0 || p.hasPrefix($0 + "/") }
+    }
+
+    /// 现在挂着的磁盘映像（dmg）的挂载点，读 hdiutil info
+    static func diskImageMounts() -> [String] {
+        let r = Runner.run(executable: "/usr/bin/hdiutil", arguments: ["info", "-plist"], stdin: nil,
+                           environment: ProcessInfo.processInfo.environment, timeout: 10)
+        guard r.status == 0,
+              let root = try? PropertyListSerialization.propertyList(from: r.stdout, format: nil) as? [String: Any],
+              let images = root["images"] as? [[String: Any]] else { return [] }
+        return images.flatMap { ($0["system-entities"] as? [[String: Any]] ?? []).compactMap { $0["mount-point"] as? String } }
     }
 
     /// 入口脚本该指向哪份 mcp.mjs：当前这份在临时位置时，改用装在“应用程序”里的那份（有的话）

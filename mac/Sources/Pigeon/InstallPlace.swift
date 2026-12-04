@@ -25,7 +25,10 @@ enum InstallPlace {
         guard Bundle.main.bundleIdentifier != nil, Paths.envValue("PIGEON_SNAPSHOT_DIR") == nil else { return }
         switch classify(Bundle.main.bundlePath) {
         case .fine: return
-        case let .diskImage(volume): askToCopy(volume: volume)
+        case let .diskImage(volume):
+            // 外接盘也挂在 /Volumes 下：只有真的是挂着的磁盘映像才提醒、才推出
+            guard MCPInstall.diskImageMounts().contains(volume) else { return }
+            askToCopy(volume: volume)
         case .translocated: explainTranslocation()
         }
     }
@@ -39,11 +42,11 @@ enum InstallPlace {
         let alert = NSAlert()
         alert.messageText = "先把 Pigeon 放进“应用程序”"
         if running {
-            alert.informativeText = "Pigeon 现在是直接从安装包里打开的，推出安装包后它就找不到了。\n\n“应用程序”里已经有一个 Pigeon 开着。先退出这个（菜单栏里的 Pigeon → 退出），打开“应用程序”里的那个就好。"
+            alert.informativeText = "“应用程序”里已经有一个 Pigeon 开着，用那个就好。安装包里的这个会退出，之后可以推出安装包。"
             alert.addButton(withTitle: "退出")
-            alert.addButton(withTitle: "先这样用")
             NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertFirstButtonReturn { NSApp.terminate(nil) }
+            alert.runModal()
+            NSApp.terminate(nil)
             return
         }
         let replacing = fm.fileExists(atPath: dest.path)
@@ -54,8 +57,15 @@ enum InstallPlace {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
-            if replacing { try fm.trashItem(at: dest, resultingItemURL: nil) }
-            _ = try copyIn(Bundle.main.bundleURL, to: applicationsDir)
+            // 先拷到旁边的临时名，拷全了才把旧的移到废纸篓、换上新的；中途失败只删临时的，旧的原样留着
+            let staged = try copyIn(Bundle.main.bundleURL, to: applicationsDir, name: ".Pigeon-installing.app")
+            do {
+                if replacing { try fm.trashItem(at: dest, resultingItemURL: nil) }
+                try fm.moveItem(at: staged, to: dest)
+            } catch {
+                try? fm.removeItem(at: staged)
+                throw error
+            }
         } catch {
             let fail = NSAlert()
             fail.alertStyle = .warning
@@ -71,11 +81,12 @@ enum InstallPlace {
     /// 把应用拷进 dir，并去掉拷出来那份的隔离属性。
     /// 从挂着的安装包里拷出来，系统会重新打上隔离属性（实测），不去掉的话从“应用程序”里重开时又会被拦一次；
     /// 走到这一步，用户已经放行过这个应用一次了
-    nonisolated static func copyIn(_ src: URL, to dir: URL) throws -> URL {
+    nonisolated static func copyIn(_ src: URL, to dir: URL, name: String? = nil) throws -> URL {
         let fm = FileManager.default
-        let dest = dir.appendingPathComponent(src.lastPathComponent)
+        let dest = dir.appendingPathComponent(name ?? src.lastPathComponent)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        try fm.copyItem(at: src, to: dest)
+        if name != nil { try? fm.removeItem(at: dest) }
+        do { try fm.copyItem(at: src, to: dest) } catch { try? fm.removeItem(at: dest); throw error }
         var paths = [dest.path]
         if let e = fm.enumerator(atPath: dest.path) { for case let rel as String in e { paths.append(dest.appendingPathComponent(rel).path) } }
         for p in paths { removexattr(p, "com.apple.quarantine", XATTR_NOFOLLOW) }
@@ -93,7 +104,8 @@ enum InstallPlace {
         pid="$1"; app="$2"; vol="$3"; shift 3
         i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
         /usr/bin/open "$@" "$app"
-        sleep 1; /usr/bin/hdiutil detach "$vol" -quiet >/dev/null 2>&1
+        sleep 1
+        /usr/bin/hdiutil detach "$vol" -quiet >/dev/null 2>&1 || { sleep 3; /usr/bin/hdiutil detach "$vol" -quiet >/dev/null 2>&1; }
         exit 0
         """
         let p = Process()

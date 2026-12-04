@@ -1,7 +1,7 @@
 // pigeon run：Claude 把活交给 Codex 时统一走这里。
 // 读设置拼 codex exec 参数，处理 Codex 的老毛病（stdin 卡死、超时、噪音输出、图片不在项目里），
 // 把执行过程实时报给 Pigeon 应用（PigeonRun 事件），最后只把精简结果交还给 Claude。
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -88,6 +88,17 @@ export function activityOfCommand(cmd = '') {
 }
 const NOISE = /ignoring \d+ unrecognized configuration|unrecognized configuration settings|AuthRequired|rmcp::transport/i;
 
+// Codex 登没登录：有 auth.json 或 OPENAI_API_KEY 就算；没有再问 codex login status（凭据放在钥匙串里的也认得）。
+// true 登录了，false 明确没登录，null 判断不了（这时不拦，让 Codex 自己报）
+export function codexLoggedIn(bin) {
+  if (process.env.OPENAI_API_KEY || fs.existsSync(path.join(codexHome(), 'auth.json'))) return true;
+  if (!bin) return null;
+  const r = spawnSync(bin, ['login', 'status'], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const out = `${r.stdout || ''}${r.stderr || ''}`;
+  if (/not logged in/i.test(out)) return false;
+  return r.status === 0 ? true : null;
+}
+
 /* ---------- run ---------- */
 export async function run(args) {
   const kind = KINDS.includes(args.kind) ? args.kind : 'general';
@@ -99,7 +110,7 @@ export async function run(args) {
   const { codex: s, appOnline } = await loadSettings();
   const bin = codexBin();
   if (!bin) { console.log('Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。请改用子代理或自己完成。'); return 3; }
-  if (!process.env.OPENAI_API_KEY && !fs.existsSync(path.join(codexHome(), 'auth.json'))) {
+  if (codexLoggedIn(bin) === false) {
     console.log('Codex 还没登录。先打开 ChatGPT 桌面应用登录一次，或在终端运行 codex login，再派活。这次没有派出去。');
     return 3;
   }
@@ -113,8 +124,10 @@ export async function run(args) {
   fs.mkdirSync(runsDir(), { recursive: true, mode: 0o700 });
   fs.chmodSync(runsDir(), 0o700);
   pruneArtifacts();
-  if (!(await waitForSlot(Math.max(1, Number(s.maxConcurrent) || 2), taskId, t0 + timeoutMs))) {
-    console.log(`Codex 排队超时：等了 ${timeoutMin} 分钟仍没有空位。`); return 2;
+  // 排队最多等多久：和这件活自己的超时分开，按最长的那类算（别的活占着位时，可能要等它们做完）
+  const queueMs = Math.max(timeoutMs, ...Object.values(TIMEOUT_BY_KIND).map(m => m * 60000));
+  if (!(await waitForSlot(Math.max(1, Number(s.maxConcurrent) || 2), taskId, t0 + queueMs))) {
+    console.log(`Codex 排队超时：等了 ${Math.round(queueMs / 60000)} 分钟仍没有空位。`); return 2;
   }
 
   // 这次任务保不保留会话：命令行 --temp / --keep 优先，其次是设置
@@ -342,7 +355,7 @@ export async function doctor() {
     `Node.js：${process.version}${zstdOk ? '' : '（提示：低于 v22.15，读取 DeepSeek Harness 对话需要 v22.15+）'}`,
     `Claude Code：${claude.cmd}；Pigeon 插件/hook：${claude.plugin ? '已配置' : '未检测到（请在 Claude Code 里安装 pigeon 插件）'}`,
     `codex 命令：${bin || '没找到'}`,
-    `Codex 登录：${fs.existsSync(path.join(codexHome(), 'auth.json')) ? '已登录（有 auth.json）' : '没找到登录信息'}`,
+    `Codex 登录：${{ true: '已登录', false: '没登录（打开 ChatGPT 桌面应用登录，或者在终端跑 codex login）', null: '判断不了' }[String(codexLoggedIn(bin))]}`,
     `Codex 桌面应用：${codexAppRunning() ? '在运行' : '没开（本机消息会排队等它打开；远程发送用不了）'}`,
     `DeepSeek Harness（dsh）：${dsh || '未检测到'}`,
     `Antigravity：命令行 agy ${agy || '未装'}；应用 agentapi ${agyApp ? (agyLive ? '在运行' : '已安装但未打开') : '未装'}`,

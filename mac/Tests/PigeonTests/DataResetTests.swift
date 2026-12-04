@@ -61,3 +61,23 @@ import Testing
         #expect(getxattr(p, "com.apple.quarantine", nil, 0, 0, 0) < 0, "\(p) 还带着隔离属性")
     }
 }
+
+/// /Volumes 下面不是挂着的磁盘映像（外接盘）就不算临时位置；系统临时位置总算
+@Test func transientOnlyForDiskImages() {
+    #expect(MCPInstall.isTransient(URL(fileURLWithPath: "/Volumes/没挂这个盘-\(UUID().uuidString)/Pigeon.app")) == false)
+    #expect(MCPInstall.isTransient(URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/ABC/d/Pigeon.app")))
+    #expect(MCPInstall.isTransient(URL(fileURLWithPath: "/Applications/Pigeon.app")) == false)
+}
+
+/// 拷到临时名：失败时不留半个
+@Test func installPlaceCopyToStagingName() throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appendingPathComponent("pigeon-stage-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: base) }
+    let src = base.appendingPathComponent("src/Pigeon.app")
+    try fm.createDirectory(at: src, withIntermediateDirectories: true)
+    let out = try InstallPlace.copyIn(src, to: base.appendingPathComponent("Apps"), name: ".Pigeon-installing.app")
+    #expect(out.lastPathComponent == ".Pigeon-installing.app")
+    #expect(throws: (any Error).self) { try InstallPlace.copyIn(base.appendingPathComponent("不存在.app"), to: base.appendingPathComponent("Apps"), name: ".x.app") }
+    #expect(!fm.fileExists(atPath: base.appendingPathComponent("Apps/.x.app").path))
+}

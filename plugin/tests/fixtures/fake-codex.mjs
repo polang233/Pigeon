@@ -41,6 +41,12 @@ const turn = (thread, id, text, tools, answer) => [
 ].join('\n') + '\n';
 
 const cmd = argv[0];
+// codex login status：和真的一样，有 $CODEX_HOME/auth.json 算登录了
+if (cmd === 'login' && argv[1] === 'status') {
+  // FAKE_CODEX_LOGIN=keyring：凭据在钥匙串里，没有 auth.json 也算登录了
+  if (fs.existsSync(path.join(home, 'auth.json')) || process.env.FAKE_CODEX_LOGIN === 'keyring') { console.log('Logged in using ChatGPT'); process.exit(0); }
+  console.log('Not logged in'); process.exit(1);
+}
 if (cmd === 'queue') {
   const thread = opt('--thread'), message = opt('--message');
   if (mode === 'fail') { console.error('Error: thread not found: ' + thread); process.exit(1); }
