@@ -110,7 +110,7 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
     "model": "",
     "effort": "",
     "sandbox": "auto",
-    "timeoutMin": 10,
+    "timeoutMin": 0,
     "maxConcurrent": 2,
     "summaryChars": 300
   },
@@ -118,6 +118,8 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
   "perch": { "enabled": true }
 }
 ```
+
+`codex.timeoutMin`：`pigeon run` 的超时（分钟）。0 或没写时按任务类型：写代码（`code`）、审查（`review`）30 分钟，生图（`image`）和其他（`general`）10 分钟（`plugin/scripts/lib/common.mjs` 的 `TIMEOUT_BY_KIND`）；写了正数就所有类型都用它。0.5.0 之前默认是所有类型 10 分钟，存过自定义值的照旧。
 
 ## 包装层上报的 Codex 事件（`pigeon run`）
 
@@ -624,6 +626,16 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 ### 桌面与全局快捷键（`perch` / `GET/POST /api/autostart`）
 
 - `perch.notch`：布尔值，是否在屏幕顶部显示原生刘海面板（默认 `true`）。
+- `perch.light`：刘海的灯效。`"bars"` 下沿分段的横条，每个本机 agent 一段（默认）；`"aurora"` 一圈流动的渐变光；`"pixel"` 一圈像素块拼的光，一格一格地走；`"off"` 不要。
+- `perch.lightWhen`：灯效什么时候亮。`"always"` 一直亮，都闲着时压暗、不动（默认）；`"active"` 只在有 agent 在干活、出错或有事等你时亮。
+- `perch.ears`：收起时刘海两侧长不长。`"full"` 左边在干活的 agent、右边等你 / 回信 / 在路上的数量（默认）；`"urgent"` 只在有事等你或全部暂停时才长；`"off"` 不长。展开后两侧总是画全。
+- `perch.shape`：外形。`"auto"` 有刘海就贴着刘海，开孔比 110 点窄（屏幕里的小圆孔）就用灵动岛，没有开孔的屏幕在上沿正中画一小段（默认）；`"notch"` 总是贴着上沿；`"island"` 总是悬在菜单栏里的胶囊。
+- `perch.bars`：横条，灯效里显示哪些 agent、按什么顺序，每个 agent 在刘海里用什么颜色。有序数组，例如 `[{ "a": "codex", "on": true }, { "a": "claude", "on": true, "c": "#ff7eb6" }, { "a": "deepseek", "on": false }]`：
+  - `a`：`claude`、`codex`、`cursor`、`deepseek`、`antigravity`。`on`：只有写 `false` 才算关，缺了或写成别的都算开。`c`：`#rrggbb`，可省，读进来统一小写，写错当没写。
+  - 读的时候规整：不是数组当空的；一项不是对象、`a` 不认识、`a` 重复（留第一次出现的）就丢掉；没写到的 agent 按默认顺序（上面那个顺序）、开、默认色接在后面。所以整项没写就是默认：全部显示、默认顺序、身份色。设置页“恢复默认”是把这一项删掉；改过时写的是规整后完整的五项。
+  - “显示哪些”和顺序管灯效：分段横条有哪几段、什么顺序；流光、像素流光取哪些颜色、什么顺序。颜色管刘海里这个 agent 出现的地方：横条、流光、两侧在干活的圆点、横条上飞的鸽子。两侧的圆点按同一个顺序排，但不因为关掉而不画。指挥台、频道、展开后面板里的头像等别处的颜色不变。
+  - 关掉的 agent 在等你或出错时：分段横条里它那段照样露出来；流光的红色和“流得快”照全部 agent 和等你的件数算，不看开关；右边等你的数字不受影响。鸽子只在画出来的两段之间飞，关掉的那段没有位置就不飞。
+- 这五项没写过或写了不认识的值都用默认（`mac/Sources/Pigeon/NotchBridge.swift` 的 `appearance`，`perch.bars` 由 `mac/Notch` 的 `NotchBar.list(from:)` 规整；网页是 `web/src/core/notch.js` 的 `notchLook`、`barList`，DeepSeek 在网页里叫 `dsh`，由 `web/src/backend/adapt.js` 的 `barsFromWire`、`barsToWire` 换）。两边画法的规矩是同一套：原生在 `mac/Notch` 的 `NotchGeometry`、`EarLayout`、`LightLogic`、`NotchAppearance`（`color(of:)`、`sorted`、`lit(_:keepUrgent:)`），网页的预览和演示在 `web/src/core/notch.js`（`barColor`、`sortAgents`、`litAgents`），改一边要改另一边。
 - `perch.hotkey`：布尔值，是否开启全局快速派活热键（默认 `true`）。
 - `perch.hotkeySpec`：字符串，全局热键规格（默认 `"opt+space"`，支持 `ctrl` / `opt` / `shift` / `cmd` 搭配字母、数字、`space` / `return` / `tab` / `f1`–`f12`）。
 
@@ -641,3 +653,48 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 ### 给自动检查存图
 
 环境变量 `PIGEON_SNAPSHOT_DIR=<目录>` 时，应用启动后（等 `PIGEON_SNAPSHOT_DELAY` 秒，没设时 5 秒）把主窗口的四页和刘海的五种状态各存一张 PNG 到这个目录，然后退出。图是应用自己的窗口画出来的（`mac/Sources/Pigeon/App.swift`），用来在没人操作时看界面画得对不对。它和 `PIGEON_HEADLESS` 不是一回事：存图需要真的开窗口。
+
+### 数据：列清单、清理并退出（设置 → 数据）
+
+让用户把机器退回到没装过 Pigeon 的样子。网页在 `web/src/views/datapanel.js`，应用在 `mac/Sources/Pigeon/DataReset.swift`，命令行在 `plugin/scripts/lib/reset.mjs`（`pigeon data`）。三处是同一张清单，改一边要改另一边。
+
+| 请求 | 说明 |
+|---|---|
+| `GET /api/data` | 返回清单 `{ home, testHome, packaged, busy, items: [...] }`。`testHome` 为真表示 HOME 不是这个用户真的主目录（测试），这时登录项、偏好、网页数据只列不动；`busy` 是还在进行的活（没结束的消息加占着槽位的 `pigeon run`） |
+| `POST /api/data/reset` | 请求体必须带 `{ "confirm": "reset" }`，否则回 `400`。可选 `claudePlugin: true`（用 Claude Code 的官方命令 `claude plugin uninstall pigeon@pigeon`、`claude plugin marketplace remove pigeon` 卸插件）、`devLeftover: true`（连源码直接运行留下的 `~/Library/WebKit/Pigeon`、`~/Library/Caches/Pigeon` 一起删）。先回 `200` 和 `{ ok, quitting: true, results: [{ id, ok, detail }] }`，再退出应用；退出后一个小脚本再删一遍（退出时会写回窗口位置、设置）。别的应用的配置里有一处没能去掉（写法不认得、文件坏了、写不进去）时整个停下：什么都不删、不退出，回 `quitting: false`，`results` 里多一条 `id: "stopped"` 说明原因 |
+
+`items` 里每一项：`{ id, group, title, what, paths, action, exists, size?, count?, detail, optional, on, commands? }`。
+
+- `group`：`ours` Pigeon 自己的文件、`others` 别的应用的配置里 Pigeon 加的、`system` 登记在系统里的、`keep` 不会动的、`manual` 要你自己处理的。
+- `action`：`delete` 删掉、`strip` 只去掉我们加的那一段、`unregister` 取消（登录项）、`auto` 退出就放开（快捷键）、`keep` 不会动、`manual` 应用做不了。
+- `exists` 为假的是“没有”，清理时跳过。`optional` 的要勾上（`on` 是默认勾不勾）才处理。
+
+清单里的固定几样（都从 HOME 推出来，不拼接别的路径；只删 HOME 里面的东西）：
+
+| id | 路径 | 处理 |
+|---|---|---|
+| `data` | `~/.pigeon/`（`PIGEON_HOME` 改到别处时另有 `data-custom`，名字里带 pigeon 才删） | 删掉 |
+| `settings` | `~/Library/Application Support/Pigeon/`（设置、`usage.json`） | 删掉 |
+| `backups` | Codex、Antigravity、Cursor 配置旁边的 `*.pigeon-bak` | 删掉 |
+| `mcp-codex` / `mcp-antigravity` / `mcp-cursor` | `~/.codex/config.toml` 的 `[mcp_servers.pigeon]`；`~/.gemini/config/mcp_config.json`、`~/.cursor/mcp.json` 的 `mcpServers.pigeon` | 只去掉这一段（和关开关同一套代码）；`config.toml` 去掉后是空的就删文件 |
+| `codex-hooks` | `~/.codex/hooks.json` 里指向 `~/.pigeon/codex-hook.sh` 的条目 | 只去掉这几条；去掉后只剩 `{}` 就删文件 |
+| `login` | 登录项（`SMAppService.mainApp`） | 取消 |
+| `prefs` | `~/Library/Preferences/dev.polang.pigeon.plist` | 删掉（真主目录时还 `defaults delete`） |
+| `webdata` | `~/Library/WebKit/dev.polang.pigeon`、`Caches/…`、`HTTPStorages/…`、`Saved Application State/….savedState` | 删掉（真主目录时先清 `WKWebsiteDataStore`） |
+| `hotkey` | 全局快捷键 | 退出就放开 |
+| `images` | 派活生成的图（从 `runs/*.meta.json` 的 `files` 找出目录） | 不会动 |
+| `claude-plugin` | Claude Code 里装的插件 | 应用从不写 `~/.claude`；给两条命令，找得到 `claude` 命令行时可以勾上代跑 |
+| `notify` / `threads` / `app` | 通知授权、在 Codex 等应用里开的对话（含中继站对话）、应用本身 | 要你自己处理 |
+
+Antigravity、Cursor 的配置去掉 pigeon 后只剩空的 `mcpServers` 时删文件。清理前先停掉还在跑的 Pigeon 后台进程（`running/` 里和没结束的消息 `track.watcher` / `track.asker` 记的进程，只停命令行里有 `pigeon.mjs` 的）。
+
+命令行：`pigeon data [--json]` 列清单；`pigeon data --reset --yes [--claude-plugin] [--dev-leftover]` 清理。应用开着时交给应用（应用清完退出）；应用开着但没有这个接口（旧版）时不清，请先退出应用；应用打不开时命令行自己清，登录项取消不了，会说去哪里处理。`PIGEON_HOME` 改到别处时，只有名字带 pigeon、里面真有 Pigeon 的文件、不是 HOME 或它的上级的目录才会删。
+
+### 新装检查（`GET /api/setup`）补充的字段
+
+接入页的连接检查清单读它。原有的 `version`、`node`、`claudePlugin`、`codexHooks`、`marketplacePath`、`pigeonScript`、`localSessions` 不变，新加：
+
+- `node.hint`：没找到 node 时给人看的一句“去哪装”，找到时是空串。
+- `marketplaceTransient`：应用是从 dmg 里直接打开、或没拖进“应用程序”被系统挪到临时位置（AppTranslocation）打开的。这时 `marketplacePath` 是空串（那个路径推出 dmg 就没了，装进 Claude Code 的插件会失效），页面应提示先把应用拖进“应用程序”。
+- `appPath`：应用所在路径；没打包（`swift run`、测试）时是空串。
+- `hotkey`：`{ enabled, registered, spec, error }`，全局快捷键注册上没有。`registered` 为假、`error` 不是 0（比如 `-9878`）是注册失败。注意：别的应用用普通方式占着同一组合键时注册照样成功（实测），这种撞键发现不了。

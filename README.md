@@ -22,7 +22,7 @@ Pigeon 是一个 Mac 小应用，加一个 Claude Code 插件。它让 agent（�
 
 应用的窗口有四页：指挥台（谁在给谁派活）、频道（按项目看每一件事的状态和回信）、分派规则（哪类活交给谁）、接入（有哪些设备和 agent）。你不盯着窗口也行：刘海下沿（没有刘海的屏幕在菜单栏下沿居中）有一个原生的小面板，鼠标移上去就展开，显示几件事在做、几件事等你；跨设备发送前的确认，也在这个面板里点。
 
-> **现在的状态：** 0.4.0，早期版本，只有 Mac 版，没有发布安装包，需要自己构建（见下面"运行"）。产品路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，细节待办见 [docs/TODO.md](docs/TODO.md)，界面方案见 [docs/DESIGN.md](docs/DESIGN.md)。
+> **现在的状态：** 0.4.0，早期版本，只有 Mac 版。安装包没有经过 Apple 公证，第一次打开要在系统设置里点一次“仍要打开”（见下面"安装和第一次派活"）；也可以自己从源码构建（见"从源码构建"）。产品路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，细节待办见 [docs/TODO.md](docs/TODO.md)，界面方案见 [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 能做什么
 
@@ -64,7 +64,7 @@ Pigeon 是一个 Mac 小应用，加一个 Claude Code 插件。它让 agent（�
 
 ## 演示里的样子：打算做成什么样
 
-不开 Mac 应用也能看一套用示例数据的演示（`python3 tools/serve.py`，见下面"运行"）。演示里画的比现在真能做到的多，下面这几张图就是要慢慢做到的样子。每张图下面写了现在真的能做到哪。图是 `node tools/shots.mjs` 截的，界面改了可以重新截。
+不开 Mac 应用也能看一套用示例数据的演示（`python3 tools/serve.py`，见下面"从源码构建"）。演示里画的比现在真能做到的多，下面这几张图就是要慢慢做到的样子。每张图下面写了现在真的能做到哪。图是 `node tools/shots.mjs` 截的，界面改了可以重新截。
 
 **指挥台：几个 agent 一起干活。** 指挥（本机的 Claude Code）把一件事拆给本机的 Codex、Cursor、DeepSeek Harness，又经 Codex 发到另一台电脑；鸽子在连线上来回送信，右边是选中对话的子代理和来往记录，底下一行轮播正在发生的事。
 
@@ -123,7 +123,76 @@ Pigeon 是一个 Mac 小应用，加一个 Claude Code 插件。它让 agent（�
 
 旧界面和旧文档里把这几个状态叫作待飞、飞行中、已送达、已归巢、被拒收、迷路（比喻词，现在不用了）。
 
-## 运行
+## 安装和第一次派活
+
+### 要先有的
+
+- **macOS 14 或更新。** 安装包里是通用二进制（Apple 芯片和 Intel），Intel 的 Mac 上还没实测过。
+- **Node.js**（建议 22.15 或更新，读 DeepSeek Harness 的对话要这么新）：到 [nodejs.org](https://nodejs.org) 下 LTS 安装包，或者 `brew install node`。插件的命令和 hook 都靠它跑；没装时 hook 不会报错，只是不起作用。
+- **Claude Code**：命令行版和 Claude 桌面应用里的 Code 都行。
+- **Codex，二选一**：ChatGPT 桌面应用（自带 Codex），或者独立的 `codex` 命令行（`npm i -g @openai/codex`）。都要先登录一次（打开 ChatGPT 应用登录，或者在终端跑 `codex login`）。没登录时 `pigeon run` 会直接说，不会跑到一半失败。
+- 可选：DeepSeek Harness、Antigravity。装了就会出现在规则页和接入页里。
+
+### 装应用
+
+安装包还没有经过 Apple 公证（这个项目没有 Apple 开发者账号），所以第一次打开时 macOS 会拦一下。照下面做一次，以后就和别的应用一样双击打开。dmg 里附了一份中英双语的说明（`打不开时看这里 Read Me First.rtf`，双击就能看）。
+
+1. 双击下载好的 `Pigeon-<版本>.dmg`，弹出的窗口里左边是 Pigeon、右边是“应用程序”文件夹，中间有箭头。照箭头把 Pigeon 拖到“应用程序”上，松手。
+2. 双击窗口里的“应用程序”，在里面找到 Pigeon，双击打开。
+3. 弹出提示说 Apple 无法验证“Pigeon”（或者说“未打开”）。点 **完成**，不要点“移到废纸篓”。
+4. 点屏幕左上角的苹果图标，选 **系统设置…**，左边点 **隐私与安全性**，右边往下翻到“安全性”。那里写着“已阻止‘Pigeon’以保护 Mac”，点旁边的 **仍要打开**。没看到这一行的话，回到第 2 步再双击打开一次 Pigeon，再来看。
+5. 又弹出一个提示，点 **仍要打开**，输入开机密码（或者按指纹）。Pigeon 就打开了，以后直接双击就行。
+6. 在访达左边栏“位置”下面点 Pigeon 旁边的推出按钮（⏏），把安装包推出。
+
+macOS 15 起，右键“打开”已经不能绕过这个提示，要走上面第 4、5 步。
+
+如果直接在 dmg 窗口里双击打开了 Pigeon，它会弹框提醒先放进“应用程序”；点“放进应用程序”，它会自己拷过去、从那里重新打开，并推出安装包。
+
+会用“终端”的话，也可以在第 1 步之后、第一次打开之前运行下面这一行，之后双击就能直接打开，不用去系统设置：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Pigeon.app
+```
+
+已经被拦过一次之后再运行，可能会报 `Operation not permitted`（系统的“App 管理”保护），那就走第 4、5 步。
+
+### 接上 Claude Code
+
+打开 Pigeon 的“接入”页，照最上面的**连接检查清单**一项项做，它是准的（会按你机器上实际装了什么给出命令和路径）：
+
+1. Node.js 那一项是绿的。
+2. Claude Code 插件：把清单给的两条命令贴进 Claude Code。应用装在“应用程序”里时是：
+
+   ```
+   /plugin marketplace add /Applications/Pigeon.app/Contents/Resources
+   ```
+
+   ```
+   /plugin install pigeon@pigeon
+   ```
+
+   用命令行的也可以在终端跑 `claude plugin marketplace add /Applications/Pigeon.app/Contents/Resources` 和 `claude plugin install pigeon@pigeon`。装好后新开一个 Claude Code 对话，说一句话，清单里这一项会变绿。
+3. 可选：“Codex 事件回调”和“多 Agent MCP”的一键开启。它们会往 `~/.codex/hooks.json`、`~/.codex/config.toml` 里加 Pigeon 自己的一段，关掉开关或在“设置 → 数据”里清理时只去掉这一段。
+
+### 第一次试什么
+
+在 Claude Code 里说：“帮我给这个项目画一张 README 头图”。Claude 会按分派规则用 `pigeon run` 交给 Codex，Pigeon 的指挥台和刘海上能看到这件活，图存在项目的 `assets/generated/` 里。拿不准哪里没接上时，在终端跑：
+
+```bash
+node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs doctor
+```
+
+### 不用了，或者想从头再来
+
+**设置 → 数据** 列出 Pigeon 在这台 Mac 上留下的全部文件和改动（哪些会删、哪些只去掉 Pigeon 加的那一段、哪些不动、哪些要你自己处理），确认后一键清理并退出。应用打不开时用命令行，先列清单，加 `--reset --yes` 才真删：
+
+```bash
+node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
+```
+
+派活生成的图、Claude Code 里装着的插件不会被动；插件要卸的话，在 Claude Code 里用 `/plugin`，或者跑 `claude plugin uninstall pigeon@pigeon` 和 `claude plugin marketplace remove pigeon`。
+
+## 从源码构建
 
 需要 Xcode 命令行工具（Swift 6）和 Node.js（建议 22.15+；读取 DeepSeek Harness 的 zstd 对话记录需要 22.15+）。
 
@@ -137,11 +206,13 @@ mac/scripts/build-app.sh
 open build/Pigeon.app
 ```
 
-要生成可分发的安装包（`build/Pigeon-<版本>.dmg`，带 `Applications` 快捷拖入方式）：
+要生成可分发的安装包（`build/Pigeon-<版本>.dmg`：带箭头和中英提示的安装窗口，加一份 `打不开时看这里 Read Me First.rtf`）：
 
 ```bash
 mac/scripts/build-dmg.sh
 ```
+
+默认编 Apple 芯片和 Intel 的通用二进制，ad-hoc 签名，不公证。有 Apple Developer 账号时，设 `PIGEON_SIGN_IDENTITY`（Developer ID Application 证书的名字）和 `PIGEON_NOTARY_PROFILE`（先用 `xcrun notarytool store-credentials` 存好的凭据名）再跑，脚本会签名、公证、staple（这条路还没在有证书的机器上跑过）。`PIGEON_BUILD_DIR` 能把产物放到别的目录。
 
 只想看画面、不开 Mac 应用：在仓库目录下运行
 
@@ -173,7 +244,7 @@ node --test tests/e2e         # 真的本机服务加真的命令行加假的 co
 
 ## 接入 Claude Code
 
-**推荐：装插件。** 插件会自动接好 hook（Claude Code 在工具调用等时刻执行的脚本），并带上两个 skill：`pigeon-post`（教 Claude 什么时候发消息、怎么写消息）和 `codex-delegation`（把活交给 Codex）。装一次，所有项目都生效。marketplace 和插件都叫 `pigeon`。打包后的 `Pigeon.app/Contents/Resources` 也内置了完整插件市场（应用内接入页的检查清单会直接给出可复制的安装命令）；也可以在 Claude Code 里直接指向应用包或仓库目录：
+**推荐：装插件。** 插件会自动接好 hook（Claude Code 在工具调用等时刻执行的脚本），并带上两个 skill：`pigeon-post`（教 Claude 什么时候发消息、怎么写消息）和 `codex-delegation`（把活交给 Codex）。装一次，所有项目都生效。marketplace 和插件都叫 `pigeon`。装了应用的，以接入页检查清单给的命令为准（见上面“接上 Claude Code”）；从源码跑的，可以直接指向仓库目录：
 
 ```
 /plugin marketplace add <仓库目录>
@@ -292,7 +363,7 @@ pigeon new --agent antigravity --model gemini-4-neon --effort high --title "听�
 
 两种都只是提示的口气不同，Pigeon 不会硬拦，Claude Code 不照做时要在理由里说明。
 
-第一次打开这一版时，规则页会自动加上五条，你可以改、关、删：
+第一次打开这一版时，规则页会自动加上七条，你可以改、关、删：
 
 | 当任务是 | 交给 | 怎么用 |
 |---|---|---|
@@ -301,6 +372,8 @@ pigeon new --agent antigravity --model gemini-4-neon --effort high --title "听�
 | 听音频、分析音频：有几段、有没有爆音、听感怎么样 | 本机的 Antigravity | 建议 |
 | 复审、复核：让另一个 agent 再看一遍改动，审查可以宽松些 | 本机的 DeepSeek Harness | 建议 |
 | 简单、要快的小活 | 本机的 DeepSeek Harness | 建议 |
+| 创作内容、设计新东西：文案、故事、起名、新界面、新玩法这类要创想的活 | 本机的 Antigravity（额度不够时 Claude Code 自己做） | 建议 |
+| 规划、统筹、拆解任务：定方案、排步骤、把大活拆成几件分给别人 | 本机的 Claude Code（它是指挥时就是“你自己做”） | 建议 |
 
 做声音设成照做，是因为 Claude 听不见自己做出来的声音，Antigravity 能做完自己听一遍再改；分析音频（几段、频率、有没有咔哒）Claude 自己算也够准，所以只是建议。
 
@@ -381,6 +454,8 @@ pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-f
 
 - 并发中的任务在 `~/.pigeon/running` 里各占一个槽位文件；每次运行的摘要与状态会写入 `~/.pigeon/runs/<taskId>.meta.json`（7 天后自动清理），应用重开后会经 `GET /api/runs` 恢复历史与中断状态。
 - 单次任务可以加 `--temp`（临时任务，不在 Codex 应用里留对话）或 `--keep`；默认按设置里的"对话记录"。
+- 超时默认按活的类型：写代码、审查 30 分钟，生图和其他 10 分钟；在接入页 Codex 的“设置”里填了超时，就所有类型都用你填的。
+- Codex 没登录时直接告诉你怎么登录，不派出去；生图的活做完却一张图都没产出时，会提醒你而不是报完成。
 - 设置里开着"统一走包装层"时，Claude 直接跑 `codex exec`、`codex queue` 或调用 Codex 的 MCP 派活工具会被插件拦下，提示它改用 `pigeon run` 或 `pigeon send`（关掉这个设置就不拦），这样所有派给 Codex 的活都能看到进度、按设置执行。
 
 ## 统一 MCP（让 Codex / Antigravity / Cursor 也能主动派活）
@@ -411,7 +486,8 @@ hook 配置在会话打开时读取，所以改完后要**在那个项目里新�
 - Cursor 目前通过统一 MCP 可作为发件方（指挥）接入并派活，直接向 Cursor 对话投递任务并取回信尚未实现。
 - 这一轮端到端自动化测试覆盖了本机与远程发送、中继解析、统一 MCP 握手与各端接口，但没有拿真实的远程 Windows Codex 做一轮人工全链路回归。
 - 等你处理的一队里的 `split`（一次拆多件前问你）、会话失败后自动重试、以及经 SSH / magpie 添加远程设备仍在后续阶段规划中（见 [docs/ROADMAP.md](docs/ROADMAP.md)）。
-- `mac/scripts/build-app.sh` 与 `mac/scripts/build-dmg.sh` 会将完整 `web/`、`plugin/`（含 `mcp.mjs`）和 `.claude-plugin/marketplace.json` 一起打进 `build/Pigeon.app` 与 `.dmg` 安装包，可脱离源码仓库独立运行；对外正式发布若需免 Gatekeeper 提示，需补充开发者账号正式签名与公证。
+- 安装包把完整的 `web/`、`plugin/`（含 `mcp.mjs`）和 `.claude-plugin/marketplace.json` 打进应用，不用留着源码仓库。还没有 Apple Developer 证书，所以安装包没公证，第一次打开要放行一次（见"安装和第一次派活"）；签名、公证的那条路写在打包脚本里，还没真跑过。
+- 应用更新后，Claude Code 缓存里的插件还是旧版，要在 Claude Code 里用 `/plugin` 更新一下（设置 → 关于 会提示两边版本对不上）。
 - 中继站的指令和消息末尾那一行说明（`（Pigeon 纸条 b-…，来自…）`）还是旧词，因为 Codex 读它、命令行也解析它，要先拿真的 Codex 试过才能改。
 
 ## 目录
@@ -435,4 +511,4 @@ hook 配置在会话打开时读取，所以改完后要**在那个项目里新�
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。第三方与演示形象说明见设置面板底部及 `docs/TODO.md`。
+本项目基于 [MIT License](LICENSE) 开源。Claude Code 的动画来自 [clawd-tank](https://github.com/marciogranzotto/clawd-tank)（MIT 许可）；第三方与演示形象的说明见设置页的“关于”及 `docs/TODO.md`。
