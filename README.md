@@ -458,17 +458,33 @@ pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-f
 - Codex 没登录时直接告诉你怎么登录，不派出去；生图的活做完却一张图都没产出时，会提醒你而不是报完成。
 - 设置里开着"统一走包装层"时，Claude 直接跑 `codex exec`、`codex queue` 或调用 Codex 的 MCP 派活工具会被插件拦下，提示它改用 `pigeon run` 或 `pigeon send`（关掉这个设置就不拦），这样所有派给 Codex 的活都能看到进度、按设置执行。
 
-## 统一 MCP（让 Codex / Antigravity / Cursor 也能主动派活）
+## 接入别的 agent（MCP）
 
-除了 Claude Code 插件外，`pigeon mcp` 提供零外部依赖的统一 MCP（stdio JSON-RPC 2.0）服务，让任何支持 MCP 的 agent 都能自然读取分派规则、查看可用设备与对话、向其他 agent 发消息或新开对话、等待并读取回信。
+除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`），任何支持 MCP 的 agent 接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
 
-在 Pigeon **接入页** 的检查清单、或 Codex / Antigravity / Cursor 的设置展开面板里一键开启「Pigeon MCP」即可自动写入对应配置。只增删 `pigeon` 这一项，别的配置都在；写之前把原文件备份成 `<文件名>.pigeon-bak`，配置文件是链接的话写到它指向的文件。Codex 的 TOML 只改 pigeon 那张表，注释和顺序不动；Cursor、Antigravity 的 JSON 是整份重写，键会按字母排。
+在 Pigeon 的**接入**页点“添加 agent”，挑一家：Codex、Antigravity、Cursor、Gemini CLI、Windsurf、VS Code 里的 GitHub Copilot、Cline、Claude 桌面应用（Claude Code 装插件；DeepSeek Harness 由 Pigeon 用它的命令行派活，想让它也能往外派就把给出的命令加进它的 MCP 设置）。Pigeon 先给你看会改哪个文件、加哪几行，确认了才写，只加这一项：
 
-- Codex：`~/.codex/config.toml`（`[mcp_servers.pigeon]`）
-- Antigravity：`~/.gemini/config/mcp_config.json`（`mcpServers.pigeon`）
-- Cursor：`~/.cursor/mcp.json`（`mcpServers.pigeon`）
+```json
+"pigeon": { "command": "~/.pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
+```
 
-也可以直接手动把入口脚本 `~/.pigeon/pigeon-mcp --client <codex|antigravity|cursor|dsh>` 或 `node <路径>/mcp.mjs --client <agent>` 配进其他工具。通过统一 MCP 派出的任务会记清真实的 `from.agent`，并实时在指挥台和频道页可视化。
+Codex 是 `config.toml` 里的一张 `[mcp_servers.pigeon]` 表。别的内容一个字不动，注释、格式、顺序、链接、权限都照原样；移除时只去掉这一项，文件和加之前一样。每次改动都先把原文存进 `~/.pigeon/changes`，接入页的“Pigeon 改过的文件”里能看对比、一键还原（你后来又改过那个文件的，只撤 Pigeon 那几行）。别的支持 MCP 的客户端也能接：选“别的支持 MCP 的客户端”，起个名字，把给出的几行放进它的配置。
+
+添加后在它的“设置”里定：不是指挥时能不能往外派活（先问我、直接派、不行），能不能读别家 agent 的对话（默认不行，打开了也打码、只给最近几条）。命令行也能做：
+
+```bash
+pigeon agents
+```
+
+```bash
+pigeon agents plan cursor
+```
+
+```bash
+pigeon changes
+```
+
+`pigeon agents add|remove|test <id>`、`pigeon changes show|restore <编号>` 见 `pigeon help`。接口和规矩见 [docs/CONTRACT.md](docs/CONTRACT.md)「接入 agent」「Pigeon 改过的文件」「统一 MCP 服务」。
 
 ## 接收 Codex 自己的事件
 

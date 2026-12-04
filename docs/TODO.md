@@ -32,15 +32,19 @@
 
 ### 更多 agent 能发、能收
 
-- **统一的 MCP**（已实现 `pigeon mcp` 零依赖 stdio 服务与 `GET/POST /api/mcp` 一键接入，Codex / Antigravity / Cursor 均可读取分派规则并向其他 agent 派活、读回信）：后续还可扩展这几件：
+- **统一的 MCP**（接入页“添加 agent”、台账、认身份、谁都能当指挥都做了，见 CHANGELOG“还没发布”）。还没做的：
+  - **应用直接给一个 HTTP 的 MCP 端点**，给只支持远程 MCP 的客户端。方案：本机服务在 `/mcp` 上按 Streamable HTTP 收发，和 `pigeon mcp` 共用工具（由应用起一个常驻的 `mcp.mjs` 子进程转发，或者把 `createMcpHandler` 放进一个本机的 Node 进程里）；只听 127.0.0.1；每家添加时生成一枚自己的令牌（`Authorization: Bearer`，存在 `~/.pigeon/tokens.json`，权限 0600，接入页能换、能作废），身份按令牌认，不看客户端自报；检查 `Host` 和 `Origin` 防 DNS 重绑定（网页不能调）；令牌只写进那一家的配置，台账里照样记。没做是因为：令牌要明文写进别人的配置文件、本机服务现在没有任何鉴权（得先给整个 47321 想清楚谁能调），还没有一家只支持远程 MCP 的客户端在手边能试。
   - 等你处理的一队里的"拆活前问我"（split），现在接口留着，没有来源（"转派前问我"已接上统一 MCP）；
   - 接活 agent 收到工具结果后可继续往下转派，形成多跳协作；
+  - 读别家的对话只读得到这台 Mac 上的 Codex、Claude Code、DeepSeek Harness（DSH 的记录格式是照着已有代码猜的，没在真记录上试过）；Antigravity、远程电脑上的读不到。“打码后能读”之外要不要加一档“每次读之前在刘海上问我”。
+  - 后加的几家（Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用）只照公开说明写了配置位置，没在真机上添加、握手过；Antigravity 命令行 agy 读不读 `~/.gemini/config/mcp_config.json` 也没试过。
+  - 刘海的横条只有原来那五家；后加的几家当指挥、派活时刘海上没有它们的段。
+  - Codex 的 `hooks.json` 还是整份重写（键按字母排），台账照记，但不是只改那几行。
 - **Claude Code 能接收。** 现在 Claude Code 只能发出。要在它空闲时把消息送进去：可以经插件的 hook，或者开新对话。
 - **Cursor 接收能力。** 通过统一 MCP，Cursor 已能作为发件方（指挥）派活；向 Cursor 已有会话自动投递任务并取回信尚未实现。
 - **Antigravity 经应用时读回复靠内部接口。** 装了 `agy` 时走命令行，不受影响。经应用（agentapi）时读它本机服务的 `GetAllCascadeTrajectories`、`GetCascadeTrajectorySteps`，不是公开接口，升级可能要跟着改；新开的对话不绑目录，读工作区外的文件要你在 Antigravity 里批准。
 - **agy 跳过的操作。** 命令行模式下要批准的操作会被跳过，现在只把错误输出里的说明附在回信末尾。可以考虑在设置里加 `permissions.allow` 规则（agy 自己的 `~/.gemini/antigravity-cli/settings.json`），或者在接入页列出常被跳过的操作让你一键放行。
 - **DeepSeek Harness、Antigravity 的对话状态。** 它们没有 hook，现在只有 Pigeon 派的活在跑时标"在干活"（Antigravity 在跑、在等批准读得到）；你直接在它们应用里用时，指挥台看不到。对话列表只在命令行跑的时候刷新。
-- **一键接入本机。** 接入页上的"一键接入"在第一版里藏起来了。要做成：列出会改哪几个文件、改哪几行，改完能单独撤回。
 - **经远程 Codex 带起别的 agent。** 远程电脑只连了 Codex 时，经它启动那台的 Claude Code、Cursor。现在只是设想。
 
 ### magpie 联动
@@ -120,6 +124,7 @@
 
 ### 测试和工程
 
+- `tests/e2e/hub-plugin.test.mjs` 的“应用派到别的电脑：马上回‘等你确认’”在 0.5.0 上就不过（`/api/send` 回 `{ ok, band }`，没有 `state: "asking"`），2026-12-04 在 mcp-agents 分支上发现，没查。
 - 真的 Codex 这一轮没有端到端试过：发送、中继、回信、补取回信、退回系统对话框。
 - 网页的 `node --test` 只测纯逻辑，没有界面测试。可以用 `tools/fake-hub.mjs` 加浏览器做几条冒烟测试。
 - 没有持续集成。测试命令都写在 `README.md` 里。
