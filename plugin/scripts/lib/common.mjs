@@ -1,5 +1,6 @@
 // Pigeon 的公共小工具：路径、参数解析、和应用通信、读设置、找 codex 命令。
 // 所有路径都可以用环境变量改，测试靠这个把读写引到临时目录，不碰真实的 ~/.codex 和 ~/.pigeon。
+import { canonId } from './catalog.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +43,7 @@ export const isBand = s => /^b-[0-9a-f]{10}$/.test(String(s || ''));
 
 /* ---------- 参数 ---------- */
 // --k v / --k=v / --flag / -n 20 / -- 后面整体算正文。flags 里列的键永远是开关，不吃后面的参数。
-export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin'];
+export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin', 'force', 'probe'];
 export function parseArgs(argv, flags = BOOL_FLAGS) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -322,8 +323,10 @@ const SENDER_AGENTS = {
   agy: 'antigravity',
   you: 'you',
 };
+// 认得的还有 catalog.mjs 里描述过的几家（gemini、windsurf……）和自己接的 x-<名字>
 export function normalizeAgentName(v) {
-  return SENDER_AGENTS[String(v || '').trim().toLowerCase()] || '';
+  const s = String(v || '').trim().toLowerCase();
+  return SENDER_AGENTS[s] || canonId(s) || '';
 }
 
 // 发件人：优先认 PIGEON_FROM_AGENT（统一 MCP 等渠道），其次在 Claude Code 里跑时是 claude，否则当成用户自己。
@@ -333,10 +336,14 @@ export function normalizeAgentName(v) {
 export function isRelayFrom(from, raw) {
   const a = from && from.agent;
   if (!a) return false;
-  if (a === 'claude') return false;
-  if (a === 'you') return process.env.PIGEON_VIA_MCP === '1';
+  const viaMcp = process.env.PIGEON_VIA_MCP === '1';
+  // Claude Code 经插件发的照旧不问；经 MCP 来的 Claude（桌面应用）和别家一样看是不是指挥
+  if (a === 'claude' && !viaMcp) return false;
+  if (a === 'you') return viaMcp;
   const lead = raw && raw.lead;
   if (lead && lead.kind === 'agent' && normalizeAgentName(lead.agent) === a && (!lead.loft || lead.loft === LOCAL)) return false;
+  // 接入页里这一家设成了“直接派，不用问”
+  if (viaMcp && raw?.agents?.[a]?.mcp?.send === 'yes') return false;
   return true;
 }
 
