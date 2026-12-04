@@ -12,10 +12,13 @@
   <!-- 假的菜单栏和刘海：只在演示模式里用来演示刘海上的交互，应用模式下 main.js 把它拿掉（刘海是原生的） -->
   <header class="menubar" aria-label="菜单栏（演示）">
     <span class="mb-left"><b>Pigeon</b><span>文件</span><span>显示</span><span>窗口</span></span>
+    <i class="hud-phys" id="hud-phys" aria-hidden="true"></i>
     <div class="hud" id="hud" data-state="idle" role="region" aria-label="刘海面板（演示）">
+      <span id="hud-ring" aria-hidden="true"></span>
+      <i class="hud-bg" aria-hidden="true"></i>
       <div class="hud-top">
         <span class="ear ear-l" id="ear-l"></span>
-        <span class="cam" aria-hidden="true"></span>
+        <span class="hud-cut" aria-hidden="true"></span>
         <span class="ear ear-r" id="ear-r"></span>
       </div>
       <div class="hud-body" id="hud-body"></div>
@@ -33,14 +36,13 @@
       </div>
       <nav id="nav" aria-label="页面"><i class="nav-pill" aria-hidden="true"></i><div class="nav-items"></div></nav>
       <div class="side-foot">
-        <button class="ghost setbtn" id="settings" type="button" data-action="settings" data-tip-hidden="设置" data-tip-side="right" aria-label="设置" aria-expanded="false" aria-controls="setpop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>设置</span></button>
+        <button class="ghost setbtn" id="settings" type="button" data-action="settings" data-tip-hidden="设置" data-tip-side="right" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span>设置</span></button>
         <p id="side-note" role="status"></p>
       </div>
     </aside>
     <main id="main"></main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="setpop" id="setpop" role="dialog" aria-label="设置"></div>
 </div>
 <script src="art/loft-art.js"></script>
 <script src="art/brand.js"></script>

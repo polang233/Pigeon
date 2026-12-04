@@ -23,7 +23,7 @@ import { toast } from './views/toast.js';
 import { initShared } from './views/shared.js';
 import { mountTooltip } from './views/tooltip.js';
 import { mountNav, NAV } from './views/nav.js';
-import { mountSettings } from './views/settings.js';
+import { initSettings, mountSettings } from './views/settings.js';
 import { mountHud } from './views/hud.js';
 import { initStage, mountStage } from './views/stage.js';
 import { initTasks } from './views/tasks.js';
@@ -88,10 +88,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 listen(document);
 setFallback(() => toast(live ? '这个按钮还没接上' : '演示里这个按钮还没接功能'));
 initShared(store);
-// Esc：收起设置、添加设备的面板和刘海
+// Esc：收起添加设备的面板和刘海
 onKey(e => {
   if (e.key !== 'Escape') return false;
-  store.toggleSettings(false);
   if (st.ui.conn.sheet) store.closeSheet();
   if (st.ui.conn.rm) store.cancelRemove();
   store.hud('idle');
@@ -99,16 +98,16 @@ onKey(e => {
 });
 
 /* ---------- 各页 ---------- */
-const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn };
-[initStage, initTasks, initChannels, initRoute, initConn].forEach(f => f(store));
+const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, settings: mountSettings };
+[initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
 mountTooltip();
 mountNav(store);
-mountSettings(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的
 
 const main = $('#main');
 let unmount = null, shown = null;
-const ORDER = NAV.map(([v]) => v);
+// 设置在侧栏最底下，排在四页后面
+const ORDER = [...NAV.map(([v]) => v), 'settings'];
 const quiet = matchMedia('(prefers-reduced-motion: reduce)');
 // 换页：往下翻（侧栏里更靠下的一页）新页从下面滑进来，往上翻从上面；减少动态效果时直接换
 function show() {
@@ -127,7 +126,7 @@ show();
 window.PigeonApp = {
   open(page) {
     const v = { stage: 'stage', tasks: 'tasks', rules: 'route', devices: 'conn' }[page];
-    if (v) store.setView(v); else if (page === 'settings') store.toggleSettings(true);
+    if (v) store.setView(v); else if (page === 'settings') store.setView('settings');
   },
 };
 startMagpie(store);

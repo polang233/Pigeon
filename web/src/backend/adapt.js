@@ -7,10 +7,15 @@
 import { AG, ST, ACT, TH } from '../core/labels.js';
 import { cleanName } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
+import { notchLook, barList, barsDefault } from '../core/notch.js';
 
 export const HOME = 'local';
 export const fromWire = a => (a === 'deepseek' ? 'dsh' : a || '');
 export const toWire = a => (a === 'dsh' ? 'deepseek' : a || '');
+// 刘海的横条 perch.bars：设置文件里 DeepSeek 叫 deepseek，界面里叫 dsh。读进来规整成完整的一份；
+// 写回去时和默认一样就是 null（删掉这一项，“整项没写就是默认”）
+export const barsFromWire = raw => barList(Array.isArray(raw) ? raw.map(x => (x && typeof x === 'object' ? { ...x, a: fromWire(x.a) } : x)) : raw);
+export const barsToWire = list => (barsDefault(list) ? null : barList(list).map(x => ({ a: toWire(x.a), on: x.on, ...(x.c ? { c: x.c } : {}) })));
 // “agent@设备”：设备 id 里可能有冒号，没有 @
 const splitKey = k => { const i = String(k || '').indexOf('@'); return i < 0 ? [String(k || ''), ''] : [k.slice(0, i), k.slice(i + 1)]; };
 export const keyFromWire = k => { if (!k) return ''; const [a, d] = splitKey(k); return `${fromWire(a)}@${d}`; };
@@ -339,7 +344,7 @@ export function mapLive(raw, now = Date.now()) {
     mode: 'live', home: HOME, DEV, CONN, NAMES, HIDDEN, S, T, Q, lead,
     RULES: rulesFromWire(obj(S0.dispatch).rules, ruleHits(notes, now)), LOW: Number(q0.low) || 20, RULES2: rules2Of(S0),
     paused: { all: !!P.all, dev: { ...obj(P.lofts) } },
-    settings: { notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
+    settings: { ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
     AGY_CLI: !!obj(obj(raw.agentModels).antigravity).cli,
     CUSTOMM: Object.fromEntries(Object.entries(obj(dv.customModels)).filter(([k]) => k.lastIndexOf('@') > 0).map(([k, v]) => { const i = k.lastIndexOf('@'); return [`${fromWire(k.slice(0, i))}@${k.slice(i + 1)}`, (Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(Boolean)]; }).filter(([, v]) => v.length)),
     MODELS: { claude: [], codex: (Array.isArray(raw.codexModels) ? raw.codexModels : []).filter(m => m && m.slug).map(m => [String(m.slug), efforts(m), String(m.name || m.slug)]), cursor: [], dsh: [], antigravity: agyModelsOf(raw.agentModels) },

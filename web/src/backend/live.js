@@ -4,7 +4,7 @@
 // 不假装成功：接口回错就把它的错误交给页面去提示（返回被拒绝的 Promise，或者调 notify）。
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
-import { mapLive, mergeNote, mergeRun, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, dispatchBody, seedRules, SEED_VERSION } from './adapt.js';
+import { mapLive, mergeNote, mergeRun, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
 import { settingsWriter } from './settings.js';
 import { by, tById, isPaused, validLead, cleanName, levelsOf, midLevel, removalImpact, jumpLabel, customModelsOf } from '../core/names.js';
 import { promptText, targets } from '../core/route.js';
@@ -151,7 +151,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
   const noDur = (k, v) => (k === 'dur' || k === 'time' ? undefined : v);
   let held = new Set();
-  const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpop, [data-part="rules"]')); };
+  const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpage, [data-part="rules"]')); };
   const out = topics => { if (!topics.length) return; if (holdNow()) topics.forEach(t => held.add(t)); else emit(...topics); };
   document.addEventListener('focusout', () => setTimeout(() => { if (held.size && !holdNow()) { const t = [...held]; held = new Set(); emit(...t); } }));
   function rebuild() {
@@ -454,9 +454,13 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     setLow(v) { demo.setLow(v); bg(patch(s => { at(s, ['quota']).low = v; })); },
     toggleRule2(id) { const r = st.RULES2.find(x => x.id === id), p = RULE2_PATH[id]; if (r && p) bg(patch(s => setAt(s, p, !r.on))); },
     setRule2(id, v) { const p = RULE2_PATH[id]; if (p) bg(patch(s => setAt(s, p, v))); },
-    // 设置面板里非外观的几项：刘海 perch.notch、额度显示 quota.show、查密钥 secrets.mode、跨设备等几秒 post.crossTimeoutSec
+    // 设置页里非外观的几项：刘海 perch.notch / light / lightWhen / ears / shape / bars、额度显示 quota.show、查密钥 secrets.mode、跨设备等几秒 post.crossTimeoutSec
     persistSetting(k, v) {
-      const P = { notch: [['perch', 'notch'], v === 'on'], quota: [['quota', 'show'], v], secrets: [['secrets', 'mode'], v], crossTimeoutSec: [['post', 'crossTimeoutSec'], v] }[k];
+      const P = { notch: [['perch', 'notch'], v === 'on'], quota: [['quota', 'show'], v], secrets: [['secrets', 'mode'], v], crossTimeoutSec: [['post', 'crossTimeoutSec'], v],
+        // 刘海的灯效、什么时候亮、两侧、外形
+        light: [['perch', 'light'], v], lightWhen: [['perch', 'lightWhen'], v], ears: [['perch', 'ears'], v], shape: [['perch', 'shape'], v] }[k];
+      // 横条：和默认一样时删掉这一项
+      if (k === 'bars') { const w = barsToWire(v); return patch(s => { const p = at(s, ['perch']); if (w) p.bars = w; else delete p.bars; }); }
       return P ? patch(s => setAt(s, P[0], P[1])) : undefined;
     },
     // 别的设置（通知 notify.*、交给 Codex 的活 codex.*、中继对话 post.relayThread、等回信 post.waitTimeoutMin）：path 是一串键

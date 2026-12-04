@@ -113,7 +113,14 @@ test('设置：指挥、暂停、阈值、额度显示、查密钥、刘海、�
   assert.deepEqual(st.lead, { kind: 'agent', agent: 'claude', dev: 'local' });
   assert.deepEqual(st.paused, { all: false, dev: { [R]: true } });
   assert.equal(st.LOW, 30);
-  assert.deepEqual(st.settings, { notch: 'off', quota: 'always', secrets: 'mask', crossTimeoutSec: 120 });
+  // 刘海的灯效、两侧、外形没写过：用默认
+  const { bars, ...rest } = st.settings;
+  assert.deepEqual(rest, { notch: 'off', quota: 'always', secrets: 'mask', crossTimeoutSec: 120, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto' });
+  // 横条没写过：五个 agent 默认顺序、全开、默认色
+  assert.deepEqual(bars.map(x => [x.a, x.on, x.c]), [['claude', true, undefined], ['codex', true, undefined], ['cursor', true, undefined], ['dsh', true, undefined], ['antigravity', true, undefined]]);
+  // 写过：deepseek 换成 dsh，坏的颜色当没写，没写到的接在后面
+  const withBars = mapLive({ ...raw(), settings: { ...raw().settings, perch: { bars: [{ a: 'deepseek', on: false, c: '#6F8BFF' }, { a: 'codex', c: 'green' }, { a: 'claude', on: false }] } } }, NOW).settings.bars;
+  assert.deepEqual(withBars, [{ a: 'dsh', on: false, c: '#6f8bff' }, { a: 'codex', on: true }, { a: 'claude', on: false }, { a: 'cursor', on: true }, { a: 'antigravity', on: true }]);
   const r2 = Object.fromEntries(st.RULES2.map(r => [r.id, r.kind === 'sw' ? r.on : r.v]));
   assert.deepEqual(r2, { cross: false, xto: 120, relay: true, split: true, hops: 7, wait: 10 });
   assert.ok(st.RULES2.find(r => r.id === 'hops').opts.includes(7), '设置里的值不在下拉里也要列出来');

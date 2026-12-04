@@ -48,6 +48,8 @@ export const PALETTES = [['classic', '经典'], ['pigeon', '信鸽']];
 // 指挥台的场景样式。第一版只做简洁，其余三种是实验
 export const SKINS = [['plain', '简洁'], ['manor', '洋馆'], ['office', '办公室'], ['loft', '屋顶']];
 // crossTimeoutSec：跨设备发送等几秒没人点就不发（契约里的 post.crossTimeoutSec）
-export const SETTINGS0 = { theme: 'system', palette: 'classic', scene: 'on', lines: 'pixel', notch: 'on', quota: 'hover', secrets: 'warn', skin: 'plain', crossTimeoutSec: 90 };
+// light、lightWhen、ears、shape 是刘海的灯效、什么时候亮、两侧、外形，bars 是横条里显示哪些 agent、顺序和颜色
+// （契约里的 perch.*，选项和规整见 core/notch.js；bars 空数组就是默认）
+export const SETTINGS0 = { theme: 'system', palette: 'classic', scene: 'on', lines: 'pixel', notch: 'on', quota: 'hover', secrets: 'warn', skin: 'plain', crossTimeoutSec: 90, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto', bars: [] };
 // 纯外观的设置：只记在浏览器里，不进应用的设置文件（契约“第一版重构补充的接口”）
 export const LOOKS = ['theme', 'palette', 'scene', 'lines', 'skin'];

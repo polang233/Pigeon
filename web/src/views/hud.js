@@ -12,6 +12,8 @@ import { secretsIn } from '../core/secrets.js';
 import { registerAll, onKey } from '../actions.js';
 import { toast } from './toast.js';
 import { whileVisible } from '../visible.js';
+import { DEVICES, geometry, earPlan, centerWidth, ringPlan, barsVisible, notchInfo, barList } from '../core/notch.js';
+import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { doQ as doQueue, setFly } from './shared.js';
 
 let store, st, ui;
@@ -113,14 +115,26 @@ function drawBody() {
   patch($('#hud-body'), html`<div>${body ? html`<div class="hud-pad"><button class="hud-x" type="button" data-action="hud" data-state="idle" aria-label="收起刘海面板">${icon('x')}</button>${body}</div>` : ''}</div>`);
 }
 
-// 刘海两侧：左边是在干活的 agent，右边是等你的数量；下沿一条光带，每个 agent 一段。颜色读样式表里的身份色（刘海里那份是深色配色的）
+// 刘海收起时那一排：外形（贴着刘海还是灵动岛）、两侧（左边在干活的 agent，右边等你的数量）、灯效（分段横条或环绕的光）。
+// 照设置里选的画，规矩和原生刘海一样（core/notch.js）；机型是设置页预览里选的那种。颜色读样式表里的身份色（刘海里那份是深色配色的）
 function drawEars() {
-  const running = [...new Set(st.S.filter(s => s.state === 'run').map(s => s.agent))], need = st.Q.length;
-  patch($('#ear-l'), st.paused.all ? html`<span class="paused">${icon('pause')}已暂停</span>` : html`${running.map(a => html`<i class="pip run" style="--c:${AG[a].c}" title="${AG[a].name} 在干活"></i>`)}`);
-  patch($('#ear-r'), need ? html`<span class="need num" data-action="hud" data-state="confirm" role="button" tabindex="0">${need} 件等你</span>` : html`<span>都在忙</span>`);
+  const S = st.settings, hud = hudEl(), open = ui.hud.state !== 'idle', need = st.Q.length;
+  const dev = DEVICES[ui.set.dev] || DEVICES.air, G = geometry(dev, S.shape), info = notchInfo(st);
+  const plan = earPlan(info, S.ears, G.row, open, S.bars), cw = centerWidth(dev, info, open);
+  patch($('#ear-l'), earLeftHTML(plan, S.bars));
+  patch($('#ear-r'), earRightHTML(plan, true));
   patch($('#mb-q'), html`${icon('bird')}${need ? html`<b class="num">${need}</b>` : ''}`);
   $('#mb-q').setAttribute('aria-label', need ? `Pigeon：${need} 件等你` : 'Pigeon：没有等你的事');
-  patch($('#hud-glow'), html`${AGENTS.map(a => html`<i class="${worst(st.S.filter(x => x.agent === a))}" style="--c:${AG[a].c}"></i>`)}`);
+  const ringish = S.light === 'aurora' || S.light === 'pixel';
+  patch($('#hud-ring'), ringish ? ringHTML(ringPlan(info, S.lightWhen, reduce, S.bars), S.light) : '');
+  // 横条不画时也留着位置：鸽子按段找起飞、落地的地方
+  patch($('#hud-glow'), barsHTML(info, !(S.light === 'bars' && barsVisible(info, S.lightWhen, S.bars)), S.bars));
+  hud.dataset.form = G.island ? 'island' : 'notch';
+  const bar = $('.menubar'), phys = $('#hud-phys');
+  bar.style.setProperty('--mbh', dev.h + 'px');
+  phys.className = 'hud-phys' + (!dev.cut ? ' none' : dev.w < 110 ? ' hole' : '');
+  phys.style.setProperty('--cut', dev.w + 'px');
+  for (const [k, v] of Object.entries({ nw: cw, row: G.row, gap: G.gap, el: plan.left, er: plan.right, r: G.radius, ro: G.openRadius, flare: G.flare })) hud.style.setProperty('--' + k, v + 'px');
 }
 
 /* ---------- 刘海上的信鸽 ---------- */
@@ -128,12 +142,14 @@ function drawEars() {
 // 横向匀速、竖向受一个朝上的恒定引力，所以是一条挂在刘海下面的抛物线；越靠近底部飞得越慢。
 export function flyNotch(fromA, toA) {
   if (reduce || ui.hud.state !== 'idle' || document.hidden || st.settings.notch === 'off' || st.paused.all) return;
-  const segs = $$('#hud-glow i'), s0 = segs[AGENTS.indexOf(fromA)], s1 = segs[AGENTS.indexOf(toA)];
+  const s0 = $(`#hud-glow i[data-a="${fromA}"]`), s1 = $(`#hud-glow i[data-a="${toA}"]`);
   if (!s0 || !s1 || s0 === s1) return;
   const bar = $('.menubar'), mb = bar.getBoundingClientRect(), r0 = s0.getBoundingClientRect(), r1 = s1.getBoundingClientRect();
   const x0 = r0.left + r0.width / 2 - mb.left, x1 = r1.left + r1.width / 2 - mb.left, y0 = r0.bottom - mb.top + 3;
   const dx = x1 - x0, depth = Math.max(46, Math.abs(dx) * .7), dur = 1100 + Math.abs(dx) * 5;
-  const color = getComputedStyle(hudEl()).getPropertyValue('--' + fromA).trim() || '#999999';
+  // 鸽子的颜色：横条设置里选的色，没选就读样式表里的身份色（刘海里那份是深色配色的）
+  const own = barList(st.settings.bars).find(x => x.a === fromA)?.c;
+  const color = own || getComputedStyle(hudEl()).getPropertyValue('--' + fromA).trim() || '#999999';
   const p = Brand().pigeon(color, 'fly'), sh = { w: p.w * .62, h: p.h * .62 }, el = document.createElement('i');
   el.className = 'npg'; el.style.cssText = `--sheet:${p.url};--fw:${sh.w * 2}px;--fh:${sh.h * 2}px`;
   bar.append(el); s0.classList.add('launch'); setTimeout(() => s0.classList.remove('launch'), 500);
@@ -169,7 +185,7 @@ export function mountHud(s) {
   store = s; st = s.state; ui = st.ui;
   setFly(flyNotch);
   store.on(['ui.hud', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets'], drawBody);
-  store.on(['S', 'Q', 'paused'], drawEars);
+  store.on(['S', 'Q', 'T', 'paused', 'ui.hud', 'ui.set.dev', 'settings.light', 'settings.lightWhen', 'settings.ears', 'settings.shape', 'settings.bars'], drawEars);
   // 打字时：规则自动换了对象就重画对象那几块；建议那一行跟着字走
   store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });
   store.on(['draft'], () => { if (ui.hud.state === 'compose') part(hudEl(), 'csug', csugHTML()); });

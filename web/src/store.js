@@ -29,7 +29,7 @@
 //   link       和应用的连接断了或者连上了（只有应用模式）
 //   NOTES      频道里的留言
 //   ui.*       界面状态：ui.view 当前页、ui.open 远程设备展开、ui.stage.page/sel、ui.tasks、ui.chan、ui.route.try/hit、
-//              ui.conn.plan/mp/ap/dp/rdel/sheet/rm/up/um（up、um 是用量看哪段时间、按什么算）、ui.hud、ui.settingsOpen；
+//              ui.conn.plan/mp/ap/dp/rdel/sheet/rm/up/um（up、um 是用量看哪段时间、按什么算）、ui.hud、ui.set（设置页：cat 哪一类，tab 外观里看界面还是刘海，dev、scene 刘海预览的机型和场面）；
 //              sheetText、draft 是输入框打字（不重画输入框本身），hudTarget 是打字时按规则自动换了派活对象；
 //              ui.chan.picks 是每个频道输入框里 @ 了谁（picksOf），打字本身不发话题；ui.chan.draft 是草稿被清掉了（发完），输入框跟着清
 //   art        有图片加载失败，要退回像素标志
@@ -64,7 +64,8 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       // 刘海：state 五种样子，pinned 鼠标移开也不收，target 派活对象，mode new 新开对话 / msg 发给 session 那个对话，
       // auto 打字时按规则自动选对象（手动点过对象就不自动了），suggest 规则建议的对象，pick 每个对象选过的模型，q 等你的一队选中第几件
       hud: { state: 'idle', pinned: false, target: data.DEMO.target, mode: 'new', session: '', auto: true, suggest: '', draft: '', pick: {}, q: 0 },
-      settingsOpen: false, setTab: 'look',
+      // 设置页：cat 看哪一类；dev、scene 是刘海预览用的机型和场面（只是预览，不存）
+      set: { cat: 'look', tab: 'ui', dev: 'air', scene: 'busy' },
       petBad: {},
     },
   };
@@ -118,7 +119,6 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       if (k === 'notch' || k === 'secrets') methods.hud('idle');
       return be.persistSetting?.(k, v);
     },
-    toggleSettings(open) { ui.settingsOpen = open ?? !ui.settingsOpen; emit('ui.settingsOpen'); },
     // 数据整份换过之后（应用推来的新数据）：选中的东西没了就退回默认
     afterData() {
       const sel = ui.stage.sel;

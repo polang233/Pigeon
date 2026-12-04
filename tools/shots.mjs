@@ -44,7 +44,7 @@ const steps = [
   ['conn', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
   ['conn-device', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(800); await click('[data-action=dev-panel][data-dev=win]'); await sleep(500); await click('[data-action=model-panel][data-dev=win][data-a=codex]'); await sleep(500); await js("document.querySelector('.devpanel').closest('.dcard').scrollIntoView({ block: 'start' })"); await sleep(600); }],
   ['notch-confirm', async () => { await click('#ear-r .need'); await sleep(1200); }, { x: 340, y: 0, width: 600, height: 470 }],
-  ['notch-compose', async () => { await click('#settings'); await sleep(400); await click('[data-action=hud-demo][data-state=compose]'); await sleep(300); await click('#settings'); await sleep(1200); }, { x: 340, y: 0, width: 600, height: 470 }],
+  ['notch-compose', async () => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click('[data-action=hud-demo][data-state=compose]'); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); }, { x: 340, y: 0, width: 600, height: 470 }],
 ];
 const only = process.argv[4]?.split(',');
 for (const [name, run, clip] of steps) {

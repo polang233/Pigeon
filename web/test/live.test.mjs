@@ -211,3 +211,17 @@ test('读全文、过程：应用回了空的 200，也不会一直“在读”'
   await s.loadFull('b-1');
   assert.equal(st.FULL['b-1'].answer, '回信');
 });
+
+test('改横条：PATCH 里 perch.bars 是完整的一份，DeepSeek 写成 deepseek；恢复默认时删掉这一项', async () => {
+  const r = BASE(), saved = { ...r['/api/settings'], perch: { notch: true } };
+  r['/api/settings'] = body => { if (body) { for (const [k, v] of Object.entries(body.perch || {})) { if (v === null) delete saved.perch[k]; else saved.perch[k] = v; } } return structuredClone(saved); };
+  const { s, sent } = await boot(r);
+  await s.setSetting('bars', [{ a: 'codex' }, { a: 'dsh', on: false }, { a: 'claude', c: '#ff7eb6' }]);
+  const p1 = sent.filter(x => x.method === 'PATCH').at(-1).body;
+  assert.deepEqual(p1.perch.bars, [{ a: 'codex', on: true }, { a: 'deepseek', on: false }, { a: 'claude', on: true, c: '#ff7eb6' }, { a: 'cursor', on: true }, { a: 'antigravity', on: true }]);
+  assert.equal(saved.perch.notch, true, '别的 perch 设置不动');
+  await s.setSetting('bars', []);
+  const p2 = sent.filter(x => x.method === 'PATCH').at(-1).body;
+  assert.deepEqual(p2, { perch: { bars: null } });
+  assert.ok(!('bars' in saved.perch));
+});

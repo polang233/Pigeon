@@ -35,7 +35,7 @@ node tools/fake-hub.mjs 47421    # 打开 http://127.0.0.1:47421
 node --test web/test
 ```
 
-纯逻辑的测试：接入页用量的占比和数字写法、规则匹配和共用用例（`tests/fixtures/` 里分派、查密钥两份，应用和插件跑同样的）、额度改派、排布、形象动作、额度卡映射、转义；store 里的等你的一队、暂停、重发、派活、换指挥、移除设备；应用模式的适配（接口的数据 → 界面的状态）、规则命中次数、设置的读改写（不认识的字段原样留着）。打包进应用时不带 `test/`。
+纯逻辑的测试：接入页用量的占比和数字写法、规则匹配和共用用例（`tests/fixtures/` 里分派、查密钥两份，应用和插件跑同样的）、额度改派、排布、形象动作、额度卡映射、转义；store 里的等你的一队、暂停、重发、派活、换指挥、移除设备；应用模式的适配（接口的数据 → 界面的状态）、规则命中次数、设置的读改写（不认识的字段原样留着）；刘海的外形、两侧、灯效和横条 `perch.bars`（数和规矩跟原生 `mac/Notch` 的测试对得上）。打包进应用时不带 `test/`。
 
 ## 文件
 
@@ -43,7 +43,7 @@ node --test web/test
 |---|---|
 | `index.html` | 页面骨架：假的菜单栏和刘海（应用模式下拿掉）、窗口、侧栏。先加载 `art/` 下的三个普通脚本，最后 `<script type="module" src="src/main.js">` |
 | `app.css` | 全部样式。颜色只留给 agent 身份和状态，明暗两套 |
-| `src/main.js` | 启动：看是谁打开的页面、读浏览器里存的外观设置、建 store（带对应的后端）、注册各页、挂事件、第一次绘制；切页。还挂了 `window.PigeonApp.open(page)`：原生刘海面板的“在窗口里看”调它让页面翻到某一页，`page` 是 `stage`（指挥台）、`tasks`（任务）、`rules`（分派规则）、`devices`（接入）、`settings`（设置面板） |
+| `src/main.js` | 启动：看是谁打开的页面、读浏览器里存的外观设置、建 store（带对应的后端）、注册各页、挂事件、第一次绘制；切页。还挂了 `window.PigeonApp.open(page)`：原生刘海面板的“在窗口里看”调它让页面翻到某一页，`page` 是 `stage`（指挥台）、`tasks`（任务）、`rules`（分派规则）、`devices`（接入）、`settings`（设置页） |
 | `src/store.js` | 唯一的状态对象和改它的方法，`on()` 订阅、`set()` 改界面状态。话题列表写在文件开头。只管界面状态，“真的去做”的方法来自后端 |
 | `src/backend/demo.js` | 演示后端：在内存里模拟派活、放行、超时、暂停、改名…… 方法马上返回结果 |
 | `src/backend/live.js` | 应用后端：经 HTTP 读写、经 SSE 收更新，方法返回 Promise；接口回错就交给页面提示，不假装成功。也管 `PUT /api/dispatch` |
@@ -55,8 +55,8 @@ node --test web/test
 | `src/icons.js` | 线条小图标 `IC`、`svg()`、`icon()`，各家像素标志 `brand()` |
 | `src/data/mock.js` | 演示模式的全部示例数据，`createMock()` 每次返回一份新的。只有这里有假数据 |
 | `src/data/magpie.js` | 经 `/api/magpie/quotas` 读本机额度，每分钟读一次；演示模式读不到退回示例，应用模式读不到就写读不到 |
-| `src/core/` | 纯函数，不碰 DOM：`labels.js` 固定说法，`names.js` 查找和起名，`route.js` 分派规则怎么判（含契约里 `suggest` 的样子）和写进提示的原文（没有一条开着、能交出去的规则时原文是空串，应用不往指挥的提示里写；指挥是你自己时没有提示可写），`pages.js` 指挥台一页有哪些节点，`layout.js` 排布和连线形状，`quota.js` 额度卡对上 agent，`usage.js` 接入页用量的占比，`time.js` 时间说法，`secrets.js` 查密钥和打码 |
-| `src/views/` | 各块界面：`stage.js` 指挥台，`faces.js` 头像，`tasks.js` 任务（列表自己滚，表头粘在顶上；展开的那件的详情一直留在列表下面看得到），`route.js` 分派规则，`conn.js` 接入（指挥、每个 agent 的接入方式和设置、设备、添加设备、用量），`hud.js` 网页画的刘海（只在演示模式），`settings.js` 设置面板，`shared.js` 几页共用的动作和倒计时，`nav.js` 侧栏，`tooltip.js`、`toast.js`（含 `after()`）、`rename.js`、`parts.js` |
+| `src/core/` | 纯函数，不碰 DOM：`labels.js` 固定说法，`names.js` 查找和起名，`route.js` 分派规则怎么判（含契约里 `suggest` 的样子）和写进提示的原文（没有一条开着、能交出去的规则时原文是空串，应用不往指挥的提示里写；指挥是你自己时没有提示可写），`pages.js` 指挥台一页有哪些节点，`layout.js` 排布和连线形状，`notch.js` 刘海收起时的外形、两侧多宽、灯效怎么亮、横条（`perch.bars`）的规整、排序和颜色（和原生刘海同一套规矩，改一边要改另一边），`quota.js` 额度卡对上 agent，`usage.js` 接入页用量的占比，`time.js` 时间说法，`secrets.js` 查密钥和打码 |
+| `src/views/` | 各块界面：`stage.js` 指挥台，`faces.js` 头像，`tasks.js` 任务（列表自己滚，表头粘在顶上；展开的那件的详情一直留在列表下面看得到），`route.js` 分派规则，`conn.js` 接入（指挥、每个 agent 的接入方式和设置、设备、添加设备、用量），`hud.js` 网页画的刘海（只在演示模式），`notchparts.js` 刘海收起时那一排的标记（假刘海和设置页的预览共用），`settings.js` 设置页（左边分类：外观、快捷方式、通知、安全、数据、关于，右边卡片；外观最上面切“界面”和“刘海”，切到哪记在 `ui.set.cat`、`ui.set.tab`；刘海那一半带预览和“横条”一组；关于里是版本、仓库、反馈、许可），`datapanel.js` 设置页“数据”一类的内容（导出 `dataHTML()`、`initData(store)`），`shared.js` 几页共用的动作和倒计时，`nav.js` 侧栏，`tooltip.js`、`toast.js`（含 `after()`）、`rename.js`、`parts.js` |
 | `src/skins/` | 指挥台的三种实验样式：`manor.js` 洋馆、`office.js` 办公室、`loft.js` 屋顶，`common.js` 它们共用的。选了才按需加载 |
 | `test/` | `node --test` 的测试，`helpers.mjs` 是测试用的状态；`index.js` 只是让 `node --test web/test` 能找到它们 |
 | `art/brand.js` | 各家 agent 真实标志的像素版和送信的鸽子：`pigeon(颜色, 样子)` 返回一张自己会动的 SVG |
