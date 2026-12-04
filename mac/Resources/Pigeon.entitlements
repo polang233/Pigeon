@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Developer ID 签名用（hardened runtime）。Pigeon 不需要额外的权限：
+  - 网页在 WKWebView 里跑，JIT 在 WebKit 自己的进程里，主程序不用 allow-jit；
+  - 调 node、codex、claude 这些是起子进程，不加载它们的库，不用 disable-library-validation；
+  - 不进沙盒（要读写 ~/.pigeon、~/.codex 等），所以没有 app-sandbox。
+  以后真要加，写在这里。
+-->
+<plist version="1.0">
+<dict/>
+</plist>

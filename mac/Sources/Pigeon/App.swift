@@ -71,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             hk.configure(enabled: Settings.hotkeyEnabled(), spec: Settings.hotkeySpec())
             hotkey = hk
         }
+        // 从安装包里或系统临时位置直接打开时，提醒先放进“应用程序”（InstallPlace.swift）
+        DispatchQueue.main.async { InstallPlace.checkOnLaunch() }
 
         // 本机服务的每一种变化都转给菜单栏和刘海。回调在服务自己的队列上，这里换到主线程
         hub.onWatch = { [weak self] snapshot, alert in
@@ -144,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
-    /// 给自动检查用（环境变量 PIGEON_SNAPSHOT_DIR）：把主窗口的四页和刘海的五种状态各存一张图，然后退出。
+    /// 给自动检查用（环境变量 PIGEON_SNAPSHOT_DIR）：把主窗口的五页（含设置）和刘海的五种状态各存一张图，然后退出。
     /// 图是窗口自己画出来的，不用屏幕录制权限。
     private func takeSnapshots(into dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -153,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             try? data.write(to: dir.appendingPathComponent(name + ".png"))
         }
         func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
-        for page in ["stage", "tasks", "rules", "devices"] {
+        for page in ["stage", "tasks", "rules", "devices", "settings"] {
             showPage(page)
             await pause(1)
             let image = try? await webView?.takeSnapshot(configuration: nil)

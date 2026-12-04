@@ -62,6 +62,7 @@ function waysHTML(a, c) {
       : !P ? html`<span class="mut">${det || '读不到插件的状态'}</span>`
       : P.hookReceived ? html`<span class="ok">已连通：收到过它的 hook，对话和子代理的状态会同步过来</span>`
       : P.installed ? html`<span class="warn">装了，还没收到 hook：在 Claude Code 里新开一个对话，说一句话就连上了</span>`
+      : st.SETUP?.marketplaceTransient ? html`<span class="bad">没装。${TRANSIENT}</span>`
       : html`<span class="cmdcol"><span class="bad">没装。在 Claude Code 里依次运行这两条，再新开一个对话：</span>${cmd1 ? cmdBox(cmd1) : ''}${cmdBox(cmd2)}</span>`;
     return html`<div class="cpanel ways">
       ${lb('Pigeon 插件', 'Claude Code 的插件：带 hook（每一轮开始、结束时告诉 Pigeon）、pigeon 命令和两个 skill')}${plug}
@@ -105,7 +106,7 @@ function waysHTML(a, c) {
 
 /* ---------- 交给它的活怎么跑（卡片右上角的“设置”） ---------- */
 const CODEX0 = { preferForImages: true, imageMode: 'builtin', imageModel: 'gpt-image-2', imageQuality: 'medium', imageAspect: 'square', imageTransparent: false, imageDir: 'assets/generated',
-  sessionMode: 'keep', openWhen: 'end', routeAll: true, model: '', effort: '', sandbox: 'auto', timeoutMin: 10, maxConcurrent: 2, summaryChars: 300 };
+  sessionMode: 'keep', openWhen: 'end', routeAll: true, model: '', effort: '', sandbox: 'auto', timeoutMin: 0, maxConcurrent: 2, summaryChars: 300 };
 const EFFORT = { none: '不推理', minimal: '极少', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高', ultra: '超高' };
 const AG_WIRE = { dsh: 'deepseek', antigravity: 'antigravity' };
 // 设置里的几种控件。path 是设置文件里的路径（codex.timeoutMin、agents.deepseek.cwd）
@@ -128,7 +129,7 @@ function codexRunHTML() {
     ${pickOf(p('sandbox'), '权限', [['auto', '按任务自动'], ['read-only', '只读'], ['workspace-write', '可写工作区']], cx('sandbox'), '按任务自动：审查和其他任务只读，写代码和生图可写工作区')}
     ${segOf(p('sessionMode'), '对话记录', [['keep', '留在 Codex 里'], ['temp', '临时任务']], cx('sessionMode'), '留在 Codex 里：在 Codex 应用里能看到这段对话')}
     ${cx('sessionMode') === 'temp' ? '' : segOf(p('openWhen'), '在 Codex 里打开', [['start', '一开始'], ['end', '做完后'], ['never', '不打开']], cx('openWhen'), 'Codex 应用的对话列表不列 Pigeon 派的活，要靠这里打开。一开始就打开能看着它做，但跑完前只能看、不能接着说')}
-    ${numOf(p('timeoutMin'), '超时', cx('timeoutMin'), 1, 120, '分钟')}
+    ${(() => { const t = Number(cx('timeoutMin')) || 0; return html`${lb('超时', '到点还没做完就停掉，记成出错。空着就按活的类型给')}<span><input class="numin" type="number" min="1" max="120" step="1" data-action="srv-num" data-path="${p('timeoutMin')}" data-min="1" data-max="120" data-optional="1" value="${t > 0 ? t : ''}" placeholder="按类型" aria-label="超时"> 分钟 <small class="mut">${t > 0 ? '所有类型都用这个' : '空着时：写代码、审查 30 分钟，生图和其他 10 分钟'}</small></span>`; })()}
     ${numOf(p('maxConcurrent'), '同时最多', cx('maxConcurrent'), 1, 8, '件')}
     ${numOf(p('summaryChars'), '结果摘要最长', cx('summaryChars'), 60, 2000, '字')}
     <h4>生图</h4>
@@ -297,6 +298,8 @@ const setupAllOk = () => {
   const sessN = Math.max(Number(S0?.localSessions) || 0, st.S.filter(s => s.dev === st.home && !s.relay && !s.stub).length);
   return { sessN, ok: !!S0?.node?.ok && !!S0?.node?.zstd && !!S0?.claudePlugin?.hookReceived && (!cx || !!H.installed) && sessN > 0 };
 };
+// 应用是从安装包里（或被系统挪到临时位置）打开的：装插件用的路径推出安装包后就没了，不给命令（应用的 GET /api/setup 的 marketplaceTransient）
+const TRANSIENT = 'Pigeon 现在是从安装包里直接打开的，装插件的路径推出安装包后就没了。先把 Pigeon 拖进“应用程序”，从那里重新打开';
 function setupHTML() {
   if (!live() || !st.SETUP) return html`<div data-part="setup" hidden></div>`;
   const S0 = st.SETUP, H = st.HOOKS || {}, cx = (st.CONN[st.home] || []).find(c => c.a === 'codex');
@@ -322,14 +325,15 @@ function setupHTML() {
   return html`<div data-part="setup"><section class="panel setup-card">
     <header><div><b>连接检查清单</b><small class="mut">装好后按这几步接上各家 agent，就能在对话时自然协作</small></div><span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle">收起</button></header>
     ${row(nodeOk ? (zstdOk ? 'ok' : 'warn') : 'err', 'Node.js 运行时',
-      !nodeOk ? '没找到 node：派活、扫描对话与模型需要安装 Node.js（建议 22.15+）'
+      !nodeOk ? (S0.node?.hint || '没找到 node：派活、扫描对话与模型需要安装 Node.js（建议 22.15+）')
         : zstdOk ? `${S0.node.version} · ${S0.node.path}`
         : `${S0.node.version} · ${S0.node.path}（低于 v22.15，读取 DeepSeek Harness 对话需要 v22.15+）`)}
     ${row(claudeOk ? 'ok' : claudeInst ? 'warn' : 'err', 'Claude Code 插件',
       claudeOk ? '已收到 hook 事件，正在实时同步对话与子代理状态'
         : claudeInst ? '已检测到插件，在 Claude Code 里新开一个对话并说一句话即可连通'
+        : S0.marketplaceTransient ? TRANSIENT
         : '在 Claude Code 里依次运行下面两条命令安装插件，然后新开一个会话：',
-      !claudeOk && !claudeInst && cmd1 ? html`<div class="cmdlist">${cmdBox(cmd1)}${cmdBox(cmd2)}</div>` : '')}
+      !claudeOk && !claudeInst && cmd1 && !S0.marketplaceTransient ? html`<div class="cmdlist">${cmdBox(cmd1)}${cmdBox(cmd2)}</div>` : '')}
     ${cx ? row(codexOk ? 'ok' : 'warn', 'Codex 事件回调',
       H.installed ? (H.working ? '已生效，正在接收 Codex 对话事件' : '已安装：下次打开 Codex 选“全部信任”一次即可') : '开启后，你在 Codex 里的聊天与审批也会同步到指挥台和刘海',
       H.installed ? '' : html`<button class="btn sm" type="button" data-action="setup-cx-hooks" ${H.busy ? raw('disabled') : ''}>一键开启</button>`) : ''}

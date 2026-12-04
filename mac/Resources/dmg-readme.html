@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- dmg 里那份说明的源文件。build-dmg.sh 打包时用 textutil 转成 RTF（“打不开时看这里 Read Me First.rtf”），
+     双击用“文本编辑”打开、空格预览都有排版。只用 textutil 认得的简单标签：h2、p、ol、li、b、code。中文在前。 -->
+<html><head><meta charset="utf-8"><title>打不开时看这里 Read Me First</title>
+<style>
+body { font-family: "PingFang SC", -apple-system, "Helvetica Neue", sans-serif; font-size: 14px; line-height: 1.45; }
+h2 { font-size: 18px; margin: 0 0 6px; }
+p, li { margin: 3px 0; }
+code { font-family: Menlo, monospace; font-size: 12px; }
+.en { color: #555555; }
+.cmd { margin-left: 24px; }
+</style></head><body>
+
+<h2>第一次打开被拦下时</h2>
+<p>Pigeon 没有经过 Apple 公证，第一次打开会被拦一下。放行一次就好：</p>
+<ol>
+<li>弹出的提示里点 <b>完成</b>（不要点“移到废纸篓”）。</li>
+<li>打开 <b>系统设置 → 隐私与安全性</b>，往下翻到“安全性”，在 Pigeon 那一行点 <b>仍要打开</b>。</li>
+<li>再点一次 <b>仍要打开</b>，输入开机密码。以后双击就能打开。</li>
+</ol>
+<p>直接在这个窗口里双击了 Pigeon？它会提醒你先放进“应用程序”，点 <b>放进应用程序</b> 就好。</p>
+<p>会用终端的话，第一次打开前运行这一行，就不会被拦：</p>
+<p class="cmd"><code>xattr -dr com.apple.quarantine /Applications/Pigeon.app</code></p>
+
+<p>&nbsp;</p>
+<h2 class="en">If macOS blocks it the first time</h2>
+<p class="en">Pigeon is not notarized by Apple, so macOS blocks the first launch. Allow it once:</p>
+<ol class="en">
+<li>In the alert, click <b>Done</b> (not “Move to Trash”).</li>
+<li>Open <b>System Settings → Privacy &amp; Security</b>, scroll down to “Security”, and click <b>Open Anyway</b> next to Pigeon.</li>
+<li>Click <b>Open Anyway</b> again and enter your password. From then on it opens normally.</li>
+</ol>
+<p class="en">Opened Pigeon straight from this window? It will ask to move itself into Applications — click <b>放进应用程序</b> (Move to Applications).</p>
+<p class="en">Comfortable with Terminal? Run this before the first launch and it won't be blocked:</p>
+<p class="cmd"><code>xattr -dr com.apple.quarantine /Applications/Pigeon.app</code></p>
+
+</body></html>

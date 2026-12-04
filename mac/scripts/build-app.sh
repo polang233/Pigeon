@@ -1,18 +1,35 @@
 #!/usr/bin/env bash
-# 构建 build/Pigeon.app（release + ad-hoc 签名）。可重复运行。
+# 构建 build/Pigeon.app（release，arm64 + x86_64 通用二进制）。可重复运行。
+#
+# 签名：
+# - 设了 PIGEON_SIGN_IDENTITY（例如 "Developer ID Application: 名字 (TEAMID)"）就用它签名，
+#   带 hardened runtime（--options runtime）和时间戳，公证要求这两样。公证在 build-dmg.sh 里做。
+#   这条路还没在有证书的机器上跑过。
+# - 没设就照旧 ad-hoc 签名（codesign -s -）：自己用没问题，发给别人会被 Gatekeeper 拦，见结尾的提示。
+#
+# 其他环境变量：
+# - PIGEON_BUILD_DIR：产物放哪，默认仓库的 build/（正在用的 build/Pigeon.app 开着时可以另指一个目录，免得把它删掉）
+# - PIGEON_ARCHS：要编的架构，默认 "arm64 x86_64"；只要本机的写 "native"
 set -euo pipefail
 
 MAC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "$MAC_DIR/.." && pwd)"
-APP="$ROOT_DIR/build/Pigeon.app"
+BUILD_DIR="${PIGEON_BUILD_DIR:-$ROOT_DIR/build}"
+APP="$BUILD_DIR/Pigeon.app"
 CONTENTS="$APP/Contents"
+ARCHS="${PIGEON_ARCHS:-arm64 x86_64}"
+SIGN_ID="${PIGEON_SIGN_IDENTITY:-}"
 
 cd "$MAC_DIR"
-swift build -c release
-BIN_DIR="$(swift build -c release --show-bin-path)"
+ARCH_ARGS=()
+if [ "$ARCHS" != "native" ]; then
+  for a in $ARCHS; do ARCH_ARGS+=(--arch "$a"); done
+fi
+swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"}
+BIN_DIR="$(swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} --show-bin-path)"
 
 rm -rf "$APP"
-mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
+mkdir -p "$BUILD_DIR" "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN_DIR/Pigeon" "$CONTENTS/MacOS/Pigeon"
 
 if [ -d "$ROOT_DIR/web" ]; then
@@ -105,5 +122,19 @@ $ICON_KEY
 PLIST
 
 plutil -lint "$CONTENTS/Info.plist" >/dev/null
-codesign --force --deep -s - "$APP"
+echo "架构：$(lipo -archs "$CONTENTS/MacOS/Pigeon")"
+
+if [ -n "$SIGN_ID" ]; then
+  # 包里只有一个可执行文件（Resources 里都是脚本、网页、图片），不用 --deep
+  codesign --force --options runtime --timestamp \
+    --entitlements "$MAC_DIR/Resources/Pigeon.entitlements" -s "$SIGN_ID" "$APP"
+  codesign --verify --strict --verbose=2 "$APP"
+  echo "已用 $SIGN_ID 签名（hardened runtime）。还要公证：mac/scripts/build-dmg.sh 会做"
+else
+  codesign --force --deep -s - "$APP"
+  echo "注意：这是 ad-hoc 签名，没有公证。自己用没问题；发给别人时，对方要在"
+  echo "      系统设置 → 隐私与安全性 里点“仍要打开”，或者运行"
+  echo "      xattr -dr com.apple.quarantine /Applications/Pigeon.app"
+  echo "      要正式发布，设 PIGEON_SIGN_IDENTITY（Developer ID）再打包，见 mac/scripts/build-dmg.sh"
+fi
 echo "已生成 $APP"

@@ -269,10 +269,13 @@ extension Hub {
         let codex = CodexHooks.status(lastEventAt: lastCodexHookAt)
 
         var marketplacePath = ""
+        // 从 dmg 里直接打开、或没拖进“应用程序”被系统挪到临时位置（AppTranslocation）时，这个路径推出 dmg 或重启就没了，
+        // 装进 Claude Code 的插件会跟着失效。这时不给路径，标出 marketplaceTransient，页面提示先把应用拖进“应用程序”
+        var marketplaceTransient = false
         if Bundle.main.bundleIdentifier != nil,
            let res = Bundle.main.resourceURL,
            FileManager.default.fileExists(atPath: res.appendingPathComponent(".claude-plugin/marketplace.json").path) {
-            marketplacePath = res.path
+            if MCPInstall.isTransient(res) { marketplaceTransient = true } else { marketplacePath = res.path }
         } else {
             let repoRoot = Paths.packageDir.appendingPathComponent("..").standardizedFileURL
             if FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent(".claude-plugin/marketplace.json").path) {
@@ -291,12 +294,17 @@ extension Hub {
 
         let payload: [String: Any] = [
             "version": versionInfo(installedPlugins: installedPlugins),
-            "node": ["ok": node.ok, "path": node.path, "version": node.version, "zstd": node.zstd],
+            "node": ["ok": node.ok, "path": node.path, "version": node.version, "zstd": node.zstd,
+                     "hint": node.ok ? "" : "到 https://nodejs.org 下载 LTS 安装包装上（22.15 或更新），或者用 Homebrew：brew install node。装好后重开 Pigeon 和 Claude Code"],
             "claudePlugin": ["installed": pluginInstalled, "hookReceived": lastHookAt != nil],
             "codexHooks": ["installed": codex.installed, "working": codex.working, "detail": codex.detail],
             "marketplacePath": marketplacePath,
+            "marketplaceTransient": marketplaceTransient,
+            "appPath": Bundle.main.bundleIdentifier != nil ? Bundle.main.bundlePath : "",
             "pigeonScript": pigeonScript,
             "localSessions": localSessions,
+            // 全局快捷键注册上没有；registered 为假且 error 不是 0 时是被占了（-9878）或注册失败。别的应用普通方式占着时发现不了
+            "hotkey": HotKeyState.snapshot,
         ]
         return Self.jsonData(payload)
     }

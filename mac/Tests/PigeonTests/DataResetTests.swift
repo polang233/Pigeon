@@ -1,0 +1,63 @@
+import Foundation
+import Testing
+@testable import Pigeon
+
+/// 设置 → 数据：只删 HOME 里面的；清单里该有的都有。真清理的流程在 tests/e2e/data-reset.test.mjs 里跑
+/// （这里和别的测试共用一个临时 HOME，并发跑，不能真删）
+@Test func dataResetOnlyDeletesInsideHome() {
+    let home = TestEnv.prepare()
+    #expect(DataReset.deletable(home) == false)
+    #expect(DataReset.deletable(home.appendingPathComponent(".pigeon")))
+    #expect(DataReset.deletable(home.appendingPathComponent("Library/Preferences/dev.polang.pigeon.plist")))
+    #expect(DataReset.deletable(URL(fileURLWithPath: "/tmp/pigeon-x")) == false)
+    #expect(DataReset.deletable(home.deletingLastPathComponent()) == false)
+    #expect(DataReset.deletable(home.appendingPathComponent("../elsewhere")) == false)
+    // 临时 HOME：不是用户真的主目录，系统里登记的（登录项、偏好、网页数据）不动
+    #expect(DataReset.realHome == false)
+    #expect(DataReset.touchesSystem == false)
+}
+
+@Test func dataResetInventoryListsEverything() {
+    TestEnv.prepare()
+    let inv = DataReset.inventory()
+    let items = inv["items"] as? [[String: Any]] ?? []
+    let ids = Set(items.compactMap { $0["id"] as? String })
+    for id in ["data", "settings", "backups", "mcp-codex", "mcp-antigravity", "mcp-cursor", "codex-hooks",
+               "login", "prefs", "webdata", "hotkey", "images", "claude-plugin", "notify", "threads", "app"] {
+        #expect(ids.contains(id), "清单里少了 \(id)")
+    }
+    #expect(inv["testHome"] as? Bool == true)
+    let claude = items.first { $0["id"] as? String == "claude-plugin" } ?? [:]
+    #expect(claude["action"] as? String == "manual")
+    #expect((claude["commands"] as? [String]) == ["claude plugin uninstall pigeon@pigeon", "claude plugin marketplace remove pigeon"])
+    let images = items.first { $0["id"] as? String == "images" } ?? [:]
+    #expect(images["action"] as? String == "keep")
+}
+
+/// 从哪里打开的：安装包里、系统临时位置、正常位置
+@Test func installPlaceClassify() {
+    #expect(InstallPlace.classify("/Volumes/Pigeon/Pigeon.app") == .diskImage(volume: "/Volumes/Pigeon"))
+    #expect(InstallPlace.classify("/Volumes/Pigeon 1/Pigeon.app") == .diskImage(volume: "/Volumes/Pigeon 1"))
+    #expect(InstallPlace.classify("/private/var/folders/x/AppTranslocation/ABC/d/Pigeon.app") == .translocated)
+    #expect(InstallPlace.classify("/Applications/Pigeon.app") == .fine)
+    #expect(InstallPlace.classify("/Users/me/Code/pigeon/build/Pigeon.app") == .fine)
+}
+
+/// 拷进“应用程序”时去掉隔离属性：用临时目录假装是“应用程序”
+@Test func installPlaceCopyStripsQuarantine() throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appendingPathComponent("pigeon-install-\(UUID().uuidString)")
+    let src = base.appendingPathComponent("src/Pigeon.app")
+    try fm.createDirectory(at: src.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+    let bin = src.appendingPathComponent("Contents/MacOS/Pigeon")
+    try Data("x".utf8).write(to: bin)
+    let q = "0083;00000000;;TEST"
+    for p in [src.path, bin.path] { _ = setxattr(p, "com.apple.quarantine", q, q.utf8.count, 0, 0) }
+    defer { try? fm.removeItem(at: base) }
+    #expect(getxattr(bin.path, "com.apple.quarantine", nil, 0, 0, 0) > 0, "测试没设上隔离属性")
+    let dest = try InstallPlace.copyIn(src, to: base.appendingPathComponent("Applications"))
+    #expect(fm.fileExists(atPath: dest.appendingPathComponent("Contents/MacOS/Pigeon").path))
+    for p in [dest.path, dest.appendingPathComponent("Contents/MacOS/Pigeon").path] {
+        #expect(getxattr(p, "com.apple.quarantine", nil, 0, 0, 0) < 0, "\(p) 还带着隔离属性")
+    }
+}

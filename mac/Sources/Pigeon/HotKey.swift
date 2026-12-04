@@ -83,6 +83,16 @@ struct HotKeySpec: Sendable, Equatable {
     }
 }
 
+/// 快捷键注册的结果，给 GET /api/setup 报出来（Hub 在自己的队列上读，这里加锁）。
+/// 注意：别的应用用普通方式占着同一组合键时，RegisterEventHotKey 照样返回成功（实测），撞键多半发现不了；
+/// 只有对方用独占方式注册、或者同一进程重复注册时才会失败
+enum HotKeyState {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var value: [String: Any] = ["enabled": false, "registered": false, "spec": "", "error": 0]
+    static func set(_ v: [String: Any]) { lock.lock(); value = v; lock.unlock() }
+    static var snapshot: [String: Any] { lock.lock(); defer { lock.unlock() }; return value }
+}
+
 /// 全局快捷键（默认 ⌥ 空格）：无论焦点在哪个应用里，按一下切换刘海（或菜单栏）里的快速派活面板。
 @MainActor
 final class GlobalHotKey {
@@ -103,6 +113,7 @@ final class GlobalHotKey {
         guard enabled else {
             unregister()
             activeSpec = nil
+            HotKeyState.set(["enabled": false, "registered": false, "spec": "", "error": 0])
             return
         }
         if hotKeyRef != nil && activeSpec == spec { return }
@@ -125,7 +136,10 @@ final class GlobalHotKey {
             nil,
             &handlerRef
         )
-        guard status == noErr else { return }
+        guard status == noErr else {
+            HotKeyState.set(["enabled": true, "registered": false, "spec": spec.raw, "error": Int(status)])
+            return
+        }
         let hotKeyID = EventHotKeyID(signature: OSType(0x5049474E), id: 1) // 'PIGN'
         let reg = RegisterEventHotKey(
             spec.keyCode,
@@ -135,6 +149,7 @@ final class GlobalHotKey {
             0,
             &hotKeyRef
         )
+        HotKeyState.set(["enabled": true, "registered": reg == noErr, "spec": spec.raw, "error": Int(reg)])
         if reg == noErr {
             activeSpec = spec
         } else {
