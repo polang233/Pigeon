@@ -57,12 +57,15 @@ test('取词：变量、英文单复数、缺的句子退回简体、连键都�
 });
 
 test('固定说法表（lazy + tk）读的时候才取词，换了语言不用重建', () => {
-  const T = lazy({ a: [tk('state.run'), 1], b: { name: tk('agent.you') } });
+  const T = lazy({ a: [tk('state.run'), 1], b: { name: tk('stage.leader'), you: tk('agent.you') } });
   try {
     assert.equal(T.a[0], '在干活');
+    assert.equal(T.b.name, '指挥');
+    assert.equal(T.b.you, 'Pigeon');
     setLang('en');
     assert.equal(T.a[0], 'Working');
-    assert.equal(T.b.name, 'You');
+    assert.equal(T.b.name, 'Lead');
+    assert.equal(T.b.you, 'Pigeon');
     const [label] = T.a; assert.equal(label, 'Working');
   } finally { setLang('zh-Hans'); }
 });

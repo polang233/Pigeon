@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from '../src/store.js';
 import { createMock } from '../src/data/mock.js';
-import { removalImpact } from '../src/core/names.js';
+import { CATALOG as DEMO_CATALOG } from '../src/data/agents-demo.js';
+import { removalImpact, canLead, canReceiveAgent } from '../src/core/names.js';
 import { NOW } from './helpers.mjs';
 
 // 时钟能拨：tick(秒) 往前走
@@ -311,6 +312,9 @@ test('演示里接入页的 agent 设置：改的是页面上的设置，统一 
   s.setServer(['agents', 'deepseek', 'timeoutMin'], 15);
   s.setServer(['codex', 'sandbox'], 'read-only');
   assert.deepEqual(st.SRV, { agents: { deepseek: { timeoutMin: 15 } }, codex: { sandbox: 'read-only' } });
+  assert.equal(st.MCP.clients.antigravity.installed, true);
+  assert.equal(canLead(st, 'antigravity', 'mac'), true, '演示里 Antigravity 已接 MCP，能设为指挥');
+  assert.match(s.setMcp('antigravity', false), /Antigravity/);
   assert.equal(st.MCP.clients.antigravity.installed, false);
   assert.match(s.setMcp('antigravity', true), /Antigravity/);
   assert.equal(st.MCP.clients.antigravity.installed, true);
@@ -319,4 +323,80 @@ test('演示里接入页的 agent 设置：改的是页面上的设置，统一 
   assert.equal(st.HOOKS.installed, false);
   assert.equal(st.ui.conn.up, 'week');
   assert.equal(st.ui.conn.um, 'all');
+});
+
+test('接入页：agent 卡片、设备卡片和检查清单默认收起，展开状态可恢复且刷新数据不丢失', () => {
+  const s0 = fresh();
+  assert.deepEqual(s0.state.ui.conn.open, { ag: {}, dev: {}, setup: false });
+  const got = [];
+  s0.on(['ui.conn.open'], () => got.push(structuredClone(s0.state.ui.conn.open)));
+  s0.toggleConnAg('codex');
+  s0.toggleConnDev('mac');
+  s0.toggleConnSetup();
+  s0.flush();
+  assert.deepEqual(s0.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true });
+  assert.equal(got.length, 1);
+  // 数据刷新（afterData）不把展开的卡片收回去
+  s0.afterData();
+  assert.deepEqual(s0.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true });
+  // 用存下来的状态重建 store，保持展开
+  const s1 = fresh({ connOpen: s0.state.ui.conn.open });
+  assert.deepEqual(s1.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true });
+  s1.toggleConnAg('codex');
+  s1.toggleConnSetup(false);
+  assert.deepEqual(s1.state.ui.conn.open, { ag: {}, dev: { mac: true }, setup: false });
+});
+
+test('多个指挥：toggleLead 可同时勾选多个指挥，迁移旧的单个 lead 设置', () => {
+  const s = fresh({ lead: { kind: 'agent', agent: 'claude', dev: 'mac' } });
+  assert.deepEqual(s.state.leads, [{ agent: 'claude', dev: 'mac' }]);
+  const r1 = s.toggleLead('codex', 'mac');
+  assert.deepEqual(r1, { ok: true, on: true });
+  assert.deepEqual(s.state.leads, [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }]);
+  // 移除第一个指挥，第二个留在列表里
+  const r2 = s.toggleLead('claude', 'mac');
+  assert.deepEqual(r2, { ok: true, on: false });
+  assert.deepEqual(s.state.leads, [{ agent: 'codex', dev: 'mac' }]);
+  // 全部取消：退回无 agent 指挥（Pigeon 随时可派活）
+  s.toggleLead('codex', 'mac');
+  assert.deepEqual(s.state.leads, []);
+  assert.deepEqual(s.state.lead, { kind: 'you' });
+  // 从 leads 数组恢复
+  const s2 = fresh({ leads: [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }] });
+  assert.deepEqual(s2.state.leads, [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }]);
+});
+
+test('存储设置（演示）：一步换目录搬数据、入口脚本留在 ~/.pigeon、非法路径拒绝', async () => {
+  const s = fresh(), st = s.state;
+  assert.equal(st.STORAGE.keepDays, 7);
+  assert.equal(st.STORAGE.dataDirDisplay, '~/.pigeon');
+  assert.equal(st.STORAGE.wrapper, '~/.pigeon/pigeon-mcp');
+  assert.equal(st.STORAGE.hookScript, '~/.pigeon/codex-hook.sh');
+  s.setServer(['storage', 'keepDays'], 14);
+  assert.equal(st.STORAGE.keepDays, 14);
+  assert.equal(st.STORAGE.items.find(x => x.id === 'bodies').keepDays, 14);
+  await assert.rejects(() => s.setServer(['storage', 'tmpDir'], 'relative/tmp'));
+  await assert.rejects(() => s.setServer(['storage', 'tmpDir'], '~/Desktop'));
+  s.setServer(['storage', 'tmpDir'], '~/my-tmp');
+  assert.equal(st.STORAGE.tmpDirDisplay, '~/my-tmp');
+  assert.equal(s.moveStorage('relative/dir').ok, false);
+  assert.equal(s.moveStorage('~/Desktop').ok, false);
+  assert.equal(st.STORAGE.dataDirDisplay, '~/.pigeon', '非法路径不改设置');
+  const mv = s.moveStorage('~/my-pigeon');
+  assert.equal(mv.ok, true);
+  assert.equal(st.STORAGE.dataDirDisplay, '~/my-pigeon');
+  assert.equal(st.STORAGE.wrapper, '~/.pigeon/pigeon-mcp', '入口脚本不跟着搬');
+  assert.equal(st.STORAGE.hookScript, '~/.pigeon/codex-hook.sh', 'Codex 回调脚本不跟着搬');
+  const back = s.moveStorage('');
+  assert.equal(back.ok, true);
+  assert.equal(st.STORAGE.dataDirDisplay, '~/.pigeon');
+});
+
+test('接入页卡片接活能力：按 catalog.mjs 的 receive 字段决定', () => {
+  const fam = id => DEMO_CATALOG.find(f => f.id === id);
+  assert.equal(canReceiveAgent('claude', [], fam('claude')), false);
+  assert.equal(canReceiveAgent('cursor', [], fam('cursor')), false);
+  assert.equal(canReceiveAgent('codex', [], fam('codex')), true);
+  assert.equal(canReceiveAgent('dsh', [], fam('deepseek')), true);
+  assert.equal(canReceiveAgent('antigravity', [], fam('antigravity')), true);
 });

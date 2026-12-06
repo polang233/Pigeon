@@ -99,7 +99,11 @@ extension Hub {
         var env = ProcessInfo.processInfo.environment
         env["CLAUDE_CODE_SESSION_ID"] = nil
         env["PIGEON_PORT"] = String(port)
-        env["PIGEON_HOME"] = Paths.dataDir.path
+        if let envHome = Paths.envValue("PIGEON_HOME") {
+            env["PIGEON_HOME"] = envHome
+        } else {
+            env["PIGEON_HOME"] = nil
+        }
         let nodeDir = (nodePath as NSString).deletingLastPathComponent
         let extra = [nodeDir, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin",
                      Paths.home.appendingPathComponent(".local/bin").path,
@@ -269,7 +273,7 @@ extension Hub {
         if req["agent"] as? String == "antigravity", req["via"] as? String == "cli" {
             guard let agy = Self.agyPath() else { return completion(400, fail(400, tr("send.err.noAgy")).1) }
             guard let script = Self.agyTerminalScript(session: req["session"] as? String ?? "", cwd: req["cwd"] as? String ?? "", agy: agy) else { return completion(400, fail(400, "对话 id 里有不能用的字符").1) }
-            let dir = Paths.dataDir.appendingPathComponent("tmp", isDirectory: true), file = dir.appendingPathComponent("agy-resume.command")
+            let dir = Paths.tmpDir, file = dir.appendingPathComponent("agy-resume.command")
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try script.write(to: file, atomically: true, encoding: .utf8)

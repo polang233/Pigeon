@@ -96,6 +96,26 @@ test('没 @ 时交给指挥；你当指挥时要 @ 一个', () => {
   assert.deepEqual(targetsOf(st, p2, []), []);
 });
 
+test('多个指挥时，频道里不 @ 交给本频道最近派过活的指挥，没有就交给第一个', () => {
+  const st = freshState();
+  st.leads = [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }];
+  st.lead = { kind: 'agent', agent: 'claude', dev: 'mac' };
+  // site 频道里 s2 (codex) 的 t-c0d5 比 s1 (claude) 的 t-29e4 更新 -> 选 s2
+  const site1 = channelsOf(st).find(c => c.key === 'site');
+  assert.equal(site1.recentLead, 's2');
+  assert.equal(targetsOf(st, site1, [])[0].session, 's2');
+  // 现在让第一个指挥 s1 (claude) 在 site 频道里最新派一次活 -> 切回 s1
+  st.T.unshift({ id: 't-cl-new', from: 's1', to: 's5', title: '改标题', state: 'flying', created: Date.now() + 10000 });
+  const site2 = channelsOf(st).find(c => c.key === 'site');
+  assert.equal(site2.recentLead, 's1');
+  assert.equal(targetsOf(st, site2, [])[0].session, 's1');
+  // 新频道里谁都没派过活 -> 交给第一个指挥 s1
+  st.S.push({ id: 's-empty', agent: 'dsh', dev: 'mac', title: '新活', cwd: '/Users/demo/Code/freshproj', state: 'idle' });
+  const fp = channelsOf(st).find(c => c.key === 'freshproj');
+  assert.equal(fp.recentLead, '');
+  assert.equal(targetsOf(st, fp, [])[0].session, 's1');
+});
+
 test('本机设备 id 不写死', () => {
   const st = rehome(freshState(), 'local'), p = channelsOf(st).find(c => c.key === 'pigeon');
   assert.ok(p.paths.some(x => x.dev === 'local'));

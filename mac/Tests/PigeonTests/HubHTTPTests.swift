@@ -632,4 +632,35 @@ extension HubHTTPTests {
         try Data(#"{"perch":{"bars":"坏值"}}"#.utf8).write(to: Paths.settingsFile, options: .atomic)
         #expect(Settings.notchBars() as? String == "坏值")
     }
+
+    @Test func storageSettingsValidationAndMoveContract() async throws {
+        TestEnv.prepare()
+        defer { try? FileManager.default.removeItem(at: Paths.settingsFile) }
+        let hub = try await Client.startHub(port: 47491)
+        defer { hub.stop() }
+        let c = Client(port: 47491)
+
+        // PATCH /api/settings 拒绝相对路径、顶层目录（~/Desktop）和系统目录（/）
+        for bad in ["relative/dir", "~/Desktop", "/", "~other/pigeon"] {
+            let (st1, d1) = try await c.request("PATCH", "/api/settings", body: jsonBytes(["storage": ["dataDir": bad]]))
+            #expect(st1 == 400, "PATCH dataDir=\(bad) 应返回 400")
+            #expect(json(d1)["error"] as? String != nil)
+            let (st2, d2) = try await c.request("PUT", "/api/settings", body: jsonBytes(["storage": ["tmpDir": bad]]))
+            #expect(st2 == 400, "PUT tmpDir=\(bad) 应返回 400")
+            #expect(json(d2)["error"] as? String != nil)
+        }
+
+        // 合法的新路径（不存在）允许保存
+        let okTmp = TestEnv.root.appendingPathComponent("ok-tmp-\(UUID().uuidString)").path
+        let (stOk, _) = try await c.request("PATCH", "/api/settings", body: jsonBytes(["storage": ["tmpDir": okTmp]]))
+        #expect(stOk == 200)
+
+        // POST /api/storage/move 拒绝带 from 或缺 to
+        let (stFrom, dFrom) = try await c.post("/api/storage/move", ["from": "/a", "to": "/b"])
+        #expect(stFrom == 400)
+        #expect((json(dFrom)["error"] as? String)?.isEmpty == false)
+        let (stNeed, dNeed) = try await c.post("/api/storage/move", [:])
+        #expect(stNeed == 400)
+        #expect((json(dNeed)["error"] as? String)?.isEmpty == false)
+    }
 }

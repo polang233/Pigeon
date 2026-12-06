@@ -2,7 +2,7 @@
 // 发件的命令、后台看护进程、wait 可能同时写，所以写之前先拿一把目录锁，写临时文件再改名。
 import fs from 'node:fs';
 import path from 'node:path';
-import { journalFile, pigeonDir, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLock } from './common.mjs';
+import { HOME, journalFile, pigeonDir, storageConfig, validateStorageDir, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLock } from './common.mjs';
 
 // 原来的六个状态不变，前面加一个 asking（等用户确认）。asking 只能走到 queued、flying、refused。
 export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost'];
@@ -11,6 +11,8 @@ export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline'
 export const TERMINAL = new Set(['home', 'refused', 'lost']);
 const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3 };
 export const KEEP_MS = 7 * 24 * 3600 * 1000;
+export const keepDays = () => storageConfig().keepDays;
+export const keepMs = () => keepDays() * 24 * 3600 * 1000;
 export const STATE_ZH = { asking: '等你确认', queued: '排队', flying: '进行中', delivered: '已送达', home: '已回信', refused: '没发出', lost: '没回音' };
 
 // 状态只能往前走；唯一的例外是“没回音”后来又等到了回信，可以改成“已回信”。
@@ -29,25 +31,33 @@ export function readJournal(file = journalFile()) {
   return { version: 1, notes: j.notes };
 }
 
-export function prune(notes, now = Date.now()) {
-  return notes.filter(n => now - (n.updated || n.created || 0) < KEEP_MS);
+export function prune(notes, now = Date.now(), ms = keepMs()) {
+  return notes.filter(n => now - (n.updated || n.created || 0) < ms);
 }
 
 let lastPruned = 0;
-// 清理超过 7 天的临时正文、回信、过程和 run 日志（~/.pigeon/{bodies,answers,trails,runs}）
-export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = false } = {}) {
+// 清理超过保留天数的临时正文、回信、过程和 run 日志（<dataDir>/{bodies,answers,trails,runs}）
+// 自定义目录下只允许动经过路径校验的目录里的这 4 个 Pigeon 固定子目录，且不跟随符号链接
+export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = false, ms = keepMs() } = {}) {
   if (!force && now - lastPruned < 10 * 60 * 1000) return 0;
+  const resolved = path.resolve(dir);
+  const defaultDir = path.resolve(path.join(HOME, '.pigeon'));
+  const envDir = process.env.PIGEON_HOME ? path.resolve(process.env.PIGEON_HOME) : '';
+  if (resolved !== defaultDir && resolved !== envDir && !validateStorageDir(resolved).ok) return 0;
   lastPruned = now;
   let removed = 0;
   for (const sub of ['bodies', 'answers', 'trails', 'runs']) {
-    const full = path.join(dir, sub);
+    const full = path.join(resolved, sub);
+    let subSt;
+    try { subSt = fs.lstatSync(full); } catch { continue; }
+    if (!subSt.isDirectory() || subSt.isSymbolicLink()) continue;
     let names;
     try { names = fs.readdirSync(full); } catch { continue; }
     for (const name of names) {
       const f = path.join(full, name);
       try {
-        const st = fs.statSync(f);
-        if (st.isFile() && now - st.mtimeMs >= KEEP_MS) { fs.rmSync(f, { force: true }); removed++; }
+        const st = fs.lstatSync(f);
+        if (st.isFile() && !st.isSymbolicLink() && now - st.mtimeMs >= ms) { fs.rmSync(f, { force: true }); removed++; }
       } catch {}
     }
   }

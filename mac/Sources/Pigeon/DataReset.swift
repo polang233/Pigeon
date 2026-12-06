@@ -96,17 +96,36 @@ enum DataReset {
         return String(cString: r)
     }
 
-    /// PIGEON_HOME 改到别处时（测试），名字里带 pigeon、又不是 HOME 或它的上级才当作我们的
+    /// 自定义数据目录下只允许删的 Pigeon 自己的文件和子目录；永远不整个删掉用户指定的目录
+    static let customDataEntries = [
+        "journal.json", "journal.json.lock", "lofts.json", "dispatch.json", "mcp-seen.json", "reads.jsonl",
+        "bodies", "answers", "trails", "runs", "running", "changes", "tmp", "models",
+    ]
+
+    /// storage.dataDir 或 PIGEON_HOME 指向非 ~/.pigeon 时返回它
     static var customDataDir: URL? {
         let d = Paths.dataDir.standardizedFileURL
         guard d.path != pigeonDir.standardizedFileURL.path else { return nil }
         return d
     }
     static func customDataDirSafe(_ d: URL) -> Bool {
-        let p = d.path, h = home.standardizedFileURL.path
-        // 里面真有 Pigeon 的文件才算（防止 PIGEON_HOME 指到一个名字里恰好带 pigeon 的别的目录，比如源码仓库）
-        let ours = ["journal.json", "lofts.json", "dispatch.json", "runs"].contains { exists(d.appendingPathComponent($0)) }
-        return ours && d.lastPathComponent.lowercased().contains("pigeon") && p != "/" && p != h && !h.hasPrefix(p + "/")
+        guard Paths.validateStorageDir(d.path, home: home).ok else { return false }
+        return customDataEntries.contains { exists(d.appendingPathComponent($0)) }
+    }
+    static func customDataTargets(_ d: URL) -> [URL] {
+        guard customDataDirSafe(d) else { return [] }
+        return customDataEntries.map { d.appendingPathComponent($0) }.filter(exists)
+    }
+    static func measureCustomEntries(_ d: URL) -> (size: Int64, files: Int) {
+        var size: Int64 = 0, files = 0
+        for name in customDataEntries {
+            let u = d.appendingPathComponent(name)
+            guard exists(u) else { continue }
+            let m = measure(u)
+            size += m.size
+            files += m.files
+        }
+        return (size, files)
     }
 
     // MARK: 大小和条数
@@ -145,7 +164,7 @@ enum DataReset {
     static func footprint(scripts: URL?) -> [String: Any]? {
         guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
         var env = ProcessInfo.processInfo.environment
-        env["PIGEON_HOME"] = Paths.dataDir.path
+        if let envHome = Paths.envValue("PIGEON_HOME") { env["PIGEON_HOME"] = envHome }
         let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "footprint", "--json"],
                            stdin: nil, environment: env, cwd: home, timeout: 20)
         guard r.status == 0, let obj = (try? JSONSerialization.jsonObject(with: r.stdout)) as? [String: Any], obj["items"] is [Any] else { return nil }
@@ -162,7 +181,7 @@ enum DataReset {
         // 我们自己的文件
         let dirs = [pigeonDir] + (customDataDir.map { [$0] } ?? [])
         for (i, d) in dirs.enumerated() {
-            let m = measure(d)
+            let m = i == 0 ? measure(d) : measureCustomEntries(d)
             let journal = (readJSON(d.appendingPathComponent("journal.json"))?["notes"] as? [Any])?.count ?? 0
             let runs = countFiles(d.appendingPathComponent("runs"), suffix: ".meta.json")
             let bodies = countFiles(d.appendingPathComponent("bodies")), answers = countFiles(d.appendingPathComponent("answers"))
@@ -177,7 +196,7 @@ enum DataReset {
             let safe = i == 0 || customDataDirSafe(d)
             items.append(Item(id: i == 0 ? "data" : "data-custom", group: "ours", title: i == 0 ? tr("data.item.data") : tr("data.item.dataCustom"),
                               what: tr("data.item.data.what"),
-                              paths: [d.path], action: safe ? .delete : .manual, exists: exists(d), size: m.size, count: m.files,
+                              paths: [d.path], action: safe ? .delete : .manual, exists: i == 0 ? exists(d) : m.files > 0, size: m.size, count: m.files,
                               detail: safe ? parts.joined(separator: tr("common.listSep")) : tr("data.item.dataCustom.unsafe")))
         }
         let sm = measure(settingsDir)
@@ -360,7 +379,7 @@ enum DataReset {
     static func stripViaPlugin(scripts: URL?) -> [[String: Any]]? {
         guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
         var env = ProcessInfo.processInfo.environment
-        env["PIGEON_HOME"] = Paths.dataDir.path
+        if let envHome = Paths.envValue("PIGEON_HOME") { env["PIGEON_HOME"] = envHome }
         env["PIGEON_CHANGE_BY"] = "app"
         let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "remove", "--all", "--keep-added", "--drop-shell", "--json"],
                            stdin: nil, environment: env, cwd: home, timeout: 60)
@@ -446,9 +465,12 @@ enum DataReset {
         // 5. 我们自己的文件
         let backups = (fp?["backups"] as? [String]).map { $0.map { URL(fileURLWithPath: $0) } } ?? configBackups
         var after: [URL] = [pigeonDir, settingsDir, prefsFile] + webData + backups
-        if let d = customDataDir, customDataDirSafe(d) { after.append(d) }
         if opt.devLeftover { after += devLeftovers }
-        after = after.filter { $0 == customDataDir || deletable($0) }
+        after = after.filter { deletable($0) }
+        // 自定义数据目录：只删清单里 Pigeon 自己的文件和子目录，目录本身和里面的别的文件永远不删
+        if let d = customDataDir {
+            after += customDataTargets(d)
+        }
         for u in after where exists(u) {
             do { try fm.removeItem(at: u) } catch { note("delete", false, tr("data.done.deleteFailed", ["path": u.path, "error": error.localizedDescription])) }
         }

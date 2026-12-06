@@ -17,7 +17,15 @@ export function ruleHits(rules, text, { alive = null, self = '' } = {}) {
   return (Array.isArray(rules) ? rules : []).map((r, i) => ({ r, i }))
     .filter(({ r }) => r && r.on !== false && r.to && r.to !== self && kwList(r.kw).length && hitsRule(r, text) && (!alive || alive.includes(r.to)));
 }
-// 设置里的 lead 换成 agent@设备：没写就是本机的 Claude Code，用户自己当指挥是空串
+// 设置里的 lead / leads 换成 agent@设备 列表：没写就是本机的 Claude Code，没有 agent 指挥时是空数组
+export function leadKeysOf(raw) {
+  if (Array.isArray(raw?.leads)) {
+    return [...new Set(raw.leads.filter(x => x && x.agent).map(x => `${x.agent === 'dsh' ? 'deepseek' : x.agent}@${x.loft || 'local'}`))];
+  }
+  const lead = raw && ('lead' in raw ? raw.lead : raw);
+  if (lead && lead.kind === 'you') return [];
+  return [`${(lead && lead.agent) || 'claude'}@${(lead && lead.loft) || 'local'}`];
+}
 export const leadKeyOf = lead => (lead && lead.kind === 'you' ? '' : `${(lead && lead.agent) || 'claude'}@${(lead && lead.loft) || 'local'}`);
 
 const split = key => { const k = String(key || ''), at = k.lastIndexOf('@'); return at > 0 ? [k.slice(0, at), k.slice(at + 1)] : [k, 'local']; };

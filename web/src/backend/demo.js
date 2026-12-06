@@ -2,7 +2,7 @@
 // 应用模式换成 backend/live.js，方法名和返回的样子一样（那边返回 Promise）。
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
 import { AGENTS, AG, APP, catText } from '../core/labels.js';
-import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, askOn, isPaused, online, endOf, removalImpact, validLead, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
+import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, leadsOf, isLead, askOn, isPaused, online, endOf, removalImpact, validLead, validLeads, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
 import { targets, routeOf } from '../core/route.js';
 import { kindsIn } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
@@ -17,6 +17,72 @@ function setText(row, field, key, vars) {
 export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m }) {
   let seq = 0;
   const ag = { wire: null, chg: demoChanges(clock()) }; // 演示里的 agent 列表和改过的文件
+  const DEMO_HOME = '/Users/you';
+  const FORBIDDEN_HOME_DIRS = new Set(['desktop', 'documents', 'downloads', 'pictures', 'movies', 'music', 'library', 'applications', 'public', 'sites']);
+  const FORBIDDEN_EXACT = new Set(['/', '/users', '/applications', '/library', '/system', '/volumes', '/private', '/etc', '/usr', '/bin', '/sbin', '/var', '/opt', '/tmp', '/private/tmp', '/private/var', '/private/etc']);
+  const FORBIDDEN_PREFIXES = ['/system/', '/bin/', '/sbin/', '/usr/'];
+  function normPosix(p) {
+    const out = [];
+    for (const seg of p.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') out.pop();
+      else out.push(seg);
+    }
+    return '/' + out.join('/');
+  }
+  function checkDemoDir(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return { ok: true, empty: true, display: '~/.pigeon', resolved: `${DEMO_HOME}/.pigeon` };
+    if (/[\0\r\n]/.test(s)) return { ok: false, error: t('conn.storage.err.invalid') };
+    if (s === '~') return { ok: false, error: t('conn.storage.err.forbidden') };
+    if (!s.startsWith('/') && !s.startsWith('~/')) return { ok: false, error: t('conn.storage.err.notAbsolute') };
+    const resolved = normPosix(s.startsWith('~/') ? `${DEMO_HOME}/${s.slice(2)}` : s);
+    const lower = resolved.toLowerCase(), homeLower = DEMO_HOME.toLowerCase();
+    if (FORBIDDEN_EXACT.has(lower) || FORBIDDEN_PREFIXES.some(p => lower.startsWith(p))) return { ok: false, error: t('conn.storage.err.forbidden') };
+    if (lower === homeLower || homeLower.startsWith(lower + '/')) return { ok: false, error: t('conn.storage.err.forbidden') };
+    if (lower.startsWith(homeLower + '/')) {
+      const rel = lower.slice(homeLower.length + 1);
+      if (!rel.includes('/') && FORBIDDEN_HOME_DIRS.has(rel)) return { ok: false, error: t('conn.storage.err.forbidden') };
+    }
+    const display = resolved === DEMO_HOME ? '~' : resolved.startsWith(DEMO_HOME + '/') ? '~' + resolved.slice(DEMO_HOME.length) : resolved;
+    return { ok: true, empty: false, display, resolved };
+  }
+  function buildDemoStorage() {
+    const cfg = st.SRV?.storage || {};
+    const keepDays = Math.max(1, Math.min(365, Math.round(Number(cfg.keepDays)) || 7));
+    const configuredDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : '';
+    const dataDirDisplay = configuredDataDir || '~/.pigeon';
+    const configuredTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : '';
+    const tmpDirDisplay = configuredTmpDir || `${dataDirDisplay}/tmp`;
+    const imageDir = (st.SRV?.codex?.imageDir && String(st.SRV.codex.imageDir).trim()) || 'assets/generated';
+    return {
+      ok: true,
+      dataDir: dataDirDisplay,
+      dataDirDisplay,
+      defaultDataDir: '~/.pigeon',
+      defaultDataDirDisplay: '~/.pigeon',
+      configuredDataDir,
+      envOverride: false,
+      keepDays,
+      tmpDir: tmpDirDisplay,
+      tmpDirDisplay,
+      configuredTmpDir,
+      wrapper: '~/.pigeon/pigeon-mcp',
+      hookScript: '~/.pigeon/codex-hook.sh',
+      imageDir,
+      items: [
+        { id: 'journal', path: `${dataDirDisplay}/journal.json`, display: `${dataDirDisplay}/journal.json`, size: 48200, files: 1, keep: 'days', keepDays },
+        { id: 'bodies', path: `${dataDirDisplay}/bodies`, display: `${dataDirDisplay}/bodies`, size: 186000, files: 42, keep: 'days', keepDays },
+        { id: 'answers', path: `${dataDirDisplay}/answers`, display: `${dataDirDisplay}/answers`, size: 312000, files: 30, keep: 'days', keepDays },
+        { id: 'trails', path: `${dataDirDisplay}/trails`, display: `${dataDirDisplay}/trails`, size: 1240000, files: 24, keep: 'days', keepDays },
+        { id: 'runs', path: `${dataDirDisplay}/runs`, display: `${dataDirDisplay}/runs`, size: 520000, files: 17, keep: 'days', keepDays },
+        { id: 'tmp', path: tmpDirDisplay, display: tmpDirDisplay, size: 180, files: 1, keep: 'tmp' },
+        { id: 'changes', path: `${dataDirDisplay}/changes`, display: `${dataDirDisplay}/changes`, size: 14800, files: 4, keep: 'entries', maxEntries: 300 },
+        { id: 'images', path: imageDir, display: imageDir, dirs: [`~/Code/site/${imageDir}`], size: 4120000, files: 6, keep: 'forever' },
+      ],
+    };
+  }
+  st.STORAGE ??= buildDemoStorage();
   const end = s => ({ dev: s.dev, agent: s.agent, session: s.id === 'you' ? '' : s.id });
 
   /* ---------- 任务怎么发出去 ---------- */
@@ -121,13 +187,27 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     // 全部暂停 / 继续。继续时把排着的送出去，返回 { paused, sent }
     togglePause() { st.paused.all = !st.paused.all; emit('paused'); return { paused: st.paused.all, sent: st.paused.all ? 0 : resume() }; },
     togglePauseDev(d) { st.paused.dev[d] = !st.paused.dev[d]; emit('paused'); return { paused: st.paused.dev[d], sent: st.paused.dev[d] ? 0 : resume() }; },
-    // 换指挥：{ kind: 'agent', agent, dev } 或 { kind: 'you' }。不能发出的 agent 不行。在路上的任务不受影响
-    setLead(l) {
-      if (!validLead(st, l)) return false;
-      st.lead = l.kind === 'you' ? { kind: 'you' } : { kind: 'agent', agent: l.agent, dev: l.dev };
+    // 指挥：支持多个；同时同步 st.lead 兼容旧读取方
+    setLeads(list) {
+      const next = validLeads(st, list);
+      st.leads = next;
+      st.lead = next.length ? { kind: 'agent', ...next[0] } : { kind: 'you' };
       ui.stage.sel = defaultSel();
       emit('lead', 'ui.stage.sel');
       return true;
+    },
+    toggleLead(agent, dev = st.home) {
+      const cur = leadsOf(st);
+      const on = !isLead(st, agent, dev);
+      if (on && !validLeads(st, [{ agent, dev }]).length) return { ok: false, on: false };
+      const next = on ? [...cur, { agent, dev }] : cur.filter(l => !(l.agent === agent && l.dev === dev));
+      be.setLeads(next);
+      return { ok: true, on };
+    },
+    // 兼容旧的单项设置：{ kind: 'agent', agent, dev } 或 { kind: 'you' }
+    setLead(l) {
+      if (!validLead(st, l)) return false;
+      return be.setLeads(l.kind === 'you' ? [] : [{ agent: l.agent, dev: l.dev }]);
     },
     // 出错的对话重试：那台连不上就还是出错
     retrySession(id) {
@@ -189,7 +269,34 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     openRelay() { return t('demo.relay.cannotOpen'); },
     // 接入页里各 agent 的设置（演示）：只记在页面上，形状和应用的设置文件一样
-    setServer(path, v) { st.SRV = st.SRV && typeof st.SRV === 'object' ? st.SRV : {}; setAt(st.SRV, path, v); emit('SRV'); return null; },
+    setServer(path, v) {
+      if (path[0] === 'storage' && (path[1] === 'dataDir' || path[1] === 'tmpDir')) {
+        const chk = checkDemoDir(v);
+        if (!chk.ok) return Promise.reject(new Error(chk.error));
+      }
+      st.SRV = st.SRV && typeof st.SRV === 'object' ? st.SRV : {};
+      setAt(st.SRV, path, v);
+      if (path[0] === 'storage' || (path[0] === 'codex' && path[1] === 'imageDir')) {
+        st.STORAGE = buildDemoStorage();
+        emit('SRV', 'STORAGE');
+      } else {
+        emit('SRV');
+      }
+      return null;
+    },
+    reloadStorage() { st.STORAGE = buildDemoStorage(); emit('STORAGE'); return st.STORAGE; },
+    moveStorage(to) {
+      const chk = checkDemoDir(to);
+      if (!chk.ok) return { ok: false, error: chk.error };
+      const cur = checkDemoDir(st.SRV?.storage?.dataDir || '');
+      if (cur.resolved === chk.resolved) return { ok: false, error: t('conn.storage.err.same') };
+      st.SRV = st.SRV && typeof st.SRV === 'object' ? st.SRV : {};
+      const val = chk.display === '~/.pigeon' ? '' : String(to || '').trim();
+      setAt(st.SRV, ['storage', 'dataDir'], val);
+      st.STORAGE = buildDemoStorage();
+      emit('SRV', 'STORAGE');
+      return { ok: true, from: cur.display, to: chk.display, toDisplay: chk.display, dataDir: val, moved: 118 };
+    },
     setMcp(client, enable) {
       const M = st.MCP || (st.MCP = { clients: {} }); M.clients = { ...M.clients, [client]: { ...(M.clients?.[client] || {}), installed: !!enable } };
       emit('DEV'); return t(enable ? 'demo.mcp.enabled' : 'demo.mcp.disabled', { name: AG[client === 'deepseek' ? 'dsh' : client]?.name || client });
@@ -250,7 +357,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         }
         w.added = null;
       }
-      if (st.lead.kind === 'agent' && toWire(st.lead.agent) === agent) { st.lead = { kind: 'you' }; emit('lead'); }
+      const curLeads = leadsOf(st);
+      if (curLeads.some(l => toWire(l.agent) === agent)) {
+        const next = curLeads.filter(l => toWire(l.agent) !== agent);
+        st.leads = next;
+        st.lead = next.length ? { kind: 'agent', ...next[0] } : { kind: 'you' };
+        emit('lead');
+      }
       be.reloadAgents(); if (st.CHG) be.loadChanges();
       return { ok: true, agent, results: [] };
     },

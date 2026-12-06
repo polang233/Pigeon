@@ -81,3 +81,22 @@ import Testing
     #expect(throws: (any Error).self) { try InstallPlace.copyIn(base.appendingPathComponent("不存在.app"), to: base.appendingPathComponent("Apps"), name: ".x.app") }
     #expect(!fm.fileExists(atPath: base.appendingPathComponent("Apps/.x.app").path))
 }
+
+/// 自定义数据目录清理：只列清单里 Pigeon 自己的文件和子目录，绝不把目录本身或用户的其他文件放进待删列表
+@Test func dataResetCustomDirOnlyTargetsPigeonEntries() throws {
+    let fm = FileManager.default
+    let home = TestEnv.prepare()
+    let custom = home.appendingPathComponent("custom-reset-\(UUID().uuidString)")
+    try fm.createDirectory(at: custom.appendingPathComponent("bodies"), withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: custom) }
+    try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: custom.appendingPathComponent("journal.json"))
+    try Data("hi".utf8).write(to: custom.appendingPathComponent("bodies/b-1.md"))
+    try Data("mine".utf8).write(to: custom.appendingPathComponent("my-notes.txt"))
+
+    let targets = DataReset.customDataTargets(custom)
+    let names = Set(targets.map(\.lastPathComponent))
+    #expect(names.contains("journal.json"))
+    #expect(names.contains("bodies"))
+    #expect(!names.contains("my-notes.txt"))
+    #expect(!targets.contains { $0.standardizedFileURL == custom.standardizedFileURL })
+}

@@ -2,7 +2,7 @@
 // 0.3a 不存新数据：频道从对话的项目目录推出来。目录名相同的算同一个项目（本机的 ~/Code/pigeon 和 Windows 上的
 // F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。手动拉进来的成员按频道记在 extra 里。
 import { AG, LIVE } from './labels.js';
-import { by, leadSession, keyOf, isYou, canTake } from './names.js';
+import { by, leadSession, leadSessionFor, leadsOf, isLead, keyOf, isYou, canTake } from './names.js';
 import { t, tk, lazy, LANGS, table } from '../i18n.js';
 
 // 目录的最后一段，Windows 路径也认
@@ -25,10 +25,14 @@ export function topOf(st, s) {
   return x;
 }
 
-// 一件任务归哪个频道：看干活的那一方。发件的是你或指挥，就看收件的；收件的是你或指挥（比如回信），就看发件的
+// 一件任务归哪个频道：看干活的那一方。发件的是 Pigeon 或指挥，就看收件的；收件的是 Pigeon 或指挥（比如回信），就看发件的
 export function workerOf(st, t) {
-  const L = leadSession(st), f = by(st, t.from), to = by(st, t.to);
-  const boss = s => !s || s.id === 'you' || (L && topOf(st, s) === L);
+  const f = by(st, t.from), to = by(st, t.to);
+  const boss = s => {
+    if (!s || s.id === 'you') return true;
+    const top = topOf(st, s);
+    return isLead(st, top.agent, top.dev);
+  };
   if (boss(f)) return to;
   if (boss(to)) return f;
   return to;
@@ -51,16 +55,18 @@ export const seqNow = (st, now) => (st.mode === 'live' ? now : st.T.length + 0.5
 //   boss（这个频道里最近一次派活的是谁：对话 id，你派的是 'you'；没派过活就是 lead） }
 // 有活在路上的排最前面
 export function channelsOf(st, extra = {}) {
-  const map = new Map(), L = leadSession(st);
+  const map = new Map(), LS = leadsOf(st), L = leadSession(st);
+  const isLeadSess = s => !!s && s.id !== 'you' && isLead(st, s.agent, s.dev);
+  const leadIds = LS.map(l => leadSessionFor(st, l)?.id).filter(Boolean);
   const get = (key, path) => {
     const id = chanIdOf(key);
-    if (!map.has(id)) map.set(id, { id, key, name: key ? baseName(path) : t('chan.noProject'), paths: [], lead: isYou(st) ? 'you' : L?.id || '', members: [], tasks: [], waiting: 0, running: 0, live: 0, last: 0, boss: '', bossAt: -Infinity });
+    if (!map.has(id)) map.set(id, { id, key, name: key ? baseName(path) : t('chan.noProject'), paths: [], lead: isYou(st) ? 'you' : L?.id || '', leadAgent: LS[0] || null, leads: [...leadIds], recentLead: '', recentLeadAt: -Infinity, members: [], tasks: [], waiting: 0, running: 0, live: 0, last: 0, boss: '', bossAt: -Infinity });
     return map.get(id);
   };
   const join = (c, s) => {
     if (!s || s.id === 'you' || s.relay) return;
     s = topOf(st, s);
-    if (s === L || c.members.includes(s.id)) return;
+    if (s === L || c.leads.includes(s.id) || c.members.includes(s.id)) return;
     c.members.push(s.id);
   };
   const addPath = (c, s) => { const p = cwdOf(st, s); if (p && !c.paths.some(x => x.dev === s.dev && x.path === p)) c.paths.push({ dev: s.dev, path: p }); };
@@ -68,7 +74,8 @@ export function channelsOf(st, extra = {}) {
     if (s.parent || s.relay || !s.cwd) continue;
     const c = get(projectKey(s.cwd), s.cwd);
     addPath(c, s);
-    if (s !== L) join(c, s);
+    if (isLeadSess(s)) { if (!c.leads.includes(s.id)) c.leads.push(s.id); }
+    else join(c, s);
   }
   st.T.forEach((t, i) => {
     const w = workerOf(st, t), cwd = taskCwd(st, t), key = projectKey(cwd);
@@ -77,7 +84,18 @@ export function channelsOf(st, extra = {}) {
     const seq = seqOf(st, t, i);
     c.last = Math.max(c.last, seq);
     // 回信（kind 回信、没有 why）是接活的那方发回来的，不算派活
-    if (!(t.kind === '回信' && !t.why) && seq > c.bossAt) { const f = by(st, t.from); if (f) { c.boss = f.id === 'you' ? 'you' : topOf(st, f).id; c.bossAt = seq; } }
+    if (!(t.kind === '回信' && !t.why)) {
+      const f = by(st, t.from);
+      if (f) {
+        const fid = f.id === 'you' ? 'you' : topOf(st, f).id;
+        if (seq > c.bossAt) { c.boss = fid; c.bossAt = seq; }
+        // 多个指挥时：记下这个频道里最近派过活的那个指挥
+        if (fid !== 'you' && isLeadSess(topOf(st, f)) && seq > c.recentLeadAt) {
+          c.recentLead = fid; c.recentLeadAt = seq;
+          if (!c.leads.includes(fid)) c.leads.unshift(fid);
+        }
+      }
+    }
     join(c, w);
     if (t.state === 'asking') c.waiting++;
     if (LIVE.includes(t.state)) c.live++;
@@ -93,7 +111,13 @@ export function channelsOf(st, extra = {}) {
     if (c) c.waiting++;
   }
   const out = [...map.values()].filter(c => c.key || c.tasks.length);
-  out.forEach(c => { c.boss ||= c.lead; delete c.bossAt; c.running = c.members.filter(id => by(st, id)?.state === 'run').length + (c.lead && by(st, c.lead)?.state === 'run' ? 1 : 0); });
+  out.forEach(c => {
+    if (!isYou(st) && c.recentLead) c.lead = c.recentLead;
+    c.boss ||= c.lead;
+    delete c.bossAt; delete c.recentLeadAt;
+    const seenRun = new Set([...c.members, ...(c.lead && c.lead !== 'you' ? [c.lead] : []), ...c.leads]);
+    c.running = [...seenRun].filter(id => by(st, id)?.state === 'run').length;
+  });
   return out.sort((a, b) => (b.live > 0) - (a.live > 0) || b.last - a.last || a.name.localeCompare(b.name));
 }
 
@@ -196,12 +220,14 @@ export const replyCount = msgs => msgs.filter(m => m.kind === 'reply').length;
 
 // @ 的候选：先是频道里的对话（发给它），再是能接活、还不在频道里的 agent（新开一个对话）。q 是 @ 后面打的字
 export function mentionsOf(st, ch, q = '') {
-  const L = leadSession(st), out = [];
+  const out = [], seen = new Set();
   const ok = s => s && !s.relay && canTake((st.CONN[s.dev] || []).find(c => c.a === s.agent));
-  for (const id of [ch.lead, ...ch.members]) {
+  for (const id of [ch.lead, ...(ch.leads || []), ...ch.members]) {
+    if (!id || id === 'you' || seen.has(id)) continue;
+    seen.add(id);
     const s = by(st, id);
     if (!ok(s)) continue;
-    out.push({ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: s === L, fresh: false });
+    out.push({ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: isLead(st, s.agent, s.dev), fresh: false });
   }
   for (const d of Object.keys(st.DEV)) for (const c of st.CONN[d] || []) {
     if (!canTake(c) || !st.DEV[d]) continue;
@@ -222,11 +248,14 @@ export function mentionAt(text, caret) {
   return { at: i, q };
 }
 
-// 发出去交给谁：选了 @ 的就是那几个；一个都没选就交给指挥（你当指挥、或者指挥没有能接活的对话时，返回空，要你 @ 一个）
+// 发出去交给谁：选了 @ 的就是那几个；一个都没选就交给指挥（多个指挥时交给本频道最近派过活的，没有就第一个；没有 agent 指挥时返回空，要 @ 一个）
 export function targetsOf(st, ch, picks) {
   if (picks.length) return picks;
   const s = ch.lead && ch.lead !== 'you' ? by(st, ch.lead) : null;
-  return s ? [{ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false }] : [];
+  if (s) return [{ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false }];
+  const la = ch.leadAgent;
+  if (la && !isYou(st) && AG[la.agent]) return [{ k: `${la.agent}@${la.dev}`, session: '', agent: la.agent, dev: la.dev, label: AG[la.agent].name, sub: t('common.newSession'), lead: true, fresh: true }];
+  return [];
 }
 
 // 输入框要不要换成草稿，换成什么（null 是不动）：输入法正在组合时不动；只在新挂上（fresh）、草稿被明确清掉（cleared）时换，

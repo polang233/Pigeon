@@ -23,8 +23,13 @@ enum Dispatch {
         /// 在线的 "agent@设备"；nil 表示不限
         var alive: Set<String>?
         var confirmRemote = true
-        /// 当前指挥的 "agent@设备"；用户自己当指挥时是 nil
-        var lead: String?
+        /// 当前指挥列表（"agent@设备"）；用户直接派活时可为空
+        var leads: Set<String> = []
+        /// 兼容旧的单指挥字段
+        var lead: String? {
+            get { leads.first }
+            set { leads = newValue.map { [$0] } ?? [] }
+        }
     }
 
     struct Suggestion: Sendable, Equatable {
@@ -57,8 +62,21 @@ enum Dispatch {
         return key[key.index(after: at)...] == "local"
     }
 
-    static func suggest(text: String, to: String?, _ ctx: Context) -> Suggestion {
-        func isAlive(_ key: String) -> Bool { key == ctx.lead || (ctx.alive?.contains(key) ?? true) }
+    static func suggest(text: String, to: String?, from: String? = nil, _ ctx: Context) -> Suggestion {
+        // 只有发件人就是这个指挥自己、交给自己做时才免确认；
+        // 给了 from 时只认 from 自己（前提是它在指挥列表里）；没给 from 时只有唯一指挥才按它自己算，多个指挥时不代为免确认
+        let selfKey: String? = {
+            if let from, !from.isEmpty {
+                return ctx.leads.contains(from) ? from : nil
+            }
+            return ctx.leads.count == 1 ? ctx.leads.first : nil
+        }()
+        func isAlive(_ key: String) -> Bool {
+            if let from, !from.isEmpty {
+                return key == selfKey || (ctx.alive?.contains(key) ?? true)
+            }
+            return ctx.leads.contains(key) || (ctx.alive?.contains(key) ?? true)
+        }
         var result = Suggestion()
         for rule in ctx.rules where rule.on && matches(text, rule.kw) && isAlive(rule.to) {
             result.rule = rule.id
@@ -67,7 +85,7 @@ enum Dispatch {
                 result.suggested = rule.fb
                 result.fb = true
             }
-            result.ask = result.suggested != ctx.lead && (rule.ask || (!isLocal(result.suggested) && ctx.confirmRemote))
+            result.ask = (selfKey != result.suggested) && (rule.ask || (!isLocal(result.suggested) && ctx.confirmRemote))
             break
         }
         if let to, !to.isEmpty {
@@ -78,13 +96,62 @@ enum Dispatch {
         return result
     }
 
-    /// 设置里的 `lead` 换成 "agent@设备"：没写就是本机的 Claude Code，用户自己当指挥是 nil
-    static func leadKey(settings: [String: Any]) -> String? {
+    /// 设置里的 `leads`（数组，兼容旧的单 `lead`）换成 "agent@设备" 列表；没写就是本机的 Claude Code
+    static func leadKeys(settings: [String: Any]) -> [String] {
+        if let list = settings["leads"] as? [[String: Any]] {
+            var seen = Set<String>()
+            var out: [String] = []
+            for item in list {
+                guard let raw = item["agent"] as? String, !raw.isEmpty, raw != "you" else { continue }
+                let a = raw == "dsh" ? "deepseek" : raw
+                let loft = (item["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
+                let k = "\(a)@\(loft)"
+                if seen.insert(k).inserted { out.append(k) }
+            }
+            return out
+        }
         let lead = settings["lead"] as? [String: Any] ?? [:]
-        if (lead["kind"] as? String) == "you" { return nil }
+        if (lead["kind"] as? String) == "you" { return [] }
         let agent = (lead["agent"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
         let loft = (lead["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
-        return "\(agent == "dsh" ? "deepseek" : agent)@\(loft)"
+        return ["\(agent == "dsh" ? "deepseek" : agent)@\(loft)"]
+    }
+
+    /// 兼容旧的单指挥查询：返回第一个指挥
+    static func leadKey(settings: [String: Any]) -> String? {
+        leadKeys(settings: settings).first
+    }
+
+    /// 设置里明确写出的指挥数组（写进 dispatch.json 用，保留 place；既没写 leads 也没写 lead 时为空，不给 MCP 凭空多出免确认指挥）
+    static func leadsJSON(settings: [String: Any]) -> [[String: String]] {
+        if let list = settings["leads"] as? [[String: Any]] {
+            var seen = Set<String>()
+            var out: [[String: String]] = []
+            for item in list {
+                guard let raw = item["agent"] as? String, !raw.isEmpty, raw != "you" else { continue }
+                let a = raw == "dsh" ? "deepseek" : raw
+                let loft = (item["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
+                let place = (item["place"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let k = "\(a)@\(loft):\(place)"
+                if seen.insert(k).inserted {
+                    var d = ["agent": a, "loft": loft]
+                    if !place.isEmpty { d["place"] = place }
+                    out.append(d)
+                }
+            }
+            return out
+        }
+        if let lead = settings["lead"] as? [String: Any] {
+            if (lead["kind"] as? String) == "you" { return [] }
+            guard let raw = lead["agent"] as? String, !raw.isEmpty, raw != "you" else { return [] }
+            let a = raw == "dsh" ? "deepseek" : raw
+            let loft = (lead["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
+            let place = (lead["place"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var d = ["agent": a, "loft": loft]
+            if !place.isEmpty { d["place"] = place }
+            return [d]
+        }
+        return []
     }
 
     /// 读设置里的 `dispatch.rules`
@@ -98,10 +165,10 @@ enum Dispatch {
         }
     }
 
-    /// 生成写进 `~/.pigeon/dispatch.json` 供 Claude Code 读取的派活建议文本，脱离主窗口 WebView 也能独立计算。
+    /// 生成写进 `~/.pigeon/dispatch.json` 供指定指挥读取的派活建议文本，脱离主窗口 WebView 也能独立计算。
     static func promptText(settings: [String: Any], alive: Set<String>, quota: [String: Double] = [:],
-                           low: Double? = nil, loftNames: [String: String] = [:]) -> String {
-        guard let me = leadKey(settings: settings) else { return "" }
+                           low: Double? = nil, loftNames: [String: String] = [:], forLead: String? = nil) -> String {
+        guard let me = forLead ?? leadKey(settings: settings) else { return "" }
         let devices = settings["devices"] as? [String: Any] ?? [:]
         let customNames = devices["names"] as? [String: String] ?? [:]
         let post = settings["post"] as? [String: Any] ?? [:]
@@ -121,7 +188,7 @@ enum Dispatch {
             }
         }
         func nameOf(_ key: String) -> String {
-            if key == "you" { return "你" }
+            if key == "you" { return "Pigeon" }
             let parts = key.split(separator: "@", maxSplits: 1).map(String.init)
             let a = parts.first ?? key
             let d = parts.count > 1 ? parts[1] : "local"
@@ -168,6 +235,7 @@ enum Dispatch {
     /// 网页用 `PUT /api/dispatch` 推来的东西，放在内存里
     struct Input: Sendable {
         var text = ""
+        var texts: [String: String] = [:]
         var low: Double?
         var quota: [String: Double] = [:]
         var alive: Set<String>?
@@ -175,6 +243,9 @@ enum Dispatch {
         init() {}
         init?(_ obj: [String: Any]) {
             text = obj["text"] as? String ?? ""
+            if let ts = obj["texts"] as? [String: Any] {
+                for (k, v) in ts { if let s = v as? String { texts[k] = s } }
+            }
             low = (obj["low"] as? NSNumber)?.doubleValue
             if let q = obj["quota"] as? [String: Any] {
                 for (k, v) in q { if let n = v as? NSNumber { quota[k] = n.doubleValue } }
@@ -187,6 +258,6 @@ enum Dispatch {
         let lowSetting = ((settings["quota"] as? [String: Any])?["low"] as? NSNumber)?.doubleValue
         let confirm = (settings["post"] as? [String: Any])?["confirmRemote"] as? Bool
         return Context(rules: rules(from: settings), low: input.low ?? lowSetting ?? 20, quota: input.quota,
-                       alive: input.alive, confirmRemote: confirm != false, lead: leadKey(settings: settings))
+                       alive: input.alive, confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings)))
     }
 }

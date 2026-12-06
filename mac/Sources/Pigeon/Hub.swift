@@ -288,6 +288,12 @@ final class Hub: @unchecked Sendable {
             handleDataReset(req, conn: conn, keepAlive: keepAlive)
         case (_, "/api/data"), (_, "/api/data/reset"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("GET", "/api/storage"):
+            performPigeonJSON(["data", "storage"]) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+        case ("POST", "/api/storage/move"):
+            handleStorageMove(req, conn: conn, keepAlive: keepAlive)
+        case (_, "/api/storage"), (_, "/api/storage/move"):
+            methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/mcp"):
             respondJSON(conn, MCPInstall.body(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()), keepAlive: keepAlive)
         case ("POST", "/api/mcp"):
@@ -427,7 +433,26 @@ final class Hub: @unchecked Sendable {
 
     // MARK: 设置
 
+    /// 保存设置前校验 storage.dataDir 和 storage.tmpDir（仅在变更时校验，不合格就拒绝并说明原因）
+    private static func validateStorageSettings(current: [String: Any], next: [String: Any]) -> String? {
+        let cs = current["storage"] as? [String: Any] ?? [:]
+        let ns = next["storage"] as? [String: Any] ?? [:]
+        for (key, kind) in [("dataDir", "dataDir"), ("tmpDir", "tmpDir")] {
+            guard let nv = ns[key] as? String else { continue }
+            let cv = cs[key] as? String ?? ""
+            if nv != cv {
+                let check = Paths.validateStorageDir(nv, checkContents: true, kind: kind)
+                if !check.ok { return check.error }
+            }
+        }
+        return nil
+    }
+
     private func handleSaveSettings(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
+        if let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any],
+           let err = Self.validateStorageSettings(current: Settings.object(), next: obj) {
+            return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)
+        }
         do {
             try Settings.save(req.body)
         } catch {
@@ -449,6 +474,12 @@ final class Hub: @unchecked Sendable {
         guard let patch = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] else {
             conn.respond(status: 400, body: Data("设置必须是一个 JSON 对象".utf8), contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
             return
+        }
+        let cur = Settings.object()
+        var preview = cur
+        Settings.merge(&preview, patch: patch)
+        if let err = Self.validateStorageSettings(current: cur, next: preview) {
+            return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)
         }
         do {
             let body = try Settings.update { Settings.merge(&$0, patch: patch) }

@@ -1,7 +1,7 @@
 // 分派规则怎么判、写进指挥提示里的原文。纯函数，不碰 DOM（测试见 test/route.test.mjs）。
 // 规则是给指挥看的建议：从上到下找第一条命中的；交给的那家额度低于 st.LOW 时，按“额度不够时”那一栏改派。
 // 交给的正好是指挥自己：这条的意思是“指挥自己做”，不派出去，也不问用户（提示里写成“你自己做”）。
-import { agOf, dvOf, isYou, askOn, nameOf, promptName, canTake, leadKey } from './names.js';
+import { agOf, dvOf, isYou, askOn, nameOf, promptName, canTake, leadKeys, isLeadKey } from './names.js';
 import { t } from '../i18n.js';
 
 // 预置的七条规则（backend/adapt.js 的 seedRules 写进设置的）在设置里存的是简体原文，写进指挥提示的也是它。
@@ -28,50 +28,67 @@ export const lowQ = (st, k) => qLeft(st, k) != null && qLeft(st, k) < st.LOW;
 export const targets = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] || []).filter(canTake).map(c => `${c.a}@${d}`));
 // 能把活交给它：设备还在，它开着、能接收
 export const takes = (st, k) => !!k && !!st.DEV[dvOf(k)] && (st.CONN[dvOf(k)] || []).some(c => c.a === agOf(k) && canTake(c));
-// 是不是指挥自己（你自己当指挥时没有这回事）
-export const isSelf = (st, k) => !!k && st.lead?.kind === 'agent' && k === leadKey(st);
-// 规则里交给的那家还算不算数：能接收的，或者就是指挥自己（自己做）。设备移除了、关了、不能接收又不是指挥，就不算
-export const alive = (st, k) => takes(st, k) || (isSelf(st, k) && !!st.DEV[dvOf(k)]);
+// 是不是发件人这个指挥自己：传 forLead 时只认 forLead 自己（且必须在指挥里）；没传时只有唯一指挥才算自己，多个指挥时不代为免确认
+export const selfLead = (st, forLead = '') => {
+  if (forLead) return isLeadKey(st, forLead) ? forLead : '';
+  const ls = leadKeys(st);
+  return ls.length === 1 ? ls[0] : '';
+};
+export const isSelf = (st, k, forLead = '') => {
+  const me = selfLead(st, forLead);
+  return !!k && !!me && k === me;
+};
+// 规则里交给的那家还算不算数：能接收的，或者就是发件人指挥自己（没传 forLead 时任一指挥也算可展示）。设备移除了、关了、不能接收又不是指挥，就不算
+export const alive = (st, k, forLead = '') => {
+  if (takes(st, k)) return true;
+  if (forLead) return isSelf(st, k, forLead) && !!st.DEV[dvOf(k)];
+  return isLeadKey(st, k) && !!st.DEV[dvOf(k)];
+};
 
 // 一句任务走一遍规则，记下每一条是怎么判的：off 关着、miss 没命中、gone 交给的不在了、hit 命中、fb 命中但额度不够改派
-export function routeOf(st, text) {
+export function routeOf(st, text, forLead = '') {
   const steps = [];
   for (const r of st.RULES) {
     if (!r.on) { steps.push({ r, st: 'off' }); continue; }
     const re = kwRe(r);
     if (!re || !re.test(text)) { steps.push({ r, st: 'miss' }); continue; }
-    if (!alive(st, r.to)) { steps.push({ r, st: 'gone' }); continue; }
-    if (lowQ(st, r.to) && alive(st, r.fb)) { steps.push({ r, st: 'fb' }); return { r, to: r.fb, fb: true, steps }; }
+    if (!alive(st, r.to, forLead)) { steps.push({ r, st: 'gone' }); continue; }
+    if (lowQ(st, r.to) && alive(st, r.fb, forLead)) { steps.push({ r, st: 'fb' }); return { r, to: r.fb, fb: true, steps }; }
     steps.push({ r, st: 'hit' });
     return { r, to: r.to, low: lowQ(st, r.to), steps };
   }
   return { r: null, steps };
 }
 
-// 发之前要不要问用户：规则写了问，或者交给别的电脑（不在本机）、并且协作的规矩里“跨设备发送前先问我”开着。指挥自己做的不发，不问
-export const asks = (st, r, k) => !isSelf(st, k) && (!!r.ask || (dvOf(k) !== st.home && askOn(st, 'cross')));
+// 发之前要不要问用户：规则写了问，或者交给别的电脑（不在本机）、并且协作的规矩里“跨设备发送前先问我”开着。
+// 只在“发的人就是这个指挥自己、交给自己做”时才不问；目标恰好是另一个指挥时不能丢掉 ask
+export const asks = (st, r, k, forLead = '') => !isSelf(st, k, forLead) && (!!r.ask || (dvOf(k) !== st.home && askOn(st, 'cross')));
 
 // 契约里 POST /api/dispatch/suggest 的回答：{ rule, suggested, fb, ask }，给了 to 才有 kind（rule、quota、override、lead）。
 // 应用那边跑同一份用例 tests/fixtures/dispatch-cases.json
-export function suggest(st, text, to) {
-  const res = routeOf(st, text);
-  const out = res.r ? { rule: res.r.id, suggested: res.to, fb: !!res.fb, ask: asks(st, res.r, res.to) } : { rule: '', suggested: '', fb: false, ask: false };
+export function suggest(st, text, to, from = '') {
+  const res = routeOf(st, text, from);
+  const out = res.r ? { rule: res.r.id, suggested: res.to, fb: !!res.fb, ask: asks(st, res.r, res.to, from) } : { rule: '', suggested: '', fb: false, ask: false };
   if (to) out.kind = !res.r ? 'lead' : res.to === to ? (res.fb ? 'quota' : 'rule') : 'override';
   return out;
 }
 
 // 写进指挥提示里的原文。指挥每开新一轮时更新一次，额度变了、规矩改了也跟着变。
-// 你自己当指挥时没有提示可写，返回 null；没有一条开着、能交出去的规则时返回空串（不往提示里写）
-export function promptText(st) {
-  if (isYou(st)) return null;
-  // 提示是写给指挥看的：交给它自己的写成“你自己做”
-  const who = k => (isSelf(st, k) ? '你自己做' : promptName(st, k));
-  const lines = st.RULES.filter(r => r.on && r.when && alive(st, r.to)).map(r => {
-    const self = isSelf(st, r.to);
+// 没有 agent 指挥时没有提示可写，返回 null；没有一条开着、能交出去的规则时返回空串（不往提示里写）。
+// forLead 指定写给哪一个指挥（agent@设备）：多个指挥时每个指挥各自的“你自己做”不同
+export function promptText(st, forLead = '') {
+  const me = forLead || leadKeys(st)[0] || '';
+  if (!me) return null;
+  const selfOf = k => isSelf(st, k, me);
+  const ok = k => alive(st, k, me);
+  // 提示是写给这个指挥看的：交给它自己的写成“你自己做”
+  const who = k => (selfOf(k) ? '你自己做' : promptName(st, k));
+  const lines = st.RULES.filter(r => r.on && r.when && ok(r.to)).map(r => {
+    const self = selfOf(r.to);
     let v = `- ${r.when} → ${self ? '你自己做，不用交出去' : promptName(st, r.to)}`;
-    if (lowQ(st, r.to)) v += alive(st, r.fb) ? `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%，先${isSelf(st, r.fb) ? '你自己做' : `交给 ${who(r.fb)}`}` : `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%`;
-    else if (isSelf(st, r.fb)) v += '。它额度不够时你自己做';
-    if (asks(st, r, r.to)) v += '。发之前要用户确认';
+    if (lowQ(st, r.to)) v += ok(r.fb) ? `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%，先${selfOf(r.fb) ? '你自己做' : `交给 ${who(r.fb)}`}` : `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%`;
+    else if (selfOf(r.fb)) v += '。它额度不够时你自己做';
+    if (asks(st, r, r.to, me)) v += '。发之前要用户确认';
     if (r.must) v += self ? '。照做：这类活你自己做，除非用户明确说要交出去' : '。照做：用户的话里出现这类活就交给它，除非用户明确说不要';
     return v;
   });
@@ -83,6 +100,8 @@ export function promptText(st) {
     if (askOn(st, 'split')) ask.push('- 一次拆成 3 件以上同时派出时，Pigeon 会先问用户');
     if (askOn(st, 'relay')) ask.push('- 接活的 agent 再往下转派时，Pigeon 会先问用户');
   }
-  const must = st.RULES.some(r => r.on && r.when && r.must && alive(st, r.to));
+  const must = st.RULES.some(r => r.on && r.when && r.must && ok(r.to));
   return `派活建议（Pigeon 写进来的${must ? '。标了“照做”的要照做，其余只是建议，由你判断' : '，只是建议，最后由你判断'}）：\n${lines.join('\n')}\n- 其他的你自己做，或者自己决定交给谁${ask.length ? '\n' + ask.join('\n') : ''}\n派活时附一句理由；没照上面的建议做，也说明为什么。`;
 }
+// 每个指挥各自的提示原文：{ "claude@local": "…", "codex@local": "…" }
+export const promptTexts = st => Object.fromEntries(leadKeys(st).map(k => [k, promptText(st, k) || '']));

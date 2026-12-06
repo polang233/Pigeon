@@ -10,8 +10,114 @@ import { execFileSync } from 'node:child_process';
 import { normRelay } from './relays.mjs';
 
 export const HOME = os.homedir();
+// 用户主目录下不能直接拿来当数据目录的顶层文件夹本身（不拦它们里面的子目录）
+const FORBIDDEN_HOME_DIRS = new Set([
+  'desktop', 'documents', 'downloads', 'pictures', 'movies', 'music', 'library', 'applications', 'public', 'sites',
+]);
+// 不能拿来当数据目录的系统顶层路径本身
+const FORBIDDEN_EXACT = new Set([
+  '/', '/users', '/applications', '/library', '/system', '/volumes', '/private', '/etc', '/usr', '/bin', '/sbin',
+  '/var', '/opt', '/tmp', '/private/tmp', '/private/var', '/private/etc',
+]);
+// 系统只读/核心目录及其下面一律拒绝
+const FORBIDDEN_PREFIXES = ['/system/', '/bin/', '/sbin/', '/usr/'];
+// 已有目录里看到这些文件（或目录里全是 Pigeon 的子目录）就认成是 Pigeon 数据目录
+export const PIGEON_MARKER_FILES = ['journal.json', 'lofts.json', 'dispatch.json', 'mcp-seen.json', 'reads.jsonl', 'pigeon-mcp', 'codex-hook.sh'];
+export const PIGEON_KNOWN_ENTRIES = new Set([
+  ...PIGEON_MARKER_FILES,
+  'bodies', 'answers', 'trails', 'runs', 'running', 'changes', 'tmp', 'models', 'journal.json.lock',
+]);
+
+// 校验数据目录 / 临时目录。Node 与 Swift（mac/Sources/Pigeon/Paths.swift）跑同一份用例 tests/fixtures/storage-path-cases.json。
+// kind: 'dataDir' | 'tmpDir'；checkContents 为真时会查磁盘上的已有目录是否为空或已有 Pigeon 文件。
+export function validateStorageDir(raw, { home = HOME, checkContents = false, kind = 'dataDir' } = {}) {
+  const s = String(raw ?? '').trim();
+  if (!s) return { ok: true, empty: true, resolved: '' };
+  if (/[\0\r\n]/.test(s)) return { ok: false, code: 'invalid', error: '目录路径不能包含控制字符或换行。' };
+  if (s === '~') return { ok: false, code: 'forbidden', error: '不能把用户主目录（~）本身当成数据目录。' };
+  if (s.startsWith('~') && !s.startsWith('~/')) {
+    return { ok: false, code: 'not_absolute', error: '目录必须写绝对路径（以 / 开头）或以 ~/ 开头，不支持 ~user/ 写法。' };
+  }
+  if (!s.startsWith('/') && !s.startsWith('~/')) {
+    return { ok: false, code: 'not_absolute', error: '目录必须写绝对路径（以 / 开头）或以 ~/ 开头，不能用相对路径。' };
+  }
+  const resolvedHome = path.resolve(home);
+  const expanded = s.startsWith('~/') ? path.join(resolvedHome, s.slice(2)) : s;
+  const resolved = path.resolve(expanded);
+  const lower = resolved.toLowerCase();
+  const homeLower = resolvedHome.toLowerCase();
+
+  if (FORBIDDEN_EXACT.has(lower) || FORBIDDEN_PREFIXES.some(p => lower.startsWith(p))) {
+    return { ok: false, code: 'forbidden', error: `不能把系统目录本身（${resolved}）当成数据目录，请指定专门的子目录。` };
+  }
+  if (lower === homeLower || homeLower.startsWith(lower + '/')) {
+    return { ok: false, code: 'forbidden', error: '不能把用户主目录（HOME）或其上级目录当成数据目录。' };
+  }
+  if (lower.startsWith(homeLower + '/')) {
+    const rel = lower.slice(homeLower.length + 1);
+    if (!rel.includes('/') && FORBIDDEN_HOME_DIRS.has(rel)) {
+      return { ok: false, code: 'forbidden', error: `不能直接把 ${s} 本身当成数据目录，请在其下建专门的子目录（如 ${s.replace(/\/+$/, '')}/pigeon）。` };
+    }
+  }
+
+  if (checkContents) {
+    let st;
+    try { st = fs.statSync(resolved); } catch (e) {
+      if (e.code === 'ENOENT') return { ok: true, empty: false, resolved };
+      return { ok: false, code: 'io', error: `读不了这个目录：${e.message}` };
+    }
+    if (!st.isDirectory()) {
+      return { ok: false, code: 'not_directory', error: `这个路径已存在且不是文件夹：${resolved}` };
+    }
+    let names;
+    try { names = fs.readdirSync(resolved).filter(n => n !== '.DS_Store'); } catch (e) {
+      return { ok: false, code: 'io', error: `读不了目录里的内容：${e.message}` };
+    }
+    if (names.length > 0) {
+      if (kind === 'tmpDir') {
+        const okTmp = names.every(n => n === 'agy-resume.command');
+        if (!okTmp) {
+          return { ok: false, code: 'not_empty', error: `临时目录里已有其他文件（${resolved}），请换一个空目录或新目录。` };
+        }
+      } else {
+        const hasMarker = PIGEON_MARKER_FILES.some(m => names.includes(m));
+        const allOurs = names.every(n => PIGEON_KNOWN_ENTRIES.has(n));
+        if (!hasMarker && !allOurs) {
+          return { ok: false, code: 'not_empty', error: `目标目录不为空且里面没有 Pigeon 的文件（${resolved}），请选一个空目录或新目录。` };
+        }
+      }
+    }
+  }
+  return { ok: true, empty: false, resolved };
+}
+
+export const expandHome = p => {
+  const s = String(p || '').trim();
+  if (!s) return '';
+  if (s === '~') return HOME;
+  if (s.startsWith('~/')) return path.join(HOME, s.slice(2));
+  return path.resolve(s);
+};
 export const port = () => Number(process.env.PIGEON_PORT || 47321);
-export const pigeonDir = () => process.env.PIGEON_HOME || path.join(HOME, '.pigeon');
+// 入口脚本（pigeon-mcp、codex-hook.sh）固定留在 ~/.pigeon（测试里设了 PIGEON_HOME 时走 PIGEON_HOME），不跟着 storage.dataDir 搬走
+export const entryDir = () => (process.env.PIGEON_HOME ? process.env.PIGEON_HOME : path.join(HOME, '.pigeon'));
+export const pigeonDir = () => {
+  if (process.env.PIGEON_HOME) return process.env.PIGEON_HOME;
+  const cfg = storageConfig().dataDir;
+  if (cfg) {
+    const v = validateStorageDir(cfg);
+    if (v.ok && v.resolved) return v.resolved;
+  }
+  return path.join(HOME, '.pigeon');
+};
+export const tmpDir = () => {
+  const cfg = storageConfig().tmpDir;
+  if (cfg) {
+    const v = validateStorageDir(cfg, { kind: 'tmpDir' });
+    if (v.ok && v.resolved) return v.resolved;
+  }
+  return path.join(pigeonDir(), 'tmp');
+};
 export const codexHome = () => process.env.CODEX_HOME || path.join(HOME, '.codex');
 export const journalFile = () => path.join(pigeonDir(), 'journal.json');
 export const loftsFile = () => path.join(pigeonDir(), 'lofts.json');
@@ -43,7 +149,7 @@ export const isBand = s => /^b-[0-9a-f]{10}$/.test(String(s || ''));
 
 /* ---------- 参数 ---------- */
 // --k v / --k=v / --flag / -n 20 / -- 后面整体算正文。flags 里列的键永远是开关，不吃后面的参数。
-export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin', 'force', 'probe'];
+export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin', 'force', 'probe', 'default'];
 export function parseArgs(argv, flags = BOOL_FLAGS) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -112,7 +218,21 @@ export const timeoutMinFor = (kind, codex = {}) => {
 };
 // crossTimeoutSec：跨设备发送等用户确认多少秒；pauseMaxMin：暂停时一条消息最多排多久（插件自己的约定，见 post.mjs）
 export const POST_DEFAULTS = { relayThread: '', relayByHost: {}, relayUsed: [], maxHops: 10, waitTimeoutMin: 10, confirmRemote: true, askRelay: true, crossTimeoutSec: 90, pauseMaxMin: 120 };
+export const STORAGE_DEFAULTS = { dataDir: '', keepDays: 7, tmpDir: '' };
 export const SECRETS_MODES = ['warn', 'mask', 'off'];
+
+export const clampKeepDays = v => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= 1 ? Math.min(365, n) : STORAGE_DEFAULTS.keepDays;
+};
+export function storageConfig(raw = readSettingsFile().raw) {
+  const s = raw && typeof raw === 'object' && raw.storage && typeof raw.storage === 'object' ? raw.storage : {};
+  return {
+    dataDir: typeof s.dataDir === 'string' ? s.dataDir.trim() : '',
+    keepDays: clampKeepDays(s.keepDays),
+    tmpDir: typeof s.tmpDir === 'string' ? s.tmpDir.trim() : '',
+  };
+}
 
 export function readSettingsFile() {
   for (const f of settingsFiles()) {
@@ -145,7 +265,8 @@ export async function loadSettings() {
   normRelay(post);
   const mode = raw && raw.secrets && raw.secrets.mode;
   const secrets = { mode: SECRETS_MODES.includes(mode) ? mode : 'warn' };
-  return { codex: { ...CODEX_DEFAULTS, ...((raw && raw.codex) || {}) }, post, secrets, raw: raw || {}, source, appOnline: !!r };
+  const storage = storageConfig(raw);
+  return { codex: { ...CODEX_DEFAULTS, ...((raw && raw.codex) || {}) }, post, secrets, storage, raw: raw || {}, source, appOnline: !!r };
 }
 
 const isPlainObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -163,16 +284,30 @@ export function diffObj(a, b) {
 }
 
 // 改一处设置。应用开着时算差异走 PATCH（应用负责合并、写文件和广播，避免盖掉并发改动）；没开时直接改设置文件。
+function checkStoragePatch(cur, next) {
+  const cs = (cur && cur.storage) || {}, ns = (next && next.storage) || {};
+  if (typeof ns.dataDir === 'string' && ns.dataDir !== cs.dataDir) {
+    const v = validateStorageDir(ns.dataDir, { checkContents: true, kind: 'dataDir' });
+    if (!v.ok) return v.error;
+  }
+  if (typeof ns.tmpDir === 'string' && ns.tmpDir !== cs.tmpDir) {
+    const v = validateStorageDir(ns.tmpDir, { checkContents: true, kind: 'tmpDir' });
+    if (!v.ok) return v.error;
+  }
+  return '';
+}
 export async function patchSettings(mutate) {
   const r = await request('GET', '/api/settings');
   if (r && r.status === 200 && r.json && typeof r.json === 'object') {
     const cur = r.json, next = structuredClone(cur);
     mutate(next);
+    const err = checkStoragePatch(cur, next);
+    if (err) return { ok: false, where: 'Pigeon 应用', error: err };
     const patch = diffObj(cur, next);
     if (!patch) return { ok: true, where: 'Pigeon 应用' };
     const w = await request('PATCH', '/api/settings', patch, 2000);
     if (w && w.status === 200) return { ok: true, where: 'Pigeon 应用' };
-    return { ok: false, where: 'Pigeon 应用', error: '应用拒绝保存设置' };
+    return { ok: false, where: 'Pigeon 应用', error: (w && w.json && w.json.error) || '应用拒绝保存设置' };
   }
   const files = settingsFiles();
   const target = files[0];
@@ -183,8 +318,11 @@ export async function patchSettings(mutate) {
   let raw = f.ok && f.data && typeof f.data === 'object' && !Array.isArray(f.data) ? f.data : null;
   if (!raw && f.ok) return { ok: false, where: target, error: `设置文件的内容不对，没有改动：${target}` };
   raw = raw || {};
+  const before = structuredClone(raw);
   if (raw.version == null) raw.version = 1;
   mutate(raw);
+  const err = checkStoragePatch(before, raw);
+  if (err) return { ok: false, where: target, error: err };
   writeJsonAtomic(target, raw);
   return { ok: true, where: target };
 }
@@ -329,20 +467,65 @@ export function normalizeAgentName(v) {
   return SENDER_AGENTS[s] || canonId(s) || '';
 }
 
-// 发件人：优先认 PIGEON_FROM_AGENT（统一 MCP 等渠道），其次在 Claude Code 里跑时是 claude，否则当成用户自己。
+// 指挥列表：优先读 settings.leads（数组）；没有时从旧的 settings.lead 迁移（kind === 'you' 迁成空数组）。
+// 设置里既没有 leads 也没有 lead 时返回空数组：默认不凭空多出一个免确认的指挥。
+export function leadsFromSettings(raw) {
+  if (Array.isArray(raw?.leads)) {
+    const seen = new Set(), out = [];
+    for (const x of raw.leads) {
+      if (!x || typeof x !== 'object') continue;
+      const agent = normalizeAgentName(x.agent), loft = String(x.loft || LOCAL);
+      const place = typeof x.place === 'string' ? x.place.trim() : '';
+      const k = `${agent}@${loft}:${place}`;
+      if (!agent || agent === 'you' || seen.has(k)) continue;
+      seen.add(k);
+      out.push(place ? { agent, loft, place } : { agent, loft });
+    }
+    return out;
+  }
+  const lead = raw && raw.lead;
+  if (lead && typeof lead === 'object') {
+    if (lead.kind === 'you') return [];
+    const agent = normalizeAgentName(lead.agent || '');
+    if (!agent || agent === 'you') return [];
+    const place = typeof lead.place === 'string' ? lead.place.trim() : '';
+    return [place ? { agent, loft: String(lead.loft || LOCAL), place } : { agent, loft: String(lead.loft || LOCAL) }];
+  }
+  return [];
+}
+// 判某个发件人是不是明确勾选的指挥：
+// - 经 MCP 来且身份只来自握手自报（handshake / unknown）一律不算
+// - 指挥项带了 place 时必须匹配接入位置；claude 有插件和桌面应用两处，没写 place: 'desktop' 时经 MCP 连的 Claude 桌面应用不算免确认的指挥
+export function isLeadAgent(raw, agent, loft = LOCAL, { viaMcp = false, place = '', source = '' } = {}) {
+  const a = normalizeAgentName(agent);
+  if (!a || a === 'you') return false;
+  if (viaMcp && (source === 'handshake' || source === 'unknown')) return false;
+  return leadsFromSettings(raw).some(l => {
+    if (l.agent !== a || (l.loft && l.loft !== loft)) return false;
+    if (l.place) return !!place && l.place === place;
+    if (a === 'claude' && viaMcp) return false;
+    return true;
+  });
+}
+
+// 发件人：优先认 PIGEON_FROM_AGENT（统一 MCP 等渠道），其次在 Claude Code 里跑时是 claude，否则当成 Pigeon（用户）。
 // cwd 是发件那个对话的项目目录，应用按它把消息归进频道。
-// 这条算不算“接活的 agent 往下转派”：发件人是 Claude Code、你自己以外的 agent，又不是设置里的指挥。
-// 经统一 MCP 来的（PIGEON_VIA_MCP）一律不当成你自己：认不出是哪家 agent 时发件人记成 you，也要先问。
+// 这条算不算“接活的 agent 往下转派”：发件人是 Claude Code（经插件）、Pigeon 以外的 agent，又不在明确勾选的指挥列表里。
+// 经统一 MCP 来的（PIGEON_VIA_MCP）一律不当成 Pigeon 自己：认不出或只靠握手自报的客户端名，都不能免确认。
 export function isRelayFrom(from, raw) {
   const a = from && from.agent;
   if (!a) return false;
   const viaMcp = process.env.PIGEON_VIA_MCP === '1';
-  // Claude Code 经插件发的照旧不问；经 MCP 来的 Claude（桌面应用）和别家一样看是不是指挥
+  const source = process.env.PIGEON_FROM_SOURCE || '';
+  const place = process.env.PIGEON_FROM_PLACE || '';
+  // Claude Code 经插件发的照旧不问；经 MCP 来的 Claude（桌面应用）必须明确勾了该位置才免确认
   if (a === 'claude' && !viaMcp) return false;
   if (a === 'you') return viaMcp;
-  const lead = raw && raw.lead;
-  if (lead && lead.kind === 'agent' && normalizeAgentName(lead.agent) === a && (!lead.loft || lead.loft === LOCAL)) return false;
-  // 接入页里这一家设成了“直接派，不用问”
+  // 只凭 MCP 握手自报客户端名（没有配置里写死的 --client）一律先问，不免确认
+  if (viaMcp && (source === 'handshake' || source === 'unknown')) return true;
+  // 是明确勾选的指挥（且位置对得上）：直接派，不用先问
+  if (isLeadAgent(raw, a, LOCAL, { viaMcp, place, source })) return false;
+  // 不是指挥：看它自己在接入页里的设置（默认先问，设成 yes 才直接派）
   if (viaMcp && raw?.agents?.[a]?.mcp?.send === 'yes') return false;
   return true;
 }

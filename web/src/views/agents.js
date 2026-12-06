@@ -6,6 +6,7 @@
 import { html, raw, bool, fill } from '../html.js';
 import { icon, brand } from '../icons.js';
 import { AG, catText } from '../core/labels.js';
+import { isLead, canLead } from '../core/names.js';
 import { lineDiff, hunks, diffCount } from '../core/diff.js';
 import { whenZh } from '../core/time.js';
 import { registerAll } from '../actions.js';
@@ -141,18 +142,19 @@ export function removeAskHTML(f) {
   if (!f || ui.conn.rmag !== f.id) return '';
   const files = filePlaces(f).filter(p => p.st?.present).map(p => p.file);
   const ask = files.length ? fill(t('agents.remove.askFiles', { name: f.name }), { files: html`<span class="mono">${files.join(t('common.listSep'))}</span>` }) : t('agents.remove.askNoFiles', { name: f.name });
-  return html`<div class="rmask" role="alert"><p>${ask}${st.lead?.agent === f.a ? t('agents.remove.leadNote') : ''}</p>
+  return html`<div class="rmask" role="alert"><p>${ask}${isLead(st, f.a, st.home) ? t('agents.remove.leadNote') : ''}</p>
     <span><button class="btn danger sm" type="button" data-action="ag-rm-ok" data-id="${f.id}">${t('agents.remove.ok')}</button><button class="ghost sm" type="button" data-action="ag-rm" data-id="">${t('common.cancel')}</button></span></div>`;
 }
 
-// 更多设置里的一块：能不能派活、能不能读别家的对话
+// 更多设置里的一块：能不能派活、能不能读别家的对话、是不是指挥
 export function prefsHTML(f) {
   if (!f) return '';
   const lb = (text, tip) => html`<span class="lb" data-tip="${tip}">${text}</span>`;
+  const on = isLead(st, f.a, st.home), can = on || canLead(st, f.a, st.home);
   return html`<h4>${t('agents.prefs.title')}</h4>
     ${lb(t('agents.prefs.send'), t('agents.prefs.sendTip'))}<span>${segHTML2(f.id, 'send', SEND, f.prefs.send)}</span>
     ${lb(t('agents.prefs.read'), t('agents.prefs.readTip'))}<span>${segHTML2(f.id, 'read', READ, f.prefs.read)}${f.prefs.read === 'masked' ? html` <small class="mut">${t('agents.prefs.readNote', { n: 20 })}</small>` : ''}</span>
-    ${lb(t('agents.prefs.lead'), t('agents.prefs.leadTip'))}<span>${st.lead?.kind === 'agent' && st.lead.agent === f.a ? html`<span class="ok">${t('agents.prefs.isLead')}</span>` : html`<button class="ghost sm" type="button" data-action="ag-lead" data-a="${f.a}">${t('agents.prefs.makeLead')}</button>`}</span>`;
+    ${lb(t('agents.prefs.lead'), t('agents.prefs.leadTip'))}<span><button class="sw" type="button" role="switch" aria-checked="${bool(on)}" data-action="ag-lead" data-a="${f.a}" aria-label="${t('agents.prefs.lead')}" ${can ? '' : raw('disabled')}></button>${on ? html` <small class="ok">${t('agents.prefs.isLead')}</small>` : ''}</span>`;
 }
 const segHTML2 = (id, k, opts, cur) => html`<span class="seg" role="group">${opts.map(([v, l]) => html`<button type="button" data-action="ag-pref" data-id="${id}" data-k="${k}" data-v="${v}" aria-pressed="${bool(cur === v)}">${l}</button>`)}</span>`;
 
@@ -188,7 +190,7 @@ function changesInner() {
   const name = filt ? (famOf(fromWire(filt))?.name || filt) : '';
   return html`${filt ? html`<p class="chgfilt"><span class="chip2">${t('changes.filter', { name })}<button class="mx" type="button" data-action="chg-of" data-id="" aria-label="${t('changes.filterAll')}">${icon('x')}</button></span></p>` : ''}
     ${list.length ? html`<div class="panel chgs">${list.map(chgRow)}</div>` : html`<p class="note">${filt ? t('changes.emptyFor', { name }) : t('changes.empty')}</p>`}
-    <p class="note">${fill(t('changes.note'), { dir: html`<span class="mono">~/.pigeon/changes</span>`, list: html`<span class="mono">pigeon changes</span>`,
+    <p class="note">${fill(t('changes.note'), { dir: html`<span class="mono">${st.STORAGE?.dataDirDisplay || '~/.pigeon'}/changes</span>`, list: html`<span class="mono">pigeon changes</span>`,
       show: html`<span class="mono">pigeon changes show &lt;${t('changes.idArg')}&gt;</span>`, restore: html`<span class="mono">pigeon changes restore &lt;${t('changes.idArg')}&gt;</span>` })}</p>`;
 }
 
@@ -234,7 +236,8 @@ export function initAgents(s) {
         const a = fromWire(r.agent), f = famOf(a);
         const bad = (r.results || []).filter(x => !x.ok);
         toast(bad.length ? t('agents.add.partial', { name: f?.name || a, n: bad.length, error: bad[0].error }) : t(live() ? 'agents.add.done' : 'agents.add.doneDemo', { name: f?.name || a }));
-        // 添加成功：展开它的更多设置，滚过去
+        // 添加成功：展开卡片和更多设置，滚过去
+        store.toggleConnAg?.(a, true);
         ui.conn.ap = a; store.emit('ui.conn.mp');
         setTimeout(() => document.getElementById(`ag-${a}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
       } catch (e) { set({ busy: false, err: e.message || String(e) }); }
@@ -248,7 +251,7 @@ export function initAgents(s) {
         e => { ui.conn.test[d.id] = { ok: false, error: e.message || String(e) }; store.emit('ui.conn.mp'); });
     },
     'ag-pref': ({ d }) => after(store.setAgentPref(d.id, d.k, d.v), () => toast(t(d.k === 'send' ? 'agents.prefs.sendToast' : 'agents.prefs.readToast', { name: famOf(fromWire(d.id))?.name, v: (d.k === 'send' ? SEND : READ).find(x => x[0] === d.v)[1] }))),
-    'ag-lead': ({ d }) => after(store.setLead({ kind: 'agent', agent: d.a, dev: st.home }), ok => { if (ok) toast(t('agents.prefs.leadToast', { name: AG[d.a]?.name || d.a })); }),
+    'ag-lead': ({ d }) => after(store.toggleLead(d.a, st.home), r => { if (r && r.ok) toast(t(r.on ? 'agents.prefs.leadToast' : 'agents.prefs.unleadToast', { name: AG[d.a]?.name || d.a })); }),
     'chg-reload': () => { st.CHG = null; store.loadChanges(); },
     'chg-of': ({ d }) => {
       ui.conn.chg = { ...(ui.conn.chg || {}), ag: d.id ? toWire(d.id) : '' }; store.emit('ui.conn.chg');

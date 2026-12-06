@@ -31,7 +31,7 @@ enum MCPInstall {
     }
 
     static var wrapperURL: URL {
-        Paths.dataDir.appendingPathComponent("pigeon-mcp")
+        Paths.entryDir.appendingPathComponent("pigeon-mcp")
     }
 
     static func scriptURL(scriptsDir: URL?) -> URL? {

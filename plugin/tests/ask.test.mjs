@@ -524,7 +524,7 @@ test('why：应用在 → 用它的 kind/rule/suggested；带上 --reason；事�
   try {
     const r = await pigeon(['send', '--to', T.local, '--reason', '生图归 Codex', '--retry-of', 'b-0123456789', '--ctx-files', 'a.js,b.js', '--ctx-tokens', '1200', '画个图'], e.env);
     assert.equal(r.code, 0, r.stdout + r.stderr);
-    assert.deepEqual(app.suggests, [{ text: '画个图', to: `codex@local` }]);
+    assert.deepEqual(app.suggests, [{ text: '画个图', to: 'codex@local', from: 'claude@local' }]);
     const n = e.journal().notes[0];
     assert.deepEqual(n.why, { kind: 'rule', reason: '生图归 Codex', rule: 'r3', suggested: { agent: 'codex', loft: 'local' } });
     assert.deepEqual(n.ctx, { tokens: 1200, files: ['a.js', 'b.js'] });

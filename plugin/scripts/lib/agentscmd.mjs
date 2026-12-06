@@ -3,7 +3,8 @@
 import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore } from './connect.mjs';
 import { listChanges, showChange, restoreChange, lineDiff, hunks } from './ledger.mjs';
 import { CATALOG, familyOf, canonId, isCustomId } from './catalog.mjs';
-import { patchSettings } from './common.mjs';
+import { patchSettings, readSettingsFile, leadsFromSettings } from './common.mjs';
+import { storageSnapshot, transportOf, fmtSize } from './storage.mjs';
 import { mcpItems, legacyBackups } from './reset.mjs';
 import { changesDir } from './ledger.mjs';
 import fs from 'node:fs';
@@ -16,6 +17,54 @@ const by = () => process.env.PIGEON_CHANGE_BY || 'cli';
 
 function showDiff(before, after) {
   return hunks(lineDiff(before, after)).map(d => (d.t === '…' ? '  …' : `${d.t} ${d.s}`)).join('\n');
+}
+
+function keepLabel(it) {
+  if (it.keep === 'days') return t('conn.storage.keep.days', { n: it.keepDays });
+  if (it.keep === 'entries') return t('conn.storage.keep.entries', { n: it.maxEntries });
+  if (it.keep === 'forever') return t('conn.storage.keep.forever');
+  return t('conn.storage.keep.tmp');
+}
+
+function formatStorageLines(st, { includeImages = true } = {}) {
+  const lines = [t('cli.data.storageMeta', { dataDir: st.dataDirDisplay, keepDays: st.keepDays, tmpDir: st.tmpDirDisplay }) + (st.envOverride ? ' ' + t('cli.data.storageEnv') : '')];
+  for (const it of st.items) {
+    if (it.id === 'images' && !includeImages) continue;
+    const title = t(`conn.storage.item.${it.id}`);
+    const what = t(`conn.storage.item.${it.id}.what`);
+    const sz = it.files ? fmtSize(it.size) : t('conn.storage.empty');
+    lines.push(`  - ${title} (${it.display})  ${sz}  ${keepLabel(it)}  — ${what}`);
+  }
+  return lines;
+}
+
+async function showAgent(rawId, args) {
+  const cid = canonId(rawId) || (isCustomId(rawId) ? rawId : '');
+  if (!cid) { console.error(t('cli.agents.usage')); return 64; }
+  const r = await list();
+  const item = r.agents.find(a => a.id === cid) || r.custom.find(c => c.id === cid) || null;
+  const raw = readSettingsFile().raw || {};
+  const leads = leadsFromSettings(raw);
+  const isLead = leads.some(l => l.agent === cid);
+  const tr = transportOf(cid, raw);
+  const storage = storageSnapshot(raw);
+  const name = item?.name || familyOf(cid)?.name || cid;
+  const obj = { ok: true, agent: cid, name, added: !!item?.added, detected: !!item?.detected, isLead, transport: tr, storage };
+  return out(args, obj, () => {
+    const statusParts = [t(obj.added ? 'cli.agents.show.added' : 'cli.agents.show.notAdded')];
+    if (isLead) statusParts.push(t('cli.agents.show.lead'));
+    const lines = [
+      t('cli.agents.show.header', { name, id: cid }),
+      t('cli.agents.show.status', { status: statusParts.join(t('common.listSep')) }),
+      '',
+      `${t('conn.how.title')}：`,
+      `  ${t('conn.how.outLabel')}：${tr.outbound}`,
+      `  ${t('conn.how.inLabel')}：${tr.inbound}`,
+    ];
+    if (tr.configs.length) lines.push(`  ${t('cli.agents.show.configs', { list: tr.configs.join(t('common.listSep')) })}`);
+    lines.push('', `${t('conn.storage.files')}：`, ...formatStorageLines(storage, { includeImages: cid === 'codex' }));
+    return lines.join('\n');
+  });
 }
 
 export async function agentsCmd(args) {
@@ -89,8 +138,11 @@ export async function agentsCmd(args) {
       const r = { ok: true, items: mcpItems(), changes: { dir: changesDir(), count }, backups: legacyBackups().filter(p => fs.existsSync(p)) };
       return out(args, r, () => JSON.stringify(r, null, 2));
     }
+    case 'show':
+      return showAgent(id, args);
     case 'migrate': { const r = await migrate(); return out(args, r, () => (r.migrated ? t('cli.agents.migrate.done', { list: r.added.join(t('common.listSep')) || t('cli.agents.migrate.none') }) : t('cli.agents.migrate.already'))); }
     default:
+      if (sub && (canonId(sub) || isCustomId(sub))) return showAgent(sub, args);
       console.error(t('cli.agents.usage')); return 64;
   }
 }

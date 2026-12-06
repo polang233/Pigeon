@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pigeonDir, runsDir } from './common.mjs';
+import { keepDays } from './journal.mjs';
 import { AGY_TOOL } from './agents.mjs';
 import { readFrom, findRollout, parseLines } from './rollout.mjs';
 import { getThread } from './codex-state.mjs';
@@ -240,6 +241,6 @@ export function trailOf(note) {
 }
 export function runTrailOf(id) {
   let text = '';
-  try { text = fs.readFileSync(path.join(runsDir(), id + '.jsonl'), 'utf8'); } catch { return { source: 'run', steps: [], total: 0, note: '还没有输出，或者记录已经清掉了（超过 7 天会清）' }; }
+  try { text = fs.readFileSync(path.join(runsDir(), id + '.jsonl'), 'utf8'); } catch { return { source: 'run', steps: [], total: 0, note: `还没有输出，或者记录已经清掉了（超过 ${keepDays()} 天会清）` }; }
   return { source: 'run', ...tail(runSteps(parseLines(text))) };
 }

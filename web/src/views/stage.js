@@ -17,7 +17,7 @@ import { svg, IC, icon, Brand, brand } from '../icons.js';
 import { $, $$, patch, part, reduce } from '../dom.js';
 import { whileVisible } from '../visible.js';
 import { AG, ST, TS, TH, ACT, LIVE, SHORT } from '../core/labels.js';
-import { by, cross, kids, worst, shortDev, jumpLabel, isPaused, isYou, leadKey, canLead, canTake, online } from '../core/names.js';
+import { by, cross, kids, worst, shortDev, jumpLabel, isPaused, isYou, isLead, canLead, canTake, online } from '../core/names.js';
 import { pagesOf, stateOf, parentOf, edgeOf, routesOf, routeOf, modelOf, poseOf, pageSessions, events, leadSessions, waitingOn } from '../core/pages.js';
 import { zoomOf, gridOf, leavesOf, placeCells, cellXY, edgePath, routePath, cellsOf, freeCell, saveCell, loadCell, nearestCell } from '../core/layout.js';
 import { qc } from '../core/quota.js';
@@ -80,11 +80,12 @@ const pips = ids => {
 
 // 收起来的设备：一张占两格的卡片，里面只有 logo 和框。host 是别的设备那页上，指挥所在那台收成的卡片（不能展开）
 function groupHTML(n, k) {
-  const s = worst(n.ids.map(id => by(st, id))), L = LINK[n.link], center = k == null, LA = n.host && !isYou(st) ? st.lead.agent : '', off = !online(st, n.dev);
+  const s = worst(n.ids.map(id => by(st, id))), L = LINK[n.link], center = k == null, off = !online(st, n.dev);
   const mini = a => {
     const ss = st.S.filter(x => x.dev === n.dev && x.agent === a), s2 = ss.length ? worst(ss) : 'idle', c = st.CONN[n.dev].find(x => x.a === a) || {};
-    const role = n.host ? (a === LA ? t('stage.leader') : a === n.via ? t('stage.group.via') : '') : c.role === 'gate' ? t('stage.group.gate') : '';
-    const badge = n.host ? (a === LA ? html`<i class="gdoor glead">${icon('stage')}</i>` : '') : c.role === 'gate' ? html`<i class="gdoor">${icon('door')}</i>` : '';
+    const leadHere = n.host && isLead(st, a, n.dev);
+    const role = n.host ? (leadHere ? t('stage.leader') : a === n.via ? t('stage.group.via') : '') : c.role === 'gate' ? t('stage.group.gate') : '';
+    const badge = n.host ? (leadHere ? html`<i class="gdoor glead">${icon('stage')}</i>` : '') : c.role === 'gate' ? html`<i class="gdoor">${icon('door')}</i>` : '';
     const name = AG[a].name, state = ST[s2][0];
     const tip = role ? t('stage.group.agentRole', { name, role, state }) : t('stage.group.agent', { name, state });
     return html`<span class="gmini st-${s2}" data-tip="${tip}">${brand(a)}${badge}</span>`;
@@ -98,7 +99,7 @@ function groupHTML(n, k) {
 const youHTML = () => html`<button type="button" class="node k-lead k-you" data-center ${selAttrs({ t: 'you' })} aria-label="${waitAria({ kind: 'you' }, t('stage.you.aria'))}">
     <span class="ava"><span class="youface"><i class="youpet" aria-hidden="true"></i></span></span>
     <span class="nm">${AG.you.name}</span><span class="mdl"><span>${t('stage.you.compose')}</span></span>${waitTag({ kind: 'you' })}</button>`;
-function nodeHTML(n, k, sk) {
+function nodeHTML(n, k, sk, multiLead = false) {
   if (n.kind === 'group') return groupHTML(n, k);
   if (n.kind === 'you') return youHTML();
   const s = stateOf(st, n), center = k == null, pose = poseOf(st, n, s);
@@ -106,11 +107,11 @@ function nodeHTML(n, k, sk) {
   const flag = flagOf(s, n, s === 'error' ? errOf(n) : '');
   const away = n.kind === 'relay' || n.remote || (n.remoteOf && n.gate);
   const corner = away ? html`<i class="corner" data-tip="${t('stage.node.atDevice', { name: st.DEV[n.dev].name })}">${devIc(st, n.dev)}</i>` : '';
-  const perch = center && !sk ? raw('<i class="perch" aria-hidden="true"></i>') : '';
+  const perch = (center || n.kind === 'lead') && !sk ? raw('<i class="perch" aria-hidden="true"></i>') : '';
   return html`<button type="button" class="node k-${n.kind} st-${s} ${n.via ? 'via' : ''} ${n.remoteOf ? 'remote' : ''}" ${center ? raw('data-center') : html`data-k="${k}"`}
       ${selAttrs(n.sel)} aria-label="${waitAria(n, n.label)}">
       <span class="ava">${perch}${face}${flag}${corner}${st.settings.quota === 'always' ? quotaDisc(st, n.a, n.dev || st.home) : ''}</span>
-      <span class="nm">${n.label}</span>${modelTag(modelOf(st, n))}${pips(n.ids)}${waitTag(n)}
+      <span class="nm">${n.label}</span>${multiLead && n.kind === 'lead' ? html`<span class="role">${t('stage.leader')}</span>` : ''}${modelTag(modelOf(st, n))}${pips(n.ids)}${waitTag(n)}
     </button>`;
 }
 // 派出去还没交回的活：头像下面标“等谁”（短名，等好几家时写家数），悬停列出是哪几件
@@ -137,7 +138,7 @@ const waitAria = (n, name) => {
 const bird = (a, cls, k, route = false) => { const p = Brand().pigeon(hex(a === 'you' ? 'accent' : a), cls === 'wait' ? 'hover' : 'fly'); return html`<i class="pg ${cls} ${route ? 'route' : ''}" ${route ? html`data-r="${k}"` : html`data-k="${k}"`} style="--sheet:${p.url};--fw:${p.w * 1.6}px;--fh:${p.h * 1.6}px"></i>`; };
 
 function pageHTML(p, i, sk) {
-  const off = !online(st, p.key), only = PAGES.length === 1;
+  const off = !online(st, p.key), only = PAGES.length === 1, multiLead = p.nodes.some(n => n.kind === 'lead');
   return html`<section class="page ${i === ui.stage.page ? 'on' : ''} ${isPaused(st, p.key) ? 'paused' : ''}" aria-label="${p.title}" data-i="${i}" ${i === ui.stage.page ? '' : raw('inert')}>
     <canvas class="scene" aria-hidden="true"></canvas>
     <div class="page-title"><span class="g dev">${svg(IC[p.os])}</span><h2>${p.title}</h2></div>
@@ -147,7 +148,7 @@ function pageHTML(p, i, sk) {
     <div class="orbit"><svg class="wires" aria-hidden="true"></svg>
       ${p.nodes.map((n, k) => { const e = edgeOf(st, p, k); return e.st ? bird(e.a, e.st, k) : ''; })}
       ${routesOf(st, p).map((r, j) => bird(r.a, r.st, j, true))}
-      ${nodeHTML(p.center, null, sk)}${p.nodes.map((n, k) => nodeHTML(n, k, sk))}
+      ${nodeHTML(p.center, null, sk, multiLead)}${p.nodes.map((n, k) => nodeHTML(n, k, sk, multiLead))}
     </div></section>`;
 }
 
@@ -181,7 +182,7 @@ function layout() {
     orbit.style.setProperty('--z', z.toFixed(3));
     const all = [p.center, ...p.nodes];
     const els = [$('.node[data-center]', orbit), ...$$('.node[data-k]', orbit)];
-    const rest = els.slice(1).filter(el => !el.classList.contains('k-group'));
+    const rest = els.slice(1).filter(el => !el.classList.contains('k-group') && !el.classList.contains('k-lead'));
     const nw = rest.length ? Math.max(...rest.map(el => el.offsetWidth)) * z : 118 * z, nh = rest.length ? Math.max(...rest.map(el => el.offsetHeight)) * z : 120 * z;
     const G = { ...gridOf(W, H, nw, nh, z, leavesOf(p)), i, p, orbit };
     els.forEach(el => { if (el.classList.contains('k-group')) { el.classList.remove('compact'); el.style.width = (2 * G.cw - 20 * z) / z + 'px'; } });
@@ -205,18 +206,18 @@ function wire(i) {
   const G = GEO[i]; if (!G) return;
   const { p, orbit, z, b, W, H } = G, N = p.nodes, arc = st.settings.lines === 'arc';
   const A = b.map(o => { const av = $('.ava, .gcard', o.el); return { cx: o.x - o.w / 2 + (av.offsetLeft + av.offsetWidth / 2) * z, cy: o.y - o.h / 2 + (av.offsetTop + av.offsetHeight / 2) * z, rx: av.offsetWidth / 2 * z, ry: av.offsetHeight / 2 * z }; });
-  const E = N.map((n, k) => edgePath(A[n.from + 1], A[k + 1], z, arc));
-  // 整条的路线：别的 agent 发的活，从发信方一路连到收信方（经过你，或者两个 agent 直接连）
+  const E = N.map((n, k) => (n.from === -2 ? null : edgePath(A[n.from + 1], A[k + 1], z, arc)));
+  // 整条的路线：别的 agent 或其他指挥发的活，从发信方一路连到收信方
   const R = routesOf(st, p).map(r => ({ ...r, ...routePath(A, r.hops, r.peer, z, arc) }));
   const colA = a => hex(a === 'you' ? 'accent' : a);
   const col = n => n.kind === 'group' ? hex('accent') : hex(n.a);
   const wires = $('svg.wires', orbit);
   wires.setAttribute('viewBox', `0 0 ${W} ${H}`);
   wires.setAttribute('class', `wires ${arc ? 'arc' : 'px'}`);
-  wires.innerHTML = String(html`<defs>${N.map((n, k) => { const [x1, y1, x2, y2] = E[k].g; return html`<linearGradient id="gr${i}-${k}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${col(parentOf(p, k))}"/><stop offset="1" stop-color="${col(n)}"/></linearGradient>`; })}${R.map((r, j) => { const [x1, y1, x2, y2] = r.g; return html`<linearGradient id="rg${i}-${j}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${colA(r.a)}"/><stop offset="1" stop-color="${colA(r.b)}"/></linearGradient>`; })}</defs>${N.map((n, k) => { const crossing = n.dev !== parentOf(p, k).dev; return html`<path data-k="${k}" ${arc ? '' : html`style="stroke:url(#gr${i}-${k})"`} class="${edgeOf(st, p, k).st} ${crossing ? 'cross' : ''} ${n.from >= 0 && !crossing ? 'dotted' : ''}" d="${E[k].d}"/>`; })}${R.map((r, j) => html`<path data-r="${j}" data-t="${r.t}" class="route ${r.st} ${r.peer >= 0 ? 'peer' : ''}" style="stroke:url(#rg${i}-${j})" d="${r.d}"/>`)}`);
+  wires.innerHTML = String(html`<defs>${N.map((n, k) => { if (!E[k]) return ''; const [x1, y1, x2, y2] = E[k].g; return html`<linearGradient id="gr${i}-${k}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${col(parentOf(p, k))}"/><stop offset="1" stop-color="${col(n)}"/></linearGradient>`; })}${R.map((r, j) => { if (!r.d) return ''; const [x1, y1, x2, y2] = r.g; return html`<linearGradient id="rg${i}-${j}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${colA(r.a)}"/><stop offset="1" stop-color="${colA(r.b)}"/></linearGradient>`; })}</defs>${N.map((n, k) => { if (!E[k]) return ''; const crossing = n.dev !== parentOf(p, k).dev; return html`<path data-k="${k}" ${arc ? '' : html`style="stroke:url(#gr${i}-${k})"`} class="${edgeOf(st, p, k).st} ${crossing ? 'cross' : ''} ${n.from >= 0 && !crossing ? 'dotted' : ''}" d="${E[k].d}"/>`; })}${R.map((r, j) => (r.d ? html`<path data-r="${j}" data-t="${r.t}" class="route ${r.st} ${r.peer >= 0 ? 'peer' : ''}" style="stroke:url(#rg${i}-${j})" d="${r.d}"/>` : ''))}`);
   $$('.pg', orbit).forEach(el => {
     const route = el.dataset.r != null, k = route ? +el.dataset.r : +el.dataset.k, P = route ? R[k] : E[k];
-    if (!P) return;
+    if (!P || !P.d) return;
     el.style.offsetPath = `path("${P.d}")`; if (!el.style.animationDelay) el.style.animationDelay = `${(k * .41) % 1.8}s, 0s`;
     // 路线中途会拐回头，鸽子朝着整条路线的大方向
     el.classList.toggle('flip', el.classList.contains('back') ? !P.left : P.left);
@@ -224,7 +225,7 @@ function wire(i) {
   // 跨设备的那一段，靠收信那头标出是怎么连的
   $$('.linkb', orbit).forEach(el => el.remove());
   N.forEach((n, k) => {
-    const lk = n.link && LINK[n.link]; if (!lk || n.dev === parentOf(p, k).dev) return;
+    const lk = n.link && LINK[n.link]; if (!E[k] || !lk || n.dev === parentOf(p, k).dev) return;
     const path = $(`path[data-k="${k}"]`, wires), pt = path.getPointAtLength(path.getTotalLength() * .72);
     const el = document.createElement('i'); el.className = 'linkb'; el.dataset.tip = t('common.labelTip', { label: lk.label, tip: lk.tip }); el.innerHTML = String(icOf(lk));
     el.style.left = pt.x + 'px'; el.style.top = pt.y + 'px'; orbit.append(el);
@@ -388,13 +389,13 @@ function ticker(reset) {
   if (reset) tkI = 0;
   const { t: task, at } = ev[tkI % ev.length], a = by(st, task.from), b2 = by(st, task.to);
   hot = { i: pi, ks: [], t: '' };
-  const hl = k => { if (k < 1) return; const n = p.nodes[k - 1]; hot.ks.push(k - 1); $(`path[data-k="${k - 1}"]`, orbit)?.classList.add('hot'); $(`.node[data-k="${k - 1}"]`, orbit)?.classList.add('hot'); hl(n.from + 1); };
+  const hl = k => { if (k === 0) { $('.node[data-center]', orbit)?.classList.add('hot'); return; } if (k < 0) return; const n = p.nodes[k - 1]; hot.ks.push(k - 1); $(`path[data-k="${k - 1}"]`, orbit)?.classList.add('hot'); $(`.node[data-k="${k - 1}"]`, orbit)?.classList.add('hot'); hl(n.from + 1); };
   const rt = routeOf(st, p, task);
   if (rt) {
     // 别的 agent 发的：亮起整条路线和沿路的节点
     hot.t = task.id; $(`path[data-t="${task.id}"]`, orbit)?.classList.add('hot');
     rt.hops.forEach(k => (k ? $(`.node[data-k="${k - 1}"]`, orbit) : $('.node[data-center]', orbit))?.classList.add('hot'));
-  } else { hl(at); $('.node[data-center]', orbit)?.classList.add('hot'); }
+  } else { hl(at); }
   el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
   patch(el, html`<button type="button" data-action="open-task" data-id="${task.id}"><span class="g sm">${brand(a.agent)}</span><span class="arr">→</span><span class="g sm">${brand(b2.agent)}</span>${cross(st, task) ? html`<span class="badge">${devIc(st, b2.dev)}${shortDev(st, b2.dev)}</span>` : ''}<span class="ell">${task.title}</span><i class="dot ${LIVE.includes(task.state) ? 'run' : ''}" style="--s:${TS[task.state][1]}" data-tip="${TS[task.state][0]}" role="img" aria-label="${TS[task.state][0]}"></i></button>`);
   tkI++;
@@ -468,8 +469,12 @@ function taskRow(t) {
 function drawInsp() {
   const sel = ui.stage.sel;
   let h;
-  // 设为指挥：只给接入页里能发出的 agent，已经是指挥的不给
-  const leadBtn = (a, d) => canLead(st, a, d) && leadKey(st) !== `${a}@${d}` ? html`<button class="ghost" type="button" data-action="lead" data-a="${a}" data-dev="${d}">${t('stage.insp.setLeader')}</button>` : '';
+  // 设为/取消指挥：支持多个指挥，能发出的 agent 都能切换
+  const leadBtn = (a, d) => {
+    const on = isLead(st, a, d);
+    if (!on && !canLead(st, a, d)) return '';
+    return html`<button class="ghost" type="button" data-action="lead" data-a="${a}" data-dev="${d}">${t(on ? 'stage.insp.unsetLeader' : 'stage.insp.setLeader')}</button>`;
+  };
   // 能不能给它派活：开着、能接收的（第一版里本机的 Claude Code 还不能接收）
   const takes = (a, d) => canTake((st.CONN[d] || []).find(c => c.a === a));
   if (sel.t === 'session' && by(st, sel.id)) {
@@ -634,7 +639,7 @@ export function initStage(s) {
       if (old && G && old.length === G.b.length) G.b.forEach((o, k) => { const [x, y] = [o.x, o.y]; [o.x, o.y] = old[k]; glide(G, i, k, x, y); });
       $$(`.relayout[data-dev="${CSS.escape(d.dev)}"]`, root).forEach(b => { b.hidden = true; });
     },
-    lead: ({ d }) => after(store.setLead({ kind: 'agent', agent: d.a, dev: d.dev }), ok => { if (ok) toast(t('stage.insp.leaderSet', { name: AG[d.a].name, device: shortDev(st, d.dev, true) })); }),
+    lead: ({ d }) => after(store.toggleLead(d.a, d.dev), r => { if (r && r.ok) toast(t(r.on ? 'stage.insp.leaderSet' : 'stage.insp.leaderUnset', { name: AG[d.a].name, device: shortDev(st, d.dev, true) })); }),
     'retry-session': ({ d }) => after(store.retrySession(d.id), ok => toast(t(ok ? 'stage.error.retried' : 'stage.error.retryFailed'))),
   });
   // 左右方向键翻页

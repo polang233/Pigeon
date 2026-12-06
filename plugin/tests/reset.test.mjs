@@ -170,3 +170,34 @@ test('Cursor、Antigravity 的配置去掉 pigeon 后只剩空壳就删掉；还
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, '.gemini/config/mcp_config.json'), 'utf8')), { mcpServers: { other: { command: 'o' } } });
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('自定义数据目录清理：只删清单里的 Pigeon 文件，留着用户自己的文件和目录本身', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-custom-'));
+  try {
+    const customDir = path.join(home, 'my-pigeon-data');
+    fs.mkdirSync(path.join(customDir, 'bodies'), { recursive: true });
+    fs.mkdirSync(path.join(home, 'Library/Application Support/Pigeon'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'Library/Application Support/Pigeon/settings.json'), JSON.stringify({ storage: { dataDir: customDir } }));
+    fs.writeFileSync(path.join(customDir, 'journal.json'), JSON.stringify({ version: 1, notes: [] }));
+    fs.writeFileSync(path.join(customDir, 'bodies/b-1.md'), 'hi');
+    fs.writeFileSync(path.join(customDir, 'keep-me.txt'), 'user-file');
+    const r = run(home, '--reset', '--yes');
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.equal(fs.existsSync(path.join(customDir, 'journal.json')), false, 'Pigeon 文件应删掉');
+    assert.equal(fs.existsSync(path.join(customDir, 'bodies')), false, 'Pigeon 子目录应删掉');
+    assert.equal(fs.existsSync(customDir), true, '自定义目录本身绝不能删');
+    assert.equal(fs.readFileSync(path.join(customDir, 'keep-me.txt'), 'utf8'), 'user-file', '目录里的其他文件必须保留');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('pigeon data move：不再接受 --from，只能指定目标目录', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-move-cli-'));
+  try {
+    const r = spawnSync(process.execPath, [PIGEON, 'data', 'move', '--from', path.join(home, '.pigeon'), '--to', path.join(home, 'next'), '--json'], {
+      env: { ...process.env, HOME: home, PIGEON_PORT: '1', PIGEON_HOME: '' },
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 64);
+    assert.equal(JSON.parse(r.stdout).ok, false);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

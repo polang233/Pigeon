@@ -116,9 +116,23 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
     "summaryChars": 300
   },
   "post": { "relayThread": "", "maxHops": 10, "waitTimeoutMin": 10, "confirmRemote": true },
+  "storage": { "dataDir": "", "keepDays": 7, "tmpDir": "" },
   "perch": { "enabled": true }
 }
 ```
+
+`storage`：数据与临时文件位置、保留天数。
+
+- `storage.dataDir`：数据目录路径（支持 `~` 展开；留空默认 `~/.pigeon`）。优先级：`PIGEON_HOME` 环境变量 > `storage.dataDir` > `~/.pigeon`。修改后不会自动搬运旧文件；需要搬运时由用户主动调用 `POST /api/storage/move`（或命令行 `pigeon data move --from <旧目录> --to <新目录>`），只搬 Pigeon 自己的文件且不覆盖目标已有文件。
+- `storage.keepDays`：任务记录（`journal.json`）、发出的正文（`bodies/`）、回信（`answers/`）、过程（`trails/`）与 Codex 派活日志（`runs/`）的保留天数，默认 `7`（范围 `1`–`365`）。
+- `storage.tmpDir`：临时文件目录（支持 `~` 展开；留空默认 `<dataDir>/tmp`），目前用于保存 Mac 应用打开 `agy` 终端对话时的 `agy-resume.command` 脚本。
+
+相关接口：
+
+| 请求 | 说明 |
+|---|---|
+| `GET /api/storage` | 返回当前生效的数据目录、临时目录、保留天数、`PIGEON_HOME` 是否覆盖、旧目录残留统计，以及各类文件的路径、大小与保留周期（与 `pigeon data storage --json` 同源）。 |
+| `POST /api/storage/move` | 请求体 `{"from":"…","to":"…"}`。将旧目录里的 Pigeon 文件搬到新目录（跳过同名、不覆盖），返回 `{"ok":true,"moved":…,"skipped":…}`。 |
 
 `language`：界面语言。`"system"` 跟随系统（默认，没写或写了不认识的值也当它），或者 `"zh-Hans"`、`"zh-Hant"`、`"en"`。网页、原生的刘海面板、菜单栏、应用菜单、通知、提示框、命令行 `pigeon` 给人看的输出都跟着它（见 [i18n.md](i18n.md)）。跟随系统时按系统的语言列表找第一个认得的（`zh-Hant` / `zh-TW` / `zh-HK` / `zh-MO` 是繁体，别的 `zh` 是简体，`en` 开头是英文），一个都不认得用英文；三处实现跑同一份用例 `tests/fixtures/lang-cases.json`。网页设置页改它用 `PATCH /api/settings`，应用收到后马上换。
 
@@ -214,10 +228,14 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 | 路径 | 说明 |
 |---|---|
-| `~/.pigeon/journal.json` | 任务记录。插件写，应用读。保留最近 7 天。 |
+| `~/.pigeon/journal.json` | 任务记录。插件写，应用读。默认保留 `storage.keepDays` 天（7 天）。 |
+| `~/.pigeon/bodies/` | 发出去的正文（打码后）。保留 `storage.keepDays` 天。 |
+| `~/.pigeon/answers/` | DeepSeek Harness 与 Antigravity 的回信存档。保留 `storage.keepDays` 天。 |
+| `~/.pigeon/trails/` | 后台命令行执行的每一步过程（每件最多 4 MB）。保留 `storage.keepDays` 天。 |
 | `~/.pigeon/lofts.json` | 设备和对话的缓存。插件写，应用读。 |
-| `~/.pigeon/runs/` | `pigeon run` 的记录。 |
-| `~/.pigeon/changes/` | Pigeon 改过的别的应用的文件：一笔一个 `<id>.json`，加 `<id>.before`、`<id>.after` 原文。插件和应用都写，见「Pigeon 改过的文件」。 |
+| `~/.pigeon/runs/` | `pigeon run` 的记录。保留 `storage.keepDays` 天。 |
+| `~/.pigeon/tmp/` | 临时文件目录（可由 `storage.tmpDir` 修改），目前用于打开 `agy` 终端对话的 `agy-resume.command`。 |
+| `~/.pigeon/changes/` | Pigeon 改过的别的应用的文件：一笔一个 `<id>.json`，加 `<id>.before`、`<id>.after` 原文（最多留 300 笔）。插件和应用都写，见「Pigeon 改过的文件」。 |
 | `~/.pigeon/pigeon-mcp` | MCP 入口脚本（`0755`），应用维护，指向“应用程序”里那份 `mcp.mjs`。 |
 | `~/.pigeon/mcp-seen.json` | 每家最近一次和 MCP 服务握手：`{ "<agent>": { at, clientName, clientVersion, place, from, protocol } }`，认不出的记在 `_unknown`。MCP 服务写，“试一下”读。 |
 | `~/.pigeon/reads.jsonl` | 经 MCP 读别家对话的记录，一行一次：`{ at, reader, agent, id, title, count, masked }`。 |
@@ -351,16 +369,16 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 ### 指挥
 
-设置里新增 `lead`：
+设置里支持多个指挥，用数组 `leads` 存（兼容旧的单个 `lead`）：
 
 ```json
-{ "lead": { "kind": "agent", "agent": "claude", "loft": "local" } }
-{ "lead": { "kind": "you" } }
+{ "leads": [ { "agent": "claude", "loft": "local" }, { "agent": "codex", "loft": "local" } ] }
 ```
 
-- `kind: "agent"` 时，这个 agent 最近一次派活的那个对话画在指挥台中心。
-- `kind: "you"` 时由用户在 Pigeon 里派活，消息的 `from.agent` 是 `you`，回信只进任务页和刘海，不送回任何对话。
-- 默认 `{ "kind": "agent", "agent": "claude", "loft": "local" }`。
+- 任何已添加、能发出的 agent 都可以勾成指挥，可以同时有多个；为空数组 `[]` 时没有 agent 指挥。
+- 迁移规则：读设置时优先读 `leads` 数组；没有 `leads` 时兼容旧的单个 `lead`（`kind: "you"` 迁成 `[]`，`kind: "agent"` 迁成只含它的一组，都没写默认 `[{ "agent": "claude", "loft": "local" }]`）。写回 `leads` 时同步更新旧的 `lead` 字段供老版本读取。
+- 用户自己永远能经 Pigeon 派活，不需要设为指挥；消息的 `from.agent` 照旧是 `you`，界面上显示为 **Pigeon**，回信进任务页和刘海，不送回任何对话。
+- 列表里的每一个指挥往外派活都不用先问（跨设备仍照 `post.confirmRemote` 走），且各自收到对应的分派规则（Claude Code 走插件提示，别家走 MCP 的 `instructions` 和 `pigeon://rules`）。不是指挥的 agent 按它自己的 `agents.<id>.mcp.send`（`ask` / `yes` / `no`）处理。
 
 ### 消息的状态和原因
 
@@ -593,12 +611,13 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 | 请求 | 说明 |
 |---|---|
-| `PUT /api/dispatch` | 网页在规则、额度、设备变了时发：`{ "text": "写进指挥提示里的原文，指挥是你时为空串", "low": 20, "quota": { "codex@local": 16 }, "alive": ["codex@local", "…"] }`。应用记在内存里，并写到 `~/.pigeon/dispatch.json`（加 `updated`、`lead`） |
+| `PUT /api/dispatch` | 网页在规则、额度、设备、指挥变了时发：`{ "text": "写给默认指挥的提示原文", "texts": { "claude@local": "…", "codex@local": "…" }, "low": 20, "quota": { "codex@local": 16 }, "alive": ["codex@local", "…"] }`。应用记在内存里，并写到 `~/.pigeon/dispatch.json`（加 `updated`、`leads`、`lead`） |
 | `POST /api/dispatch/suggest` | 请求体 `{ "text": "任务文字", "to": "codex@local" }`（`to` 可以不给）。回 `{ "rule": "r3", "suggested": "codex@local", "fb": false, "ask": true, "kind": "rule" }`；没有规则命中时 `rule`、`suggested` 是空串。给了 `to` 才有 `kind`：`rule`、`quota`、`override`、`lead` |
 
 - 判法：从上到下，跳过关着的、没命中的、交给的那家不在 `alive` 里的；命中的那条如果 `quota[to] < low` 并且 `fb` 在 `alive` 里，就改派给 `fb`（`fb: true`）。规则读设置里的 `dispatch.rules`；还没收到过 `PUT /api/dispatch` 时 `alive` 当作不限、`quota` 当作没有。
 - `ask`：规则写了问，或者 `suggested` 不在本机并且 `post.confirmRemote` 没关。
-- 插件的 `prompt-hint.mjs` 在指挥是 Claude Code 时，每一轮把 `~/.pigeon/dispatch.json` 里的 `text` 写进提示。文件读不到就不写。
+- 插件的 `prompt-hint.mjs` 在 `claude@local` 属于指挥列表时，每一轮把 `~/.pigeon/dispatch.json` 里 `texts["claude@local"]`（没有则退回 `text`）写进提示。文件读不到就不写。
+- 统一 MCP（`plugin/scripts/mcp.mjs`）根据 `leads` 判断客户端是不是其中一位指挥，把对应的 `texts["<id>@local"]`（或 `text`）写进 `instructions` 和 `pigeon://rules`，并在 `pigeon_whoami` 返回 `leads` 数组（同时保留 `lead`）。
 - 插件发消息时调 `/api/dispatch/suggest` 拿 `kind` 填 `why.kind`；应用没开就填 `lead`。
 
 ### magpie

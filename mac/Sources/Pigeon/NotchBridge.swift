@@ -344,9 +344,14 @@ final class NotchBridge {
         let firstRemote = compose.first { !$0.isLocal }?.id
         let defaultTarget = hasLocalCodex ? TargetKey(agent: .codex, device: "local") : firstRemote.map { TargetKey(agent: .codex, device: $0) }
 
-        let leadRaw = settings["lead"] as? [String: Any] ?? [:]
-        let lead: Lead = leadRaw["kind"] as? String == "you" ? .you
-            : .agent(AgentKind(rawValue: leadRaw["agent"] as? String ?? "") ?? .claude, device: Self.text(leadRaw["loft"]) ?? "local")
+        let leadKeys = Dispatch.leadKeys(settings: settings)
+        let lead: Lead
+        if let first = leadKeys.first {
+            let parts = first.split(separator: "@", maxSplits: 1).map(String.init)
+            lead = .agent(AgentKind(rawValue: parts.first ?? "") ?? .claude, device: parts.count > 1 ? parts[1] : "local")
+        } else {
+            lead = .you
+        }
         let timeout = (post["crossTimeoutSec"] as? NSNumber)?.intValue ?? 90
 
         return NotchModel(

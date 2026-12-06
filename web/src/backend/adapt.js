@@ -367,14 +367,26 @@ export function mapLive(raw, now = Date.now()) {
       ...(q.chars ? { chars: Number(q.chars) } : {}), ...(Array.isArray(q.files) ? { files: q.files.map(String) } : {}), ...(q.paused ? { paused: true } : {}) });
   }
 
-  // 指挥：设置里写的那台不在了（移除、隐藏）、不认识的 agent、或者那台没接这个 agent，都退回你自己当指挥
-  const L = obj(S0.lead), want = L.kind === 'you' ? null : { agent: fromWire(L.agent || 'claude'), dev: String(L.loft || HOME) };
-  const lead = want && AG[want.agent] && DEV[want.dev] && (CONN[want.dev] || []).some(c => c.a === want.agent) ? { kind: 'agent', ...want } : { kind: 'you' };
+  // 指挥：读 settings.leads 数组；没有时从旧的 settings.lead 迁移（kind === 'you' 迁成空数组，没写默认 claude@local）。
+  // 过滤掉设备不在、不认识或没接上的 agent
+  const rawLeads = Array.isArray(S0.leads)
+    ? S0.leads
+    : S0.lead && typeof S0.lead === 'object'
+      ? (S0.lead.kind === 'you' ? [] : [{ agent: S0.lead.agent || 'claude', loft: S0.lead.loft || HOME }])
+      : [{ agent: 'claude', loft: HOME }];
+  const leads = [], seenL = new Set();
+  for (const item of rawLeads) {
+    if (!item || typeof item !== 'object') continue;
+    const agent = fromWire(item.agent || ''), dev = String(item.loft || item.dev || HOME), k = `${agent}@${dev}`;
+    if (!agent || seenL.has(k) || !AG[agent] || !DEV[dev] || !(CONN[dev] || []).some(c => c.a === agent)) continue;
+    seenL.add(k); leads.push({ agent, dev });
+  }
+  const lead = leads.length ? { kind: 'agent', ...leads[0] } : { kind: 'you' };
   const P = obj(S0.paused), q0 = obj(S0.quota), mpModels = Array.isArray(raw.mpModels) ? raw.mpModels : [];
   const efforts = m => (Array.isArray(m.efforts) ? m.efforts : []).filter(e => TH[e]).join(' ');
   const groups = mpModels.filter(m => String(m.id || '').startsWith('group/'));
   return {
-    mode: 'live', home: HOME, DEV, CONN, NAMES, HIDDEN, S, T, Q, lead,
+    mode: 'live', home: HOME, DEV, CONN, NAMES, HIDDEN, S, T, Q, lead, leads,
     RULES: rulesFromWire(obj(S0.dispatch).rules, ruleHits(notes, now)), LOW: Number(q0.low) || 20, RULES2: rules2Of(S0),
     paused: { all: !!P.all, dev: { ...obj(P.lofts) } },
     settings: { lang: LANG_SETTING.includes(S0.language) ? S0.language : 'system', ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
@@ -393,9 +405,9 @@ export function mapLive(raw, now = Date.now()) {
   };
 }
 
-// PUT /api/dispatch 的请求体：写进指挥提示的原文（指挥是你时为空串）、阈值、各家额度、能接活的对象
-export const dispatchBody = (text, st, alive) => ({
-  text: text || '', low: st.LOW,
+// PUT /api/dispatch 的请求体：写进指挥提示的原文（多个指挥时 texts 按每个指挥一份）、阈值、各家额度、能接活的对象
+export const dispatchBody = (text, st, alive, texts = null) => ({
+  text: text || '', ...(texts ? { texts } : {}), low: st.LOW,
   quota: Object.fromEntries(Object.entries(st.SUB).filter(([, q]) => q && q.left != null).map(([k, q]) => [keyToWire(k), q.left])),
   alive: alive.map(keyToWire),
 });

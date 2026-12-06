@@ -45,7 +45,7 @@ export const CATALOG = [
     detect: { apps: ['DeepSeek Harness.app'], bins: ['dsh'], dirs: ['~/.dsh'] },
     places: [
       { id: 'mcp', label: 'DeepSeek Harness 的 MCP 设置（可选）', kind: 'manual', surface: 'desktop', optional: true,
-        how: '想让它也能往外派活：在它的 MCP 设置里加一个命令行服务，命令填下面这条。它的配置文件在哪没有公开说明，Pigeon 不替你改。',
+        how: '想让它也能往外派活：在它的 MCP 设置里加一个命令行服务，命令填下面这条。它的 MCP 配置存在按档案分的 YAML 补丁（~/.dsh/profiles/desktop/cordis.patch.yml，带 !!js 标签且整段覆盖 servers），Pigeon 不直接改写。',
         commands: ['<入口> --client deepseek --place mcp'] },
     ],
   },

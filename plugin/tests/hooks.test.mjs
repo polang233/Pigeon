@@ -67,3 +67,19 @@ test('prompt-hint：生图、Codex、传话分别提示对应的 skill', () => {
   assert.equal(hint('把这个函数改成 async'), '');
   assert.ok(!/Meerkat/.test(hint('帮我画一张图')));
 });
+
+test('prompt-hint：读取自定义 storage.dataDir 里的 dispatch.json', () => {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-hooks-custom-'));
+  const customDir = path.join(h, 'my-pigeon-data');
+  fs.mkdirSync(path.join(h, 'Library/Application Support/Pigeon'), { recursive: true });
+  fs.writeFileSync(path.join(h, 'Library/Application Support/Pigeon/settings.json'), JSON.stringify({ storage: { dataDir: customDir } }));
+  fs.mkdirSync(customDir, { recursive: true });
+  fs.writeFileSync(path.join(customDir, 'dispatch.json'), JSON.stringify({ text: '自定义目录规则：画图交给 Codex（本机）' }));
+  const r = spawnSync(process.execPath, [path.join(SCRIPTS, 'prompt-hint.mjs')], {
+    input: JSON.stringify({ prompt: '帮我画一张图' }),
+    env: { ...process.env, HOME: h, PIGEON_HOME: '' },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /自定义目录规则：画图交给 Codex（本机）/);
+});

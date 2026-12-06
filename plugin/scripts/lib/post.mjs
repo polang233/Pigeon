@@ -8,7 +8,7 @@ import {
   LOCAL, LOCAL_NAME, sleep, clip, oneLine, fmtDur, fingerprint, newBand, isBand, emit, loadSettings, patchSettings,
   codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
 } from './common.mjs';
-import { addNote, getNote, patchNote, recent, readJournal, TERMINAL, STATE_ZH } from './journal.mjs';
+import { addNote, getNote, patchNote, recent, readJournal, keepDays, TERMINAL, STATE_ZH } from './journal.mjs';
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
 import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
@@ -339,7 +339,7 @@ export async function sendCmd(args) {
     sc = screenText(text, secrets.mode);
   }
 
-  note.why = await whyOf(args.reason, text, toKeyOf(to));
+  note.why = await whyOf(args.reason, text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
   note.track.deadline = deadlineOf(note, post);
   if (via === 'relay') Object.assign(note.track, { host: to.loft });
   const askKind = askKindOf(via, from, raw, post);
@@ -430,7 +430,7 @@ export async function newCmd(args) {
     sc = screenText(text, secrets.mode);
   }
 
-  note.why = await whyOf(args.reason, text, toKeyOf(to));
+  note.why = await whyOf(args.reason, text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
   note.track.deadline = deadlineOf(note, post);
   if (via === 'queue') Object.assign(note.track, { method: 'exec', cwd, offset: 0 });
   else Object.assign(note.track, { host: loft.id, project: pr.project.id });
@@ -689,7 +689,7 @@ async function launchOther(o, note, d, post, args, text) {
     d.model = agySlug(pick.model, pick.effort, list.models);
     if (d.model) { note.model = pick.model; note.effort = known && known.efforts.length ? d.model.slice(pick.model.length + 1) : ''; }
   }
-  note.why = await whyOf(args.reason, text, toKeyOf(note.to));
+  note.why = await whyOf(args.reason, text, toKeyOf(note.to), note.from.agent === 'you' ? 'you' : toKeyOf(note.from));
   // 超时：设置里写了几分钟就到点停下；0（默认）不限，等它做完。DSH、agy 是 Pigeon 自己起的进程，
   // 到点停下就是把它停掉、活也停了，所以默认不限；只留一个 OPEN_MAX_MIN 的上限，免得进程一直挂着
   const tmin = Number(cfg.timeoutMin) > 0 ? Number(cfg.timeoutMin) : 0;
@@ -938,7 +938,7 @@ export async function readCmd(args) {
   const band = args._[0];
   if (!isBand(band)) { console.error('用法：pigeon read <编号>（形如 b-3f9a02c1d7）'); return 64; }
   let note = getNote(band);
-  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 7 天）。`); return 1; }
+  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 ${keepDays()} 天）。`); return 1; }
   note = await reapOrphan(note) || note;
   const { answer, progress } = answerOf(note);
   note = (await applyProgress(note, progress)) || note;
@@ -992,7 +992,7 @@ export async function fetchCmd(args) {
   const band = args._[0];
   if (!isBand(band)) { console.error('用法：pigeon fetch <编号> [--wait-min 分钟]'); return 64; }
   let note = getNote(band);
-  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 7 天）。`); return 1; }
+  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 ${keepDays()} 天）。`); return 1; }
   if (note.state === 'home') return readCmd({ _: [band] });
   if (note.via !== 'relay') { console.error('补取只用于经中继站发到远程的消息。本机的消息直接 pigeon wait / pigeon read。'); return 64; }
   if (note.state !== 'lost') { console.error(`这条消息现在是「${STATE_ZH[note.state] || note.state}」，不用补取：${note.state === 'refused' ? '它没发出去。' : `等它：pigeon wait ${band}`}`); return 64; }

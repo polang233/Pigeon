@@ -51,7 +51,7 @@ if (chrome) {
 /* ---------- 浏览器里记住的东西：读不到（隐私模式等）就用默认值 ---------- */
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
 const P = live ? 'pigeon' : 'pigeon-demo';
-const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead` };
+const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };
 const looks = s => Object.fromEntries(Object.entries(s || {}).filter(([k]) => LOOKS.includes(k)));
@@ -84,7 +84,7 @@ function relabel(cur, old, fresh) {
   }
   return cur;
 }
-const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead) };
+const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open), connOpen: load(KEY.connOpen) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead), connOpen: load(KEY.connOpen) };
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;
 if (live) st.MPQ.state = 'wait';
@@ -130,9 +130,10 @@ store.on(['settings'], applySettings);
 store.on(['settings.lang'], applyLang);
 if (!live) {
   store.on(['DEV'], () => save(KEY.names, st.NAMES));
-  store.on(['lead'], () => save(KEY.lead, st.lead));
+  store.on(['lead'], () => save(KEY.lead, st.leads));
 }
 store.on(['ui.open'], () => save(KEY.open, st.ui.open));
+store.on(['ui.conn.open'], () => save(KEY.connOpen, st.ui.conn.open));
 // 跟随系统时，系统明暗变了也要重画指挥台（场景、连线颜色）
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (st.settings.theme === 'system') store.emit('settings.theme'); });
 

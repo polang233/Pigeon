@@ -244,3 +244,47 @@ test('界面语言：读设置里的 language；改了 PATCH 只交 language；�
   await settle();
   assert.equal(st.settings.lang, 'system', '不认识的值当跟随系统');
 });
+
+test('toggleLead：只增删点的那一个，保留不在线或隐藏设备上的指挥', async () => {
+  const r = BASE();
+  r['/api/mcp'] = { clients: { codex: { installed: true } } };
+  const saved = {
+    ...r['/api/settings'],
+    leads: [
+      { agent: 'claude', loft: 'local' },
+      { agent: 'codex', loft: 'hidden-dev' },
+    ],
+  };
+  r['/api/settings'] = body => {
+    if (body) Object.assign(saved, body);
+    return structuredClone(saved);
+  };
+  const { s, sent } = await boot(r);
+  const res1 = await s.toggleLead('codex', 'local');
+  assert.deepEqual(res1, { ok: true, on: true });
+  const p1 = sent.filter(x => x.method === 'PATCH').at(-1).body;
+  assert.deepEqual(p1.leads, [
+    { agent: 'claude', loft: 'local' },
+    { agent: 'codex', loft: 'hidden-dev' },
+    { agent: 'codex', loft: 'local' },
+  ]);
+  const res2 = await s.toggleLead('claude', 'local');
+  assert.deepEqual(res2, { ok: true, on: false });
+  const p2 = sent.filter(x => x.method === 'PATCH').at(-1).body;
+  assert.deepEqual(p2.leads, [
+    { agent: 'codex', loft: 'hidden-dev' },
+    { agent: 'codex', loft: 'local' },
+  ]);
+});
+
+test('moveStorage：只传目标目录 to，不传 from，搬完刷新存储快照', async () => {
+  const r = BASE();
+  r['/api/storage/move'] = body => ({ ok: true, to: body.to, moved: ['journal.json'] });
+  r['/api/storage'] = { dataDirDisplay: '~/my-pigeon', items: [] };
+  const { s, sent } = await boot(r);
+  const res = await s.moveStorage('~/my-pigeon');
+  assert.equal(res.ok, true);
+  const req = sent.find(x => x.path === '/api/storage/move');
+  assert.equal(req.method, 'POST');
+  assert.deepEqual(req.body, { to: '~/my-pigeon' });
+});

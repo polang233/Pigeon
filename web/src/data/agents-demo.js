@@ -18,7 +18,7 @@ export const CATALOG = [
     places: [{ id: 'config', label: 'Codex 应用和 codex 命令行（共用这一份）', kind: 'toml', surface: 'both', file: '~/.codex/config.toml', restart: '在 Codex 里新开一个对话' }] },
   { id: 'deepseek', name: 'DeepSeek Harness', short: 'DSH', color: '#6f8dff', letter: 'D', receive: 'cli',
     blurb: 'DeepSeek 的编程 agent。Pigeon 用它自带的命令行在后台跑活、取回回信，不用改它的配置。',
-    places: [{ id: 'mcp', label: 'DeepSeek Harness 的 MCP 设置（可选）', kind: 'manual', surface: 'desktop', optional: true, how: '想让它也能往外派活：在它的 MCP 设置里加一个命令行服务，命令填下面这条。它的配置文件在哪没有公开说明，Pigeon 不替你改。' }] },
+    places: [{ id: 'mcp', label: 'DeepSeek Harness 的 MCP 设置（可选）', kind: 'manual', surface: 'desktop', optional: true, how: '想让它也能往外派活：在它的 MCP 设置里加一个命令行服务，命令填下面这条。它的 MCP 配置存在按档案分的 YAML 补丁（~/.dsh/profiles/desktop/cordis.patch.yml，带 !!js 标签且整段覆盖 servers），Pigeon 不直接改写。' }] },
   { id: 'antigravity', name: 'Antigravity', short: 'AGY', color: '#8ab4f8', letter: 'A', receive: 'cli',
     blurb: 'Google 的编程 agent。Pigeon 经它的命令行 agy 或应用派活；接上 MCP 后它也能往外派活。',
     places: [{ id: 'config', label: 'Antigravity 应用', kind: 'json', surface: 'desktop', file: '~/.gemini/config/mcp_config.json', restart: '在 Antigravity 里新开一个对话' }] },
@@ -83,8 +83,12 @@ export function demoAfter(f, p, before) {
 const H = 3600e3;
 // 演示里本来就添加了的几家（和 mock.js 的接入一致）、几笔改动
 export function demoAgents(now = Date.now()) {
-  const added = { claude: ['plugin'], codex: ['config'], deepseek: [], antigravity: [], cursor: ['config'] };
-  const seen = { codex: { at: now - 0.3 * H, clientName: 'codex-mcp-client', clientVersion: '0.98.0', place: 'config' }, cursor: { at: now - 26 * H, clientName: 'cursor-vscode', clientVersion: '2.1.4', place: 'config' } };
+  const added = { claude: ['plugin'], codex: ['config'], deepseek: [], antigravity: ['config'], cursor: ['config'] };
+  const seen = {
+    codex: { at: now - 0.3 * H, clientName: 'codex-mcp-client', clientVersion: '0.98.0', place: 'config' },
+    antigravity: { at: now - 4 * H, clientName: 'antigravity-mcp', clientVersion: '1.4.0', place: 'config' },
+    cursor: { at: now - 26 * H, clientName: 'cursor-vscode', clientVersion: '2.1.4', place: 'config' },
+  };
   return {
     wrapper: WRAPPER,
     agents: CATALOG.map(f => ({

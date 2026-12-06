@@ -195,7 +195,7 @@ extension Hub {
             return (400, Self.jsonData(["error": "请求体必须是 JSON 对象"]))
         }
         let ctx = Dispatch.context(settings: Settings.object(), input: dispatchInput)
-        let s = Dispatch.suggest(text: obj["text"] as? String ?? "", to: obj["to"] as? String, ctx)
+        let s = Dispatch.suggest(text: obj["text"] as? String ?? "", to: obj["to"] as? String, from: obj["from"] as? String, ctx)
         return (200, Self.jsonData(s.json))
     }
 
@@ -204,9 +204,19 @@ extension Hub {
             return respondStatus(conn, 400, Self.jsonData(["error": "请求体必须是 JSON 对象"]), keepAlive: keepAlive)
         }
         dispatchInput = input
+        let curSettings = Settings.object()
+        let leadsJSON = Dispatch.leadsJSON(settings: curSettings)
         var out: [String: Any] = ["text": input.text, "quota": input.quota,
                                   "updated": Int64(Date().timeIntervalSince1970 * 1000),
-                                  "lead": Settings.object()["lead"] ?? ["kind": "agent", "agent": "claude", "loft": "local"]]
+                                  "leads": leadsJSON]
+        if let first = leadsJSON.first {
+            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
+            if let place = first["place"], !place.isEmpty { compat["place"] = place }
+            out["lead"] = compat
+        } else if curSettings["leads"] != nil || curSettings["lead"] != nil {
+            out["lead"] = ["kind": "you"]
+        }
+        if !input.texts.isEmpty { out["texts"] = input.texts }
         if let low = input.low { out["low"] = low }
         if let alive = input.alive { out["alive"] = alive.sorted() }
         let data = Self.jsonData(out)
@@ -380,18 +390,32 @@ extension Hub {
             }
         }
 
-        let text = Dispatch.promptText(settings: settings, alive: alive, quota: dispatchInput.quota,
-                                       low: dispatchInput.low, loftNames: loftNames)
+        let leadKeys = Dispatch.leadKeys(settings: settings)
+        let texts = Dictionary(uniqueKeysWithValues: leadKeys.map { k in
+            (k, Dispatch.promptText(settings: settings, alive: alive, quota: dispatchInput.quota,
+                                    low: dispatchInput.low, loftNames: loftNames, forLead: k))
+        })
+        let text = leadKeys.first.flatMap { texts[$0] } ?? ""
         dispatchInput.text = text
+        dispatchInput.texts = texts
         dispatchInput.alive = alive
 
+        let leadsJSON = Dispatch.leadsJSON(settings: settings)
         var out: [String: Any] = [
             "text": text,
+            "texts": texts,
             "quota": dispatchInput.quota,
             "updated": Int64(Date().timeIntervalSince1970 * 1000),
-            "lead": settings["lead"] ?? ["kind": "agent", "agent": "claude", "loft": "local"],
+            "leads": leadsJSON,
             "alive": alive.sorted(),
         ]
+        if let first = leadsJSON.first {
+            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
+            if let place = first["place"], !place.isEmpty { compat["place"] = place }
+            out["lead"] = compat
+        } else if settings["leads"] != nil || settings["lead"] != nil {
+            out["lead"] = ["kind": "you"]
+        }
         if let low = dispatchInput.low { out["low"] = low }
         let data = Self.jsonData(out)
         try? FileManager.default.createDirectory(at: Paths.dataDir, withIntermediateDirectories: true)

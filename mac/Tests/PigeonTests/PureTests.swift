@@ -42,8 +42,14 @@ import Testing
             ctx.alive = Set((c["alive"] as? [String]) ?? [])
             for (k, v) in c["quota"] as? [String: Any] ?? [:] { ctx.quota[k] = (v as? NSNumber)?.doubleValue }
             ctx.confirmRemote = c["confirmRemote"] as? Bool ?? true
-            ctx.lead = c["lead"] as? String
-            let got = Dispatch.suggest(text: c["text"] as? String ?? "", to: c["to"] as? String, ctx)
+            if let ls = c["leads"] as? [String] {
+                ctx.leads = Set(ls)
+            } else if let l = c["lead"] as? String {
+                ctx.leads = [l]
+            } else {
+                ctx.leads = []
+            }
+            let got = Dispatch.suggest(text: c["text"] as? String ?? "", to: c["to"] as? String, from: c["from"] as? String, ctx)
             let exp = c["expect"] as? [String: Any] ?? [:]
             #expect(got.rule == exp["rule"] as? String, "\(name): rule")
             #expect(got.suggested == exp["suggested"] as? String, "\(name): suggested")
@@ -104,6 +110,69 @@ import Testing
         ctx.alive = ["antigravity@local"]
         let s = Dispatch.suggest(text: "规划一下", to: "antigravity@local", ctx)
         #expect(s.rule == "p" && s.suggested == "claude@local" && !s.ask && s.kind == "override")
+    }
+
+    @Test func defaultSettingsHasNoImplicitMcpLeads() {
+        #expect(Dispatch.leadsJSON(settings: [:]).isEmpty)
+        let explicit = Dispatch.leadsJSON(settings: ["leads": [["agent": "codex", "loft": "local", "place": "config"]]])
+        #expect(explicit.count == 1)
+        #expect(explicit[0]["agent"] == "codex")
+        #expect(explicit[0]["place"] == "config")
+    }
+}
+
+@Suite struct StoragePathTests {
+    static let fixtureURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("tests/fixtures/storage-path-cases.json")
+
+    @Test func sharedPathCases() throws {
+        let root = json(try Data(contentsOf: Self.fixtureURL))
+        let homePath = try #require(root["home"] as? String)
+        let homeURL = URL(fileURLWithPath: homePath)
+        let cases = try #require(root["cases"] as? [[String: Any]])
+        #expect(cases.count >= 25)
+        for c in cases {
+            let name = c["name"] as? String ?? ""
+            let input = c["input"] as? String ?? ""
+            let wantOK = c["ok"] as? Bool ?? false
+            let res = Paths.validateStorageDir(input, home: homeURL, checkContents: false)
+            #expect(res.ok == wantOK, "\(name) (\(input)): got ok=\(res.ok) code=\(res.code)")
+            if !wantOK, let code = c["code"] as? String {
+                #expect(res.code == code, "\(name) code: got \(res.code), want \(code)")
+            }
+        }
+    }
+
+    @Test func diskContentValidation() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("pigeon-path-check-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let nonExist = base.appendingPathComponent("brand-new")
+        #expect(Paths.validateStorageDir(nonExist.path, home: base, checkContents: true).ok)
+
+        let emptyDir = base.appendingPathComponent("empty")
+        try fm.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        #expect(Paths.validateStorageDir(emptyDir.path, home: base, checkContents: true).ok)
+
+        let pigeonDir = base.appendingPathComponent("pigeon-existing")
+        try fm.createDirectory(at: pigeonDir, withIntermediateDirectories: true)
+        try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: pigeonDir.appendingPathComponent("journal.json"))
+        #expect(Paths.validateStorageDir(pigeonDir.path, home: base, checkContents: true).ok)
+
+        let userDir = base.appendingPathComponent("user-dir")
+        try fm.createDirectory(at: userDir, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: userDir.appendingPathComponent("notes.txt"))
+        let badDir = Paths.validateStorageDir(userDir.path, home: base, checkContents: true)
+        #expect(!badDir.ok && badDir.code == "not_empty")
+        #expect(!Paths.validateStorageDir(userDir.path, home: base, checkContents: true, kind: "tmpDir").ok)
+
+        let regFile = base.appendingPathComponent("plain-file")
+        try Data("x".utf8).write(to: regFile)
+        let badFile = Paths.validateStorageDir(regFile.path, home: base, checkContents: true)
+        #expect(!badFile.ok && badFile.code == "not_directory")
     }
 }
 

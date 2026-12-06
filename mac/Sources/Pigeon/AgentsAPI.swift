@@ -115,6 +115,25 @@ extension Hub {
         }
     }
 
+    /// POST /api/storage/move：一步换数据目录并搬数据。来源固定是现在的数据目录，请求体只接受 { to }（空串表示搬回默认 ~/.pigeon）
+    func handleStorageMove(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
+        let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] ?? [:]
+        if obj["from"] != nil {
+            return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("agentsApi.storageMove.noFrom")]), keepAlive: keepAlive)
+        }
+        guard let rawTo = obj["to"] as? String else {
+            return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("agentsApi.storageMove.needTo")]), keepAlive: keepAlive)
+        }
+        let to = rawTo.trimmingCharacters(in: .whitespacesAndNewlines)
+        if to.hasPrefix("-") {
+            return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("agentsApi.storageMove.needTo")]), keepAlive: keepAlive)
+        }
+        let args = to.isEmpty ? ["data", "move", "--default"] : ["data", "move", "--to=\(to)"]
+        performPigeonJSON(args) { [weak self] status, body in
+            self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+        }
+    }
+
     /// 旧接口 POST /api/mcp { client, enable }：改成添加、移除那一家（照样只加只删、记台账）
     func handleMCPCompat(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
         let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] ?? [:]

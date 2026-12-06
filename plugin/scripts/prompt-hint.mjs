@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ruleHits, hitLine, leadKeyOf } from './lib/hint.mjs';
+import { ruleHits, hitLine, leadKeysOf } from './lib/hint.mjs';
+import { pigeonDir } from './lib/common.mjs';
 
 let input = '';
 try { input = fs.readFileSync(0, 'utf8'); } catch {}
@@ -28,21 +29,22 @@ const seeded = !!dset.seeded;
 const agyVia = (settings.agents && settings.agents.antigravity && settings.agents.antigravity.via) || 'auto';
 const agyBin = process.env.PIGEON_AGY_BIN !== undefined ? process.env.PIGEON_AGY_BIN : path.join(os.homedir(), '.local/bin/agy');
 const agyCli = agyVia !== 'app' && !!agyBin && fs.existsSync(agyBin);
-const claudeLeads = () => { const lead = settings.lead; return !lead || (lead.kind === 'agent' && lead.agent === 'claude'); };
+const claudeLeads = () => leadKeysOf(settings).includes('claude@local');
 
-// 应用写下的 dispatch.json：text 是分派规则整理成的那段提示，alive 是现在能交出去的对象
+// 应用写下的 dispatch.json：texts 按每个指挥各一份，text 是默认那份，alive 是现在能交出去的对象
 function dispatchFile() {
   try {
-    const dir = process.env.PIGEON_HOME || path.join(os.homedir(), '.pigeon');
+    const dir = pigeonDir();
     return JSON.parse(fs.readFileSync(path.join(dir, 'dispatch.json'), 'utf8')) || {};
   } catch { return {}; }
 }
 const dfile = dispatchFile();
-// 分派规则的提示：指挥是 Claude Code（没写 lead，或者写的就是 claude）时，每一轮都带上应用写下的那段文字。
+// 分派规则的提示：Claude Code 在指挥列表里时，每一轮都带上写给它的那段文字。
 // 只读本地文件，不联网；读不到、不是文字、是空的，就什么都不写。
 function dispatchText() {
   if (!claudeLeads()) return '';
-  return typeof dfile.text === 'string' ? dfile.text.trim() : '';
+  const mine = dfile.texts && typeof dfile.texts['claude@local'] === 'string' ? dfile.texts['claude@local'] : dfile.text;
+  return typeof mine === 'string' ? mine.trim() : '';
 }
 
 const lines = [];
@@ -62,7 +64,7 @@ function keywordHints() {
     const names = (settings.devices && settings.devices.names) || {};
     // 同一个对象只点名一次（比如“做个提示音”做声音、听音频两条都命中，取排在前面的那条）
     const seen = new Set();
-    for (const h of ruleHits(dset.rules, prompt, { alive, self: leadKeyOf(settings.lead) }).filter(h => !seen.has(h.r.to) && seen.add(h.r.to)).slice(0, 2)) { lines.push(hitLine(h, { names, text: prompt, agyCli })); ruleHit = true; }
+    for (const h of ruleHits(dset.rules, prompt, { alive, self: 'claude@local' }).filter(h => !seen.has(h.r.to) && seen.add(h.r.to)).slice(0, 2)) { lines.push(hitLine(h, { names, text: prompt, agyCli })); ruleHit = true; }
   }
   const wantsImage = /(画|生成|做|出|来|设计|绘制).{0,12}(图|插画|插图|配图|头图|海报|图标|头像|背景|贴图|素材|logo|壁纸|封面)|(插画|插图|配图|头图|像素图|像素画|贴图|抠图|去背景|透明背景)|\b(image|illustration|icon|sprite|logo|wallpaper|banner)s?\b/i.test(prompt);
   const wantsPost = /(发|送|传|捎|带)(个|一?[条句张段])?(话|消息|纸条|信)|(告诉|转告|通知|问问|问一下)(一下)?.{0,8}(codex|那边|另一台|远程|那台|对话)|(让|叫|请|给).{0,6}(另一台|那台|远程)(电脑|机器|设备|windows|mac)/i.test(prompt);
