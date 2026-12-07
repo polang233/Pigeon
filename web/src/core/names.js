@@ -91,12 +91,16 @@ export const cleanName = v => String(v || '').replace(/[<>"&]/g, '').trim().slic
 export const worst = ss => ['wait', 'error', 'run', 'done', 'idle'].find(x => ss.some(s => s.state === x)) || 'idle';
 
 // 设备改过名没有
-export const named = (st, d) => st.DEV[d].name !== st.DEV[d].def;
+export const named = (st, d) => !!st.DEV[d] && st.DEV[d].name !== st.DEV[d].def;
 const defaultMac = (st, d) => d === st.home && st.DEV[d]?.name === '这台 Mac';
-export const devName = (st, d) => defaultMac(st, d) ? t('device.thisMac') : (st.DEV[d]?.name ?? d);
-// 没改过名时，本机叫“本机”，别的电脑取电脑名“-”前那一段；改过名就用新名字
+export const devName = (st, d) => defaultMac(st, d) ? t('device.thisMac') : (st.DEV[d]?.name ?? (st.HIDDEN || []).find(h => h.id === d)?.name ?? d);
+// 没改过名时，本机叫“本机”，别的电脑取电脑名“-”前那一段；改过名就用新名字；已隐藏/不在线的设备也能安全显示名字
 export const shortDev = (st, d, full) => {
   const D = st.DEV[d];
+  if (!D) {
+    const h = (st.HIDDEN || []).find(x => x.id === d);
+    return h ? h.name : d;
+  }
   if (named(st, d) || (full && defaultMac(st, d))) return devName(st, d);
   if (d === st.home) return t('device.here');
   return full ? D.name : D.name.split('-')[0];

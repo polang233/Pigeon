@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pigeonDir, oneLine } from './common.mjs';
+import { pigeonDir, oneLine, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
 import { findRollout, parseLines } from './rollout.mjs';
 import { findDshSession, readZstdFrames } from './agents.mjs';
 import { maskSecrets } from './secrets.mjs';
@@ -105,9 +105,12 @@ export function readConversation({ id, agent = '', limit = 20 }) {
 
 export function logRead(entry) {
   try {
-    fs.mkdirSync(pigeonDir(), { recursive: true });
-    fs.appendFileSync(readsFile(), JSON.stringify({ at: Date.now(), ...entry, title: oneLine(entry.title || '', 60) }) + '\n', { mode: 0o600 });
-  } catch {}
+    waitIfStorageMovingSync();
+    const dir = ensureDataDir(pigeonDir());
+    fs.appendFileSync(path.join(dir, 'reads.jsonl'), JSON.stringify({ at: Date.now(), ...entry, title: oneLine(entry.title || '', 60) }) + '\n', { mode: 0o600 });
+  } catch (e) {
+    process.stderr.write(`Pigeon 记录对话读取日志失败：${e?.message || e}\n`);
+  }
 }
 export function recentReads(limit = 50) {
   try { return fs.readFileSync(readsFile(), 'utf8').trim().split('\n').slice(-limit).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse(); } catch { return []; }

@@ -2,7 +2,7 @@
 // Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。这是唯一的命令入口。
 // 送信的实现在 lib/post.mjs，Codex 派活（run）在 lib/run.mjs。
 import { execFileSync } from 'node:child_process';
-import { parseArgs } from './lib/common.mjs';
+import { parseArgs, recoverInterruptedMoveSync, dataDirState } from './lib/common.mjs';
 import { run, settingsCmd, doctor } from './lib/run.mjs';
 import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
@@ -12,10 +12,21 @@ import { t } from './lib/i18n.mjs';
 
 // 帮助是给人看的，跟着界面语言走（lib/i18n.mjs）；原文在 plugin/i18n/zh-Hans.json 的 cli.help
 const HELP = () => t('cli.help');
+const NO_DATADIR_CMDS = new Set([undefined, 'help', '--help', '-h', 'data', 'open', 'settings']);
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   const args = parseArgs(rest);
+  // 任何命令启动时检查是否有上次中断未搬完的数据目录，发现死进程标记则自动搬回并清掉残留锁
+  recoverInterruptedMoveSync();
+  if (!NO_DATADIR_CMDS.has(cmd)) {
+    const st = dataDirState();
+    if (st.unmounted) {
+      if (args.json) console.log(JSON.stringify({ ok: false, code: 'volume_unmounted', volume: st.volume, dataDir: st.dir, error: st.error }));
+      else console.error(st.error);
+      return 1;
+    }
+  }
   switch (cmd) {
     case 'run': return run(args);
     case 'settings': return settingsCmd();

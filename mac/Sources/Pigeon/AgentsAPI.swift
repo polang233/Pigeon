@@ -115,7 +115,25 @@ extension Hub {
         }
     }
 
-    /// POST /api/storage/move：一步换数据目录并搬数据。来源固定是现在的数据目录，请求体只接受 { to }（空串表示搬回默认 ~/.pigeon）
+    /// 发现上次搬家进程中途退出留下死标记时触发一次 `pigeon data storage` 自动搬回并清锁；正在恢复时不重复触发
+    func recoverInterruptedMoveIfNeeded() {
+        guard !storageRecovering, !storageMove.running, Paths.hasInterruptedStorageMove() else { return }
+        guard Date().timeIntervalSince(lastRecoveryAttempt) >= 2 else { return }
+        storageRecovering = true
+        lastRecoveryAttempt = Date()
+        performPigeonJSON(["data", "storage"], timeout: 0) { [weak self] _, _ in
+            guard let self else { return }
+            self.storageRecovering = false
+            if !Paths.hasInterruptedStorageMove() {
+                self.scheduleLoftsPush()
+                self.syncDispatchFileIfNeeded()
+            }
+        }
+    }
+
+    /// POST /api/storage/move：后台异步搬数据目录（不受 60 秒 agentsTimeout 限制）。
+    /// 来源固定是现在的数据目录，请求体只接受 { to }（空串表示搬回默认 ~/.pigeon）。
+    /// 立刻返回 202 { ok: true, running: true, jobId }，网页轮询 GET /api/storage/move 看进度和结果。
     func handleStorageMove(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
         let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] ?? [:]
         if obj["from"] != nil {
@@ -128,8 +146,98 @@ extension Hub {
         if to.hasPrefix("-") {
             return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("agentsApi.storageMove.needTo")]), keepAlive: keepAlive)
         }
+        if storageMove.running || Paths.isStorageMoving() {
+            return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": tr("agentsApi.storageMove.inProgress")]), keepAlive: keepAlive)
+        }
+        guard let node = Detector.which("node") else {
+            return respondStatus(conn, 500, Self.jsonData(["ok": false, "error": tr("agentsApi.noNode")]), keepAlive: keepAlive)
+        }
+        guard let scripts = pluginScriptsOverride ?? PluginScripts.locate() else {
+            return respondStatus(conn, 500, Self.jsonData(["ok": false, "error": tr("send.err.noScriptsBundled")]), keepAlive: keepAlive)
+        }
+        let jobId = UUID().uuidString.prefix(8).lowercased()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        storageMove = StorageMoveState(running: true, id: String(jobId), to: to, startedAt: nowMs, finishedAt: nil, status: 202, resultData: nil)
         let args = to.isEmpty ? ["data", "move", "--default"] : ["data", "move", "--to=\(to)"]
-        performPigeonJSON(args) { [weak self] status, body in
+        var env = childEnvironment(nodePath: node)
+        env["PIGEON_CHANGE_BY"] = "app"
+        let full = [scripts.appendingPathComponent("pigeon.mjs").path] + args + ["--json"]
+        let q = queue
+        let frozenEnv = env
+        respondStatus(conn, 202, Self.jsonData(["ok": true, "running": true, "jobId": String(jobId)]), keepAlive: keepAlive)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // 搬数据目录可能跨磁盘、文件很多，不设 60 秒超时（timeout: 0 表示等到底）
+            let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: frozenEnv, cwd: Paths.home, timeout: 0)
+            let out = Self.lastJSONObject(r.stdout)
+            let status: Int
+            let body: Data
+            if let out {
+                status = r.status == 0 ? 200 : r.status == 64 ? 400 : 409
+                body = out
+            } else {
+                let said = r.stderrText.split(whereSeparator: \.isNewline).last.map { String($0.prefix(240)) } ?? ""
+                status = 500
+                body = Self.jsonData(["ok": false, "error": said.isEmpty ? tr("agentsApi.noResult", ["code": "\(r.status)"]) : said])
+            }
+            let endMs = Int64(Date().timeIntervalSince1970 * 1000)
+            q.async {
+                guard let self else { return }
+                self.storageMove.running = false
+                self.storageMove.finishedAt = endMs
+                self.storageMove.status = status
+                self.storageMove.resultData = body
+                if status == 200 {
+                    self.scheduleLoftsPush()
+                    self.syncDispatchFileIfNeeded()
+                }
+            }
+        }
+    }
+
+    /// GET /api/storage/move：查询当前搬家任务进度或最近一次结果（读 .pigeon-moving.json + 内存任务状态）
+    func handleStorageMoveStatus(conn: HTTPConnection, keepAlive: Bool) {
+        let marker = Paths.activeStorageMove()
+        let markerAlive = (marker?["alive"] as? Bool) == true
+        if !storageMove.running && marker != nil && !markerAlive {
+            recoverInterruptedMoveIfNeeded()
+        }
+        if storageMove.running || markerAlive {
+            var body: [String: Any] = [
+                "ok": true,
+                "running": true,
+                "jobId": storageMove.id,
+                "phase": marker?["phase"] as? String ?? "preparing",
+                "done": (marker?["done"] as? NSNumber)?.intValue ?? 0,
+                "total": (marker?["total"] as? NSNumber)?.intValue ?? 0,
+                "startedAt": (marker?["startedAt"] as? NSNumber)?.int64Value ?? storageMove.startedAt,
+            ]
+            if let from = marker?["from"] as? String { body["from"] = from }
+            if let to = marker?["to"] as? String { body["to"] = to }
+            if !storageMove.running && markerAlive { body["external"] = true }
+            return respondStatus(conn, 200, Self.jsonData(body), keepAlive: keepAlive)
+        }
+        if let resData = storageMove.resultData,
+           let resObj = (try? JSONSerialization.jsonObject(with: resData)) as? [String: Any] {
+            let body: [String: Any] = [
+                "ok": true,
+                "running": false,
+                "jobId": storageMove.id,
+                "status": storageMove.status,
+                "finishedAt": storageMove.finishedAt ?? 0,
+                "result": resObj,
+            ]
+            return respondStatus(conn, 200, Self.jsonData(body), keepAlive: keepAlive)
+        }
+        respondStatus(conn, 200, Self.jsonData(["ok": true, "running": false]), keepAlive: keepAlive)
+    }
+
+    /// POST /api/storage/reset-dir：只把设置里的 storage.dataDir 改回空串（默认 ~/.pigeon），不搬数据。
+    func handleStorageResetDir(conn: HTTPConnection, keepAlive: Bool) {
+        if storageMove.running || Paths.isStorageMoving() {
+            return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": tr("agentsApi.storageMove.inProgress")]), keepAlive: keepAlive)
+        }
+        performPigeonJSON(["data", "use-default"]) { [weak self] status, body in
             self?.respondStatus(conn, status, body, keepAlive: keepAlive)
         }
     }

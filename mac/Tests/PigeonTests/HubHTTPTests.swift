@@ -662,5 +662,234 @@ extension HubHTTPTests {
         let (stNeed, dNeed) = try await c.post("/api/storage/move", [:])
         #expect(stNeed == 400)
         #expect((json(dNeed)["error"] as? String)?.isEmpty == false)
+
+        // 全局搬家标记存在（活进程）时：
+        // - GET /api/storage/move 返回正在搬和进度
+        // - PUT /api/dispatch 拒绝写入（409）
+        // - 别的设置开关（notify.done）PATCH 照常成功且不覆盖 storage.dataDir
+        // - 不带匹配 X-Pigeon-Move-Token 的 PATCH/PUT 试图改 storage.dataDir 被拒（409）
+        let fm = FileManager.default
+        let marker = Paths.movingMarkerURL
+        try fm.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: marker) }
+        let aliveNowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        try jsonBytes([
+            "version": 1, "pid": Int(getpid()), "host": Paths.localHostname(),
+            "token": "tok-test-123", "startedAt": aliveNowMs, "updatedAt": aliveNowMs,
+            "from": Paths.dataDir.path, "to": TestEnv.root.appendingPathComponent("next-dir").path,
+            "phase": "moving", "done": 3, "total": 10,
+        ]).write(to: marker)
+
+        let (stProg, dProg) = try await c.get("/api/storage/move")
+        #expect(stProg == 200)
+        #expect(json(dProg)["running"] as? Bool == true)
+        #expect(json(dProg)["done"] as? Int == 3)
+        #expect(json(dProg)["total"] as? Int == 10)
+
+        let (stDisp, dDisp) = try await c.request("PUT", "/api/dispatch", body: jsonBytes(["text": "搬家时不能写"]))
+        #expect(stDisp == 409)
+        #expect(json(dDisp)["code"] as? String == "storage_moving")
+
+        // 别的开关 PATCH 照常成功
+        let (stOther, _) = try await c.request("PATCH", "/api/settings", body: jsonBytes(["notify": ["done": false]]))
+        #expect(stOther == 200)
+
+        // 没带搬家 token 试图改 storage.dataDir 被拒
+        let targetDir = TestEnv.root.appendingPathComponent("blocked-dir-\(UUID().uuidString)").path
+        let (stBlocked, dBlocked) = try await c.request("PATCH", "/api/settings", body: jsonBytes(["storage": ["dataDir": targetDir]]))
+        #expect(stBlocked == 409)
+        #expect(json(dBlocked)["code"] as? String == "move_in_progress")
+
+        // 已有搬家进行中时，再调 POST /api/storage/move 也回 409
+        let (stDup, _) = try await c.post("/api/storage/move", ["to": targetDir])
+        #expect(stDup == 409)
+    }
+
+    /// #9：X-Pigeon-Move-Token 只在 saving_settings 阶段有效，rolling_back / moving 阶段即便令牌对也拒绝（409）
+    /// 小问题 1：搬家期间 POST /api/data/reset 被拒（409）且不删搬家标记
+    @Test func moveTokenOnlyValidDuringSavingSettingsAndResetBlockedWhileMoving() async throws {
+        TestEnv.prepare()
+        defer { try? FileManager.default.removeItem(at: Paths.settingsFile) }
+        let hub = try await Client.startHub(port: 47492)
+        defer { hub.stop() }
+        let c = Client(port: 47492)
+        let fm = FileManager.default
+        let marker = Paths.movingMarkerURL
+        try fm.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: marker) }
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let targetDir = TestEnv.root.appendingPathComponent("tok-target-\(UUID().uuidString)").path
+
+        func writeMarker(phase: String) throws {
+            try jsonBytes([
+                "version": 1, "pid": Int(getpid()), "host": ProcessInfo.processInfo.hostName,
+                "token": "tok-phase-test", "startedAt": nowMs, "updatedAt": nowMs,
+                "from": Paths.dataDir.path, "to": targetDir,
+                "phase": phase, "done": 1, "total": 1,
+            ]).write(to: marker)
+        }
+        func patchWithToken(_ dir: String) async throws -> (Int, Data) {
+            var r = URLRequest(url: URL(string: "http://127.0.0.1:47492/api/settings")!)
+            r.httpMethod = "PATCH"
+            r.httpBody = jsonBytes(["storage": ["dataDir": dir]])
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.setValue("tok-phase-test", forHTTPHeaderField: "X-Pigeon-Move-Token")
+            let (d, resp) = try await c.session.data(for: r)
+            return ((resp as! HTTPURLResponse).statusCode, d)
+        }
+
+        // moving 阶段带正确令牌也必须拒绝
+        try writeMarker(phase: "moving")
+        #expect(try await patchWithToken(targetDir).0 == 409)
+
+        // rolling_back 阶段带正确令牌也必须拒绝
+        try writeMarker(phase: "rolling_back")
+        #expect(try await patchWithToken(targetDir).0 == 409)
+
+        // 搬家期间 POST /api/data/reset 必须拒绝（409）且不删标记
+        let (stReset, _) = try await c.post("/api/data/reset", ["confirm": "reset"])
+        #expect(stReset == 409)
+        #expect(fm.fileExists(atPath: marker.path))
+
+        // saving_settings 阶段带正确令牌允许写入
+        try writeMarker(phase: "saving_settings")
+        #expect(try await patchWithToken(targetDir).0 == 200)
+    }
+
+    /// #8：应用开着时发现搬家标记已死，PUT /api/dispatch 拒绝写入并触发恢复，恢复完后数据回到旧目录且写入放行
+    @Test func appTriggersRecoveryOnDeadMarkerAndBlocksWritesUntilDone() async throws {
+        TestEnv.prepare()
+        defer { try? FileManager.default.removeItem(at: Paths.settingsFile) }
+        let hub = try await Client.startHub(port: 47493)
+        defer { hub.stop() }
+        let c = Client(port: 47493)
+        let fm = FileManager.default
+
+        let dirA = Paths.dataDir
+        let dirB = TestEnv.root.appendingPathComponent("dead-move-dst-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dirB, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dirB) }
+        try Data("{\"version\":1}\n".utf8).write(to: dirA.appendingPathComponent(".pigeon-data"))
+        try Data("{\"version\":1,\"notes\":[{\"band\":\"b-0000000008\",\"state\":\"home\"}]}".utf8)
+            .write(to: dirB.appendingPathComponent("journal.json"))
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let marker = Paths.movingMarkerURL
+        try jsonBytes([
+            "version": 1, "pid": 999999, "host": ProcessInfo.processInfo.hostName,
+            "token": "tok-dead-app", "startedAt": nowMs - 2000, "updatedAt": nowMs - 2000,
+            "from": dirA.path, "to": dirB.path, "settingValue": dirB.path,
+            "phase": "moving", "done": 1, "total": 1, "moved": ["journal.json"], "current": "",
+        ]).write(to: marker)
+
+        // 标记已死时 PUT /api/dispatch 必须返回 409（恢复完成前绝不写数据目录），同时触发恢复
+        let (st1, _) = try await c.request("PUT", "/api/dispatch", body: jsonBytes(["text": "半路不能写"]))
+        #expect(st1 == 409)
+        #expect(!fm.fileExists(atPath: dirA.appendingPathComponent("dispatch.json").path))
+
+        // 等后台自动恢复把 journal.json 搬回 dirA 并清掉标记
+        let recovered = try await c.waitUntil(timeout: 8) {
+            !fm.fileExists(atPath: marker.path) && fm.fileExists(atPath: dirA.appendingPathComponent("journal.json").path)
+        }
+        #expect(recovered, "应用应自动触发恢复并把文件搬回旧目录")
+
+        // 恢复完成后写入恢复正常
+        let (st2, _) = try await c.request("PUT", "/api/dispatch", body: jsonBytes(["text": "恢复后可写"]))
+        #expect(st2 == 200)
+    }
+
+    /// #1（Swift）：经设置接口把 storage.dataDir 改回空串时清掉默认目录的 .pigeon-moved，且解析不再跟着跳转
+    @Test func patchSettingsEmptyDataDirClearsDefaultMovedMarker() async throws {
+        TestEnv.prepare()
+        defer { try? FileManager.default.removeItem(at: Paths.settingsFile) }
+        let hub = try await Client.startHub(port: 47494)
+        defer { hub.stop() }
+        let c = Client(port: 47494)
+        let fm = FileManager.default
+        let defDir = Paths.home.appendingPathComponent(".pigeon", isDirectory: true)
+        let dirA = TestEnv.root.appendingPathComponent("moved-a-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: defDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dirA, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dirA) }
+        try Data("{\"version\":1,\"to\":\"\(dirA.path)\"}\n".utf8).write(to: defDir.appendingPathComponent(".pigeon-moved"))
+
+        try Settings.save(jsonBytes(["storage": ["dataDir": dirA.path]]))
+        let (st, _) = try await c.request("PATCH", "/api/settings", body: jsonBytes(["storage": ["dataDir": ""]]))
+        #expect(st == 200)
+        #expect(!fm.fileExists(atPath: defDir.appendingPathComponent(".pigeon-moved").path), "改回默认应清掉默认目录的 .pigeon-moved")
+
+        // 即使 .pigeon-moved 仍在，resolveConfiguredDataDir 也不应被默认目录的旧跳转标记带走
+        try Data("{\"version\":1,\"to\":\"\(dirA.path)\"}\n".utf8).write(to: defDir.appendingPathComponent(".pigeon-moved"))
+        #expect(Paths.resolveConfiguredDataDir(settings: ["storage": ["dataDir": ""]], home: Paths.home).path == Paths.normalizePath(defDir.path))
+    }
+
+    /// #4/#5/#8（Swift）：pid=1、早于开机时间、主机名大小写不同均判死；标记已死时 ensureDataDir 拒绝写入并触发恢复
+    @Test func movingMarkerHostCaseBootTimeAndDeadGuard() throws {
+        TestEnv.prepare()
+        let fm = FileManager.default
+        let marker = Paths.movingMarkerURL
+        try fm.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: marker) }
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        // #4：pid=1（系统进程 EPERM）必须判死
+        try jsonBytes([
+            "version": 1, "pid": 1, "host": Paths.localHostname(),
+            "token": "tok-pid1", "startedAt": nowMs, "updatedAt": nowMs,
+            "from": Paths.dataDir.path, "to": TestEnv.root.appendingPathComponent("dst").path,
+            "phase": "moving",
+        ]).write(to: marker)
+        #expect((Paths.activeStorageMove()?["alive"] as? Bool) == false, "pid=1 必须判死")
+
+        // #4：startedAt 早于本次开机时间（即使 pid 是当前活进程）必须判死
+        try jsonBytes([
+            "version": 1, "pid": Int(getpid()), "host": Paths.localHostname(),
+            "token": "tok-old", "startedAt": Int64(1_600_000_000_000), "updatedAt": nowMs,
+            "from": Paths.dataDir.path, "to": TestEnv.root.appendingPathComponent("dst").path,
+            "phase": "moving",
+        ]).write(to: marker)
+        #expect((Paths.activeStorageMove()?["alive"] as? Bool) == false, "早于开机时间的标记必须判死")
+
+        // #5：主机名大小写不同（例如全大写）仍判同机，死 PID 立刻判死，不误走 5 分钟远端分支
+        let upperHost = Paths.localHostname().uppercased()
+        try jsonBytes([
+            "version": 1, "pid": 999999, "host": upperHost,
+            "token": "tok-case", "startedAt": nowMs, "updatedAt": nowMs,
+            "from": Paths.dataDir.path, "to": TestEnv.root.appendingPathComponent("dst").path,
+            "phase": "moving",
+        ]).write(to: marker)
+        #expect((Paths.activeStorageMove()?["alive"] as? Bool) == false, "大小写不同的同机主机名死 PID 应立即判死")
+
+        // #8：标记已死时 ensureDataDir 不能放行写入（必须抛错并触发恢复）
+        let triggered = Box(false)
+        let prev = Paths.onInterruptedMove
+        Paths.onInterruptedMove = { triggered.mutate { $0 = true } }
+        defer { Paths.onInterruptedMove = prev }
+        #expect(throws: (any Error).self) {
+            try Paths.ensureDataDir(Paths.dataDir)
+        }
+        #expect(triggered.value, "发现死标记时 ensureDataDir 必须触发恢复回调")
+    }
+
+    /// 小问题 1（Swift）：搬家标记存在时 DataReset.perform 拒绝清理，不删标记也不退出
+    @Test func dataResetRefusesWhileMoving() throws {
+        TestEnv.prepare()
+        let fm = FileManager.default
+        let marker = Paths.movingMarkerURL
+        try fm.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: marker) }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        try jsonBytes([
+            "version": 1, "pid": Int(getpid()), "host": Paths.localHostname(),
+            "token": "tok-reset-guard", "startedAt": nowMs, "updatedAt": nowMs,
+            "from": Paths.dataDir.path, "to": TestEnv.root.appendingPathComponent("dst").path,
+            "phase": "moving",
+        ]).write(to: marker)
+        let r = DataReset.perform(DataReset.Options())
+        #expect(r.after == nil, "搬家时不能退出或删文件")
+        #expect(r.results.contains { ($0["id"] as? String) == "moving" && ($0["ok"] as? Bool) == false })
+        #expect(fm.fileExists(atPath: marker.path), "搬家标记绝不能被删")
     }
 }

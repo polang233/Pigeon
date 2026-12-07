@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { HOME, pidAlive, pigeonDir, readJson, writeJsonAtomic } from './common.mjs';
+import { HOME, pidAlive, pigeonDir, readJson, writeJsonAtomic, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
 
 export const DSH = 'deepseek', AGY = 'antigravity';
 // pigeon new --agent 认的写法
@@ -291,7 +291,15 @@ export const agyModelsFile = () => path.join(pigeonDir(), 'models', 'antigravity
 export function agyModelsCached({ refresh = true } = {}) {
   const fresh = refresh ? (agyModels(agyHub()) || agyCliModels()) : null;
   if (fresh && fresh.models.length) {
-    try { fs.mkdirSync(path.dirname(agyModelsFile()), { recursive: true }); writeJsonAtomic(agyModelsFile(), fresh); } catch {}
+    try {
+      waitIfStorageMovingSync();
+      const dir = ensureDataDir(pigeonDir());
+      const f = path.join(dir, 'models', 'antigravity.json');
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      writeJsonAtomic(f, fresh);
+    } catch (e) {
+      process.stderr.write(`Pigeon 缓存 Antigravity 模型列表失败：${e?.message || e}\n`);
+    }
     return { ...fresh, live: true, cli: !!agyCliBin() };
   }
   const old = readJson(agyModelsFile(), null);

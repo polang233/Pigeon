@@ -119,6 +119,23 @@ import Testing
         #expect(explicit[0]["agent"] == "codex")
         #expect(explicit[0]["place"] == "config")
     }
+
+    @Test func sharedLeadsFixtureCases() throws {
+        let leadsFixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("tests/fixtures/leads-cases.json")
+        let root = json(try Data(contentsOf: leadsFixtureURL))
+        let cases = try #require(root["cases"] as? [[String: Any]])
+        #expect(cases.count >= 8)
+        for c in cases {
+            let name = c["name"] as? String ?? ""
+            let settings = c["settings"] as? [String: Any] ?? [:]
+            let wantLeads = c["expectLeads"] as? [[String: String]] ?? []
+            let wantKeys = c["expectLeadKeys"] as? [String] ?? []
+            #expect(Dispatch.leadsJSON(settings: settings) == wantLeads, "\(name): leadsJSON")
+            #expect(Dispatch.leadKeys(settings: settings) == wantKeys, "\(name): leadKeys")
+        }
+    }
 }
 
 @Suite struct StoragePathTests {
@@ -131,13 +148,16 @@ import Testing
         let homePath = try #require(root["home"] as? String)
         let homeURL = URL(fileURLWithPath: homePath)
         let cases = try #require(root["cases"] as? [[String: Any]])
-        #expect(cases.count >= 25)
+        #expect(cases.count >= 50)
         for c in cases {
             let name = c["name"] as? String ?? ""
             let input = c["input"] as? String ?? ""
             let wantOK = c["ok"] as? Bool ?? false
             let res = Paths.validateStorageDir(input, home: homeURL, checkContents: false)
             #expect(res.ok == wantOK, "\(name) (\(input)): got ok=\(res.ok) code=\(res.code)")
+            if wantOK, let wantResolved = c["resolved"] as? String {
+                #expect(res.resolved == wantResolved, "\(name) resolved: got \(res.resolved), want \(wantResolved)")
+            }
             if !wantOK, let code = c["code"] as? String {
                 #expect(res.code == code, "\(name) code: got \(res.code), want \(code)")
             }
@@ -157,10 +177,33 @@ import Testing
         try fm.createDirectory(at: emptyDir, withIntermediateDirectories: true)
         #expect(Paths.validateStorageDir(emptyDir.path, home: base, checkContents: true).ok)
 
+        // 不能凭 runs/models/tmp 子目录名接受
+        let mlDir = base.appendingPathComponent("ml-project")
+        for sub in ["runs", "models", "tmp"] {
+            try fm.createDirectory(at: mlDir.appendingPathComponent(sub), withIntermediateDirectories: true)
+        }
+        let badML = Paths.validateStorageDir(mlDir.path, home: base, checkContents: true)
+        #expect(!badML.ok && badML.code == "not_empty")
+
+        // 自定义目录没有 .pigeon-data 标记，即使有 journal.json 也拒绝
+        let noMarker = base.appendingPathComponent("no-marker")
+        try fm.createDirectory(at: noMarker, withIntermediateDirectories: true)
+        try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: noMarker.appendingPathComponent("journal.json"))
+        #expect(!Paths.validateStorageDir(noMarker.path, home: base, checkContents: true).ok)
+
+        // 带 .pigeon-data 标记的已有目录接受
         let pigeonDir = base.appendingPathComponent("pigeon-existing")
         try fm.createDirectory(at: pigeonDir, withIntermediateDirectories: true)
+        try Data("{\"version\":1}\n".utf8).write(to: pigeonDir.appendingPathComponent(".pigeon-data"))
         try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: pigeonDir.appendingPathComponent("journal.json"))
         #expect(Paths.validateStorageDir(pigeonDir.path, home: base, checkContents: true).ok)
+
+        // 老的默认 ~/.pigeon 没有标记时凭 journal.json 认一次并补上标记
+        let legacyDef = base.appendingPathComponent(".pigeon")
+        try fm.createDirectory(at: legacyDef, withIntermediateDirectories: true)
+        try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: legacyDef.appendingPathComponent("journal.json"))
+        #expect(Paths.validateStorageDir(legacyDef.path, home: base, checkContents: true).ok)
+        #expect(Paths.hasDataMarker(legacyDef))
 
         let userDir = base.appendingPathComponent("user-dir")
         try fm.createDirectory(at: userDir, withIntermediateDirectories: true)
@@ -173,6 +216,52 @@ import Testing
         try Data("x".utf8).write(to: regFile)
         let badFile = Paths.validateStorageDir(regFile.path, home: base, checkContents: true)
         #expect(!badFile.ok && badFile.code == "not_directory")
+
+        // 符号链接指向禁止目录：按真实路径拒绝
+        let codexDir = base.appendingPathComponent(".codex")
+        let libDir = base.appendingPathComponent("Library")
+        try fm.createDirectory(at: codexDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: libDir, withIntermediateDirectories: true)
+        let linkCodex = base.appendingPathComponent("link-codex")
+        let linkLib = base.appendingPathComponent("link-lib")
+        let linkTmp = base.appendingPathComponent("link-tmp")
+        try fm.createSymbolicLink(at: linkCodex, withDestinationURL: codexDir)
+        try fm.createSymbolicLink(at: linkLib, withDestinationURL: libDir)
+        try fm.createSymbolicLink(at: linkTmp, withDestinationURL: URL(fileURLWithPath: "/tmp"))
+        #expect(Paths.validateStorageDir(linkCodex.path, home: base).code == "forbidden")
+        let subCodexPath = linkCodex.appendingPathComponent("sub").path
+        let subCodexRes = Paths.validateStorageDir(subCodexPath, home: base)
+        #expect(subCodexRes.code == "forbidden", "sub=\(subCodexPath) realTarget=\(Paths.resolveRealPrefix(subCodexPath)) realHome=\(Paths.resolveRealPrefix(base.path)) res=\(subCodexRes)")
+        #expect(Paths.validateStorageDir(linkLib.path, home: base).code == "forbidden")
+        #expect(Paths.validateStorageDir(linkTmp.path, home: base).code == "forbidden")
+
+        // 未挂载的外接盘：checkContents 拒绝且返回 volume_unmounted
+        let unmounted = Paths.validateStorageDir("/Volumes/PigeonUnmountedDisk-SwiftTest/pigeon-data", home: base, checkContents: true)
+        #expect(!unmounted.ok && unmounted.code == "volume_unmounted")
+        #expect(!fm.fileExists(atPath: "/Volumes/PigeonUnmountedDisk-SwiftTest"))
+
+        // #6：非默认目录里只剩 .pigeon-moved 和 Pigeon 锁/临时文件时按空目录放行；默认目录只有入口脚本时也放行
+        let prevUsed = base.appendingPathComponent("prev-used")
+        try fm.createDirectory(at: prevUsed.appendingPathComponent("journal.json.lock"), withIntermediateDirectories: true)
+        try Data("{\"version\":1,\"to\":\"/tmp/other\"}\n".utf8).write(to: prevUsed.appendingPathComponent(".pigeon-moved"))
+        try Data("tmp".utf8).write(to: prevUsed.appendingPathComponent("journal.json.1234.tmp"))
+        #expect(Paths.validateStorageDir(prevUsed.path, home: base, checkContents: true).ok, "只剩 .pigeon-moved 和锁/临时文件应允许搬回")
+
+        let defOnlyEntry = base.appendingPathComponent("def-entry-home")
+        let defPigeon = defOnlyEntry.appendingPathComponent(".pigeon")
+        try fm.createDirectory(at: defPigeon, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: defPigeon.appendingPathComponent("pigeon-mcp"))
+        try Data("#!/bin/sh\n".utf8).write(to: defPigeon.appendingPathComponent("codex-hook.sh"))
+        #expect(Paths.validateStorageDir(defPigeon.path, home: defOnlyEntry, checkContents: true).ok, "默认目录只有入口脚本应允许搬入")
+
+        // 小问题 7：上级目录无权限读（stat 报 EACCES）时返回 code=io，不按不存在放行
+        let lockedParent = base.appendingPathComponent("locked-parent")
+        let hiddenSub = lockedParent.appendingPathComponent("sub")
+        try fm.createDirectory(at: hiddenSub, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedParent.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: lockedParent.path) }
+        let ioRes = Paths.validateStorageDir(hiddenSub.path, home: base, checkContents: true)
+        #expect(!ioRes.ok && ioRes.code == "io", "不可读目录应返回 code=io，实际: \(ioRes)")
     }
 }
 

@@ -7,11 +7,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { request, pigeonDir, codexHome, journalFile, runsDir, validateStorageDir } from './common.mjs';
+import { request, pigeonDir, codexHome, journalFile, runsDir, validateStorageDir, hasDataMarker, readMovingMarker } from './common.mjs';
 import { CATALOG, expand } from './catalog.mjs';
 import { placeStatus, placeLabel, remove } from './connect.mjs';
 import { changesDir } from './ledger.mjs';
-import { storageSnapshot, moveStorageData, PIGEON_CUSTOM_RESET_ENTRIES } from './storage.mjs';
+import { storageSnapshot, moveStorageData, resetStorageDataDir, listCustomResetTargets } from './storage.mjs';
 
 const BUNDLE = 'dev.polang.pigeon';
 const home = () => process.env.HOME || os.homedir();
@@ -52,17 +52,17 @@ export function deletable(p) {
   return r !== h && r.startsWith(h + path.sep);
 }
 
-// 自定义数据目录（storage.dataDir 或 PIGEON_HOME）：路径通过校验且里面有 Pigeon 清单里的文件；
-// 清理时永远不整个删掉用户指定的目录，只删清单里的 Pigeon 文件和子目录
+// 自定义数据目录（storage.dataDir 或 PIGEON_HOME）：路径通过校验且必须带有 .pigeon-data 标记文件；
+// 清理时永远不整个删掉用户指定的目录，只删清单里 Pigeon 的文件和子目录（含 .bad-* 与锁文件）
 export function customDirOk(d = pigeonDir()) {
   const rd = path.resolve(d);
   if (rd === path.resolve(paths().pigeon)) return false;
   if (!validateStorageDir(rd, { home: home() }).ok) return false;
-  return PIGEON_CUSTOM_RESET_ENTRIES.some(n => exists(path.join(rd, n)));
+  return hasDataMarker(rd);
 }
 function measureCustomEntries(d) {
   let size = 0, files = 0;
-  for (const name of PIGEON_CUSTOM_RESET_ENTRIES) {
+  for (const name of listCustomResetTargets(d)) {
     const p = path.join(d, name);
     if (!exists(p)) continue;
     const m = measure(p);
@@ -177,6 +177,11 @@ export function inventory() {
 export async function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
   const P = paths(), out = [];
   const note = (id, ok, detail) => out.push({ id, ok, detail });
+  const mv = readMovingMarker();
+  if (mv) {
+    note('moving', false, t('data.done.moving'));
+    return out;
+  }
   // 别人的配置：只去掉我们那一项（和接入页的“移除”同一套，照样记台账；台账随后跟着数据目录一起删）
   for (const it of mcpItems().filter(x => x.exists)) {
     const [, fam] = it.id.split('-');
@@ -250,12 +255,16 @@ export async function resetLocal({ claudePlugin = false, devLeftover = false } =
     if (!deletable(p)) { note('delete', false, t('cli.done.notHome', { path: p })); continue; }
     try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { note('delete', false, t('data.done.deleteFailed', { path: p, error: e.message })); }
   }
-  // 自定义数据目录：只删清单里 Pigeon 自己的文件和子目录，目录里还有别的东西就留着，永远不整个删掉用户指定的目录
-  if (cleanCustom) {
-    for (const name of PIGEON_CUSTOM_RESET_ENTRIES) {
-      const target = path.join(customDir, name);
-      if (!exists(target)) continue;
-      try { fs.rmSync(target, { recursive: true, force: true }); } catch (e) { note('delete', false, t('data.done.deleteFailed', { path: target, error: e.message })); }
+  // 自定义数据目录：必须带 .pigeon-data 标记才动手；只删清单里 Pigeon 自己的文件和子目录，目录里还有别的东西就留着，永远不整个删掉用户指定的目录
+  if (customDir !== path.resolve(P.pigeon)) {
+    if (cleanCustom) {
+      for (const name of listCustomResetTargets(customDir)) {
+        const target = path.join(customDir, name);
+        if (!exists(target)) continue;
+        try { fs.rmSync(target, { recursive: true, force: true }); } catch (e) { note('delete', false, t('data.done.deleteFailed', { path: target, error: e.message })); }
+      }
+    } else if (exists(customDir)) {
+      note('data-custom', false, t('data.done.customNoMarker', { path: customDir }));
     }
   }
   note('files', true, t('data.done.files'));
@@ -287,6 +296,9 @@ function printStorage(st) {
     t('cli.data.storageHeader'),
     t('cli.data.storageMeta', { dataDir: st.dataDirDisplay, keepDays: st.keepDays, tmpDir: st.tmpDirDisplay }) + (st.envOverride ? ' ' + t('cli.data.storageEnv') : ''),
   ];
+  if (st.volumeUnmounted && st.unavailableError) {
+    lines.push(`! ${st.unavailableError}`);
+  }
   for (const it of st.items) {
     const title = t(`conn.storage.item.${it.id}`);
     const what = t(`conn.storage.item.${it.id}.what`);
@@ -306,6 +318,18 @@ export async function dataCmd(args) {
     if (args.json) console.log(JSON.stringify(st));
     else printStorage(st);
     return 0;
+  }
+  if (sub === 'use-default') {
+    const r = await resetStorageDataDir();
+    if (args.json) console.log(JSON.stringify(r));
+    else if (r.ok) {
+      console.log(r.volume
+        ? t('cli.storage.resetDefaultVolume', { volume: r.volume, dir: r.defaultDataDirDisplay })
+        : t('cli.storage.resetDefaultDone', { dir: r.defaultDataDirDisplay, prev: r.previousDataDirDisplay }));
+    } else {
+      console.log(`✗ ${r.error}`);
+    }
+    return r.ok ? 0 : 1;
   }
   if (sub === 'move') {
     if (args.from) {

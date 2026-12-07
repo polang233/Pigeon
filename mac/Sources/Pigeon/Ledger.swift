@@ -31,10 +31,12 @@ enum Ledger {
         if before == after { return }
         let id = newID()
         let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard let dataRoot = try? Paths.ensureDataDir() else { return }
+        let targetDir = dataRoot.appendingPathComponent("changes", isDirectory: true)
+        try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         func put(_ d: Data?, _ ext: String) {
             guard let d else { return }
-            let u = dir.appendingPathComponent("\(id).\(ext)")
+            let u = targetDir.appendingPathComponent("\(id).\(ext)")
             try? d.write(to: u, options: .atomic)
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: u.path)
         }

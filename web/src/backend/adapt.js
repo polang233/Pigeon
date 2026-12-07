@@ -11,8 +11,27 @@ import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
 
 export const HOME = 'local';
-export const fromWire = a => (a === 'deepseek' ? 'dsh' : a || '');
-export const toWire = a => (a === 'dsh' ? 'deepseek' : a || '');
+const LEAD_KNOWN = new Set(['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'gemini', 'windsurf', 'copilot', 'cline']);
+const LEAD_ALIAS = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude', vscode: 'copilot' };
+const isCustomLeadAgent = s => /^x-[a-z0-9-]{1,24}$/.test(s);
+export const canonWireAgent = v => {
+  const s = String(v || '').trim().toLowerCase();
+  if (!s || s === 'you') return '';
+  if (LEAD_KNOWN.has(s)) return s;
+  if (LEAD_ALIAS[s]) return LEAD_ALIAS[s];
+  return isCustomLeadAgent(s) ? s : '';
+};
+export const fromWire = a => {
+  const s = String(a || '').trim().toLowerCase();
+  if (!s) return '';
+  const c = LEAD_ALIAS[s] || s;
+  return c === 'deepseek' ? 'dsh' : c;
+};
+export const toWire = a => {
+  const s = String(a || '').trim().toLowerCase();
+  if (!s) return '';
+  return LEAD_ALIAS[s] || s;
+};
 // 刘海的横条 perch.bars：设置文件里 DeepSeek 叫 deepseek，界面里叫 dsh。读进来规整成完整的一份；
 // 写回去时和默认一样就是 null（删掉这一项，“整项没写就是默认”）
 export const barsFromWire = raw => barList(Array.isArray(raw) ? raw.map(x => (x && typeof x === 'object' ? { ...x, a: fromWire(x.a) } : x)) : raw);
@@ -367,26 +386,42 @@ export function mapLive(raw, now = Date.now()) {
       ...(q.chars ? { chars: Number(q.chars) } : {}), ...(Array.isArray(q.files) ? { files: q.files.map(String) } : {}), ...(q.paused ? { paused: true } : {}) });
   }
 
-  // 指挥：读 settings.leads 数组；没有时从旧的 settings.lead 迁移（kind === 'you' 迁成空数组，没写默认 claude@local）。
-  // 过滤掉设备不在、不认识或没接上的 agent
-  const rawLeads = Array.isArray(S0.leads)
-    ? S0.leads
-    : S0.lead && typeof S0.lead === 'object'
-      ? (S0.lead.kind === 'you' ? [] : [{ agent: S0.lead.agent || 'claude', loft: S0.lead.loft || HOME }])
+  // 指挥：只要设置里存在 leads 这个键就以它为准（格式不对不再退回旧的 lead，坏项丢掉）；
+  // 没有 leads 键时从旧的 settings.lead 迁移（kind === 'you' 迁成空数组，没写默认 claude@local）。
+  // ALL_LEADS 保留全部已配置的指挥（含不在线、隐藏设备、带 place 的项），供接入页展示和取消；
+  // leads 仍只含当前可见且已接上的指挥，供指挥台和分派规则使用。
+  const hasLeadsKey = Object.hasOwn(S0, 'leads');
+  const rawLeads = hasLeadsKey
+    ? (Array.isArray(S0.leads) ? S0.leads : [])
+    : S0.lead && typeof S0.lead === 'object' && !Array.isArray(S0.lead)
+      ? (S0.lead.kind === 'you' ? [] : [{ agent: S0.lead.agent || '', loft: S0.lead.loft || S0.lead.dev || HOME, ...(S0.lead.place ? { place: S0.lead.place } : {}) }])
       : [{ agent: 'claude', loft: HOME }];
   const leads = [], seenL = new Set();
+  const ALL_LEADS = [], seenAll = new Set();
   for (const item of rawLeads) {
-    if (!item || typeof item !== 'object') continue;
-    const agent = fromWire(item.agent || ''), dev = String(item.loft || item.dev || HOME), k = `${agent}@${dev}`;
-    if (!agent || seenL.has(k) || !AG[agent] || !DEV[dev] || !(CONN[dev] || []).some(c => c.a === agent)) continue;
-    seenL.add(k); leads.push({ agent, dev });
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const wire = canonWireAgent(typeof item.agent === 'string' ? item.agent : '');
+    if (!wire) continue;
+    const agent = fromWire(wire);
+    const dev = String((typeof item.loft === 'string' && item.loft.trim()) || (typeof item.dev === 'string' && item.dev.trim()) || HOME);
+    const place = typeof item.place === 'string' ? item.place.trim() : '';
+    const ak = `${agent}@${dev}:${place}`;
+    if (!seenAll.has(ak)) {
+      seenAll.add(ak);
+      const isOnline = !!(DEV[dev] && DEV[dev].online !== false && (CONN[dev] || []).some(c => c.a === agent && c.on && c.out !== 'nope'));
+      ALL_LEADS.push({ agent, dev, ...(place ? { place } : {}), online: isOnline });
+    }
+    const k = `${agent}@${dev}`;
+    if (!seenL.has(k) && AG[agent] && DEV[dev] && (CONN[dev] || []).some(c => c.a === agent)) {
+      seenL.add(k); leads.push({ agent, dev });
+    }
   }
   const lead = leads.length ? { kind: 'agent', ...leads[0] } : { kind: 'you' };
   const P = obj(S0.paused), q0 = obj(S0.quota), mpModels = Array.isArray(raw.mpModels) ? raw.mpModels : [];
   const efforts = m => (Array.isArray(m.efforts) ? m.efforts : []).filter(e => TH[e]).join(' ');
   const groups = mpModels.filter(m => String(m.id || '').startsWith('group/'));
   return {
-    mode: 'live', home: HOME, DEV, CONN, NAMES, HIDDEN, S, T, Q, lead, leads,
+    mode: 'live', home: HOME, DEV, CONN, NAMES, HIDDEN, S, T, Q, lead, leads, ALL_LEADS,
     RULES: rulesFromWire(obj(S0.dispatch).rules, ruleHits(notes, now)), LOW: Number(q0.low) || 20, RULES2: rules2Of(S0),
     paused: { all: !!P.all, dev: { ...obj(P.lofts) } },
     settings: { lang: LANG_SETTING.includes(S0.language) ? S0.language : 'system', ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },

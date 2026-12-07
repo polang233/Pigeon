@@ -14,12 +14,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { pigeonDir } from './common.mjs';
+import { pigeonDir, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
 import { tilde } from './catalog.mjs';
 import { t } from './i18n.mjs';
 
 export const changesDir = () => path.join(pigeonDir(), 'changes');
+function ensureChangesDir() {
+  waitIfStorageMovingSync();
+  const root = ensureDataDir(pigeonDir());
+  const dir = path.join(root, 'changes');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
 const MAX_ENTRIES = 300;
 
 export const sha = buf => (buf == null ? '' : crypto.createHash('sha256').update(buf).digest('hex'));
@@ -47,8 +54,8 @@ function writeAtomic(target, data, mode) {
 }
 
 function saveEntry(e) {
-  fs.mkdirSync(changesDir(), { recursive: true, mode: 0o700 });
-  writeAtomic(path.join(changesDir(), `${e.id}.json`), JSON.stringify(e, null, 2), 0o600);
+  const dir = ensureChangesDir();
+  writeAtomic(path.join(dir, `${e.id}.json`), JSON.stringify(e, null, 2), 0o600);
 }
 export function loadEntry(id) {
   if (!isId(id)) return null;
@@ -69,11 +76,11 @@ export function writeTracked(file, meta, mutate) {
   const next = next0 == null ? null : Buffer.isBuffer(next0) ? next0 : Buffer.from(String(next0), 'utf8');
   if ((before == null && next == null) || (before && next && before.equals(next))) return { changed: false, entry: null };
   const id = newId(), mode = modeOf(real);
-  fs.mkdirSync(changesDir(), { recursive: true, mode: 0o700 });
-  if (before != null) writeAtomic(path.join(changesDir(), `${id}.before`), before, 0o600);
+  const cdir = ensureChangesDir();
+  if (before != null) writeAtomic(path.join(cdir, `${id}.before`), before, 0o600);
   if (next == null) fs.rmSync(real, { force: true });
   else writeAtomic(real, next, mode ?? 0o600);
-  if (next != null) writeAtomic(path.join(changesDir(), `${id}.after`), next, 0o600);
+  if (next != null) writeAtomic(path.join(cdir, `${id}.after`), next, 0o600);
   const entry = {
     v: 1, id, at: Date.now(), file: tilde(file), real, by: process.env.PIGEON_CHANGE_BY || 'cli',
     agent: meta.agent || '', place: meta.place || '', why: meta.why || '', op: meta.op || 'edit', effect: meta.effect || '',
@@ -100,8 +107,8 @@ export function migrateLegacy() {
     try { buf = fs.readFileSync(bak); st = fs.statSync(bak); } catch { continue; }
     const at = Math.round(st.mtimeMs), d = new Date(at);
     const id = `${stamp(d)}-${crypto.randomBytes(3).toString('hex')}`;
-    fs.mkdirSync(changesDir(), { recursive: true, mode: 0o700 });
-    writeAtomic(path.join(changesDir(), `${id}.before`), buf, 0o600);
+    const cdir = ensureChangesDir();
+    writeAtomic(path.join(cdir, `${id}.before`), buf, 0o600);
     saveEntry({ v: 1, id, at, file: tilde(f), real, by: 'legacy', agent: '', place: '', op: 'legacy', effect: '', kind: 'legacy',
       why: t('cli.changes.why.legacy'),
       before: { exists: true, sha: sha(buf), size: buf.length, mode: null }, after: { exists: null, sha: '', size: 0 } });

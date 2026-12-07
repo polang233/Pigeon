@@ -11,7 +11,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  pigeonDir, codexHome, loftsFile, isBand, parseArgs, loadSettings, readJson, normalizeAgentName, leadsFromSettings, isLeadAgent, HOME,
+  pigeonDir, codexHome, loftsFile, isBand, parseArgs, loadSettings, readJson, normalizeAgentName,
+  leadsFromSettings, isLeadAgent, HOME, waitIfStorageMovingSync, ensureDataDir,
 } from './lib/common.mjs';
 import { recent, STATE_ZH } from './lib/journal.mjs';
 import { relayIds } from './lib/relays.mjs';
@@ -40,25 +41,28 @@ const seenFile = () => path.join(pigeonDir(), 'mcp-seen.json');
 // 记一笔握手：接入页“试一下”看最近一次是什么时候、哪个客户端
 export function recordSeen(key, info) {
   try {
-    const f = seenFile();
+    waitIfStorageMovingSync();
+    const dir = ensureDataDir(pigeonDir());
+    const f = path.join(dir, 'mcp-seen.json');
     const cur = readJson(f, {}) || {};
     cur[key] = { ...(cur[key] || {}), ...info };
-    fs.mkdirSync(path.dirname(f), { recursive: true });
     const tmp = `${f}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(cur, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, f);
-  } catch {}
+  } catch (e) {
+    process.stderr.write(`Pigeon 记录 MCP 握手失败（${key}）：${e?.message || e}\n`);
+  }
 }
 // 这一家能不能派活、能不能读别家的对话（接入页里设的；没设时：派活先问你，读对话不行）
 export function prefsOf(raw, id) {
   const m = (id && raw?.agents?.[id]?.mcp) || {};
   return { send: ['ask', 'yes', 'no'].includes(m.send) ? m.send : 'ask', read: m.read === 'masked' ? 'masked' : 'off' };
 }
-// 当前指挥列表：优先读设置里的 leads/lead，没有再看 dispatch.json；都没写时为空（不凭空免确认）
+// 当前指挥列表：优先读设置里的 leads/lead，没有再看 dispatch.json；只要存在 leads 键就以它为准，不再退回旧的 lead
 function leadsOf(raw, dfile) {
-  if (Array.isArray(raw?.leads)) return leadsFromSettings(raw);
+  if (raw && typeof raw === 'object' && Object.hasOwn(raw, 'leads')) return leadsFromSettings(raw);
   if (raw?.lead && typeof raw.lead === 'object') return leadsFromSettings(raw);
-  if (Array.isArray(dfile?.leads)) return leadsFromSettings({ leads: dfile.leads });
+  if (dfile && typeof dfile === 'object' && Object.hasOwn(dfile, 'leads')) return leadsFromSettings({ leads: dfile.leads });
   if (dfile?.lead && typeof dfile.lead === 'object') return leadsFromSettings({ lead: dfile.lead });
   return [];
 }
@@ -332,11 +336,40 @@ function toolText(obj, isError = false) {
 }
 
 // client、place：配置里写的 --client、--place；probe：Pigeon 自己“试一下”时，不记握手；notify：往客户端发通知（进度、资源变了）
-export function createMcpHandler({ client = '', place = '', probe = false, cliRunner = runPigeonCli, notify = () => {} } = {}) {
+export function createMcpHandler({ client = '', place = '', probe = false, cliRunner = runPigeonCli, notify = () => {}, watchIntervalMs = 2000 } = {}) {
   let activeClient = normalizeAgentName(client) || normalizeAgentName(process.env.PIGEON_FROM_AGENT) || '';
   const who = { agent: activeClient, place: String(place || ''), from: activeClient ? 'config' : '', clientName: '', clientVersion: '' };
   const subs = new Set();
-  let watching = false;
+  let watchTimer = null;
+  let lastDispatchSig = '';
+  const dispatchSig = () => {
+    const f = path.join(pigeonDir(), 'dispatch.json');
+    try {
+      const st = fs.statSync(f);
+      return `${f}:${st.mtimeMs}:${st.size}`;
+    } catch {
+      return `${f}:missing`;
+    }
+  };
+  const startDispatchWatch = () => {
+    if (watchTimer) return;
+    lastDispatchSig = dispatchSig();
+    watchTimer = setInterval(() => {
+      if (!subs.has('pigeon://rules')) return;
+      const sig = dispatchSig();
+      if (sig !== lastDispatchSig) {
+        lastDispatchSig = sig;
+        notify({ jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri: 'pigeon://rules' } });
+      }
+    }, Math.max(50, Number(watchIntervalMs) || 2000));
+    if (typeof watchTimer.unref === 'function') watchTimer.unref();
+  };
+  const stopDispatchWatch = () => {
+    if (watchTimer) {
+      clearInterval(watchTimer);
+      watchTimer = null;
+    }
+  };
   const settingsRaw = async () => (await loadSettings()).raw || {};
 
   async function rulesData(prompt = '') {
@@ -647,13 +680,10 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
       case 'resources/unsubscribe': {
         const uri = String(req.params?.uri || '');
         if (req.method === 'resources/subscribe') subs.add(uri); else subs.delete(uri);
-        // 分派规则变了（网页改规则、指挥换了）就告诉客户端重读 pigeon://rules
-        if (subs.has('pigeon://rules') && !watching) {
-          watching = true;
-          fs.watchFile(path.join(pigeonDir(), 'dispatch.json'), { interval: 2000 }, () => {
-            if (subs.has('pigeon://rules')) notify({ jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri: 'pigeon://rules' } });
-          });
-        }
+        // 分派规则变了（网页改规则、指挥换了，或者数据目录搬走了）就告诉客户端重读 pigeon://rules；
+        // 每次轮询都重新解析 pigeonDir()（含 .pigeon-moved 跳转），搬完后自动改盯新目录的 dispatch.json
+        if (subs.has('pigeon://rules')) startDispatchWatch();
+        else stopDispatchWatch();
         return reply({});
       }
       case 'ping':
@@ -694,7 +724,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         return fail(-32601, `Method not found: ${req.method}`);
     }
   };
-  handle.stop = () => { if (watching) fs.unwatchFile(path.join(pigeonDir(), 'dispatch.json')); };
+  handle.stop = () => { stopDispatchWatch(); };
   handle.who = who;
   return handle;
 }

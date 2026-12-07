@@ -96,25 +96,59 @@ enum Dispatch {
         return result
     }
 
-    /// 设置里的 `leads`（数组，兼容旧的单 `lead`）换成 "agent@设备" 列表；没写就是本机的 Claude Code
+    private static let knownLeadAgents: Set<String> = [
+        "claude", "codex", "deepseek", "antigravity", "cursor", "gemini", "windsurf", "copilot", "cline",
+    ]
+
+    private static let leadAgentAliases: [String: String] = [
+        "dsh": "deepseek",
+        "deepseek-harness": "deepseek",
+        "agy": "antigravity",
+        "claude-code": "claude",
+        "claude-desktop": "claude",
+        "vscode": "copilot",
+    ]
+
+    private static func normalizeLeadAgent(_ raw: String) -> String? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !s.isEmpty, s != "you" else { return nil }
+        if knownLeadAgents.contains(s) { return s }
+        if let alias = leadAgentAliases[s] { return alias }
+        if s.range(of: #"^x-[a-z0-9-]{1,24}$"#, options: .regularExpression) != nil { return s }
+        return nil
+    }
+
+    private static func extractLeadLoft(_ item: [String: Any]) -> String {
+        if let l = (item["loft"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !l.isEmpty { return l }
+        if let d = (item["dev"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty { return d }
+        return "local"
+    }
+
+    /// 设置里的 `leads`（数组，兼容旧的单 `lead`）换成 "agent@设备" 列表；
+    /// 只要 `leads` 这个键存在就以它为准（非数组返回空、格式不对的项丢掉），不再退回旧的 `lead`；
+    /// 既没写 `leads` 也没写 `lead` 时默认本机的 Claude Code。
     static func leadKeys(settings: [String: Any]) -> [String] {
-        if let list = settings["leads"] as? [[String: Any]] {
+        if let rawLeads = settings["leads"] {
+            guard let list = rawLeads as? [Any] else { return [] }
             var seen = Set<String>()
             var out: [String] = []
-            for item in list {
-                guard let raw = item["agent"] as? String, !raw.isEmpty, raw != "you" else { continue }
-                let a = raw == "dsh" ? "deepseek" : raw
-                let loft = (item["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
+            for elem in list {
+                guard let item = elem as? [String: Any],
+                      let raw = item["agent"] as? String,
+                      let a = normalizeLeadAgent(raw) else { continue }
+                let loft = extractLeadLoft(item)
                 let k = "\(a)@\(loft)"
                 if seen.insert(k).inserted { out.append(k) }
             }
             return out
         }
-        let lead = settings["lead"] as? [String: Any] ?? [:]
-        if (lead["kind"] as? String) == "you" { return [] }
-        let agent = (lead["agent"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
-        let loft = (lead["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
-        return ["\(agent == "dsh" ? "deepseek" : agent)@\(loft)"]
+        if let lead = settings["lead"] as? [String: Any] {
+            if (lead["kind"] as? String) == "you" { return [] }
+            guard let raw = lead["agent"] as? String, let a = normalizeLeadAgent(raw) else { return [] }
+            let loft = extractLeadLoft(lead)
+            return ["\(a)@\(loft)"]
+        }
+        return ["claude@local"]
     }
 
     /// 兼容旧的单指挥查询：返回第一个指挥
@@ -122,15 +156,18 @@ enum Dispatch {
         leadKeys(settings: settings).first
     }
 
-    /// 设置里明确写出的指挥数组（写进 dispatch.json 用，保留 place；既没写 leads 也没写 lead 时为空，不给 MCP 凭空多出免确认指挥）
+    /// 设置里明确写出的指挥数组（写进 dispatch.json 用，保留 place；只要 `leads` 键存在就以它为准，不再退回旧的 `lead`；
+    /// 既没写 leads 也没写 lead 时为空，不给 MCP 凭空多出免确认指挥）
     static func leadsJSON(settings: [String: Any]) -> [[String: String]] {
-        if let list = settings["leads"] as? [[String: Any]] {
+        if let rawLeads = settings["leads"] {
+            guard let list = rawLeads as? [Any] else { return [] }
             var seen = Set<String>()
             var out: [[String: String]] = []
-            for item in list {
-                guard let raw = item["agent"] as? String, !raw.isEmpty, raw != "you" else { continue }
-                let a = raw == "dsh" ? "deepseek" : raw
-                let loft = (item["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
+            for elem in list {
+                guard let item = elem as? [String: Any],
+                      let raw = item["agent"] as? String,
+                      let a = normalizeLeadAgent(raw) else { continue }
+                let loft = extractLeadLoft(item)
                 let place = (item["place"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let k = "\(a)@\(loft):\(place)"
                 if seen.insert(k).inserted {
@@ -143,9 +180,8 @@ enum Dispatch {
         }
         if let lead = settings["lead"] as? [String: Any] {
             if (lead["kind"] as? String) == "you" { return [] }
-            guard let raw = lead["agent"] as? String, !raw.isEmpty, raw != "you" else { return [] }
-            let a = raw == "dsh" ? "deepseek" : raw
-            let loft = (lead["loft"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
+            guard let raw = lead["agent"] as? String, let a = normalizeLeadAgent(raw) else { return [] }
+            let loft = extractLeadLoft(lead)
             let place = (lead["place"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             var d = ["agent": a, "loft": loft]
             if !place.isEmpty { d["place"] = place }

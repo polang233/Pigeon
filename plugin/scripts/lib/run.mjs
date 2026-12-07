@@ -9,7 +9,12 @@ import zlib from 'node:zlib';
 import { whyOf } from './meta.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
-import { HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy, TIMEOUT_BY_KIND, timeoutMinFor } from './common.mjs';
+import {
+  HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome,
+  pigeonDir, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy,
+  TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir,
+  readMovingMarker, pidAlive,
+} from './common.mjs';
 
 const ASPECT = { square: '正方形（1:1）', landscape: '横版（3:2）', portrait: '竖版（2:3）' };
 const KINDS = ['image', 'code', 'review', 'general'];
@@ -29,23 +34,45 @@ function defaultModel() {
 }
 
 /* ---------- 并发：同时最多几个 Codex 任务 ---------- */
-function liveRuns() {
-  fs.mkdirSync(runningDir(), { recursive: true });
-  return fs.readdirSync(runningDir()).filter(f => {
+export function liveRuns(dir = runningDir()) {
+  const moving = !!readMovingMarker();
+  if (!moving) fs.mkdirSync(dir, { recursive: true });
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names.filter(f => {
     if (!/^\d+\./.test(f)) return false;
     const pid = Number(f.split('.')[0]);
-    try { process.kill(pid, 0); return true; } catch { fs.rmSync(path.join(runningDir(), f), { force: true }); return false; }
+    if (pidAlive(pid)) return true;
+    if (!moving) {
+      try { fs.rmSync(path.join(dir, f), { force: true }); } catch {}
+    }
+    return false;
   });
 }
 async function waitForSlot(max, taskId, deadline) {
   let told = false;
   // 数空位和占位要在同一把锁里做，不然两个同时起的任务会一起挤进最后一个空位
   // 锁一时拿不到就当这次没空位，过会儿再试；目录写不了、磁盘满这类照样报出来，别装成“排队超时”
-  const take = () => { try { return withLockSync(runningDir(), () => {
-    if (liveRuns().length >= max) return false;
-    fs.writeFileSync(path.join(runningDir(), `${process.pid}.${taskId}`), String(Date.now()));
-    return true;
-  }); } catch (e) { if (e instanceof LockBusy) return false; throw e; } };
+  const take = () => {
+    for (let attempt = 0; attempt <= 5; attempt++) {
+      try {
+        waitIfStorageMovingSync();
+        const rdir = path.resolve(runningDir());
+        const baseDir = path.dirname(rdir);
+        ensureDataDir(baseDir);
+        const step = withLockSync(rdir, () => {
+          if (path.resolve(runningDir()) !== rdir) return { __retryMoved: true };
+          ensureDataDir(baseDir);
+          if (liveRuns(rdir).length >= max) return { ok: false };
+          fs.writeFileSync(path.join(rdir, `${process.pid}.${taskId}`), String(Date.now()));
+          return { ok: true };
+        });
+        if (step && step.__retryMoved) continue;
+        return !!step?.ok;
+      } catch (e) { if (e instanceof LockBusy) return false; throw e; }
+    }
+    return false;
+  };
   while (!take()) {
     if (!told) { process.stderr.write(`已有 ${max} 个 Codex 任务在跑，排队等待…\n`); told = true; }
     if (Date.now() > deadline) return false;
@@ -53,7 +80,14 @@ async function waitForSlot(max, taskId, deadline) {
   }
   return true;
 }
-function releaseSlot(taskId) { fs.rmSync(path.join(runningDir(), `${process.pid}.${taskId}`), { force: true }); }
+export function releaseSlot(taskId) {
+  try {
+    waitIfStorageMovingSync();
+    fs.rmSync(path.join(runningDir(), `${process.pid}.${taskId}`), { force: true });
+  } catch (e) {
+    process.stderr.write(`Pigeon 清理并发槽位失败（${taskId}）：${e?.message || e}\n`);
+  }
+}
 
 /* ---------- 拼任务说明 ---------- */
 export function buildPrompt(kind, brief, s, cwd) {
@@ -122,6 +156,8 @@ export async function run(args) {
   const timeoutMs = timeoutMin * 60000;
   const t0 = Date.now();
 
+  waitIfStorageMovingSync();
+  ensureDataDir(pigeonDir());
   fs.mkdirSync(runsDir(), { recursive: true, mode: 0o700 });
   fs.chmodSync(runsDir(), 0o700);
   pruneArtifacts();
@@ -158,11 +194,17 @@ export async function run(args) {
   const saveMeta = (patch = {}) => {
     Object.assign(meta, patch, { updated: Date.now() });
     try {
-      fs.mkdirSync(runsDir(), { recursive: true, mode: 0o700 });
-      const tmp = `${metaFile}.${process.pid}.tmp`;
+      waitIfStorageMovingSync();
+      ensureDataDir(pigeonDir());
+      const rdir = runsDir();
+      const targetMeta = path.join(rdir, `${taskId}.meta.json`);
+      fs.mkdirSync(rdir, { recursive: true, mode: 0o700 });
+      const tmp = `${targetMeta}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(meta), { mode: 0o600 });
-      fs.renameSync(tmp, metaFile);
-    } catch {}
+      fs.renameSync(tmp, targetMeta);
+    } catch (e) {
+      process.stderr.write(`Pigeon 保存派活状态失败（${taskId}）：${e?.message || e}\n`);
+    }
   };
   const cliArgs = ['exec', '--json', '--skip-git-repo-check', '-C', cwd, '-s', sandboxFor(kind, s), '-o', lastFile];
   if (s.model) cliArgs.push('-m', s.model);
@@ -172,14 +214,16 @@ export async function run(args) {
 
   let threadId = null, lastMsg = '', usage = null, timedOut = false, failed = false, buf = '';
   const errs = [];
+  let reportChain = Promise.resolve();
+  const queueReport = ev => { reportChain = reportChain.then(() => report(ev), () => report(ev)); return reportChain; };
   // 后面不管哪一步出错（上报、写日志失败、codex 起不来），都要把占的位放掉
   let code;
   try {
   // 为什么交给它：指挥写的理由，加上应用按规则给的判断（应用没开就是 lead）
   const why = await whyOf(args.reason, brief, 'codex@local');
   saveMeta({ model: model || '' });
-  await report({ phase: 'start', task_id: taskId, title, kind, prompt: oneLine(brief, 160), cwd, model, temp: !keep, why });
-  if (kind === 'image') report({ phase: 'activity', task_id: taskId, activity: 'image' });
+  await queueReport({ phase: 'start', task_id: taskId, title, kind, prompt: oneLine(brief, 160), cwd, model, temp: !keep, why });
+  if (kind === 'image') queueReport({ phase: 'activity', task_id: taskId, activity: 'image' });
 
   const log = fs.createWriteStream(logFile, { mode: 0o600 });
   log.on('error', e => errs.push('写运行记录失败：' + oneLine(e.message, 120)));
@@ -196,7 +240,7 @@ export async function run(args) {
       const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
       let ev; try { ev = JSON.parse(line); } catch { continue; }
       if (ev.type === 'thread.started') {
-        threadId = ev.thread_id; saveMeta({ thread: threadId }); report({ phase: 'thread', task_id: taskId, thread_id: threadId });
+        threadId = ev.thread_id; saveMeta({ thread: threadId }); queueReport({ phase: 'thread', task_id: taskId, thread_id: threadId });
         // 一开始就打开：Codex 应用的列表不列 Pigeon 派的对话，只能靠链接打开；-g 不抢焦点
         if (keep && openWhen === 'start') { try { spawn('open', ['-g', `codex://threads/${threadId}`], { stdio: 'ignore', detached: true }).unref(); } catch {} }
       }
@@ -204,9 +248,9 @@ export async function run(args) {
       if (ev.type === 'item.started' && it.type === 'command_execution') {
         const detail = oneLine(cleanCommand(it.command), 80);
         saveMeta({ detail });
-        report({ phase: 'activity', task_id: taskId, activity: activityOfCommand(it.command), detail });
+        queueReport({ phase: 'activity', task_id: taskId, activity: activityOfCommand(it.command), detail });
       }
-      if (ev.type === 'item.started' && /image/.test(it.type || '')) report({ phase: 'activity', task_id: taskId, activity: 'image' });
+      if (ev.type === 'item.started' && /image/.test(it.type || '')) queueReport({ phase: 'activity', task_id: taskId, activity: 'image' });
       if (ev.type === 'item.completed' && it.type === 'agent_message') lastMsg = it.text || lastMsg;
       if (ev.type === 'item.completed' && it.type === 'error' && !NOISE.test(it.message || '')) errs.push(it.message);
       // 中途的 error 事件可能只是重连；最后一轮以 turn.failed 收尾才算失败
@@ -238,7 +282,7 @@ export async function run(args) {
   const summary = oneLine(timedOut ? `超时：${timeoutMin} 分钟内没完成` : ok ? lastMsg : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
 
   saveMeta({ status, summary, files, thread: threadId || meta.thread, ended: Date.now(), ...(usage ? { usage } : {}), ...(model ? { model } : {}) });
-  await report({ phase: 'end', task_id: taskId, status, summary, files, thread_id: threadId, usage, model });
+  await queueReport({ phase: 'end', task_id: taskId, status, summary, files, thread_id: threadId, usage, model });
   if (ok && threadId && keep && openWhen === 'end') { try { execFileSync('open', [`codex://threads/${threadId}`]); } catch {} }
 
   if (args.json) {

@@ -6,7 +6,7 @@
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
 import { mapLive, mergeNote, mergeRun, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
 import { settingsWriter } from './settings.js';
-import { by, tById, isPaused, validLead, validLeads, leadsOf, leadKeys, isLead, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
+import { by, tById, isPaused, validLead, validLeads, canLead, leadsOf, leadKeys, isLead, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
 import { APP } from '../core/labels.js';
 import { promptText, promptTexts, targets } from '../core/route.js';
 import { createDemo } from './demo.js';
@@ -15,7 +15,7 @@ import { lazy, t, tk } from '../i18n.js';
 /* ---------- 发请求 ---------- */
 // 等多久没回就算失败（毫秒，0 是不限）。派活、经中继站读远程电脑要等对方，不限；应用要跑命令的（全文、过程、模型列表、中继站、接入）给 70 秒；别的 10 秒。
 // SSE（/events）不走这里
-const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/];
+const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/, /^\/api\/storage\/move$/];
 const SLOW = [/^\/api\/(notes|trail)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
 export const waitOf = path => (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
@@ -153,7 +153,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
 
   /* ---------- 整份换一遍：只发真的变了的话题；正在打字的地方先不重画 ---------- */
   const sigs = {};
-  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP', 'AGS'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead', 'leads'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
+  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP', 'AGS'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead', 'leads', 'ALL_LEADS'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
   const noDur = (k, v) => (k === 'dur' || k === 'time' ? undefined : v);
   let held = new Set();
   const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpage, [data-part="rules"]')); };
@@ -342,33 +342,73 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       at(raw.settings, ['paused', 'lofts'])[d] = on1; gen.settings++; rebuild();
       return api('/api/pause', { method: 'POST', body: { loft: d, on: on1 } }).then(() => ({ paused: on1, sent: 0 }), e => { refetchSettings(); throw e; });
     },
-    // 指挥：设置里的 leads（数组，可多个）并同步旧字段 lead 保持兼容
+    // 指挥：读原始设置里的 leads（只要存在 leads 键就以它为准；兼容 loft 或 dev 字段，保留 place）
     setLeads(list) {
-      const next = validLeads(st, list);
-      const wireLeads = next.map(l => ({ agent: toWire(l.agent), loft: l.dev }));
-      const wireLead = wireLeads.length ? { kind: 'agent', ...wireLeads[0] } : { kind: 'you' };
-      const p = patch(s => { s.leads = wireLeads; s.lead = wireLead; });
+      const nextVisible = validLeads(st, list);
+      const wasDefaultClaude = isLead(st, 'claude', HOME);
+      const itemAgent = x => toWire(fromWire(typeof x.agent === 'string' ? x.agent.trim().toLowerCase() : ''));
+      const itemDev = x => String((typeof x.loft === 'string' && x.loft.trim()) || (typeof x.dev === 'string' && x.dev.trim()) || HOME);
+      const itemPlace = x => (typeof x.place === 'string' ? x.place.trim() : '');
+      const rawLeadsOf = s => (Object.hasOwn(s, 'leads')
+        ? (Array.isArray(s.leads) ? s.leads.filter(x => x && typeof x === 'object' && !Array.isArray(x) && typeof x.agent === 'string' && x.agent.trim() && x.agent.trim().toLowerCase() !== 'you') : [])
+        : s.lead && typeof s.lead === 'object' && !Array.isArray(s.lead)
+          ? (s.lead.kind === 'you' || !s.lead.agent ? [] : [{ agent: s.lead.agent, loft: s.lead.loft || s.lead.dev || HOME, ...(s.lead.place ? { place: s.lead.place } : {}) }])
+          : (wasDefaultClaude ? [{ agent: 'claude', loft: HOME }] : []));
+      const p = patch(s => {
+        const base = rawLeadsOf(s);
+        // 保留界面里看不见（不在线、隐藏/远程设备或带接入位置 place）的指挥项，避免拿过滤后的列表把它们冲掉
+        const kept = base.filter(x => {
+          const pl = itemPlace(x);
+          if (pl) return true;
+          return !canLead(st, fromWire(itemAgent(x)), itemDev(x));
+        });
+        const merged = [...kept];
+        const seen = new Set(merged.map(x => `${itemAgent(x)}@${itemDev(x)}:${itemPlace(x)}`));
+        for (const l of nextVisible) {
+          const wAgent = toWire(l.agent), loft = l.dev, pl = typeof l.place === 'string' ? l.place.trim() : '';
+          const k = `${wAgent}@${loft}:${pl}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(pl ? { agent: wAgent, loft, place: pl } : { agent: wAgent, loft });
+          }
+        }
+        s.leads = merged;
+        s.lead = merged.length
+          ? { kind: 'agent', agent: merged[0].agent, loft: itemDev(merged[0]), ...(itemPlace(merged[0]) ? { place: itemPlace(merged[0]) } : {}) }
+          : { kind: 'you' };
+      });
       ui.stage.sel = ctx.defaultSel(); emit('ui.stage.sel');
       return p.then(() => true);
     },
-    toggleLead(agent, dev = st.home) {
-      const on = !isLead(st, agent, dev);
-      if (on && !validLeads(st, [{ agent, dev }]).length) return Promise.resolve({ ok: false, on: false });
+    toggleLead(agent, dev = st.home, place = '') {
       const wAgent = toWire(agent);
+      const wantDev = String(dev || st.home);
+      const wantPlace = String(place || '').trim();
       const wasDefaultClaude = isLead(st, 'claude', HOME);
-      // 直接在设置里的 leads 上只增删点的那一个，不拿过滤后的列表重写，避免丢掉不在线或隐藏设备上的指挥
+      const itemAgent = x => toWire(fromWire(typeof x.agent === 'string' ? x.agent.trim().toLowerCase() : ''));
+      const itemDev = x => String((typeof x.loft === 'string' && x.loft.trim()) || (typeof x.dev === 'string' && x.dev.trim()) || HOME);
+      const itemPlace = x => (typeof x.place === 'string' ? x.place.trim() : '');
+      const rawLeadsOf = s => (Object.hasOwn(s, 'leads')
+        ? (Array.isArray(s.leads) ? s.leads.filter(x => x && typeof x === 'object' && !Array.isArray(x) && typeof x.agent === 'string' && x.agent.trim() && x.agent.trim().toLowerCase() !== 'you') : [])
+        : s.lead && typeof s.lead === 'object' && !Array.isArray(s.lead)
+          ? (s.lead.kind === 'you' || !s.lead.agent ? [] : [{ agent: s.lead.agent, loft: s.lead.loft || s.lead.dev || HOME, ...(s.lead.place ? { place: s.lead.place } : {}) }])
+          : (wasDefaultClaude ? [{ agent: 'claude', loft: HOME }] : []));
+      const same = x => itemAgent(x) === wAgent && itemDev(x) === wantDev && itemPlace(x) === wantPlace;
+      const curBase = rawLeadsOf(raw.settings || {});
+      const alreadyOn = curBase.some(same);
+      const on = !alreadyOn;
+      if (on && !validLeads(st, [{ agent, dev: wantDev }]).length) return Promise.resolve({ ok: false, on: false });
+      // 直接在设置里的 leads 上只增删点的那一个（兼容 loft/dev 与 place、不在线或隐藏设备），其余原样留着
       const p = patch(s => {
-        const base = Array.isArray(s.leads)
-          ? s.leads.filter(x => x && typeof x === 'object' && x.agent)
-          : s.lead && typeof s.lead === 'object'
-            ? (s.lead.kind === 'you' || !s.lead.agent ? [] : [{ agent: s.lead.agent, loft: s.lead.loft || HOME, ...(s.lead.place ? { place: s.lead.place } : {}) }])
-            : (wasDefaultClaude ? [{ agent: 'claude', loft: HOME }] : []);
-        const same = x => toWire(fromWire(x.agent)) === wAgent && String(x.loft || HOME) === dev && !x.place;
+        const base = rawLeadsOf(s);
+        const entry = wantPlace ? { agent: wAgent, loft: wantDev, place: wantPlace } : { agent: wAgent, loft: wantDev };
         const next = on
-          ? (base.some(same) ? base : [...base, { agent: wAgent, loft: dev }])
+          ? (base.some(same) ? base : [...base, entry])
           : base.filter(x => !same(x));
         s.leads = next;
-        s.lead = next.length ? { kind: 'agent', agent: next[0].agent, loft: next[0].loft || HOME, ...(next[0].place ? { place: next[0].place } : {}) } : { kind: 'you' };
+        s.lead = next.length
+          ? { kind: 'agent', agent: next[0].agent, loft: itemDev(next[0]), ...(itemPlace(next[0]) ? { place: itemPlace(next[0]) } : {}) }
+          : { kind: 'you' };
       });
       ui.stage.sel = ctx.defaultSel(); emit('ui.stage.sel');
       return p.then(() => ({ ok: true, on }));
@@ -546,8 +586,68 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         return raw.storage;
       }, () => raw.storage);
     },
-    moveStorage(to) {
-      return api('/api/storage/move', { method: 'POST', body: { to: String(to ?? '') } }).then(async r => {
+    async moveStorage(to, { onProgress, pollMs = 300 } = {}) {
+      const wantTo = String(to ?? '').trim();
+      const normDir = p => String(p || '').trim().replace(/\/+$/, '');
+      const storageMatchesTarget = cur => {
+        if (!cur || typeof cur !== 'object') return false;
+        if (!wantTo) {
+          return !normDir(cur.configuredDataDir) && normDir(cur.dataDir) === normDir(cur.defaultDataDir);
+        }
+        const w = normDir(wantTo);
+        return normDir(cur.configuredDataDir) === w
+          || normDir(cur.dataDir) === w
+          || normDir(cur.dataDirDisplay) === w;
+      };
+      const start = await api('/api/storage/move', { method: 'POST', body: { to: String(to ?? '') } });
+      let finalRes = start;
+      if (start && start.running) {
+        onProgress?.({ phase: start.phase || 'preparing', done: Number(start.done) || 0, total: Number(start.total) || 0 });
+        let pollErrs = 0;
+        for (;;) {
+          await new Promise(r => setTimeout(r, pollMs));
+          let stMove = null;
+          try {
+            stMove = await api('/api/storage/move');
+            pollErrs = 0;
+          } catch (_) {
+            // 应用在搬的过程中可能重启了：短暂重试几次，还拿不到再去读存储状态判断
+            pollErrs++;
+            if (pollErrs < 10) continue;
+          }
+          if (stMove && stMove.running) {
+            onProgress?.({ phase: stMove.phase || 'moving', done: Number(stMove.done) || 0, total: Number(stMove.total) || 0 });
+            continue;
+          }
+          if (stMove && stMove.result) {
+            finalRes = stMove.result;
+          } else {
+            // 拿不到搬家结果（如应用搬家中途重启清空了内存任务态）：重读一次当前存储状态再下结论
+            const cur = await be.reloadStorage();
+            await refetchSettings();
+            if (storageMatchesTarget(cur)) {
+              finalRes = {
+                ok: true,
+                to: cur.dataDir || wantTo,
+                toDisplay: cur.dataDirDisplay || wantTo || '~/.pigeon',
+                dataDir: cur.configuredDataDir ?? '',
+                moved: 0,
+                recoveredAfterRestart: true,
+              };
+            } else {
+              finalRes = { ok: false, error: t('conn.storage.moveFailed') };
+            }
+          }
+          break;
+        }
+      }
+      if (finalRes && finalRes.ok && !finalRes.recoveredAfterRestart) {
+        await Promise.all([be.reloadStorage(), refetchSettings()]);
+      }
+      return finalRes;
+    },
+    resetStorageDir() {
+      return api('/api/storage/reset-dir', { method: 'POST', body: {} }).then(async r => {
         await Promise.all([be.reloadStorage(), refetchSettings()]);
         return r;
       });

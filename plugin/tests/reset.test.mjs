@@ -171,22 +171,51 @@ test('Cursor、Antigravity 的配置去掉 pigeon 后只剩空壳就删掉；还
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-test('自定义数据目录清理：只删清单里的 Pigeon 文件，留着用户自己的文件和目录本身', () => {
+test('自定义数据目录清理：带 .pigeon-data 时删清单含 .bad-* 与锁文件，留着用户自己的文件和目录本身', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-custom-'));
   try {
     const customDir = path.join(home, 'my-pigeon-data');
     fs.mkdirSync(path.join(customDir, 'bodies'), { recursive: true });
+    fs.mkdirSync(path.join(customDir, 'lofts.json.lock'), { recursive: true });
+    fs.mkdirSync(path.join(customDir, 'running.lock'), { recursive: true });
     fs.mkdirSync(path.join(home, 'Library/Application Support/Pigeon'), { recursive: true });
     fs.writeFileSync(path.join(home, 'Library/Application Support/Pigeon/settings.json'), JSON.stringify({ storage: { dataDir: customDir } }));
+    fs.writeFileSync(path.join(customDir, '.pigeon-data'), '{"version":1}\n');
     fs.writeFileSync(path.join(customDir, 'journal.json'), JSON.stringify({ version: 1, notes: [] }));
+    fs.writeFileSync(path.join(customDir, 'journal.json.bad-999'), 'bad');
     fs.writeFileSync(path.join(customDir, 'bodies/b-1.md'), 'hi');
     fs.writeFileSync(path.join(customDir, 'keep-me.txt'), 'user-file');
     const r = run(home, '--reset', '--yes');
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.equal(fs.existsSync(path.join(customDir, 'journal.json')), false, 'Pigeon 文件应删掉');
+    assert.equal(fs.existsSync(path.join(customDir, 'journal.json.bad-999')), false, '.bad-* 应删掉');
+    assert.equal(fs.existsSync(path.join(customDir, 'lofts.json.lock')), false, 'lofts.json.lock 应删掉');
+    assert.equal(fs.existsSync(path.join(customDir, 'running.lock')), false, 'running.lock 应删掉');
+    assert.equal(fs.existsSync(path.join(customDir, '.pigeon-data')), false, '.pigeon-data 应删掉');
     assert.equal(fs.existsSync(path.join(customDir, 'bodies')), false, 'Pigeon 子目录应删掉');
     assert.equal(fs.existsSync(customDir), true, '自定义目录本身绝不能删');
     assert.equal(fs.readFileSync(path.join(customDir, 'keep-me.txt'), 'utf8'), 'user-file', '目录里的其他文件必须保留');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('自定义数据目录缺少 .pigeon-data 标记：重置什么都不删并报告', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-nomarker-'));
+  try {
+    const customDir = path.join(home, 'user-ml-dir');
+    fs.mkdirSync(path.join(customDir, 'runs'), { recursive: true });
+    fs.mkdirSync(path.join(customDir, 'models'), { recursive: true });
+    fs.mkdirSync(path.join(home, 'Library/Application Support/Pigeon'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'Library/Application Support/Pigeon/settings.json'), JSON.stringify({ storage: { dataDir: customDir } }));
+    fs.writeFileSync(path.join(customDir, 'runs/train.log'), 'important');
+    fs.writeFileSync(path.join(customDir, 'models/weights.bin'), 'weights');
+    const r = run(home, '--reset', '--yes', '--json');
+    assert.equal(r.status, 1, '缺少标记应报错并跳过');
+    const parsed = JSON.parse(r.stdout);
+    const customNote = parsed.results.find(x => x.id === 'data-custom');
+    assert.ok(customNote && customNote.ok === false, '结果里应报告自定义目录无标记已跳过');
+    assert.match(customNote.detail, /\.pigeon-data/);
+    assert.equal(fs.existsSync(path.join(customDir, 'runs/train.log')), true, '无标记目录绝不能删 runs/');
+    assert.equal(fs.existsSync(path.join(customDir, 'models/weights.bin')), true, '无标记目录绝不能删 models/');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 

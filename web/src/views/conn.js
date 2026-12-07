@@ -249,6 +249,18 @@ function howBlockHTML(a) {
   </div>`;
 }
 // 全局的“会在哪留下文件”与存储设置：单独一节放在页面下面，不在每张 agent 卡片里重复
+function storageErrHTML(err) {
+  if (!err) return '';
+  const hasDetail = err.partialRollback || (Array.isArray(err.inNewDir) && err.inNewDir.length) || (Array.isArray(err.rollbackErrors) && err.rollbackErrors.length);
+  return html`<div class="sterr" role="alert">
+    <div class="sterr-head"><p class="bad">${err.error || t('conn.storage.moveFailed')}</p><button class="ghost icon sm" type="button" data-action="storage-err-close" aria-label="${t('menu.close')}">${icon('x')}</button></div>
+    ${hasDetail ? html`
+      ${Array.isArray(err.inNewDir) && err.inNewDir.length ? html`<div class="sterr-list"><b>${t('conn.storage.rollbackNewDir', { dir: err.toDisplay || err.to || '' })}</b><ul>${err.inNewDir.map(f => html`<li><code>${f}</code></li>`)}</ul></div>` : ''}
+      ${Array.isArray(err.inOldDir) && err.inOldDir.length ? html`<div class="sterr-list"><b>${t('conn.storage.rollbackOldDir', { dir: err.fromDisplay || err.from || '' })}</b><ul>${err.inOldDir.map(f => html`<li><code>${f}</code></li>`)}</ul></div>` : ''}
+      ${Array.isArray(err.rollbackErrors) && err.rollbackErrors.length ? html`<div class="sterr-list"><b>${t('conn.storage.rollbackErrors')}</b><ul>${err.rollbackErrors.map(e => html`<li><code>${e}</code></li>`)}</ul></div>` : ''}
+    ` : ''}
+  </div>`;
+}
 function storageSectionHTML() {
   const S = st.STORAGE || fallbackStorage();
   const cfg = srv(st, ['storage'], {}) || {};
@@ -258,10 +270,20 @@ function storageSectionHTML() {
   const cfgTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : (S.configuredTmpDir || '');
   const items = (S.items || []).filter(it => it.id !== 'images');
   const backToDefault = !draft.trim() && !!cfgDataDir;
-  const moveLabel = ui.conn.movingStorage ? t('conn.storage.moving') : backToDefault ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
-  const canMove = !ui.conn.movingStorage && !S.envOverride && (draft.trim() !== cfgDataDir);
+  const prog = ui.conn.storageMoveProgress || (S.moving ? { done: S.moving.done, total: S.moving.total, phase: S.moving.phase } : null);
+  const moving = !!ui.conn.movingStorage || !!S.moving;
+  const movingText = prog && prog.total > 0 ? t('conn.storage.movingProgress', { done: prog.done, total: prog.total }) : t('conn.storage.moving');
+  const moveLabel = moving ? movingText : backToDefault ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
+  const canMove = !moving && !S.envOverride && !S.volumeUnmounted && (draft.trim() !== cfgDataDir);
   return html`<div data-part="storage"><div class="panel storage-sec">
     <div class="cpanel howblock">
+      ${S.volumeUnmounted ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.volumeUnmounted', { volume: S.volume || '', dir: S.dataDirDisplay })}</p>
+        <div class="stwarn-act">
+          <button class="btn sm" type="button" data-action="storage-reset-default" ${moving ? raw('disabled') : ''}>${t('conn.storage.resetDefaultBtn')}</button>
+          <small class="mut">${t('conn.storage.resetDefaultNote', { volume: S.volume || '' })}</small>
+        </div>
+      </div>` : ''}
       <h4>${t('conn.storage.files')}</h4>
       <div class="stfiles">${items.map(storageRowHTML)}</div>
       <small class="mut stentry">${t('conn.storage.entryNote', { mcp: S.wrapper || '~/.pigeon/pigeon-mcp', hook: S.hookScript || '~/.pigeon/codex-hook.sh' })}</small>
@@ -269,10 +291,12 @@ function storageSectionHTML() {
       ${lb(t('conn.storage.dataDir'), t('conn.storage.dataDirTip'))}
       <span class="stcol">
         <span class="stmove">
-          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || ui.conn.movingStorage ? raw('disabled') : ''}>
+          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving ? raw('disabled') : ''}>
           <button class="btn sm" type="button" data-action="storage-move" ${canMove ? '' : raw('disabled')}>${moveLabel}</button>
         </span>
+        ${moving ? html`<small class="mut" role="status">${movingText}</small>` : ''}
         ${S.envOverride ? html`<small class="bad">${t('conn.storage.envOverride', { dir: S.dataDirDisplay })}</small>` : ''}
+        ${storageErrHTML(ui.conn.storageMoveErr)}
         <small class="mut">${t('conn.storage.dataDirNote')}</small>
       </span>
       ${numOf('storage.keepDays', t('conn.storage.keepDays'), cfgKeep, 1, 365, t('conn.storage.unitDay'), t('conn.storage.keepDaysTip'))}
@@ -333,13 +357,36 @@ function agentCardHTML(a) {
   </section>`;
 }
 function leadChipsHTML() {
-  const opts = leadOptions(st), lks = leadKeys(st);
-  const all = [...new Set([...opts, ...lks])];
+  const opts = leadOptions(st);
+  const configured = Array.isArray(st.ALL_LEADS)
+    ? st.ALL_LEADS
+    : leadsOf(st).map(l => ({ agent: l.agent, dev: l.dev, ...(l.place ? { place: l.place } : {}), online: opts.includes(`${l.agent}@${l.dev}`) && online(st, l.dev) }));
+  const confKeys = new Set(configured.map(l => `${l.agent}@${l.dev}:${l.place || ''}`));
+  const items = [];
+  const seen = new Set();
+  for (const k of opts) {
+    const a = agOf(k), d = dvOf(k), fullKey = `${a}@${d}:`;
+    if (seen.has(fullKey)) continue;
+    seen.add(fullKey);
+    items.push({ agent: a, dev: d, place: '', on: confKeys.has(fullKey), online: online(st, d) });
+  }
+  for (const l of configured) {
+    const place = l.place || '', fullKey = `${l.agent}@${l.dev}:${place}`;
+    if (seen.has(fullKey)) continue;
+    seen.add(fullKey);
+    items.push({ agent: l.agent, dev: l.dev, place, on: true, online: !!l.online });
+  }
   return html`<span class="leadchips" role="group" aria-label="${t('stage.leader')}">
-    ${all.map(k => {
-      const a = agOf(k), d = dvOf(k), on = lks.includes(k), ok = opts.includes(k);
-      const label = d === st.home ? AG[a]?.name || a : `${AG[a]?.name || a} · ${shortDev(st, d)}`;
-      return html`<button type="button" class="chip2 leadtog ${on ? 'on' : ''}" data-action="toggle-lead" data-a="${a}" data-dev="${d}" aria-pressed="${bool(on)}" ${!ok && !on ? raw('disabled') : ''} data-tip="${!ok ? t('conn.lead.cantSend', { name: nameOf(st, k) }) : t(on ? 'conn.lead.unsetTip' : 'conn.lead.setTip')}">${brand(a)}<span>${label}</span>${on ? icon('check') : ''}</button>`;
+    ${items.map(it => {
+      const a = it.agent, d = it.dev, place = it.place, on = it.on, ok = it.online;
+      const baseName = AG[a]?.name || a;
+      const devLabel = d === st.home ? '' : ` · ${shortDev(st, d)}`;
+      const placeLabel = place ? ` (${place})` : '';
+      const label = `${baseName}${devLabel}${placeLabel}`;
+      const tip = !ok
+        ? (on ? t('conn.lead.offlineTip', { name: label }) : t('conn.lead.cantSend', { name: nameOf(st, `${a}@${d}`) }))
+        : t(on ? 'conn.lead.unsetTip' : 'conn.lead.setTip');
+      return html`<button type="button" class="chip2 leadtog ${on ? 'on' : ''} ${!ok ? 'off' : ''}" data-action="toggle-lead" data-a="${a}" data-dev="${d}" data-place="${place}" aria-pressed="${bool(on)}" ${!ok && !on ? raw('disabled') : ''} data-tip="${tip}">${brand(a)}<span>${label}</span>${!ok ? html`<em class="mut">${t('common.offline')}</em>` : ''}${on ? icon('check') : ''}</button>`;
     })}
     <span class="chip2 leadpigeon" data-tip="${t('conn.lead.pigeonAlwaysTip')}">${brand('you')}<span>${t('agent.you')}</span></span>
   </span>`;
@@ -356,7 +403,7 @@ function agentsHTML() {
   const here = order.filter(a => (ags ? !!famOf(a)?.added || (!famOf(a) && inConn(a)) : inConn(a)) || (AGENTS.includes(a) && Object.keys(st.DEV).some(d => d !== st.home && (st.CONN[d] || []).some(c => c.a === a))));
   const notAdded = ags ? ags.list.filter(f => !f.added && f.detected).map(agName) : [];
   return html`<div data-part="agents"><div class="sechead"><h2 id="sec-ag">${t('conn.agents.title')}</h2><span class="sp"></span><button class="btn sm" type="button" data-action="ag-open">${icon('plus')}${t('conn.agents.add')}</button></div>
-    ${here.length ? leadHTML() : ''}
+    ${here.length || (st.ALL_LEADS && st.ALL_LEADS.length) ? leadHTML() : ''}
     ${here.length ? html`<div class="acards">${here.map(agentCardHTML)}</div>`
       : html`<div class="panel agempty"><p>${t('conn.agents.empty')}</p><button class="btn" type="button" data-action="ag-open">${icon('plus')}${t('conn.agents.add')}</button></div>`}
     ${notAdded.length ? html`<p class="note">${t('conn.agents.notAdded', { list: notAdded.join(t('common.listSep')) })}</p>` : ''}</div>`;
@@ -654,7 +701,7 @@ export function mountConn(main) {
     // 确认框打开时把焦点放到主按钮上
     store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], ch => { part(main, 'rm', rmHTML()); if (store.touched(ch, 'ui.conn.rm')) $('[data-focus="rm-ok"]', main)?.focus(); }),
     store.on(['DEV', 'paused', 'SUB', 'ui.conn.plan', 'ui.conn.mp', 'ui.conn.open', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP', 'STORAGE'], agents),
-    store.on(['STORAGE', 'SRV', 'ui.conn.movingStorage', 'ui.conn.storageDraft'], storage),
+    store.on(['STORAGE', 'SRV', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr'], storage),
     store.on(['CHG', 'ui.conn.chg', 'DEV', 'STORAGE'], chg),
     store.on(['ui.conn.add', 'DEV'], agsheet),
     store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
@@ -708,8 +755,13 @@ export function initConn(s) {
     plan: () => store.togglePlan(),
     // 一键接入（演示）：改完给一个“撤回”
     apply: () => { const before = store.applyPlan(); toast(t('conn.toast.applied', { n: st.PLAN.length, agents: (st.CONN[st.home] || []).length }), { label: t('conn.toast.undo'), run: () => { store.undoPlan(before); toast(t('conn.toast.undone')); } }); },
-    // 多个指挥：点一下勾选或取消；保留旧的 set-lead 兼容
-    'toggle-lead': ({ d }) => after(store.toggleLead(d.a, d.dev || st.home), r => { if (r && r.ok) toast(t(r.on ? 'conn.toast.leadOn' : 'conn.toast.leadOff', { name: nameOf(st, `${d.a}@${d.dev || st.home}`) })); }),
+    // 多个指挥：点一下勾选或取消（支持带接入位置 place 和不在线/远程设备）；保留旧的 set-lead 兼容
+    'toggle-lead': ({ d }) => {
+      const dev = d.dev || st.home, place = d.place || '';
+      const baseName = st.DEV[dev] ? nameOf(st, `${d.a}@${dev}`) : `${AG[d.a]?.name || d.a}（${shortDev(st, dev)}）`;
+      const disp = place ? `${baseName} (${place})` : baseName;
+      after(store.toggleLead(d.a, dev, place), r => { if (r && r.ok) toast(t(r.on ? 'conn.toast.leadOn' : 'conn.toast.leadOff', { name: disp })); });
+    },
     'set-lead': [({ value }) => after(store.setLead(value === 'you' ? { kind: 'you' } : { kind: 'agent', agent: agOf(value), dev: dvOf(value) }), ok => { if (ok) toast(value === 'you' ? t('conn.toast.leadYou') : t('conn.toast.lead', { name: nameOf(st, value) })); }), 'change'],
     'model-panel': ({ d }) => store.toggleModelPanel(`${d.dev}:${d.a}`),
     'conn-model': ({ d }) => { const { d: dv, a } = mpKey(); after(store.setConnModel(dv, a, d.m), c => { if (c) toast(said(c)); }); },
@@ -735,26 +787,54 @@ export function initConn(s) {
       const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
       if (btn) {
         const draft = el.value.trim();
-        btn.disabled = !!ui.conn.movingStorage || !!S.envOverride || draft === cfgDataDir;
+        btn.disabled = !!ui.conn.movingStorage || !!S.moving || !!S.envOverride || !!S.volumeUnmounted || draft === cfgDataDir;
         btn.textContent = !draft && cfgDataDir ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
       }
     }, 'input'],
+    'storage-err-close': () => { store.set('ui.conn.storageMoveErr', null); },
+    'storage-reset-default': () => {
+      if (!store.resetStorageDir || ui.conn.movingStorage) return;
+      const vol = st.STORAGE?.volume || '';
+      after(Promise.resolve(store.resetStorageDir()).then(r => {
+        if (r && r.ok) {
+          store.set('ui.conn.storageDraft', null);
+          store.set('ui.conn.storageMoveErr', null);
+          return (r.volume || vol)
+            ? t('conn.storage.resetDefaultDone', { volume: r.volume || vol })
+            : t('conn.storage.resetDefaultDonePlain');
+        }
+        throw new Error(r?.error || t('conn.storage.moveFailed'));
+      }), msg => { if (msg) toast(msg); });
+    },
     'storage-move': () => {
       if (!store.moveStorage || ui.conn.movingStorage) return;
       const S = st.STORAGE || fallbackStorage();
       const cfg = srv(st, ['storage'], {}) || {};
       const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
       const target = (ui.conn.storageDraft != null ? ui.conn.storageDraft : cfgDataDir).trim();
+      store.set('ui.conn.storageMoveErr', null);
+      store.set('ui.conn.storageMoveProgress', { phase: 'preparing', done: 0, total: 0 });
       store.set('ui.conn.movingStorage', true);
-      after(Promise.resolve(store.moveStorage(target)).then(r => {
+      after(Promise.resolve(store.moveStorage(target, {
+        onProgress: p => store.set('ui.conn.storageMoveProgress', p),
+      })).then(r => {
         store.set('ui.conn.movingStorage', false);
+        store.set('ui.conn.storageMoveProgress', null);
         if (r && r.ok) {
           store.set('ui.conn.storageDraft', null);
+          store.set('ui.conn.storageMoveErr', null);
           const dir = r.toDisplay || target || '~/.pigeon';
+          if (r.recoveredAfterRestart) return t('conn.storage.movedAfterRestart', { dir });
           return r.moved ? t('conn.storage.moved', { moved: r.moved, dir }) : t('conn.storage.movedNone', { dir });
         }
+        store.set('ui.conn.storageMoveErr', r || { error: t('conn.storage.moveFailed') });
         throw new Error(r?.error || t('conn.storage.moveFailed'));
-      }, e => { store.set('ui.conn.movingStorage', false); throw e; }), msg => { if (msg) toast(msg); });
+      }, e => {
+        store.set('ui.conn.movingStorage', false);
+        store.set('ui.conn.storageMoveProgress', null);
+        store.set('ui.conn.storageMoveErr', e?.body || { error: e?.message || t('conn.storage.moveFailed') });
+        throw e;
+      }), msg => { if (msg) toast(msg); });
     },
     reconnect: ({ d }) => say(store.reconnect(d.dev)),
     rule2: ({ d }) => store.toggleRule2(d.id),

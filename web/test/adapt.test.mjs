@@ -443,3 +443,29 @@ test('纸条：比手上旧、但让状态往前走了的，只拿它的状态�
   // 旧的、状态也没变的整条不要
   assert.equal(mergeNote(q, { band: 'b-2', state: 'queued', progress: 'x', updated: 100 }), q);
 });
+
+test('ALL_LEADS 与 leads 严格优先：格式不对时不退回旧 lead；不在线/隐藏/带 place 的指挥全保留在 ALL_LEADS', () => {
+  // leads 存在但不是数组：不再退回旧的 lead
+  const rBad = raw();
+  rBad.settings.leads = 'broken';
+  rBad.settings.lead = { kind: 'agent', agent: 'claude', loft: 'local' };
+  const stBad = mapLive(rBad, NOW);
+  assert.deepEqual(stBad.leads, []);
+  assert.deepEqual(stBad.ALL_LEADS, []);
+  assert.deepEqual(stBad.lead, { kind: 'you' });
+
+  // leads 里有坏项、带 place、和隐藏/不在线设备上的指挥
+  const rMix = raw();
+  rMix.settings.leads = [
+    'bad-item',
+    null,
+    { agent: 'claude', loft: 'local', place: 'desktop' },
+    { agent: 'codex', dev: 'remote-control:env_hidden' },
+    { agent: 'cursor', loft: 'gone-mac' },
+  ];
+  const stMix = mapLive(rMix, NOW);
+  assert.equal(stMix.ALL_LEADS.length, 3);
+  assert.deepEqual(stMix.ALL_LEADS[0], { agent: 'claude', dev: 'local', place: 'desktop', online: true });
+  assert.deepEqual(stMix.ALL_LEADS[1], { agent: 'codex', dev: 'remote-control:env_hidden', online: false });
+  assert.deepEqual(stMix.ALL_LEADS[2], { agent: 'cursor', dev: 'gone-mac', online: false });
+});

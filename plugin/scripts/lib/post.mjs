@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   LOCAL, LOCAL_NAME, sleep, clip, oneLine, fmtDur, fingerprint, newBand, isBand, emit, loadSettings, patchSettings,
   codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
+  waitIfStorageMovingSync, ensureDataDir,
 } from './common.mjs';
 import { addNote, getNote, patchNote, recent, readJournal, keepDays, TERMINAL, STATE_ZH } from './journal.mjs';
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
@@ -78,13 +79,27 @@ const report = (note, extra) => emit('PigeonNote', eventOf(note, extra));
 // DSH、Antigravity 的回信：它们的对话记录不像 Codex 那样好按编号找，看护进程拿到回复时存一份，只在本机、只有自己能读
 export const answersDir = () => path.join(pigeonDir(), 'answers');
 export function saveAnswer(band, text) {
-  try { fs.mkdirSync(answersDir(), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(answersDir(), band + '.md'), String(text), { mode: 0o600 }); } catch {}
+  try {
+    waitIfStorageMovingSync();
+    const dir = path.join(ensureDataDir(pigeonDir()), 'answers');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, band + '.md'), String(text), { mode: 0o600 });
+  } catch (e) {
+    process.stderr.write(`Pigeon 保存回信副本失败（${band}）：${e?.message || e}\n`);
+  }
 }
 export const readAnswer = band => { try { return fs.readFileSync(path.join(answersDir(), band + '.md'), 'utf8'); } catch { return ''; } };
 // 发出去的正文也存一份（打码以后的样子，送出去以后才存），应用里的任务详情、频道能看全文。只在本机、只有自己能读，和回信放在一起
 export const bodiesDir = () => path.join(pigeonDir(), 'bodies');
 export function saveBody(band, text) {
-  try { fs.mkdirSync(bodiesDir(), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(bodiesDir(), band + '.md'), String(text), { mode: 0o600 }); } catch {}
+  try {
+    waitIfStorageMovingSync();
+    const dir = path.join(ensureDataDir(pigeonDir()), 'bodies');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, band + '.md'), String(text), { mode: 0o600 });
+  } catch (e) {
+    process.stderr.write(`Pigeon 保存正文副本失败（${band}）：${e?.message || e}\n`);
+  }
 }
 export const readBody = band => { try { return fs.readFileSync(path.join(bodiesDir(), band + '.md'), 'utf8'); } catch { return ''; } };
 // 看护进程自己跑的几种：codex exec 新开、DSH、Antigravity

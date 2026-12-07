@@ -16,6 +16,9 @@ extension Hub {
 
     /// 每 2 秒一次
     func loftsTickFired() {
+        if Paths.hasInterruptedStorageMove() {
+            recoverInterruptedMoveIfNeeded()
+        }
         let now = Date()
         var changed = false
         let m = loftsFileMTime()
@@ -221,8 +224,16 @@ extension Hub {
         if let alive = input.alive { out["alive"] = alive.sorted() }
         let data = Self.jsonData(out)
         do {
-            try FileManager.default.createDirectory(at: Paths.dataDir, withIntermediateDirectories: true)
-            try data.write(to: Paths.dispatchFile, options: .atomic)
+            let dir = try Paths.ensureDataDir()
+            try data.write(to: dir.appendingPathComponent("dispatch.json"), options: .atomic)
+        } catch let e as Paths.DataDirError {
+            let status: Int
+            let code: String
+            switch e {
+            case .storageMoving, .storageRecovering: status = 409; code = "storage_moving"
+            case .volumeUnmounted: status = 503; code = "volume_unmounted"
+            }
+            return respondStatus(conn, status, Self.jsonData(["ok": false, "code": code, "error": e.localizedDescription]), keepAlive: keepAlive)
         } catch {
             return respondStatus(conn, 500, Self.jsonData(["error": "写 dispatch.json 失败：\(error.localizedDescription)"]), keepAlive: keepAlive)
         }
@@ -418,7 +429,8 @@ extension Hub {
         }
         if let low = dispatchInput.low { out["low"] = low }
         let data = Self.jsonData(out)
-        try? FileManager.default.createDirectory(at: Paths.dataDir, withIntermediateDirectories: true)
-        try? data.write(to: Paths.dispatchFile, options: .atomic)
+        if let dir = try? Paths.ensureDataDir() {
+            try? data.write(to: dir.appendingPathComponent("dispatch.json"), options: .atomic)
+        }
     }
 }

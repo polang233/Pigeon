@@ -97,10 +97,22 @@ enum DataReset {
     }
 
     /// 自定义数据目录下只允许删的 Pigeon 自己的文件和子目录；永远不整个删掉用户指定的目录
-    static let customDataEntries = [
-        "journal.json", "journal.json.lock", "lofts.json", "dispatch.json", "mcp-seen.json", "reads.jsonl",
+    static let customDataEntries: Set<String> = [
+        "journal.json", "journal.json.lock", "lofts.json", "lofts.json.lock", "running.lock",
+        "dispatch.json", "mcp-seen.json", "reads.jsonl",
         "bodies", "answers", "trails", "runs", "running", "changes", "tmp", "models",
+        Paths.dataMarkerFile, Paths.movedMarkerFile,
     ]
+
+    static func isCustomPigeonEntry(_ name: String) -> Bool {
+        if customDataEntries.contains(name) { return true }
+        if name.hasPrefix("journal.json.bad-") || name.hasPrefix("lofts.json.bad-") { return true }
+        if name.hasPrefix("journal.json.lock.") || name.hasPrefix("lofts.json.lock.") || name.hasPrefix("running.lock.") { return true }
+        if name.hasSuffix(".tmp") && (name.hasPrefix("journal.json.") || name.hasPrefix("lofts.json.") || name.hasPrefix("mcp-seen.json.") || name.hasPrefix(".pigeon-data.") || name.hasPrefix(".pigeon-moved.")) {
+            return true
+        }
+        return false
+    }
 
     /// storage.dataDir 或 PIGEON_HOME 指向非 ~/.pigeon 时返回它
     static var customDataDir: URL? {
@@ -108,17 +120,21 @@ enum DataReset {
         guard d.path != pigeonDir.standardizedFileURL.path else { return nil }
         return d
     }
+    /// 自定义目录必须通过路径校验且带有 .pigeon-data 标记文件才允许自动清理
     static func customDataDirSafe(_ d: URL) -> Bool {
+        guard Paths.unmountedVolume(of: d) == nil else { return false }
         guard Paths.validateStorageDir(d.path, home: home).ok else { return false }
-        return customDataEntries.contains { exists(d.appendingPathComponent($0)) }
+        return Paths.hasDataMarker(d)
     }
     static func customDataTargets(_ d: URL) -> [URL] {
         guard customDataDirSafe(d) else { return [] }
-        return customDataEntries.map { d.appendingPathComponent($0) }.filter(exists)
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []).filter(isCustomPigeonEntry)
+        return names.map { d.appendingPathComponent($0) }.filter(exists)
     }
     static func measureCustomEntries(_ d: URL) -> (size: Int64, files: Int) {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []).filter(isCustomPigeonEntry)
         var size: Int64 = 0, files = 0
-        for name in customDataEntries {
+        for name in names {
             let u = d.appendingPathComponent(name)
             guard exists(u) else { continue }
             let m = measure(u)
@@ -395,6 +411,10 @@ enum DataReset {
     static func perform(_ opt: Options, scripts: URL? = nil) -> (results: [[String: Any]], after: [URL]?) {
         var out: [[String: Any]] = []
         func note(_ id: String, _ ok: Bool, _ text: String) { out.append(["id": id, "ok": ok, "detail": text]) }
+        if Paths.activeStorageMove() != nil {
+            note("moving", false, tr("data.done.moving"))
+            return (out, nil)
+        }
         let fm = FileManager.default
         let fp = footprint(scripts: scripts)
 
@@ -467,9 +487,13 @@ enum DataReset {
         var after: [URL] = [pigeonDir, settingsDir, prefsFile] + webData + backups
         if opt.devLeftover { after += devLeftovers }
         after = after.filter { deletable($0) }
-        // 自定义数据目录：只删清单里 Pigeon 自己的文件和子目录，目录本身和里面的别的文件永远不删
+        // 自定义数据目录：必须带 .pigeon-data 标记才动手；只删清单里 Pigeon 自己的文件和子目录，目录本身和里面的别的文件永远不删
         if let d = customDataDir {
-            after += customDataTargets(d)
+            if customDataDirSafe(d) {
+                after += customDataTargets(d)
+            } else if exists(d) {
+                note("data-custom", false, tr("data.done.customNoMarker", ["path": d.path]))
+            }
         }
         for u in after where exists(u) {
             do { try fm.removeItem(at: u) } catch { note("delete", false, tr("data.done.deleteFailed", ["path": u.path, "error": error.localizedDescription])) }
@@ -535,6 +559,12 @@ extension Hub {
         guard let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any],
               obj["confirm"] as? String == "reset" else {
             return respondStatus(conn, 400, Self.jsonData(["error": "请求体要带 \"confirm\": \"reset\""]), keepAlive: keepAlive)
+        }
+        if storageMove.running || Paths.activeStorageMove() != nil {
+            let msg = tr("data.done.moving")
+            let body = Self.jsonData(["ok": false, "code": "move_in_progress", "quitting": false, "error": msg,
+                                      "results": [["id": "moving", "ok": false, "detail": msg]]])
+            return respondStatus(conn, 409, body, keepAlive: keepAlive)
         }
         let opt = DataReset.Options(claudePlugin: obj["claudePlugin"] as? Bool ?? false,
                                     devLeftover: obj["devLeftover"] as? Bool ?? false)

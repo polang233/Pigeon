@@ -245,46 +245,107 @@ test('界面语言：读设置里的 language；改了 PATCH 只交 language；�
   assert.equal(st.settings.lang, 'system', '不认识的值当跟随系统');
 });
 
-test('toggleLead：只增删点的那一个，保留不在线或隐藏设备上的指挥', async () => {
+test('toggleLead 与 setLeads：可取消带 place、用 dev 字段及不在线的指挥，且不误删别的指挥', async () => {
   const r = BASE();
   r['/api/mcp'] = { clients: { codex: { installed: true } } };
   const saved = {
     ...r['/api/settings'],
     leads: [
       { agent: 'claude', loft: 'local' },
-      { agent: 'codex', loft: 'hidden-dev' },
+      { agent: 'claude', loft: 'local', place: 'desktop' },
+      { agent: 'codex', dev: 'hidden-dev' },
     ],
   };
   r['/api/settings'] = body => {
     if (body) Object.assign(saved, body);
     return structuredClone(saved);
   };
-  const { s, sent } = await boot(r);
+  const { s, st, sent } = await boot(r);
+  // ALL_LEADS 包含全部已配置的指挥（含带 place 与不在线/隐藏设备）
+  assert.equal(st.ALL_LEADS.length, 3);
+  const hiddenLead = st.ALL_LEADS.find(l => l.dev === 'hidden-dev');
+  assert.ok(hiddenLead && hiddenLead.online === false, '隐藏/不在线设备上的指挥应在 ALL_LEADS 中标明不在线');
+
+  // 1. 添加本机 codex：不丢掉其他三项
   const res1 = await s.toggleLead('codex', 'local');
   assert.deepEqual(res1, { ok: true, on: true });
   const p1 = sent.filter(x => x.method === 'PATCH').at(-1).body;
-  assert.deepEqual(p1.leads, [
-    { agent: 'claude', loft: 'local' },
-    { agent: 'codex', loft: 'hidden-dev' },
-    { agent: 'codex', loft: 'local' },
-  ]);
-  const res2 = await s.toggleLead('claude', 'local');
+  assert.equal(p1.leads.length, 4);
+
+  // 2. 取消带 place 的 claude (desktop)：只删这一项，普通 claude@local 原样保留
+  const res2 = await s.toggleLead('claude', 'local', 'desktop');
   assert.deepEqual(res2, { ok: true, on: false });
   const p2 = sent.filter(x => x.method === 'PATCH').at(-1).body;
   assert.deepEqual(p2.leads, [
-    { agent: 'codex', loft: 'hidden-dev' },
+    { agent: 'claude', loft: 'local' },
+    { agent: 'codex', dev: 'hidden-dev' },
     { agent: 'codex', loft: 'local' },
   ]);
+
+  // 3. 取消不在线/用 dev 字段写的 codex@hidden-dev：只删这一项
+  const res3 = await s.toggleLead('codex', 'hidden-dev');
+  assert.deepEqual(res3, { ok: true, on: false });
+  const p3 = sent.filter(x => x.method === 'PATCH').at(-1).body;
+  assert.deepEqual(p3.leads, [
+    { agent: 'claude', loft: 'local' },
+    { agent: 'codex', loft: 'local' },
+  ]);
+
+  // 4. setLeads 重设可见指挥时，保留不可见的（不在线/带 place）指挥，不被过滤后的列表冲掉
+  saved.leads.push({ agent: 'claude', loft: 'local', place: 'desktop' });
+  saved.leads.push({ agent: 'codex', loft: 'remote-offline' });
+  await s.setLeads([{ agent: 'codex', dev: 'local' }]);
+  const p4 = sent.filter(x => x.method === 'PATCH').at(-1).body;
+  assert.ok(p4.leads.some(x => x.agent === 'claude' && x.place === 'desktop'), 'setLeads 不应丢掉带 place 的指挥');
+  assert.ok(p4.leads.some(x => x.agent === 'codex' && x.loft === 'remote-offline'), 'setLeads 不应丢掉不在线设备的指挥');
+  assert.ok(p4.leads.some(x => x.agent === 'codex' && x.loft === 'local'), 'setLeads 应保留新选中的可见指挥');
+  assert.ok(!p4.leads.some(x => x.agent === 'claude' && !x.place), 'setLeads 应去掉未选中的可见指挥');
 });
 
-test('moveStorage：只传目标目录 to，不传 from，搬完刷新存储快照', async () => {
+test('moveStorage：后台异步搬家轮询进度不受 70 秒时限约束，支持 resetStorageDir', async () => {
+  assert.equal(waitOf('/api/storage/move'), 0, '/api/storage/move 不能受 70 秒超时限制');
   const r = BASE();
-  r['/api/storage/move'] = body => ({ ok: true, to: body.to, moved: ['journal.json'] });
+  let polls = 0;
+  r['/api/storage/move'] = body => {
+    if (body) return { ok: true, running: true, jobId: 'job1' };
+    polls++;
+    if (polls === 1) return { ok: true, running: true, jobId: 'job1', phase: 'moving', done: 2, total: 5 };
+    return { ok: true, running: false, jobId: 'job1', status: 200, result: { ok: true, to: '~/my-pigeon', toDisplay: '~/my-pigeon', moved: 5, total: 5 } };
+  };
   r['/api/storage'] = { dataDirDisplay: '~/my-pigeon', items: [] };
+  r['/api/storage/reset-dir'] = () => ({ ok: true, dataDir: '', defaultDataDirDisplay: '~/.pigeon', volume: 'MyDisk' });
   const { s, sent } = await boot(r);
-  const res = await s.moveStorage('~/my-pigeon');
+  const progress = [];
+  const res = await s.moveStorage('~/my-pigeon', { onProgress: p => progress.push(p), pollMs: 10 });
   assert.equal(res.ok, true);
-  const req = sent.find(x => x.path === '/api/storage/move');
-  assert.equal(req.method, 'POST');
-  assert.deepEqual(req.body, { to: '~/my-pigeon' });
+  assert.equal(res.moved, 5);
+  assert.ok(progress.some(p => p.done === 2 && p.total === 5), '轮询应上报实时搬家进度');
+  const postReq = sent.find(x => x.path === '/api/storage/move' && x.method === 'POST');
+  assert.deepEqual(postReq.body, { to: '~/my-pigeon' });
+
+  const resetRes = await s.resetStorageDir();
+  assert.equal(resetRes.ok, true);
+  assert.equal(resetRes.volume, 'MyDisk');
+  assert.ok(sent.some(x => x.path === '/api/storage/reset-dir' && x.method === 'POST'));
+});
+
+test('moveStorage：应用搬家中途重启导致轮询拿不到 result，重读存储状态判断实际已切换成功', async () => {
+  const r = BASE();
+  let polls = 0;
+  let switched = false;
+  r['/api/storage/move'] = body => {
+    if (body) return { ok: true, running: true, jobId: 'job-restart' };
+    polls++;
+    if (polls === 1) return { ok: true, running: true, phase: 'moving', done: 3, total: 5 };
+    // 模拟应用重启：内存里的 result 丢了，但实际已经搬完切过去了
+    switched = true;
+    return { ok: true, running: false };
+  };
+  r['/api/storage'] = () => switched
+    ? { dataDir: '/Users/demo/my-pigeon', dataDirDisplay: '~/my-pigeon', defaultDataDir: '/Users/demo/.pigeon', defaultDataDirDisplay: '~/.pigeon', configuredDataDir: '~/my-pigeon', items: [] }
+    : { dataDir: '/Users/demo/.pigeon', dataDirDisplay: '~/.pigeon', defaultDataDir: '/Users/demo/.pigeon', defaultDataDirDisplay: '~/.pigeon', configuredDataDir: '', items: [] };
+  const { s } = await boot(r);
+  const res = await s.moveStorage('~/my-pigeon', { pollMs: 10 });
+  assert.equal(res.ok, true, '重启丢了轮询结果但存储已切换时应判定成功: ' + JSON.stringify(res));
+  assert.equal(res.toDisplay, '~/my-pigeon');
 });

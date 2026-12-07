@@ -123,7 +123,13 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 
 `storage`：数据与临时文件位置、保留天数。
 
-- `storage.dataDir`：数据目录路径（支持 `~` 展开；留空默认 `~/.pigeon`）。优先级：`PIGEON_HOME` 环境变量 > `storage.dataDir` > `~/.pigeon`。修改后不会自动搬运旧文件；需要搬运时由用户主动调用 `POST /api/storage/move`（或命令行 `pigeon data move --from <旧目录> --to <新目录>`），只搬 Pigeon 自己的文件且不覆盖目标已有文件。
+- `storage.dataDir`：数据目录路径（支持 `~` 展开；留空默认 `~/.pigeon`）。优先级：`PIGEON_HOME` 环境变量 > `storage.dataDir` > `~/.pigeon`。入口脚本（`pigeon-mcp`、`codex-hook.sh`）和全局搬家标记（`.pigeon-moving.json`）固定留在 `~/.pigeon`，不随数据目录搬走。
+  - **路径校验（Node 与 Swift 共用 `tests/fixtures/storage-path-cases.json`）**：只接受空串、绝对路径或 `~/` 开头（首尾空白裁剪与 Node `String.prototype.trim()` 完全一致：去 `U+FEFF`、不去 `U+0085`）；对字面路径和已存在前缀的真实路径（跟随符号链接）用同一套规则判两次。拒绝相对路径、`~user/`、`/`、系统顶层目录、`HOME` 及常用顶层文件夹本身（含 `~/Library`）、`~/.codex`、`~/.claude`、`~/.cursor`、`~/.gemini`、`~/Library/Application Support/Pigeon` 及其下任意路径，以及 `/Volumes/<盘名>` 盘根本身（其下子目录允许）。目录存在但不可读/无权限时统一返回 `code: "io"`。
+  - **目录标记（`.pigeon-data`）**：Pigeon 在自己的数据目录（含默认 `~/.pigeon`）里写 `.pigeon-data`。已有且非空的目录只凭 `.pigeon-data` 接受（老的 `~/.pigeon` 凭 `journal.json` 或 `dispatch.json` 认一次并自动补上标记；不再凭 `runs`/`models`/`tmp` 这类常见子目录名认）。目录里只剩 `.pigeon-moved` 与 Pigeon 自己的锁/临时文件时按空目录放行（可搬回以前用过的目录）；目标明确写 `~/.pigeon` 且里面只有入口脚本（`pigeon-mcp`、`codex-hook.sh`）及全局搬家标记时同样放行。自定义目录下，过期清理（`pruneArtifacts`）与重置动手前都会检查 `.pigeon-data`，缺少标记则什么都不删并报告。
+  - **跳转标记（`.pigeon-moved`）与改回默认目录**：设置（`storage.dataDir`，空串表示 `~/.pigeon`）明确指向哪个目录就用哪个目录，不被该目录里的旧 `.pigeon-moved` 带走；`.pigeon-moved` 只用于搬家期间拿着旧路径的并发进程。`pigeon data use-default`、`POST /api/storage/reset-dir` 以及经设置接口把 `storage.dataDir` 改回空串或新路径时，会顺手清掉目标目录（或 `~/.pigeon`）里的 `.pigeon-moved`。
+  - **外接盘未挂载**：`storage.dataDir` 落在 `/Volumes/<盘名>/…` 且该盘未挂载时，绝不在 `/Volumes` 下新建假目录，也不悄悄退回 `~/.pigeon`。命令行直接报清盘名、提示接上再试或运行 `pigeon data use-default` 改回默认目录；网页“会在哪留下文件”一节显示同样提示及“改回默认目录”按钮（只改设置不搬数据，原数据仍留在原盘）。
+  - **一步换目录并搬数据**：由 `POST /api/storage/move` 或 `pigeon data move --to <目录>` / `--default` 发起（不再接受 `--from`，来源固定为当前数据目录）。搬之前写全局标记 `~/.pigeon/.pigeon-moving.json`（含进程号、进程启动时间 `pidStartAt`、POSIX `gethostname` 主机名、令牌、阶段与进度），并写一次性计划与追加日志 `~/.pigeon/.pigeon-moving-<token>.log`（O(N) 追加写入，避免平方级重写），同时锁住源目录的 `journal.json`、`lofts.json`、`running`；有在路上的任务则拒绝。搬清单内的全部 Pigeon 数据及 `journal.json.bad-*`、`lofts.json.bad-*`（搬运途中单个源文件若恰好 `ENOENT` 不再存在则跳过该文件，不整次回滚）。搬运期间 Node 与 Swift 写入方、`pruneArtifacts`、`liveRuns`、`releaseSlot` 以及清理重置（`pigeon data --reset` / `POST /api/data/reset`）均先看全局搬家标记（等待或拒绝）；`X-Pigeon-Move-Token` 仅在 `saving_settings` 阶段有效，其它阶段带令牌也拒绝改写 `storage.dataDir`。若提交设置的 `PATCH /api/settings` 超时未收到明确结果，先切离 `saving_settings`（使迟到的 `PATCH` 被拒）并重读设置：已写入则向前提交，未写入则回滚。全部搬完才改设置，并在旧目录留 `.pigeon-moved` 跳转标记；等锁进程拿到锁后重新核对数据目录或看到 `.pigeon-moved` 就放掉旧锁切去新目录重写，长驻 `mcp.mjs` 也会自动改盯新目录的 `dispatch.json`。网页轮询 `GET /api/storage/move` 若因应用重启拿不到 `result`，会重读 `/api/storage` 按实际目录状态判断成败。
+  - **崩溃自动恢复与存活判定**：Node 与 Swift 均用 POSIX `gethostname` 且不分大小写比主机名；同机存活要求 `pid > 1`、同用户（不把 `EPERM` 算活着）、`startedAt` 不早于本次开机时间且进程启动时间与 `pidStartAt` 一致。恢复前先拿 `.pigeon-moving.json.recover.lock` 互斥认领，删标记前核对 `token`。恢复前确认新旧目录均已挂载且可读写，够不着则保留标记、报清楚错、什么都不动；`current` / 未完成 `begin` 项若目标在而源不在一并搬回；新旧目录都有同名文件时绝不删除任何一份，将目标副本改名留底（`.pigeon-conflict-*`）并报告。恢复未完全成功时保留标记，`waitIfStorageMoving` 抛 `StorageMovingError` 拒绝放行写入；应用开着时发现死标记也会自动触发恢复，且在恢复完成前拒绝写入数据目录（`ensureDataDir` / `PUT /api/dispatch` 返回 `409`）。
 - `storage.keepDays`：任务记录（`journal.json`）、发出的正文（`bodies/`）、回信（`answers/`）、过程（`trails/`）与 Codex 派活日志（`runs/`）的保留天数，默认 `7`（范围 `1`–`365`）。
 - `storage.tmpDir`：临时文件目录（支持 `~` 展开；留空默认 `<dataDir>/tmp`），目前用于保存 Mac 应用打开 `agy` 终端对话时的 `agy-resume.command` 脚本。
 
@@ -131,8 +137,10 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 
 | 请求 | 说明 |
 |---|---|
-| `GET /api/storage` | 返回当前生效的数据目录、临时目录、保留天数、`PIGEON_HOME` 是否覆盖、旧目录残留统计，以及各类文件的路径、大小与保留周期（与 `pigeon data storage --json` 同源）。 |
-| `POST /api/storage/move` | 请求体 `{"from":"…","to":"…"}`。将旧目录里的 Pigeon 文件搬到新目录（跳过同名、不覆盖），返回 `{"ok":true,"moved":…,"skipped":…}`。 |
+| `GET /api/storage` | 返回当前生效的数据目录、临时目录、保留天数、`PIGEON_HOME` 是否覆盖、外接盘是否未挂载（`volumeUnmounted`/`volume`/`unavailableError`）、正在进行的搬家进度（`moving`），以及各类文件的路径、大小与保留周期（与 `pigeon data storage --json` 同源）。 |
+| `POST /api/storage/move` | 请求体 `{"to":"…"}`（空串表示搬回默认 `~/.pigeon`；带 `from` 回 `400`）。在后台启动 `pigeon data move`（不受 60 秒命令超时限制），立即返回 `202 {"ok":true,"running":true,"jobId":"…"}`；已有搬家进行中回 `409`。 |
+| `GET /api/storage/move` | 轮询搬家进度与结果：进行中返回 `{"ok":true,"running":true,"phase":"…","done":…,"total":…}`；完成后返回 `{"ok":true,"running":false,"status":…,"result":{…}}`（`result` 原样包含 `moved` 或失败时的 `inNewDir`/`inOldDir`/`rollbackErrors`）。 |
+| `POST /api/storage/reset-dir` | 只将设置里的 `storage.dataDir` 改回空串（默认 `~/.pigeon`），不搬运文件（与 `pigeon data use-default --json` 同源）。搬家进行中回 `409`。 |
 
 `language`：界面语言。`"system"` 跟随系统（默认，没写或写了不认识的值也当它），或者 `"zh-Hans"`、`"zh-Hant"`、`"en"`。网页、原生的刘海面板、菜单栏、应用菜单、通知、提示框、命令行 `pigeon` 给人看的输出都跟着它（见 [i18n.md](i18n.md)）。跟随系统时按系统的语言列表找第一个认得的（`zh-Hant` / `zh-TW` / `zh-HK` / `zh-MO` 是繁体，别的 `zh` 是简体，`en` 开头是英文），一个都不认得用英文；三处实现跑同一份用例 `tests/fixtures/lang-cases.json`。网页设置页改它用 `PATCH /api/settings`，应用收到后马上换。
 
@@ -239,6 +247,9 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 | `~/.pigeon/pigeon-mcp` | MCP 入口脚本（`0755`），应用维护，指向“应用程序”里那份 `mcp.mjs`。 |
 | `~/.pigeon/mcp-seen.json` | 每家最近一次和 MCP 服务握手：`{ "<agent>": { at, clientName, clientVersion, place, from, protocol } }`，认不出的记在 `_unknown`。MCP 服务写，“试一下”读。 |
 | `~/.pigeon/reads.jsonl` | 经 MCP 读别家对话的记录，一行一次：`{ at, reader, agent, id, title, count, masked }`。 |
+| `~/.pigeon/.pigeon-data` | 数据目录标记文件（每个 Pigeon 数据目录内都有，包括默认 `~/.pigeon` 与自定义目录），供路径校验、过期清理与重置确认目录归属。 |
+| `~/.pigeon/.pigeon-moved` | 数据搬走后留在旧目录里的跳转标记（记录新目录路径），避免并发进程在旧目录新建文件。 |
+| `~/.pigeon/.pigeon-moving.json` | 全局搬家状态与进度标记（固定留在 `~/.pigeon/` 不随数据目录搬走），记进程号、启动时间、主机名、令牌、阶段与进度，搭配 `~/.pigeon/.pigeon-moving-<token>.log` 追加写日志，供读写互斥与崩溃自动回滚。 |
 | `~/Library/Application Support/Pigeon/settings.json` | 设置，应用写。 |
 
 `journal.json`：

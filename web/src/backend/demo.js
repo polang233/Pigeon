@@ -19,6 +19,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   const ag = { wire: null, chg: demoChanges(clock()) }; // 演示里的 agent 列表和改过的文件
   const DEMO_HOME = '/Users/you';
   const FORBIDDEN_HOME_DIRS = new Set(['desktop', 'documents', 'downloads', 'pictures', 'movies', 'music', 'library', 'applications', 'public', 'sites']);
+  const FORBIDDEN_HOME_TREES = ['.codex', '.claude', '.cursor', '.gemini', 'library/application support/pigeon'];
   const FORBIDDEN_EXACT = new Set(['/', '/users', '/applications', '/library', '/system', '/volumes', '/private', '/etc', '/usr', '/bin', '/sbin', '/var', '/opt', '/tmp', '/private/tmp', '/private/var', '/private/etc']);
   const FORBIDDEN_PREFIXES = ['/system/', '/bin/', '/sbin/', '/usr/'];
   function normPosix(p) {
@@ -39,10 +40,15 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     const resolved = normPosix(s.startsWith('~/') ? `${DEMO_HOME}/${s.slice(2)}` : s);
     const lower = resolved.toLowerCase(), homeLower = DEMO_HOME.toLowerCase();
     if (FORBIDDEN_EXACT.has(lower) || FORBIDDEN_PREFIXES.some(p => lower.startsWith(p))) return { ok: false, error: t('conn.storage.err.forbidden') };
+    if (lower.startsWith('/volumes/')) {
+      const rest = lower.slice('/volumes/'.length);
+      if (rest && !rest.includes('/')) return { ok: false, error: t('conn.storage.err.forbidden') };
+    }
     if (lower === homeLower || homeLower.startsWith(lower + '/')) return { ok: false, error: t('conn.storage.err.forbidden') };
     if (lower.startsWith(homeLower + '/')) {
       const rel = lower.slice(homeLower.length + 1);
       if (!rel.includes('/') && FORBIDDEN_HOME_DIRS.has(rel)) return { ok: false, error: t('conn.storage.err.forbidden') };
+      if (FORBIDDEN_HOME_TREES.some(tree => rel === tree || rel.startsWith(tree + '/'))) return { ok: false, error: t('conn.storage.err.forbidden') };
     }
     const display = resolved === DEMO_HOME ? '~' : resolved.startsWith(DEMO_HOME + '/') ? '~' + resolved.slice(DEMO_HOME.length) : resolved;
     return { ok: true, empty: false, display, resolved };
@@ -296,6 +302,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       st.STORAGE = buildDemoStorage();
       emit('SRV', 'STORAGE');
       return { ok: true, from: cur.display, to: chk.display, toDisplay: chk.display, dataDir: val, moved: 118 };
+    },
+    resetStorageDir() {
+      st.SRV = st.SRV && typeof st.SRV === 'object' ? st.SRV : {};
+      setAt(st.SRV, ['storage', 'dataDir'], '');
+      st.STORAGE = buildDemoStorage();
+      emit('SRV', 'STORAGE');
+      return { ok: true, dataDir: '', defaultDataDirDisplay: '~/.pigeon', volume: '' };
     },
     setMcp(client, enable) {
       const M = st.MCP || (st.MCP = { clients: {} }); M.clients = { ...M.clients, [client]: { ...(M.clients?.[client] || {}), installed: !!enable } };

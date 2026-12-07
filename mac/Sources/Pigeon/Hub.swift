@@ -48,6 +48,19 @@ final class Hub: @unchecked Sendable {
     var refreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshing = false
+    /// 后台搬数据目录任务状态（只在 queue 上访问）
+    struct StorageMoveState {
+        var running = false
+        var id = ""
+        var to = ""
+        var startedAt: Int64 = 0
+        var finishedAt: Int64? = nil
+        var status = 200
+        var resultData: Data? = nil
+    }
+    var storageMove = StorageMoveState()
+    var storageRecovering = false
+    var lastRecoveryAttempt = Date.distantPast
 
     // 测试里可以换掉的外部依赖
     var pluginScriptsOverride: URL?
@@ -85,6 +98,7 @@ final class Hub: @unchecked Sendable {
     /// 停掉监听、定时器和所有连接（测试用，应用退出时不必调）。
     func stop() {
         queue.sync {
+            Paths.onInterruptedMove = nil
             timers.forEach { $0.cancel() }
             timers = []
             listener?.cancel()
@@ -123,8 +137,13 @@ final class Hub: @unchecked Sendable {
             guard let self else { return }
             switch state {
             case .ready:
+                let q = self.queue
+                Paths.onInterruptedMove = { [weak self] in
+                    q.async { [weak self] in self?.recoverInterruptedMoveIfNeeded() }
+                }
                 self.startTimers()
                 self.runDetection(forceBroadcast: false)
+                self.recoverInterruptedMoveIfNeeded()
                 onReady()
             case let .failed(error), let .waiting(error):
                 guard !self.reportedFailure else { return }
@@ -290,9 +309,13 @@ final class Hub: @unchecked Sendable {
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/storage"):
             performPigeonJSON(["data", "storage"]) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+        case ("GET", "/api/storage/move"):
+            handleStorageMoveStatus(conn: conn, keepAlive: keepAlive)
         case ("POST", "/api/storage/move"):
             handleStorageMove(req, conn: conn, keepAlive: keepAlive)
-        case (_, "/api/storage"), (_, "/api/storage/move"):
+        case ("POST", "/api/storage/reset-dir"):
+            handleStorageResetDir(conn: conn, keepAlive: keepAlive)
+        case (_, "/api/storage"), (_, "/api/storage/move"), (_, "/api/storage/reset-dir"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/mcp"):
             respondJSON(conn, MCPInstall.body(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()), keepAlive: keepAlive)
@@ -448,10 +471,38 @@ final class Hub: @unchecked Sendable {
         return nil
     }
 
+    /// 搬家过程中拒绝除搬家提交本身（仅在 saving_settings 阶段且带匹配 X-Pigeon-Move-Token）以外的任何对 storage.dataDir 的改写
+    private func checkDataDirMoveGuard(current: [String: Any], next: [String: Any], req: HTTPRequest) -> String? {
+        let curVal = Paths.trimJSWhitespace((current["storage"] as? [String: Any])?["dataDir"] as? String ?? "")
+        let nextVal = Paths.trimJSWhitespace((next["storage"] as? [String: Any])?["dataDir"] as? String ?? "")
+        guard curVal != nextVal else { return nil }
+        let active = Paths.activeStorageMove()
+        let activeAlive = (active?["alive"] as? Bool) == true
+        guard storageMove.running || activeAlive else { return nil }
+        let phase = active?["phase"] as? String ?? ""
+        let expected = active?["token"] as? String ?? ""
+        let given = req.header("x-pigeon-move-token") ?? ""
+        if phase == "saving_settings" && !expected.isEmpty && given == expected { return nil }
+        return "数据目录正在搬家中，不能同时修改 storage.dataDir。"
+    }
+
+    private static func clearMovedMarkerIfDataDirChanged(current: [String: Any], next: [String: Any]) {
+        let curVal = Paths.trimJSWhitespace((current["storage"] as? [String: Any])?["dataDir"] as? String ?? "")
+        let nextVal = Paths.trimJSWhitespace((next["storage"] as? [String: Any])?["dataDir"] as? String ?? "")
+        guard curVal != nextVal else { return }
+        Paths.clearMovedMarkerForConfiguredDir(nextVal)
+    }
+
     private func handleSaveSettings(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
-        if let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any],
-           let err = Self.validateStorageSettings(current: Settings.object(), next: obj) {
-            return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)
+        let cur = Settings.object()
+        let parsedNext = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
+        if let obj = parsedNext {
+            if let err = checkDataDirMoveGuard(current: cur, next: obj, req: req) {
+                return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": err]), keepAlive: keepAlive)
+            }
+            if let err = Self.validateStorageSettings(current: cur, next: obj) {
+                return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)
+            }
         }
         do {
             try Settings.save(req.body)
@@ -463,6 +514,9 @@ final class Hub: @unchecked Sendable {
             conn.respond(status: status, headers: Self.cors, body: Data(message.utf8),
                          contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
             return
+        }
+        if let obj = parsedNext {
+            Self.clearMovedMarkerIfDataDirChanged(current: cur, next: obj)
         }
         respondJSON(conn, req.body, keepAlive: keepAlive)
         settingsChanged(req.body)
@@ -478,11 +532,15 @@ final class Hub: @unchecked Sendable {
         let cur = Settings.object()
         var preview = cur
         Settings.merge(&preview, patch: patch)
+        if let err = checkDataDirMoveGuard(current: cur, next: preview, req: req) {
+            return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": err]), keepAlive: keepAlive)
+        }
         if let err = Self.validateStorageSettings(current: cur, next: preview) {
             return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)
         }
         do {
             let body = try Settings.update { Settings.merge(&$0, patch: patch) }
+            Self.clearMovedMarkerIfDataDirChanged(current: cur, next: preview)
             respondJSON(conn, body, keepAlive: keepAlive)
             settingsChanged(body)
         } catch {
@@ -543,7 +601,7 @@ final class Hub: @unchecked Sendable {
     }
 
     /// 扫描 `~/.pigeon/running/` 得到当前确实还活着的 `pigeon run` task_id（顺手清掉已经退出的残留锁文件）。
-    private static func aliveRunTaskIDs() -> Set<String> {
+    private static func aliveRunTaskIDs(allowCleanup: Bool = true) -> Set<String> {
         let fm = FileManager.default
         let dir = Paths.runningDir
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
@@ -552,10 +610,9 @@ final class Hub: @unchecked Sendable {
             guard let dot = name.firstIndex(of: ".") else { continue }
             let pidStr = String(name[..<dot]), taskID = String(name[name.index(after: dot)...])
             guard let pid = Int32(pidStr), pid > 0, !taskID.isEmpty else { continue }
-            let rc = Darwin.kill(pid, 0)
-            if rc == 0 || errno == EPERM {
+            if Paths.ownPidAlive(pid) {
                 alive.insert(taskID)
-            } else if errno == ESRCH {
+            } else if allowCleanup {
                 try? fm.removeItem(at: dir.appendingPathComponent(name))
             }
         }
@@ -566,10 +623,18 @@ final class Hub: @unchecked Sendable {
     static func runsBody() -> Data {
         let fm = FileManager.default
         let dir = Paths.runsDir
+        guard Paths.unmountedVolume(of: dir) == nil else {
+            return Data(#"{"runs":[]}"#.utf8)
+        }
+        let moveMarker = Paths.activeStorageMove()
+        let moving = moveMarker != nil
+        if let moveMarker, (moveMarker["alive"] as? Bool) != true {
+            Paths.triggerInterruptedMoveRecovery()
+        }
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
             return Data(#"{"runs":[]}"#.utf8)
         }
-        let alive = aliveRunTaskIDs()
+        let alive = aliveRunTaskIDs(allowCleanup: !moving)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         var runs: [[String: Any]] = []
         for url in files where url.lastPathComponent.hasSuffix(".meta.json") {
@@ -584,7 +649,7 @@ final class Hub: @unchecked Sendable {
                 if curSummary.isEmpty {
                     obj["summary"] = tr("run.interrupted")
                 }
-                if let fixed = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]) {
+                if !moving, let fixed = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]) {
                     try? fixed.write(to: url, options: .atomic)
                 }
             }

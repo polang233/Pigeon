@@ -85,7 +85,17 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
     journal: () => JSON.parse(fs.readFileSync(path.join(env.PIGEON_HOME, 'journal.json'), 'utf8')),
     calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
     confirms: () => (fs.existsSync(confirmLog) ? fs.readFileSync(confirmLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+    cleanup: () => {
+      // 若测试结束时还有后台 _watch 子进程未退出，先温和停掉再删临时目录，并重试避免 macOS ENOTEMPTY
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(env.PIGEON_HOME, 'journal.json'), 'utf8'));
+        for (const n of Array.isArray(j?.notes) ? j.notes : []) {
+          const wp = Number(n?.track?.watcher);
+          if (wp > 1 && wp !== process.pid) { try { process.kill(wp, 'SIGTERM'); } catch {} }
+        }
+      } catch {}
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    } };
 }
 
 // 记录事件的假应用。settings 为 null 时 /api/settings 回 404（当作应用没开设置接口）
@@ -163,6 +173,7 @@ export function pigeonIn(args, env, input) {
     const child = execFile(process.execPath, [PIGEON, ...args], { env, timeout: 60000, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
     });
+    child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
 }

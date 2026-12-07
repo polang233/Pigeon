@@ -501,6 +501,8 @@ test('--stdin：正文从标准输入读，不出现在命令行里', async () =
     assert.equal(r.code, 0, r.stdout + r.stderr);
     assert.equal(jsonOf(r).state, 'flying');
     assert.match(queues(e)[0].argv[4], /这段话来自标准输入\n第二行/);
+    // 等后台看护进程把这一轮写完再清临时目录，避免与 e.cleanup() 的 rmSync 竞争报 ENOTEMPTY
+    await until(() => e.journal().notes[0]?.state === 'home');
     const empty = await pigeonIn(['send', '--to', T.local, '--stdin', '--json'], e.env, '  \n');
     assert.equal(empty.code, 64);
     assert.equal(jsonOf(empty).ok, false);
