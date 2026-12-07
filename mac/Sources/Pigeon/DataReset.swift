@@ -47,8 +47,35 @@ enum DataReset {
 
     static var home: URL { Paths.home }
     static func lib(_ rel: String) -> URL { home.appendingPathComponent("Library/" + rel) }
-    static var pigeonDir: URL { home.appendingPathComponent(".pigeon", isDirectory: true) }
+    static var pigeonDir: URL { Paths.defaultDataDir }
+    static var legacyPigeonDir: URL { Paths.legacyDefaultDir }
     static var settingsDir: URL { Paths.settingsFile.deletingLastPathComponent() }
+
+    private static func samePath(_ a: URL, _ b: URL) -> Bool {
+        Paths.normalizePath(a.path).lowercased() == Paths.normalizePath(b.path).lowercased()
+    }
+
+    /// 旧默认目录 ~/.pigeon 里还剩什么（和 plugin/scripts/lib/reset.mjs 的 legacyLeft 同一套规则）：
+    ///   whole 为真：还有数据、真的入口脚本或者数据目录标记（没迁走，或者新旧两边都有东西）——整个目录都是 Pigeon 的，和以前一样整个删；
+    ///   否则只剩迁走后留下的转发脚本和跳转标记：列出这几个文件，删完目录空了再删目录。
+    /// 目录不在、或者里面只有不认得的东西时是 nil：不当成 Pigeon 的，不动
+    static func legacyLeft() -> (whole: Bool, paths: [URL])? {
+        let leg = legacyPigeonDir
+        guard !samePath(leg, pigeonDir), exists(leg) else { return nil }
+        let st = Paths.legacyDirState(leg)
+        if st.hasData || st.hasRealScripts || Paths.hasDataMarker(leg) { return (true, [leg]) }
+        var files = Paths.entryScripts.map { leg.appendingPathComponent($0) }.filter { Paths.isForwardingStub($0) }
+        files.append(leg.appendingPathComponent(Paths.movedMarkerFile))
+        files = files.filter(exists)
+        return files.isEmpty ? nil : (false, files)
+    }
+
+    /// 默认目录里 Pigeon 自己的那几样（数据清单里的、入口脚本、标记、锁）。XDG_CONFIG_HOME 把默认目录指到 HOME 外面时只删这些，不整个删目录
+    static func ownEntries(inDefault d: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? [])
+            .filter { isCustomPigeonEntry($0) || Paths.isIgnorableDataDirEntry($0, isDefault: true) || $0 == Paths.dataMarkerFile }
+            .map { d.appendingPathComponent($0) }
+    }
     static var prefsFile: URL { lib("Preferences/\(bundleID).plist") }
     static var webData: [URL] {
         [lib("WebKit/\(bundleID)"), lib("Caches/\(bundleID)"), lib("HTTPStorages/\(bundleID)"),
@@ -96,17 +123,52 @@ enum DataReset {
         return String(cString: r)
     }
 
-    /// PIGEON_HOME 改到别处时（测试），名字里带 pigeon、又不是 HOME 或它的上级才当作我们的
+    /// 自定义数据目录下只允许删的 Pigeon 自己的文件和子目录；永远不整个删掉用户指定的目录
+    static let customDataEntries: Set<String> = [
+        "journal.json", "journal.json.lock", "lofts.json", "lofts.json.lock", "running.lock",
+        "dispatch.json", "mcp-seen.json", "reads.jsonl",
+        "bodies", "answers", "trails", "runs", "running", "changes", "tmp", "models",
+        Paths.dataMarkerFile, Paths.movedMarkerFile, Paths.dshPatchFile,
+    ]
+
+    static func isCustomPigeonEntry(_ name: String) -> Bool {
+        if customDataEntries.contains(name) { return true }
+        if name.hasPrefix("journal.json.bad-") || name.hasPrefix("lofts.json.bad-") { return true }
+        if name.hasPrefix("journal.json.lock.") || name.hasPrefix("lofts.json.lock.") || name.hasPrefix("running.lock.") { return true }
+        if name.hasSuffix(".tmp") && (name.hasPrefix("journal.json.") || name.hasPrefix("lofts.json.") || name.hasPrefix("mcp-seen.json.") || name.hasPrefix(".pigeon-data.") || name.hasPrefix(".pigeon-moved.")) {
+            return true
+        }
+        return false
+    }
+
+    /// storage.dataDir 或 PIGEON_HOME 指向默认目录（新的、旧的）以外的地方时返回它
     static var customDataDir: URL? {
         let d = Paths.dataDir.standardizedFileURL
-        guard d.path != pigeonDir.standardizedFileURL.path else { return nil }
+        guard !samePath(d, pigeonDir), !samePath(d, legacyPigeonDir) else { return nil }
         return d
     }
+    /// 自定义目录必须通过路径校验且带有 .pigeon-data 标记文件才允许自动清理
     static func customDataDirSafe(_ d: URL) -> Bool {
-        let p = d.path, h = home.standardizedFileURL.path
-        // 里面真有 Pigeon 的文件才算（防止 PIGEON_HOME 指到一个名字里恰好带 pigeon 的别的目录，比如源码仓库）
-        let ours = ["journal.json", "lofts.json", "dispatch.json", "runs"].contains { exists(d.appendingPathComponent($0)) }
-        return ours && d.lastPathComponent.lowercased().contains("pigeon") && p != "/" && p != h && !h.hasPrefix(p + "/")
+        guard Paths.unmountedVolume(of: d) == nil else { return false }
+        guard Paths.validateStorageDir(d.path, home: home).ok else { return false }
+        return Paths.hasDataMarker(d)
+    }
+    static func customDataTargets(_ d: URL) -> [URL] {
+        guard customDataDirSafe(d) else { return [] }
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []).filter(isCustomPigeonEntry)
+        return names.map { d.appendingPathComponent($0) }.filter(exists)
+    }
+    static func measureCustomEntries(_ d: URL) -> (size: Int64, files: Int) {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []).filter(isCustomPigeonEntry)
+        var size: Int64 = 0, files = 0
+        for name in names {
+            let u = d.appendingPathComponent(name)
+            guard exists(u) else { continue }
+            let m = measure(u)
+            size += m.size
+            files += m.files
+        }
+        return (size, files)
     }
 
     // MARK: 大小和条数
@@ -145,7 +207,7 @@ enum DataReset {
     static func footprint(scripts: URL?) -> [String: Any]? {
         guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
         var env = ProcessInfo.processInfo.environment
-        env["PIGEON_HOME"] = Paths.dataDir.path
+        if let envHome = Paths.envValue("PIGEON_HOME") { env["PIGEON_HOME"] = envHome }
         let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "footprint", "--json"],
                            stdin: nil, environment: env, cwd: home, timeout: 20)
         guard r.status == 0, let obj = (try? JSONSerialization.jsonObject(with: r.stdout)) as? [String: Any], obj["items"] is [Any] else { return nil }
@@ -160,9 +222,14 @@ enum DataReset {
             : !packaged ? tr("data.sys.unpackaged") : ""
 
         // 我们自己的文件
-        let dirs = [pigeonDir] + (customDataDir.map { [$0] } ?? [])
-        for (i, d) in dirs.enumerated() {
-            let m = measure(d)
+        let leg = legacyLeft()
+        var dirs: [(id: String, dir: URL, title: String, what: String, whole: Bool)] = [
+            ("data", pigeonDir, tr("data.item.data"), tr("data.item.data.what"), true),
+        ]
+        if leg?.whole == true { dirs.append(("data-legacy", legacyPigeonDir, tr("data.item.dataLegacy"), tr("data.item.dataLegacy.what"), true)) }
+        if let c = customDataDir { dirs.append(("data-custom", c, tr("data.item.dataCustom"), tr("data.item.data.what"), false)) }
+        for (id, d, title, what, whole) in dirs {
+            let m = whole ? measure(d) : measureCustomEntries(d)
             let journal = (readJSON(d.appendingPathComponent("journal.json"))?["notes"] as? [Any])?.count ?? 0
             let runs = countFiles(d.appendingPathComponent("runs"), suffix: ".meta.json")
             let bodies = countFiles(d.appendingPathComponent("bodies")), answers = countFiles(d.appendingPathComponent("answers"))
@@ -173,12 +240,17 @@ enum DataReset {
                 answers > 0 ? tr("data.count.answers", ["n": answers]) : "",
                 exists(d.appendingPathComponent("pigeon-mcp")) ? tr("data.count.mcp") : "",
                 exists(d.appendingPathComponent("codex-hook.sh")) ? tr("data.count.hook") : "",
+                exists(d.appendingPathComponent(Paths.dshPatchFile)) ? tr("data.count.dshPatch") : "",
             ].filter { !$0.isEmpty }
-            let safe = i == 0 || customDataDirSafe(d)
-            items.append(Item(id: i == 0 ? "data" : "data-custom", group: "ours", title: i == 0 ? tr("data.item.data") : tr("data.item.dataCustom"),
-                              what: tr("data.item.data.what"),
-                              paths: [d.path], action: safe ? .delete : .manual, exists: exists(d), size: m.size, count: m.files,
+            let safe = whole || customDataDirSafe(d)
+            items.append(Item(id: id, group: "ours", title: title, what: what,
+                              paths: [d.path], action: safe ? .delete : .manual, exists: whole ? exists(d) : m.files > 0, size: m.size, count: m.files,
                               detail: safe ? parts.joined(separator: tr("common.listSep")) : tr("data.item.dataCustom.unsafe")))
+        }
+        if let leg, !leg.whole {
+            let sz = leg.paths.reduce(Int64(0)) { $0 + measure($1).size }
+            items.append(Item(id: "legacy-entry", group: "ours", title: tr("data.item.legacyEntry"), what: tr("data.item.legacyEntry.what"),
+                              paths: leg.paths.map(\.path), action: .delete, exists: true, size: sz, count: leg.paths.count))
         }
         let sm = measure(settingsDir)
         items.append(Item(id: "settings", group: "ours", title: tr("data.item.settings"), what: tr("data.item.settings.what"),
@@ -354,13 +426,13 @@ enum DataReset {
 
     /// 退出前做的那部分。返回每一项的结果；退出后要再删一遍的路径放在 `after` 里
     /// 别人的配置里有一处没去掉（写法不认得、文件坏了、写不进去），就整个停下：什么都不删、不退出。
-    /// 不然那份配置还指着 ~/.pigeon 里的 pigeon-mcp、codex-hook.sh，删了以后 Codex 每次都报错。此时 after 是 nil
+    /// 不然那份配置还指着入口目录里的 pigeon-mcp、codex-hook.sh，删了以后 Codex 每次都报错。此时 after 是 nil
     /// 插件的 `pigeon agents remove --all`：按 catalog.mjs 把每家配置里 Pigeon 那一项去掉（和接入页“移除”同一套），去掉后只剩空壳的删掉。
     /// 没有 node 时是 nil
     static func stripViaPlugin(scripts: URL?) -> [[String: Any]]? {
         guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
         var env = ProcessInfo.processInfo.environment
-        env["PIGEON_HOME"] = Paths.dataDir.path
+        if let envHome = Paths.envValue("PIGEON_HOME") { env["PIGEON_HOME"] = envHome }
         env["PIGEON_CHANGE_BY"] = "app"
         let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "remove", "--all", "--keep-added", "--drop-shell", "--json"],
                            stdin: nil, environment: env, cwd: home, timeout: 60)
@@ -376,6 +448,11 @@ enum DataReset {
     static func perform(_ opt: Options, scripts: URL? = nil) -> (results: [[String: Any]], after: [URL]?) {
         var out: [[String: Any]] = []
         func note(_ id: String, _ ok: Bool, _ text: String) { out.append(["id": id, "ok": ok, "detail": text]) }
+        if let mv = Paths.activeStorageMove() {
+            let alive = (mv["alive"] as? Bool) == true
+            note("moving", false, alive ? tr("data.done.moving") : tr("data.done.moveInterrupted"))
+            return (out, nil)
+        }
         let fm = FileManager.default
         let fp = footprint(scripts: scripts)
 
@@ -445,12 +522,32 @@ enum DataReset {
 
         // 5. 我们自己的文件
         let backups = (fp?["backups"] as? [String]).map { $0.map { URL(fileURLWithPath: $0) } } ?? configBackups
-        var after: [URL] = [pigeonDir, settingsDir, prefsFile] + webData + backups
-        if let d = customDataDir, customDataDirSafe(d) { after.append(d) }
+        let leg = legacyLeft()
+        // 默认目录：在 HOME 里面就整个删；XDG_CONFIG_HOME 把它指到 HOME 外面时只删 Pigeon 自己的那几样。
+        // 旧默认目录 ~/.pigeon：还有数据或真的入口脚本就整个删（和以前一样）；只剩转发脚本和跳转标记就删这几个，目录空了再删目录
+        let outside = !deletable(pigeonDir)
+        var after: [URL] = (outside ? [] : [pigeonDir]) + (leg?.paths ?? []) + [settingsDir, prefsFile] + webData + backups
         if opt.devLeftover { after += devLeftovers }
-        after = after.filter { $0 == customDataDir || deletable($0) }
+        after = after.filter { deletable($0) }
+        if outside { after += ownEntries(inDefault: pigeonDir) }
+        // 自定义数据目录：必须带 .pigeon-data 标记才动手；只删清单里 Pigeon 自己的文件和子目录，目录本身和里面的别的文件永远不删
+        if let d = customDataDir {
+            if customDataDirSafe(d) {
+                after += customDataTargets(d)
+            } else if exists(d) {
+                note("data-custom", false, tr("data.done.customNoMarker", ["path": d.path]))
+            }
+        }
         for u in after where exists(u) {
             do { try fm.removeItem(at: u) } catch { note("delete", false, tr("data.done.deleteFailed", ["path": u.path, "error": error.localizedDescription])) }
+        }
+        // 只删了里面几样的目录（旧默认目录、HOME 外面的默认目录）：空了（只剩 .DS_Store）就把目录也删掉
+        var emptied: [URL] = []
+        if let leg, !leg.whole, deletable(legacyPigeonDir) { emptied.append(legacyPigeonDir) }
+        if outside { emptied.append(pigeonDir) }
+        for d in emptied where exists(d) {
+            let rest = ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).filter { $0 != ".DS_Store" }
+            if rest.isEmpty { try? fm.removeItem(at: d) }
         }
         note("files", true, tr("data.done.files"))
 
@@ -513,6 +610,15 @@ extension Hub {
         guard let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any],
               obj["confirm"] as? String == "reset" else {
             return respondStatus(conn, 400, Self.jsonData(["error": "请求体要带 \"confirm\": \"reset\""]), keepAlive: keepAlive)
+        }
+        let moveMarker = Paths.activeStorageMove()
+        if storageMove.running || moveMarker != nil {
+            let alive = storageMove.running || (moveMarker?["alive"] as? Bool) == true
+            let msg = alive ? tr("data.done.moving") : tr("data.done.moveInterrupted")
+            let code = alive ? "move_in_progress" : "move_interrupted"
+            let body = Self.jsonData(["ok": false, "code": code, "quitting": false, "error": msg,
+                                      "results": [["id": "moving", "ok": false, "detail": msg]]])
+            return respondStatus(conn, 409, body, keepAlive: keepAlive)
         }
         let opt = DataReset.Options(claudePlugin: obj["claudePlugin"] as? Bool ?? false,
                                     devLeftover: obj["devLeftover"] as? Bool ?? false)

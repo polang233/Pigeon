@@ -72,10 +72,14 @@ enum Runner {
         if let stdin, !stdin.isEmpty { try? inp.fileHandleForWriting.write(contentsOf: stdin) }
         try? inp.fileHandleForWriting.close()
         var timedOut = false
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            timedOut = true
-            p.terminate()
-            if done.wait(timeout: .now() + 3) == .timedOut { kill(p.processIdentifier, SIGKILL); _ = done.wait(timeout: .now() + 2) }
+        if timeout > 0 {
+            if done.wait(timeout: .now() + timeout) == .timedOut {
+                timedOut = true
+                p.terminate()
+                if done.wait(timeout: .now() + 3) == .timedOut { kill(p.processIdentifier, SIGKILL); _ = done.wait(timeout: .now() + 2) }
+            }
+        } else {
+            done.wait()
         }
         // 进程结束后管道里可能还有没读完的，等读到头
         out.fileHandleForReading.readabilityHandler = nil
@@ -99,7 +103,11 @@ extension Hub {
         var env = ProcessInfo.processInfo.environment
         env["CLAUDE_CODE_SESSION_ID"] = nil
         env["PIGEON_PORT"] = String(port)
-        env["PIGEON_HOME"] = Paths.dataDir.path
+        if let envHome = Paths.envValue("PIGEON_HOME") {
+            env["PIGEON_HOME"] = envHome
+        } else {
+            env["PIGEON_HOME"] = nil
+        }
         let nodeDir = (nodePath as NSString).deletingLastPathComponent
         let extra = [nodeDir, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin",
                      Paths.home.appendingPathComponent(".local/bin").path,
@@ -269,7 +277,17 @@ extension Hub {
         if req["agent"] as? String == "antigravity", req["via"] as? String == "cli" {
             guard let agy = Self.agyPath() else { return completion(400, fail(400, tr("send.err.noAgy")).1) }
             guard let script = Self.agyTerminalScript(session: req["session"] as? String ?? "", cwd: req["cwd"] as? String ?? "", agy: agy) else { return completion(400, fail(400, "对话 id 里有不能用的字符").1) }
-            let dir = Paths.dataDir.appendingPathComponent("tmp", isDirectory: true), file = dir.appendingPathComponent("agy-resume.command")
+            let dir = Paths.tmpDir, file = dir.appendingPathComponent("agy-resume.command")
+            do {
+                try Paths.checkStorageMoveForWrite()
+            } catch let e as Paths.DataDirError {
+                return completion(409, fail(409, e.localizedDescription).1)
+            } catch {
+                return completion(409, fail(409, error.localizedDescription).1)
+            }
+            if let vol = Paths.unmountedVolume(of: dir) {
+                return completion(503, fail(503, Paths.DataDirError.volumeUnmounted(volume: vol, dir: dir.path).localizedDescription).1)
+            }
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try script.write(to: file, atomically: true, encoding: .utf8)

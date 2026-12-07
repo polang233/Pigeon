@@ -29,7 +29,7 @@ test('按行比对：只标出改了的行，前后留几行，中间省掉', ()
 });
 
 const wire = (extra = {}) => ({
-  wrapper: '/x/.pigeon/pigeon-mcp',
+  wrapper: '/x/.config/pigeon/pigeon-mcp',
   agents: [
     { id: 'codex', name: 'Codex', color: '#3fc7a4', places: [{ id: 'config', kind: 'toml', file: '~/.codex/config.toml' }], status: { config: { present: true } }, added: { places: ['config'] }, detected: true },
     { id: 'cursor', name: 'Cursor', color: '#c3c7d1', places: [{ id: 'config', kind: 'json', file: '~/.cursor/mcp.json' }], status: { config: { present: false } }, added: null, detected: true },

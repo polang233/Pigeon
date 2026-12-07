@@ -344,9 +344,14 @@ final class NotchBridge {
         let firstRemote = compose.first { !$0.isLocal }?.id
         let defaultTarget = hasLocalCodex ? TargetKey(agent: .codex, device: "local") : firstRemote.map { TargetKey(agent: .codex, device: $0) }
 
-        let leadRaw = settings["lead"] as? [String: Any] ?? [:]
-        let lead: Lead = leadRaw["kind"] as? String == "you" ? .you
-            : .agent(AgentKind(rawValue: leadRaw["agent"] as? String ?? "") ?? .claude, device: Self.text(leadRaw["loft"]) ?? "local")
+        let leadKeys = Dispatch.leadKeys(settings: settings)
+        let lead: Lead
+        if let first = leadKeys.first {
+            let parts = first.split(separator: "@", maxSplits: 1).map(String.init)
+            lead = .agent(AgentKind(rawValue: parts.first ?? "") ?? .claude, device: parts.count > 1 ? parts[1] : "local")
+        } else {
+            lead = .you
+        }
         let timeout = (post["crossTimeoutSec"] as? NSNumber)?.intValue ?? 90
 
         return NotchModel(
@@ -393,7 +398,7 @@ final class NotchBridge {
     }
 
     /// 非空的字符串，否则 nil
-    /// ~/.pigeon/models/antigravity.json → 刘海派活面板的模型选项和它自己的默认
+    /// 数据目录的 models/antigravity.json → 刘海派活面板的模型选项和它自己的默认
     static func antigravityModels() -> ([ModelOption], (model: String?, effort: String?)) {
         guard let data = try? Data(contentsOf: Paths.antigravityModelsFile),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ([], (nil, nil)) }

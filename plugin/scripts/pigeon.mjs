@@ -2,7 +2,8 @@
 // Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。这是唯一的命令入口。
 // 送信的实现在 lib/post.mjs，Codex 派活（run）在 lib/run.mjs。
 import { execFileSync } from 'node:child_process';
-import { parseArgs } from './lib/common.mjs';
+import { parseArgs, recoverInterruptedMoveSync, dataDirState } from './lib/common.mjs';
+import { autoMigrateDefaultDir } from './lib/storage.mjs';
 import { run, settingsCmd, doctor } from './lib/run.mjs';
 import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
@@ -12,10 +13,32 @@ import { t } from './lib/i18n.mjs';
 
 // 帮助是给人看的，跟着界面语言走（lib/i18n.mjs）；原文在 plugin/i18n/zh-Hans.json 的 cli.help
 const HELP = () => t('cli.help');
+const NO_DATADIR_CMDS = new Set([undefined, 'help', '--help', '-h', 'data', 'open', 'settings']);
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   const args = parseArgs(rest);
+  // 开头先试一次把旧默认目录 ~/.pigeon 迁到 ~/.config/pigeon（lib/storage.mjs 的 autoMigrateDefaultDir：设了 PIGEON_HOME、有活在路上等情况不迁，
+  // 迁不了也不让命令失败，照旧用 ~/.pigeon，在标准错误里说一句）。这几种不试：正在放弃上次的搬家；pigeon data migrate-default 自己会迁并报告；
+  // pigeon data --reset 马上要把东西都清掉，不先去动别人的配置。
+  // 再试一次恢复锁，拿不到就跳过，不让 pigeon help 等命令卡 10 多秒；等待留给真正写数据目录的路径。
+  const isAbandonMove = cmd === 'data' && args._[0] === 'move' && !!args.abandon;
+  const isMigrateDefault = cmd === 'data' && args._[0] === 'migrate-default';
+  const isReset = cmd === 'data' && !!args.reset;
+  if (!isAbandonMove && !isMigrateDefault && !isReset) {
+    try { await autoMigrateDefaultDir(); } catch {}
+  }
+  if (!isAbandonMove) {
+    recoverInterruptedMoveSync({ waitForLock: false });
+  }
+  if (!NO_DATADIR_CMDS.has(cmd)) {
+    const st = dataDirState();
+    if (st.unmounted) {
+      if (args.json) console.log(JSON.stringify({ ok: false, code: 'volume_unmounted', volume: st.volume, dataDir: st.dir, error: st.error }));
+      else console.error(st.error);
+      return 1;
+    }
+  }
   switch (cmd) {
     case 'run': return run(args);
     case 'settings': return settingsCmd();

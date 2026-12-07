@@ -4,19 +4,19 @@
 // 不假装成功：接口回错就把它的错误交给页面去提示（返回被拒绝的 Promise，或者调 notify）。
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
-import { mapLive, mergeNote, mergeRun, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
+import { mapLive, mergeNote, mergeRun, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
 import { settingsWriter } from './settings.js';
-import { by, tById, isPaused, validLead, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
+import { by, tById, isPaused, validLead, validLeads, canLead, leadsOf, leadKeys, isLead, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
 import { APP } from '../core/labels.js';
-import { promptText, targets } from '../core/route.js';
+import { promptText, promptTexts, targets } from '../core/route.js';
 import { createDemo } from './demo.js';
 import { lazy, t, tk } from '../i18n.js';
 
 /* ---------- 发请求 ---------- */
 // 等多久没回就算失败（毫秒，0 是不限）。派活、经中继站读远程电脑要等对方，不限；应用要跑命令的（全文、过程、模型列表、中继站、接入）给 70 秒；别的 10 秒。
 // SSE（/events）不走这里
-const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/];
-const SLOW = [/^\/api\/(notes|trail)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/];
+const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/, /^\/api\/storage\/move$/];
+const SLOW = [/^\/api\/(notes|trail)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
 export const waitOf = path => (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
@@ -56,10 +56,10 @@ export const relayMsg = (action, r, host) => action === 'use'
 
 // 读一遍全部，建好后端。notify(文字) 用来说后台出的错（底部提示）。sendWait：频道派活一件最多等几毫秒（测试里改短）
 export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) {
-  const raw = { lofts: lofts0, detect: null, settings: {}, queue: [], codexModels: [], mpModels: [], usage: null, hooks: null, setup: null, autostart: null, mcp: null, agents: null };
+  const raw = { lofts: lofts0, detect: null, settings: {}, queue: [], codexModels: [], mpModels: [], usage: null, hooks: null, setup: null, autostart: null, mcp: null, agents: null, storage: null };
   const notes = new Map(), runs = new Map();
   // 每样数据推来（或者本机改了）一次记一笔：读全部的回来时，这期间推来过新的那几样不用读到的旧快照盖掉
-  const gen = { lofts: 0, detect: 0, settings: 0, queue: 0, autostart: 0, mcp: 0, agents: 0 };
+  const gen = { lofts: 0, detect: 0, settings: 0, queue: 0, autostart: 0, mcp: 0, agents: 0, storage: 0 };
   let loadSeq = 0;
   const hook = { soon: () => {} }; // 后端建好后换成它的 rebuildSoon：补读回来的要重画
   const view = () => ({ ...raw, notes: [...notes.values()], runs: [...runs.values()] });
@@ -109,7 +109,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
     const want = {
       lofts: get('/api/lofts'), detect: get('/api/detect'), settings: get('/api/settings'), notes: get('/api/notes').catch(() => new Promise(r => setTimeout(r, 1500)).then(() => get('/api/notes'))), queue: get('/api/queue'),
       usage: get('/api/usage'), codexModels: get('/api/codex/models'), mpModels: get('/api/magpie/models'), agentModels: get('/api/agents/models'),
-      setup: get('/api/setup'), runs: get('/api/runs'), autostart: get('/api/autostart'), mcp: get('/api/mcp'), agents: get('/api/agents'),
+      setup: get('/api/setup'), runs: get('/api/runs'), autostart: get('/api/autostart'), mcp: get('/api/mcp'), agents: get('/api/agents'), storage: get('/api/storage'),
     };
     const keys = Object.keys(want), got = await Promise.allSettled(Object.values(want)), bad = [];
     if (my !== loadSeq) return false;
@@ -117,7 +117,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
       const k = keys[i];
       if (k in gen && gen[k] !== g0[k]) return;
       if (k === 'detect' && !(g.status === 'fulfilled' && g.value && typeof g.value === 'object')) detectAgain();
-      if (g.status !== 'fulfilled') { if (!['mpModels', 'usage', 'codexModels', 'agentModels', 'setup', 'runs', 'autostart', 'mcp', 'agents'].includes(k)) bad.push(k); return; }
+      if (g.status !== 'fulfilled') { if (!['mpModels', 'usage', 'codexModels', 'agentModels', 'setup', 'runs', 'autostart', 'mcp', 'agents', 'storage'].includes(k)) bad.push(k); return; }
       const v = g.value;
       if (k === 'lofts' && v && Array.isArray(v.lofts)) raw.lofts = v;
       else if (k === 'detect' && v && typeof v === 'object') raw.detect = v;
@@ -133,6 +133,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
       else if (k === 'autostart') raw.autostart = v && typeof v === 'object' ? v : null;
       else if (k === 'mcp') raw.mcp = v && typeof v === 'object' ? v : null;
       else if (k === 'agents') raw.agents = v && typeof v === 'object' && Array.isArray(v.agents) ? v : null;
+      else if (k === 'storage') raw.storage = v && typeof v === 'object' && Array.isArray(v.items) ? v : null;
     });
     if (bad.length) notify(t('live.load.partial', { items: bad.join(t('common.listSeparator')) }));
     return true;
@@ -140,7 +141,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
   await loadAll();
 
   return {
-    data: { ...mapLive(view()), SUB: {}, SRV: raw.settings, USAGE: raw.usage, HOOKS: null, link: true },
+    data: { ...mapLive(view()), SUB: {}, SRV: raw.settings, USAGE: raw.usage, HOOKS: null, STORAGE: raw.storage, link: true },
     backend: ctx => createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes, takeRuns, trim, notify, sendWait }),
   };
 }
@@ -152,7 +153,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
 
   /* ---------- 整份换一遍：只发真的变了的话题；正在打字的地方先不重画 ---------- */
   const sigs = {};
-  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP', 'AGS'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
+  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP', 'AGS'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead', 'leads', 'ALL_LEADS'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
   const noDur = (k, v) => (k === 'dur' || k === 'time' ? undefined : v);
   let held = new Set();
   const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpage, [data-part="rules"]')); };
@@ -168,6 +169,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     for (const k of Object.keys(d.settings)) if (st.settings[k] !== d.settings[k]) { st.settings[k] = d.settings[k]; changed.push('settings.' + k); }
     const srv = JSON.stringify(raw.settings);
     if (sigs.SRV !== srv) { sigs.SRV = srv; st.SRV = raw.settings; changed.push('SRV'); }
+    const sto = JSON.stringify(raw.storage);
+    if (sigs.STORAGE !== sto) { sigs.STORAGE = sto; st.STORAGE = raw.storage; changed.push('STORAGE'); }
     prune();
     m.afterData();
     out(changed);
@@ -183,6 +186,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   // 第一遍：记下现在的样子，免得开头就重画一次
   for (const [topic, keys] of Object.entries(GROUPS)) sigs[topic] = JSON.stringify(keys.map(k => st[k]), topic === 'T' ? noDur : undefined);
   sigs.SRV = JSON.stringify(raw.settings);
+  sigs.STORAGE = JSON.stringify(raw.storage);
 
   /* ---------- 改设置：本机先改（界面马上换），再 GET 完整设置、改、PUT 回去 ---------- */
   let lastWritten = '';
@@ -283,8 +287,9 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   /* ---------- 分派规则写进指挥提示：PUT /api/dispatch { text, low, quota, alive } ---------- */
   let dTimer = 0, lastD = '', lastDErr = '';
   function putDispatch() {
-    if (!raw.detect) return; // 还不知道本机装了哪些：指挥会退回“你”，别把应用里的提示改成那样；读到了 DEV 会变，再写
-    const body = dispatchBody(promptText(st) || '', st, targets(st)), sig = JSON.stringify(body);
+    if (!raw.detect) return; // 还不知道本机装了哪些：指挥会退回 Pigeon，别把应用里的提示改成那样；读到了 DEV 会变，再写
+    const wireTexts = Object.fromEntries(Object.entries(promptTexts(st)).map(([k, v]) => [keyToWire(k), v]));
+    const body = dispatchBody(promptText(st) || '', st, targets(st), Object.keys(wireTexts).length ? wireTexts : null), sig = JSON.stringify(body);
     if (sig === lastD) return;
     api('/api/dispatch', { method: 'PUT', body }).then(() => { lastD = sig; lastDErr = ''; }, e => { if (e.message !== lastDErr) { lastDErr = e.message; notify(t('live.dispatch.saveError', { error: e.message })); } });
   }
@@ -337,13 +342,80 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       at(raw.settings, ['paused', 'lofts'])[d] = on1; gen.settings++; rebuild();
       return api('/api/pause', { method: 'POST', body: { loft: d, on: on1 } }).then(() => ({ paused: on1, sent: 0 }), e => { refetchSettings(); throw e; });
     },
-    // 指挥：设置里的 lead
-    setLead(l) {
-      if (!validLead(st, l)) return Promise.resolve(false);
-      const v = l.kind === 'you' ? { kind: 'you' } : { kind: 'agent', agent: toWire(l.agent), loft: l.dev };
-      const p = patch(s => { s.lead = v; });
+    // 指挥：读原始设置里的 leads（只要存在 leads 键就以它为准；兼容 loft 或 dev 字段，保留 place）
+    setLeads(list) {
+      const nextVisible = validLeads(st, list);
+      const wasDefaultClaude = isLead(st, 'claude', HOME);
+      const itemAgent = x => toWire(fromWire(typeof x.agent === 'string' ? x.agent.trim().toLowerCase() : ''));
+      const itemDev = x => String((typeof x.loft === 'string' && x.loft.trim()) || (typeof x.dev === 'string' && x.dev.trim()) || HOME);
+      const itemPlace = x => (typeof x.place === 'string' ? x.place.trim() : '');
+      const rawLeadsOf = s => (Object.hasOwn(s, 'leads')
+        ? (Array.isArray(s.leads) ? s.leads.filter(x => x && typeof x === 'object' && !Array.isArray(x) && typeof x.agent === 'string' && x.agent.trim() && x.agent.trim().toLowerCase() !== 'you') : [])
+        : s.lead && typeof s.lead === 'object' && !Array.isArray(s.lead)
+          ? (s.lead.kind === 'you' || !s.lead.agent ? [] : [{ agent: s.lead.agent, loft: s.lead.loft || s.lead.dev || HOME, ...(s.lead.place ? { place: s.lead.place } : {}) }])
+          : (wasDefaultClaude ? [{ agent: 'claude', loft: HOME }] : []));
+      const p = patch(s => {
+        const base = rawLeadsOf(s);
+        // 保留界面里看不见（不在线、隐藏/远程设备或带接入位置 place）的指挥项，避免拿过滤后的列表把它们冲掉
+        const kept = base.filter(x => {
+          const pl = itemPlace(x);
+          if (pl) return true;
+          return !canLead(st, fromWire(itemAgent(x)), itemDev(x));
+        });
+        const merged = [...kept];
+        const seen = new Set(merged.map(x => `${itemAgent(x)}@${itemDev(x)}:${itemPlace(x)}`));
+        for (const l of nextVisible) {
+          const wAgent = toWire(l.agent), loft = l.dev, pl = typeof l.place === 'string' ? l.place.trim() : '';
+          const k = `${wAgent}@${loft}:${pl}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(pl ? { agent: wAgent, loft, place: pl } : { agent: wAgent, loft });
+          }
+        }
+        s.leads = merged;
+        s.lead = merged.length
+          ? { kind: 'agent', agent: merged[0].agent, loft: itemDev(merged[0]), ...(itemPlace(merged[0]) ? { place: itemPlace(merged[0]) } : {}) }
+          : { kind: 'you' };
+      });
       ui.stage.sel = ctx.defaultSel(); emit('ui.stage.sel');
       return p.then(() => true);
+    },
+    toggleLead(agent, dev = st.home, place = '') {
+      const wAgent = toWire(agent);
+      const wantDev = String(dev || st.home);
+      const wantPlace = String(place || '').trim();
+      const wasDefaultClaude = isLead(st, 'claude', HOME);
+      const itemAgent = x => toWire(fromWire(typeof x.agent === 'string' ? x.agent.trim().toLowerCase() : ''));
+      const itemDev = x => String((typeof x.loft === 'string' && x.loft.trim()) || (typeof x.dev === 'string' && x.dev.trim()) || HOME);
+      const itemPlace = x => (typeof x.place === 'string' ? x.place.trim() : '');
+      const rawLeadsOf = s => (Object.hasOwn(s, 'leads')
+        ? (Array.isArray(s.leads) ? s.leads.filter(x => x && typeof x === 'object' && !Array.isArray(x) && typeof x.agent === 'string' && x.agent.trim() && x.agent.trim().toLowerCase() !== 'you') : [])
+        : s.lead && typeof s.lead === 'object' && !Array.isArray(s.lead)
+          ? (s.lead.kind === 'you' || !s.lead.agent ? [] : [{ agent: s.lead.agent, loft: s.lead.loft || s.lead.dev || HOME, ...(s.lead.place ? { place: s.lead.place } : {}) }])
+          : (wasDefaultClaude ? [{ agent: 'claude', loft: HOME }] : []));
+      const same = x => itemAgent(x) === wAgent && itemDev(x) === wantDev && itemPlace(x) === wantPlace;
+      const curBase = rawLeadsOf(raw.settings || {});
+      const alreadyOn = curBase.some(same);
+      const on = !alreadyOn;
+      if (on && !validLeads(st, [{ agent, dev: wantDev }]).length) return Promise.resolve({ ok: false, on: false });
+      // 直接在设置里的 leads 上只增删点的那一个（兼容 loft/dev 与 place、不在线或隐藏设备），其余原样留着
+      const p = patch(s => {
+        const base = rawLeadsOf(s);
+        const entry = wantPlace ? { agent: wAgent, loft: wantDev, place: wantPlace } : { agent: wAgent, loft: wantDev };
+        const next = on
+          ? (base.some(same) ? base : [...base, entry])
+          : base.filter(x => !same(x));
+        s.leads = next;
+        s.lead = next.length
+          ? { kind: 'agent', agent: next[0].agent, loft: itemDev(next[0]), ...(itemPlace(next[0]) ? { place: itemPlace(next[0]) } : {}) }
+          : { kind: 'you' };
+      });
+      ui.stage.sel = ctx.defaultSel(); emit('ui.stage.sel');
+      return p.then(() => ({ ok: true, on }));
+    },
+    setLead(l) {
+      if (!validLead(st, l)) return Promise.resolve(false);
+      return be.setLeads(l.kind === 'you' ? [] : [{ agent: l.agent, dev: l.dev }]);
     },
     retrySession() { return no(t('live.session.retryUnsupported')); },
     // 跳回对话：POST /api/open { loft, agent, session }
@@ -500,8 +572,103 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       if (k === 'bars') { const w = barsToWire(v); return patch(s => { const p = at(s, ['perch']); if (w) p.bars = w; else delete p.bars; }); }
       return P ? patch(s => setAt(s, P[0], P[1])) : undefined;
     },
-    // 别的设置（通知 notify.*、交给 Codex 的活 codex.*、中继对话 post.relayThread、等回信 post.waitTimeoutMin）：path 是一串键
-    setServer(path, v) { return patch(s => setAt(s, path, v)); },
+    // 别的设置（通知 notify.*、交给 Codex 的活 codex.*、中继对话 post.relayThread、存储 storage.*）：path 是一串键
+    setServer(path, v) {
+      const p = patch(s => setAt(s, path, v));
+      if (path[0] === 'storage' || (path[0] === 'codex' && path[1] === 'imageDir')) {
+        return p.then(saved => be.reloadStorage().then(() => saved, () => saved));
+      }
+      return p;
+    },
+    reloadStorage() {
+      return get('/api/storage').then(v => {
+        if (v && typeof v === 'object' && Array.isArray(v.items)) { raw.storage = v; gen.storage++; rebuild(); }
+        return raw.storage;
+      }, () => raw.storage);
+    },
+    async moveStorage(to, { onProgress, pollMs = 300 } = {}) {
+      const wantTo = String(to ?? '').trim();
+      const normDir = p => String(p || '').trim().replace(/\/+$/, '');
+      const storageMatchesTarget = cur => {
+        if (!cur || typeof cur !== 'object') return false;
+        if (!wantTo) {
+          return !normDir(cur.configuredDataDir) && normDir(cur.dataDir) === normDir(cur.defaultDataDir);
+        }
+        const w = normDir(wantTo);
+        return normDir(cur.configuredDataDir) === w
+          || normDir(cur.dataDir) === w
+          || normDir(cur.dataDirDisplay) === w;
+      };
+      const start = await api('/api/storage/move', { method: 'POST', body: { to: String(to ?? '') } });
+      let finalRes = start;
+      if (start && start.running) {
+        onProgress?.({ phase: start.phase || 'preparing', done: Number(start.done) || 0, total: Number(start.total) || 0 });
+        let pollErrs = 0;
+        for (;;) {
+          await new Promise(r => setTimeout(r, pollMs));
+          let stMove = null;
+          try {
+            stMove = await api('/api/storage/move');
+            pollErrs = 0;
+          } catch (_) {
+            // 应用在搬的过程中可能重启了：短暂重试几次，还拿不到再去读存储状态判断
+            pollErrs++;
+            if (pollErrs < 10) continue;
+          }
+          if (stMove && stMove.running) {
+            onProgress?.({ phase: stMove.phase || 'moving', done: Number(stMove.done) || 0, total: Number(stMove.total) || 0 });
+            continue;
+          }
+          if (stMove && stMove.result) {
+            finalRes = stMove.result;
+          } else {
+            // 拿不到搬家结果（如应用搬家中途重启清空了内存任务态）：重读一次当前存储状态再下结论
+            const cur = await be.reloadStorage();
+            await refetchSettings();
+            if (storageMatchesTarget(cur)) {
+              finalRes = {
+                ok: true,
+                to: cur.dataDir || wantTo,
+                toDisplay: cur.dataDirDisplay || wantTo || '~/.config/pigeon',
+                dataDir: cur.configuredDataDir ?? '',
+                moved: 0,
+                recoveredAfterRestart: true,
+              };
+            } else {
+              finalRes = { ok: false, error: t('conn.storage.moveFailed') };
+            }
+          }
+          break;
+        }
+      }
+      if (finalRes && finalRes.ok && !finalRes.recoveredAfterRestart) {
+        await Promise.all([be.reloadStorage(), refetchSettings()]);
+      }
+      return finalRes;
+    },
+    resetStorageDir() {
+      return api('/api/storage/reset-dir', { method: 'POST', body: {} }).then(async r => {
+        await Promise.all([be.reloadStorage(), refetchSettings()]);
+        return r;
+      });
+    },
+    recoverStorageMove() {
+      return api('/api/storage/recover', { method: 'POST', body: {} }).then(async r => {
+        if (r && r.storage && Array.isArray(r.storage.items)) {
+          raw.storage = r.storage; gen.storage++; rebuild();
+        } else {
+          await be.reloadStorage();
+        }
+        await refetchSettings();
+        return r;
+      });
+    },
+    abandonStorageMove() {
+      return api('/api/storage/abandon', { method: 'POST', body: {} }).then(async r => {
+        await Promise.all([be.reloadStorage(), refetchSettings()]);
+        return r;
+      });
+    },
     setAutostart(enable) {
       return api('/api/autostart', { method: 'POST', body: { enable: !!enable } }).then(a => {
         if (a && typeof a === 'object') { raw.autostart = a; gen.autostart++; rebuild(); }

@@ -208,6 +208,27 @@ test('MCP 认身份：配置里的 --client、握手的名字、认不出的；�
     assert.equal(seen.cursor.from, 'handshake');
     assert.equal(seen._unknown.clientName, 'some-new-editor');
 
+    // 默认设置下没有免确认的 MCP 指挥：Claude Desktop 不能跳过确认
+    const eDef = env0({});
+    try {
+      const cd = await mcp(eDef, ['--client', 'claude', '--place', 'desktop'], [init('claude-ai'), call(2, 'pigeon_whoami')]);
+      const cw = body(cd.byId(2));
+      assert.equal(cw.youAreLead, false, '默认设置下 Claude Desktop 不是指挥');
+      assert.equal(cw.dispatch, 'ask', '默认设置下 Claude Desktop 派活要先问');
+    } finally { eDef.cleanup(); }
+
+    // 即使 Codex 是指挥，仅凭 MCP 握手自报名字（没带 --client）也不能免确认
+    const eHs = env0({ leads: [{ agent: 'codex', loft: 'local' }] });
+    try {
+      const hs = await mcp(eHs, [], [init('codex'), call(2, 'pigeon_whoami')]);
+      const hw = body(hs.byId(2));
+      assert.equal(hw.you.agent, 'codex');
+      assert.equal(hw.youAreLead, false, '握手自报不能当成指挥');
+      assert.equal(hw.dispatch, 'ask', '握手自报不能免确认');
+      const hsSeen = JSON.parse(fs.readFileSync(path.join(eHs.pigeonHome, 'mcp-seen.json'), 'utf8'));
+      assert.equal(hsSeen.codex.from, 'handshake');
+    } finally { eHs.cleanup(); }
+
     // “试一下”自己握手，不算它连上来过
     const t = e.cli('agents', 'test', 'windsurf', '--json').json;
     assert.equal(t.ok, false, '入口脚本还没写');

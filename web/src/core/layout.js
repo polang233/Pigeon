@@ -11,13 +11,18 @@ export function gridOf(W, H, nw, nh, z, leaves) {
   const cols = Math.max(3, Math.floor(W / cw)), rows = Math.max(2, Math.floor(H / ch));
   return { W, H, z, cw, ch, cols, rows, ox: (W - cols * cw) / 2 + cw / 2, oy: (H - rows * ch) / 2 + ch / 2 };
 }
-// 叶子：没有别的节点挂在它下面
-export const leavesOf = p => p.nodes.filter((_, j) => !p.nodes.some(n => n.from === j)).length;
+// 叶子：没有别的节点挂在它下面（多个指挥时左列的指挥数也要留够行）
+export const leavesOf = p => {
+  const w = p.nodes.filter((n, j) => n.from !== -2 && !p.nodes.some(o => o.from === j)).length;
+  const leads = 1 + p.nodes.filter(n => n.from === -2).length;
+  return Math.max(w, leads);
+};
 
 // 每个节点默认放在哪一格：[[列, 行], …]，第一个是中心（指挥或指挥那台的卡片），后面按 p.nodes 的顺序
 export function defaultCells(p, cols, rows) {
   const N = p.nodes, kidsOf = i => N.map((n, j) => n.from === i ? j : -1).filter(j => j >= 0);
-  const depth = i => i < 0 ? 0 : depth(N[i].from) + 1;
+  const extraLeads = N.map((n, j) => n.from === -2 ? j : -1).filter(j => j >= 0);
+  const depth = i => i < 0 ? 0 : N[i].from === -2 ? 0 : depth(N[i].from) + 1;
   const maxD = Math.max(1, ...N.map((_, i) => depth(i)));
   // 列：够宽时隔一列放，铺得开一点；不够宽时挤一挤
   const wide = N.some(n => n.kind === 'group') ? 1 : 0, lw = p.center.kind === 'group' ? 1 : 0;
@@ -27,6 +32,21 @@ export function defaultCells(p, cols, rows) {
   // 行：叶子从上往下排，父节点放在它的孩子中间
   const rowF = {}; let next = 0;
   const visit = i => { const k = kidsOf(i); if (!k.length) return (rowF[i] = next++); const rs = k.map(visit); return (rowF[i] = (Math.min(...rs) + Math.max(...rs)) / 2); };
+  // 多个指挥：把所有指挥的孩子依次排进右侧树，所有指挥均匀排在最左列
+  if (extraLeads.length) {
+    for (const j of [-1, ...extraLeads]) {
+      const ks = kidsOf(j);
+      if (ks.length) ks.forEach(visit);
+    }
+    const span = Math.max(1, next, extraLeads.length + 1);
+    const s = span > rows ? (rows - 1) / Math.max(1, span - 1) : 1, top = Math.floor((rows - Math.min(span, rows)) / 2);
+    const row = f => top + Math.round(f * s);
+    const allLeads = [-1, ...extraLeads], leadSpan = Math.max(1, Math.min(span, rows));
+    const leadStep = allLeads.length > 1 ? Math.max(1, (leadSpan - 1) / (allLeads.length - 1)) : 0;
+    const leadTop = Math.floor((rows - ((allLeads.length - 1) * leadStep + 1)) / 2);
+    allLeads.forEach((idx, m) => { rowF[idx] = Math.max(0, Math.min(rows - 1, Math.round(leadTop + m * leadStep))); });
+    return [[col(0), rowF[-1]], ...N.map((n, i) => [col(depth(i)), n.from === -2 ? rowF[i] : row(rowF[i])])];
+  }
   visit(-1);
   const span = Math.max(1, next), s = span > rows ? (rows - 1) / Math.max(1, span - 1) : 1, top = Math.floor((rows - Math.min(span, rows)) / 2);
   const row = f => top + Math.round(f * s);
@@ -112,8 +132,10 @@ export function routePath(A, hops, peer, z, arc) {
   const segs = [];
   for (let i = 0; i + 1 < hops.length; i++) {
     const a = A[hops[i]], c = A[hops[i + 1]];
+    if (!a || !c) continue;
     segs.push(i === peer ? peerPath(a, c, z, arc, A[0]) : edgePath(a, c, z, arc));
   }
+  if (!segs.length) return { d: '', left: false, g: [0, 0, 0, 0] };
   const d = segs.map((s, i) => (i ? s.d.replace(/^M/, 'L') : s.d)).join(' ');
   const first = segs[0].g, last = segs[segs.length - 1].g;
   return { d, left: last[2] < first[0], g: [first[0], first[1], last[2], last[3]] };

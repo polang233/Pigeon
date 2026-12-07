@@ -1,7 +1,7 @@
 import Foundation
 import PigeonNotch
 
-/// 把统一的 Pigeon MCP 服务（`~/.pigeon/pigeon-mcp`）一键写进 Codex / Antigravity / Cursor 的配置里，或者安全移除。
+/// 把统一的 Pigeon MCP 服务（`~/.config/pigeon/pigeon-mcp`）一键写进 Codex / Antigravity / Cursor 的配置里，或者安全移除。
 /// 注意：所有路径都用计算属性读 `Paths.*`，不在静态初始化期提前求值，方便测试用临时 `HOME`。
 enum MCPInstall {
     enum Client: String, CaseIterable, Sendable {
@@ -31,7 +31,7 @@ enum MCPInstall {
     }
 
     static var wrapperURL: URL {
-        Paths.dataDir.appendingPathComponent("pigeon-mcp")
+        Paths.entryDir.appendingPathComponent("pigeon-mcp")
     }
 
     static func scriptURL(scriptsDir: URL?) -> URL? {

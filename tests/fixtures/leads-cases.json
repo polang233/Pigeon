@@ -1,0 +1,131 @@
+{
+  "说明": "指挥设置解析的共用用例。Node（plugin/scripts/lib/common.mjs 的 leadsFromSettings）和 Swift（mac/Sources/Pigeon/Dispatch.swift 的 leadsJSON、leadKeys）都要跑过。核心约定：只要 settings 里存在 leads 键就以它为准，非数组返回空，数组里格式不对的项丢掉，不再退回旧的 lead。",
+  "cases": [
+    {
+      "name": "空设置：leadsFromSettings/leadsJSON 为空，leadKeys 默认 claude@local",
+      "settings": {},
+      "expectLeads": [],
+      "expectLeadKeys": ["claude@local"]
+    },
+    {
+      "name": "仅有旧 lead kind=you：两者皆空",
+      "settings": { "lead": { "kind": "you" } },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    },
+    {
+      "name": "仅有旧 lead kind=agent：迁成单项",
+      "settings": { "lead": { "kind": "agent", "agent": "codex", "loft": "local" } },
+      "expectLeads": [{ "agent": "codex", "loft": "local" }],
+      "expectLeadKeys": ["codex@local"]
+    },
+    {
+      "name": "leads 为空数组且同时有旧 lead：以 leads 为准，不退回旧 lead",
+      "settings": { "leads": [], "lead": { "kind": "agent", "agent": "claude", "loft": "local" } },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    },
+    {
+      "name": "leads 是字符串（格式不对）且有旧 lead：以 leads 为准返回空，不退回旧 lead",
+      "settings": { "leads": "codex", "lead": { "kind": "agent", "agent": "claude", "loft": "local" } },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    },
+    {
+      "name": "leads 是 null 且有旧 lead：以 leads 为准返回空，不退回旧 lead",
+      "settings": { "leads": null, "lead": { "kind": "agent", "agent": "claude", "loft": "local" } },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    },
+    {
+      "name": "leads 是对象而非数组且有旧 lead：以 leads 为准返回空，不退回旧 lead",
+      "settings": { "leads": { "agent": "codex" }, "lead": { "kind": "agent", "agent": "claude", "loft": "local" } },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    },
+    {
+      "name": "leads 数组混有坏项（字符串、null、数字、空 agent、you）：坏项丢掉，好项保留，不退回旧 lead",
+      "settings": {
+        "leads": ["bad", null, 42, { "agent": "" }, { "agent": "you", "loft": "local" }, { "agent": "codex", "loft": "local" }],
+        "lead": { "kind": "agent", "agent": "claude", "loft": "local" }
+      },
+      "expectLeads": [{ "agent": "codex", "loft": "local" }],
+      "expectLeadKeys": ["codex@local"]
+    },
+    {
+      "name": "leads 数组全是坏项且有旧 lead：全部丢掉返回空，不退回旧 lead",
+      "settings": {
+        "leads": ["bad", 123, { "loft": "local" }, { "agent": "you" }],
+        "lead": { "kind": "agent", "agent": "claude", "loft": "local" }
+      },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    },
+    {
+      "name": "leads 里带 place、dev 写法、dsh 别名与重复项：规整并去重",
+      "settings": {
+        "leads": [
+          { "agent": "dsh", "loft": "win" },
+          { "agent": "claude", "loft": "local", "place": "desktop" },
+          { "agent": "claude", "loft": "local", "place": "desktop" },
+          { "agent": "codex", "dev": "office" }
+        ]
+      },
+      "expectLeads": [
+        { "agent": "deepseek", "loft": "win" },
+        { "agent": "claude", "loft": "local", "place": "desktop" },
+        { "agent": "codex", "loft": "office" }
+      ],
+      "expectLeadKeys": ["deepseek@win", "claude@local", "codex@office"]
+    },
+    {
+      "name": "不认识的 agent 名（foo）丢掉，自定义 x-* 保留",
+      "settings": {
+        "leads": [
+          { "agent": "foo", "loft": "local" },
+          { "agent": "x-mybot", "loft": "local" }
+        ]
+      },
+      "expectLeads": [
+        { "agent": "x-mybot", "loft": "local" }
+      ],
+      "expectLeadKeys": ["x-mybot@local"]
+    },
+    {
+      "name": "别名规整：claude-code、claude-desktop、vscode、deepseek-harness、agy",
+      "settings": {
+        "leads": [
+          { "agent": "claude-code", "loft": "local" },
+          { "agent": "claude-desktop", "loft": "local", "place": "desktop" },
+          { "agent": "vscode", "loft": "local" },
+          { "agent": "deepseek-harness", "loft": "win" },
+          { "agent": "agy", "loft": "local" }
+        ]
+      },
+      "expectLeads": [
+        { "agent": "claude", "loft": "local" },
+        { "agent": "claude", "loft": "local", "place": "desktop" },
+        { "agent": "copilot", "loft": "local" },
+        { "agent": "deepseek", "loft": "win" },
+        { "agent": "antigravity", "loft": "local" }
+      ],
+      "expectLeadKeys": ["claude@local", "copilot@local", "deepseek@win", "antigravity@local"]
+    },
+    {
+      "name": "旧 lead 的 agent 是 you 而 kind 不是 you：两者皆空",
+      "settings": {
+        "lead": { "kind": "agent", "agent": "you", "loft": "local" }
+      },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    },
+    {
+      "name": "旧 lead 的 agent 不认识（foo）：两者皆空",
+      "settings": {
+        "lead": { "kind": "agent", "agent": "foo", "loft": "local" }
+      },
+      "expectLeads": [],
+      "expectLeadKeys": []
+    }
+  ]
+}

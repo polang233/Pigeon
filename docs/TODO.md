@@ -33,7 +33,7 @@
 ### 更多 agent 能发、能收
 
 - **统一的 MCP**（接入页“添加 agent”、台账、认身份、谁都能当指挥都做了，见 CHANGELOG“还没发布”）。还没做的：
-  - **应用直接给一个 HTTP 的 MCP 端点**，给只支持远程 MCP 的客户端。方案：本机服务在 `/mcp` 上按 Streamable HTTP 收发，和 `pigeon mcp` 共用工具（由应用起一个常驻的 `mcp.mjs` 子进程转发，或者把 `createMcpHandler` 放进一个本机的 Node 进程里）；只听 127.0.0.1；每家添加时生成一枚自己的令牌（`Authorization: Bearer`，存在 `~/.pigeon/tokens.json`，权限 0600，接入页能换、能作废），身份按令牌认，不看客户端自报；检查 `Host` 和 `Origin` 防 DNS 重绑定（网页不能调）；令牌只写进那一家的配置，台账里照样记。没做是因为：令牌要明文写进别人的配置文件、本机服务现在没有任何鉴权（得先给整个 47321 想清楚谁能调），还没有一家只支持远程 MCP 的客户端在手边能试。
+  - **应用直接给一个 HTTP 的 MCP 端点**，给只支持远程 MCP 的客户端。方案：本机服务在 `/mcp` 上按 Streamable HTTP 收发，和 `pigeon mcp` 共用工具（由应用起一个常驻的 `mcp.mjs` 子进程转发，或者把 `createMcpHandler` 放进一个本机的 Node 进程里）；只听 127.0.0.1；每家添加时生成一枚自己的令牌（`Authorization: Bearer`，存在数据目录的 `tokens.json`，权限 0600，接入页能换、能作废），身份按令牌认，不看客户端自报；检查 `Host` 和 `Origin` 防 DNS 重绑定（网页不能调）；令牌只写进那一家的配置，台账里照样记。没做是因为：令牌要明文写进别人的配置文件、本机服务现在没有任何鉴权（得先给整个 47321 想清楚谁能调），还没有一家只支持远程 MCP 的客户端在手边能试。
   - 等你处理的一队里的"拆活前问我"（split），现在接口留着，没有来源（"转派前问我"已接上统一 MCP）；
   - 接活 agent 收到工具结果后可继续往下转派，形成多跳协作；
   - 读别家的对话只读得到这台 Mac 上的 Codex、Claude Code、DeepSeek Harness（DSH 的记录格式是照着已有代码猜的，没在真记录上试过）；Antigravity、远程电脑上的读不到。“打码后能读”之外要不要加一档“每次读之前在刘海上问我”。
@@ -87,7 +87,7 @@
 - **刘海和本机服务之间还在传 JSON。** `NotchBridge` 把本机服务的数据先编成 JSON 再解出来喂给刘海，刘海和应用在同一个进程里，可以直接用 Swift 类型；`CONTRACT.md` 里的接口也可以改写成 JSON Schema，几处实现（Swift、网页、插件）照它校验。两件都要动不少代码，先记着。
 - **发给 Codex 的落款和中继指令还是旧词。** 落款是"（Pigeon 纸条 b-…，来自…）"，中继指令里也有。要先在真的 Codex 上试过，再改成新词。
 - **拦直接调 Codex 的 hook 会误判。** `route-codex.mjs` 在整条 Bash 命令里找 `codex exec`，heredoc 或注释里写到这几个字也会被拦下。要只看真正执行的命令。
-  （注：`pigeon run` 持久化与开机重读已通过 `~/.pigeon/runs/*.meta.json` + `GET /api/runs` 实现，孤儿 `running` 状态会按 `~/.pigeon/running/` 修正为中断。）
+  （注：`pigeon run` 持久化与开机重读已通过数据目录的 `runs/*.meta.json` + `GET /api/runs` 实现，孤儿 `running` 状态会按 `running/` 修正为中断。）
 - **Codex 应用的列表不列 Pigeon 派的活。** `codex exec` 开的对话在 Codex 里只能靠 `codex://` 链接打开，跑着的时候只能看、不能接着说。要真的出现在列表里，得改成经 Codex 应用新开对话（像 `pigeon new` 那样）。
 - **应用重启后，任务标题变成"（内容没保存）"。** 任务记录里不存正文，预览只在事件里有。要定的是：把 80 字的预览存进任务记录，还是保持现在这样。
 - **应用自己派的活，重启后不能重发。** 原文只在内存里。
@@ -108,9 +108,9 @@
 - **状态分散在四个地方。** 要梳理哪些该放哪：
   - `~/Library/Application Support/Pigeon/settings.json`：设置；
   - 浏览器的 localStorage：外观；
-  - `~/.pigeon/`：任务记录 `journal.json`、设备和对话缓存 `lofts.json`、分派规则写进提示的原文 `dispatch.json`、`runs/`；
+  - `~/.config/pigeon/`（0.5.x 及以前是 `~/.pigeon/`）：任务记录 `journal.json`、设备和对话缓存 `lofts.json`、分派规则写进提示的原文 `dispatch.json`、`runs/`；
   - 应用的内存：等你处理的一队、发出的原文。
-- **分派规则存在设置里，派生的提示原文另存一份。** 规则在 `settings.dispatch.rules`，写进提示的原文在 `~/.pigeon/dispatch.json`。应用侧已同步计算基础规则和在线对象，但额度变化仍由网页打开时读取 magpie 后写入。后续可把 magpie 额度轮询也彻底迁入应用侧。
+- **分派规则存在设置里，派生的提示原文另存一份。** 规则在 `settings.dispatch.rules`，写进提示的原文在数据目录的 `dispatch.json`。应用侧已同步计算基础规则和在线对象，但额度变化仍由网页打开时读取 magpie 后写入。后续可把 magpie 额度轮询也彻底迁入应用侧。
 - **跨设备确认的等待时间上限。** 界面上最多 100 秒，可设置文件里能写更大。插件那边要跟着限制，或者在应用侧统一检查。
 
 ### 网页

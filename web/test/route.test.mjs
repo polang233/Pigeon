@@ -1,7 +1,7 @@
 // 分派规则：逐条判、额度不够时改派、交给的不在了跳过、写进提示里的原文；本机 id 不写死
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { routeOf, promptText, kwRe, alive, lowQ, targets } from '../src/core/route.js';
+import { routeOf, promptText, promptTexts, kwRe, alive, lowQ, targets, asks } from '../src/core/route.js';
 import { nameOf, shortDev } from '../src/core/names.js';
 import { freshState, rehome } from './helpers.mjs';
 
@@ -127,4 +127,29 @@ test('你自己当指挥：没有提示可写', () => {
   const st = freshState(); st.lead = { kind: 'you' };
   assert.equal(promptText(st), null);
   assert.equal(routeOf(st, '画个图').to, 'codex@mac');
+});
+
+test('多个指挥时：promptTexts 为每个指挥生成各自的提示原文', () => {
+  const st = freshState();
+  st.leads = [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }];
+  st.lead = { kind: 'agent', agent: 'claude', dev: 'mac' };
+  const ts = promptTexts(st);
+  assert.match(ts['claude@mac'], /规划、统筹、拆解任务 → 你自己做/);
+  assert.match(ts['claude@mac'], /生图、改图 → Codex（本机）/);
+  assert.match(ts['codex@mac'], /生图、改图 → 你自己做/);
+  assert.match(ts['codex@mac'], /规划、统筹、拆解任务 → Claude Code（本机）/);
+});
+
+test('多个指挥时：规则勾了“发之前问我”，只有指挥发给自己才免问，别处发给指挥照问', () => {
+  const st = freshState();
+  st.leads = [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }];
+  st.lead = { kind: 'agent', agent: 'claude', dev: 'mac' };
+  const r1 = st.RULES.find(r => r.id === 'r1'); // 生图 -> codex@mac
+  r1.ask = true;
+  assert.equal(asks(st, r1, 'codex@mac', 'claude@mac'), true, 'Claude 指挥发给 Codex 指挥：不能丢掉 ask');
+  assert.equal(asks(st, r1, 'codex@mac', 'codex@mac'), false, 'Codex 指挥发给自己：不问');
+  assert.equal(asks(st, r1, 'codex@mac'), true, '没指明发送者且有多个指挥：不能当自己做');
+  const ts = promptTexts(st);
+  assert.match(ts['claude@mac'], /生图、改图 → Codex（本机）。发之前要用户确认/);
+  assert.match(ts['codex@mac'], /生图、改图 → 你自己做，不用交出去\n/);
 });

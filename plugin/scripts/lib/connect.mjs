@@ -9,14 +9,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pigeonDir, loadSettings, patchSettings, readJson } from './common.mjs';
+import { entryDir, pigeonDir, loadSettings, patchSettings, readJson, leadsFromSettings } from './common.mjs';
 import { CATALOG, OTHER, familyOf, canonId, isCustomId, customId, expand, tilde, entryValue, serverName, publicFamily, codexHomeDir } from './catalog.mjs';
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
 import { writeTracked, setLegacyFiles, listChanges } from './ledger.mjs';
 import { t, catText } from './i18n.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const wrapperPath = () => path.join(pigeonDir(), 'pigeon-mcp');
+export const wrapperPath = () => path.join(entryDir(), 'pigeon-mcp');
 export const seenFile = () => path.join(pigeonDir(), 'mcp-seen.json');
 const INSTALLED_SCRIPT = '/Applications/Pigeon.app/Contents/Resources/plugin/scripts/mcp.mjs';
 export const SEND = ['ask', 'yes', 'no'];
@@ -303,7 +303,7 @@ export async function list({ doMigrate = true } = {}) {
   if (doMigrate) { try { await migrate(); } catch {} }
   const { raw } = await loadSettings();
   const A = raw.agents && typeof raw.agents === 'object' ? raw.agents : {};
-  const seen = readSeen(), lead = raw.lead || null;
+  const seen = readSeen(), lead = raw.lead || null, leads = leadsFromSettings(raw);
   const prefsOf = id => ({ ...PREFS0, ...cleanPrefs(A[id]?.mcp) });
   const fams = CATALOG.map(f => {
     const d = detect(f);
@@ -317,7 +317,7 @@ export async function list({ doMigrate = true } = {}) {
     id, name: String(v.name || id.slice(2)), custom: true, color: OTHER.color, letter: String(v.name || id.slice(2)).slice(0, 2),
     receive: 'none', added: v.added, prefs: prefsOf(id), seen: seen[id] || null, places: [], status: {}, snippets: snippets(id),
   }));
-  return { wrapper: wrapperPath(), wrapperOk: exists(wrapperPath()), lead, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
+  return { wrapper: wrapperPath(), wrapperOk: exists(wrapperPath()), lead, leads, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
 }
 
 /* ---------- 试一下：自己当一回 MCP 客户端，经入口脚本握手 ---------- */

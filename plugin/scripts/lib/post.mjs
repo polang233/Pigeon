@@ -6,18 +6,20 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   LOCAL, LOCAL_NAME, sleep, clip, oneLine, fmtDur, fingerprint, newBand, isBand, emit, loadSettings, patchSettings,
-  codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
+  readSettingsFile, codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
+  waitIfStorageMovingSync, ensureDataDir,
 } from './common.mjs';
-import { addNote, getNote, patchNote, recent, readJournal, TERMINAL, STATE_ZH } from './journal.mjs';
+import { addNote, getNote, patchNote, recent, readJournal, keepDays, TERMINAL, STATE_ZH } from './journal.mjs';
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
 import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
-import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
+import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
 import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
 import { detectSecrets, maskSecrets } from './secrets.mjs';
+import { t as tr } from './i18n.mjs';
 import { askApp, whyOf, ctxOf, toKeyOf, ASK_MAX_CHARS } from './meta.mjs';
 
 export const PIGEON_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pigeon.mjs');
@@ -78,13 +80,27 @@ const report = (note, extra) => emit('PigeonNote', eventOf(note, extra));
 // DSH、Antigravity 的回信：它们的对话记录不像 Codex 那样好按编号找，看护进程拿到回复时存一份，只在本机、只有自己能读
 export const answersDir = () => path.join(pigeonDir(), 'answers');
 export function saveAnswer(band, text) {
-  try { fs.mkdirSync(answersDir(), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(answersDir(), band + '.md'), String(text), { mode: 0o600 }); } catch {}
+  try {
+    waitIfStorageMovingSync();
+    const dir = path.join(ensureDataDir(pigeonDir()), 'answers');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, band + '.md'), String(text), { mode: 0o600 });
+  } catch (e) {
+    process.stderr.write(`Pigeon 保存回信副本失败（${band}）：${e?.message || e}\n`);
+  }
 }
 export const readAnswer = band => { try { return fs.readFileSync(path.join(answersDir(), band + '.md'), 'utf8'); } catch { return ''; } };
 // 发出去的正文也存一份（打码以后的样子，送出去以后才存），应用里的任务详情、频道能看全文。只在本机、只有自己能读，和回信放在一起
 export const bodiesDir = () => path.join(pigeonDir(), 'bodies');
 export function saveBody(band, text) {
-  try { fs.mkdirSync(bodiesDir(), { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(bodiesDir(), band + '.md'), String(text), { mode: 0o600 }); } catch {}
+  try {
+    waitIfStorageMovingSync();
+    const dir = path.join(ensureDataDir(pigeonDir()), 'bodies');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, band + '.md'), String(text), { mode: 0o600 });
+  } catch (e) {
+    process.stderr.write(`Pigeon 保存正文副本失败（${band}）：${e?.message || e}\n`);
+  }
 }
 export const readBody = band => { try { return fs.readFileSync(path.join(bodiesDir(), band + '.md'), 'utf8'); } catch { return ''; } };
 // 看护进程自己跑的几种：codex exec 新开、DSH、Antigravity
@@ -106,7 +122,7 @@ export function makeNote({ band, kind, replyTo, chain, count, from, to, via, tex
   return {
     band, chain: chain || band, count, kind, reply_to: replyTo || '', model, effort,
     from, to: { loft: to.loft, loft_name: to.loft_name || (to.loft === LOCAL ? LOCAL_NAME : ''), agent: to.agent || 'codex', session: to.session || '', title: to.title || '' },
-    // track.machine：发件和看护的进程在哪台机器上，别的机器（共用 ~/.pigeon 时）不能拿 pid 判它死活。
+    // track.machine：发件和看护的进程在哪台机器上，别的机器（共用数据目录时）不能拿 pid 判它死活。
     // （track.host 是中继要发到的那台设备，别混用）
     via, state: 'queued', created: now, updated: now, fingerprint: fingerprint(text), error: '', ...extra, track: { machine: os.hostname(), ...track },
   };
@@ -339,7 +355,7 @@ export async function sendCmd(args) {
     sc = screenText(text, secrets.mode);
   }
 
-  note.why = await whyOf(args.reason, text, toKeyOf(to));
+  note.why = await whyOf(args.reason, text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
   note.track.deadline = deadlineOf(note, post);
   if (via === 'relay') Object.assign(note.track, { host: to.loft });
   const askKind = askKindOf(via, from, raw, post);
@@ -430,7 +446,7 @@ export async function newCmd(args) {
     sc = screenText(text, secrets.mode);
   }
 
-  note.why = await whyOf(args.reason, text, toKeyOf(to));
+  note.why = await whyOf(args.reason, text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
   note.track.deadline = deadlineOf(note, post);
   if (via === 'queue') Object.assign(note.track, { method: 'exec', cwd, offset: 0 });
   else Object.assign(note.track, { host: loft.id, project: pr.project.id });
@@ -443,7 +459,8 @@ export async function newCmd(args) {
 
   let sendText = sc.text;
   if (needAsk) {
-    const a = await askUser(note, post, sc, text, pr.project.name, o, askKind);
+    // 本机只给了目录、没对上项目时 pr.project 是空的：用目录名
+    const a = await askUser(note, post, sc, text, pr.project ? pr.project.name : path.basename(cwd), o, askKind);
     if (!a.ok) { await move(band, { state: 'refused', reason: a.reason, error: a.error }); return o.refused(note, a.error, a.reason); }
     sendText = a.text;
     await move(band, { state: 'queued' });
@@ -679,6 +696,7 @@ async function launchOther(o, note, d, post, args, text) {
   // 设置里的默认：DSH 的权限、Antigravity 新开对话用哪一档（接入页“默认模型”）、各自的超时
   const { raw } = await loadSettings(), cfg = agentCfg(raw, d.agent);
   if (d.agent === DSH && !d.mode && DSH_MODES.includes(cfg.sandbox)) d.mode = cfg.sandbox;
+  if (d.agent === DSH) d.attachMcp = cfg.attachMcp !== false;
   if (d.agent === AGY && !d.session) {
     // 模型：命令里写的 > 接入页选的“默认模型” > Antigravity 自己的默认；系列 + 思考强度拼成它认的 id
     const list = agyModelsCached();
@@ -689,7 +707,7 @@ async function launchOther(o, note, d, post, args, text) {
     d.model = agySlug(pick.model, pick.effort, list.models);
     if (d.model) { note.model = pick.model; note.effort = known && known.efforts.length ? d.model.slice(pick.model.length + 1) : ''; }
   }
-  note.why = await whyOf(args.reason, text, toKeyOf(note.to));
+  note.why = await whyOf(args.reason, text, toKeyOf(note.to), note.from.agent === 'you' ? 'you' : toKeyOf(note.from));
   // 超时：设置里写了几分钟就到点停下；0（默认）不限，等它做完。DSH、agy 是 Pigeon 自己起的进程，
   // 到点停下就是把它停掉、活也停了，所以默认不限；只留一个 OPEN_MAX_MIN 的上限，免得进程一直挂着
   const tmin = Number(cfg.timeoutMin) > 0 ? Number(cfg.timeoutMin) : 0;
@@ -748,7 +766,14 @@ async function watchDsh(note, d) {
   const bin = dshBin();
   if (!bin) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 DeepSeek Harness 的命令行。' }); return 0; }
   const cwd = t.cwd && fs.existsSync(t.cwd) ? t.cwd : HOME;
-  const child = spawn(bin, dshArgs({ session: d.session || '', mode: d.mode || '' }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PIGEON_BAND: band } });
+  const attachMcp = d.attachMcp !== undefined ? d.attachMcp !== false : agentCfg(readSettingsFile().raw, DSH).attachMcp !== false;
+  let patch = '';
+  if (attachMcp && !dshHasOwnPigeonMcp()) {
+    try { patch = ensureDshPatch(); } catch (e) {
+      process.stderr.write(tr('cli.dsh.patchFailed', { error: e?.message || String(e) }) + '\n');
+    }
+  }
+  const child = spawn(bin, dshArgs({ session: d.session || '', mode: d.mode || '', patch }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PIGEON_BAND: band } });
   child.stdin.end(message);
   await move(band, { state: 'flying' });
   const tee = trailTee(band);
@@ -938,7 +963,7 @@ export async function readCmd(args) {
   const band = args._[0];
   if (!isBand(band)) { console.error('用法：pigeon read <编号>（形如 b-3f9a02c1d7）'); return 64; }
   let note = getNote(band);
-  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 7 天）。`); return 1; }
+  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 ${keepDays()} 天）。`); return 1; }
   note = await reapOrphan(note) || note;
   const { answer, progress } = answerOf(note);
   note = (await applyProgress(note, progress)) || note;
@@ -992,7 +1017,7 @@ export async function fetchCmd(args) {
   const band = args._[0];
   if (!isBand(band)) { console.error('用法：pigeon fetch <编号> [--wait-min 分钟]'); return 64; }
   let note = getNote(band);
-  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 7 天）。`); return 1; }
+  if (!note) { console.error(`任务记录里没有 ${band}（只保留最近 ${keepDays()} 天）。`); return 1; }
   if (note.state === 'home') return readCmd({ _: [band] });
   if (note.via !== 'relay') { console.error('补取只用于经中继站发到远程的消息。本机的消息直接 pigeon wait / pigeon read。'); return 64; }
   if (note.state !== 'lost') { console.error(`这条消息现在是「${STATE_ZH[note.state] || note.state}」，不用补取：${note.state === 'refused' ? '它没发出去。' : `等它：pigeon wait ${band}`}`); return 64; }

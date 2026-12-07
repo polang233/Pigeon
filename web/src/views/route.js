@@ -6,7 +6,7 @@ import { t, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
 import { $, $$, part, patch } from '../dom.js';
 import { AG } from '../core/labels.js';
-import { agOf, dvOf, leadSession, isYou, shortDev, nameOf, leadKey } from '../core/names.js';
+import { agOf, dvOf, leadSessionFor, leadsOf, leadKeys, isYou, shortDev, nameOf } from '../core/names.js';
 import { qLeft, lowQ, alive, isSelf, targets, routeOf, promptText, asks, whenOf } from '../core/route.js';
 import { qc, qTip } from '../core/quota.js';
 import { g } from './parts.js';
@@ -34,10 +34,15 @@ function goneWhy(k) {
 const optName = k => t(isSelf(st, k) ? 'route.option.self' : 'route.option.agent', { name: AG[agOf(k)].name, device: shortDev(st, dvOf(k)) });
 
 function flowHTML() {
-  const L = leadSession(st), you = isYou(st), dst = [...new Set(st.RULES.flatMap(r => [r.to, r.fb]).filter(k => alive(st, k)))];
-  const la = you ? 'you' : st.lead.agent;
+  const LS = leadsOf(st), you = LS.length === 0, dst = [...new Set(st.RULES.flatMap(r => [r.to, r.fb]).filter(k => alive(st, k)))];
+  const srcBoxes = you
+    ? html`<div class="box" data-src>${g('you')}<div><b>${AG.you.name}</b><small>${t('route.flow.you')}</small></div></div>`
+    : LS.map(l => {
+      const s = leadSessionFor(st, l);
+      return html`<div class="box" data-src>${g(l.agent)}<div><b>${AG[l.agent].name}</b><small>${t('route.flow.lead', { detail: s ? s.title : shortDev(st, l.dev, true) })}</small></div></div>`;
+    });
   return html`<div class="flow2" data-part="flow">
-    <div class="f-col f-src"><div class="box" data-src>${g(la)}<div><b>${AG[la].name}</b><small>${you ? t('route.flow.you') : t('route.flow.lead', { detail: L ? L.title : shortDev(st, st.lead.dev, true) })}</small></div></div></div>
+    <div class="f-col f-src">${srcBoxes}</div>
     <div class="f-col f-rules">${st.RULES.map((r, i) => {
       const gone = r.on && r.to && !alive(st, r.to);
       return html`<div class="box f-rule ${r.on ? '' : 'off'} ${gone ? 'gone' : ''}" data-r="${i}" ${gone ? html`data-tip="${goneWhy(r.to)}"` : ''}><span class="rn">${fmtNum(i + 1)}</span><b class="ell">${whenOf(r) || html`<span class="mut">${t('route.unwritten')}</span>`}</b>${gone ? html`<i class="askm gonem">${t('route.skip')}</i>` : r.ask && !isSelf(st, r.to) ? html`<i class="askm" data-tip="${t('route.askTip')}">${t('route.askMark')}</i>` : ''}</div>`;
@@ -49,8 +54,8 @@ function flowHTML() {
 }
 
 function ruleRow(r, i) {
-  // 能选的：能接活的各家，加上指挥自己（自己做）
-  const ks = [...new Set([...targets(st), ...(isYou(st) ? [] : [leadKey(st)])])].filter(k => alive(st, k));
+  // 能选的：能接活的各家，加上所有指挥自己（自己做）
+  const ks = [...new Set([...targets(st), ...leadKeys(st)])].filter(k => alive(st, k));
   const opts = (cur, none) => html`${none ? html`<option value="" ${cur ? '' : raw('selected')}>${t('route.option.noFallback')}</option>` : ''}${ks.map(k => html`<option value="${k}" ${k === cur ? raw('selected') : ''}>${optName(k)}</option>`)}${cur && !alive(st, cur) ? html`<option value="${cur}" selected>${t(st.DEV[dvOf(cur)] ? 'route.option.unavailable' : 'route.option.removed', { name: AG[agOf(cur)]?.name || agOf(cur) })}</option>` : ''}`;
   const gone = r.on && r.to && !alive(st, r.to);
   const low = lowQ(st, r.to), live = low && alive(st, r.fb);
@@ -75,18 +80,18 @@ const colsHTML = () => html`<div class="cols" data-part="cols">
       <p class="note">${t('route.quota.note')}</p></div></div>
     <div><h2>${t('route.prompt.title')}</h2><div class="panel pad">${isYou(st)
       ? html`<p class="note" style="margin-top:0">${t('route.prompt.you')}</p><button class="ghost" type="button" data-action="nav" data-v="conn">${t('common.changeLeader')}</button>`
-      : html`<pre class="prompt" id="prompt">${promptText(st) || t('route.prompt.empty')}</pre><p class="note">${t('route.prompt.note', { name: nameOf(st, leadKey(st)) })}</p>`}</div></div>
+      : html`<pre class="prompt" id="prompt">${promptText(st) || t('route.prompt.empty')}</pre><p class="note">${t('route.prompt.note', { name: leadKeys(st).map(k => nameOf(st, k)).join(t('common.listSep')) })}</p>`}</div></div>
   </div>`;
 
 // 流向图的线：量好三列方框的位置再画
 function flowLines(root) {
   const box = $('.flow2', root); if (!box) return;
-  const R = box.getBoundingClientRect(), src = $('[data-src]', box), out = [];
+  const R = box.getBoundingClientRect(), srcs = $$('[data-src]', box), out = [];
   const pt = (el, side) => { const r = el.getBoundingClientRect(); return [(side === 'r' ? r.right : r.left) - R.left, r.top - R.top + r.height / 2]; };
   const curve = ([x0, y0], [x1, y1]) => { const m = (x0 + x1) / 2; return `M${x0},${y0} C${m},${y0} ${m},${y1} ${x1},${y1}`; };
   $$('.f-rule', box).forEach(rb => {
     const i = +rb.dataset.r, r = st.RULES[i];
-    out.push(html`<path data-r="${i}" class="in ${r && !r.on ? 'off' : ''}" d="${curve(pt(src, 'r'), pt(rb, 'l'))}"/>`);
+    for (const src of srcs) out.push(html`<path data-r="${i}" class="in ${r && !r.on ? 'off' : ''}" d="${curve(pt(src, 'r'), pt(rb, 'l'))}"/>`);
     if (!r) return;
     const tb = $(`.f-dst[data-k="${CSS.escape(r.to)}"]`, box), fb = r.fb && $(`.f-dst[data-k="${CSS.escape(r.fb)}"]`, box), weak = lowQ(st, r.to) && fb;
     if (tb) out.push(html`<path data-r="${i}" class="to ${weak ? 'weak' : ''} ${r.on ? '' : 'off'}" d="${curve(pt(rb, 'r'), pt(tb, 'l'))}"/>`);

@@ -11,7 +11,7 @@ import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon, brand } from '../icons.js';
 import { $, part, patch, mpart, reduce } from '../dom.js';
 import { AG, LIVE } from '../core/labels.js';
-import { by, cross, shortDev, jumpLabel, isYou, canTake } from '../core/names.js';
+import { by, cross, shortDev, jumpLabel, isYou, leadsOf, canTake } from '../core/names.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { whyChip, whyHTML, ctxHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
@@ -315,11 +315,14 @@ function picksHTML(c) {
   const picks = store.picksOf(c.id), note = !live() && ui.chan.mode === 'note';
   const auto = targetsOf(st, c, []);
   const autoCanTake = auto.length && canTake((st.CONN[auto[0].dev] || []).find(x => x.a === auto[0].agent));
+  const multiLead = leadsOf(st).length > 1;
+  const autoReason = multiLead ? t(c.recentLead ? 'chan.pick.recentLead' : 'chan.pick.firstLead') : t('chan.pick.auto');
   const chip = (m, i) => html`<span class="pick">${g(m.agent, 'sm')}<b>${m.label}</b><small>${m.fresh ? t('common.newSession') : m.sub}${m.dev !== st.home ? ` · ${devShort(m.dev)}` : ''}</small><button type="button" class="px" data-action="chan-unpick" data-i="${i}" ${busy(c.id) ? raw('disabled') : ''} aria-label="${t('chan.pick.remove', { name: m.label })}">${icon('x')}</button></span>`;
+  const autoChip = auto.length ? html`<span class="pick auto" data-tip="${t('chan.pick.autoTip')}">${g(auto[0].agent, 'sm')}<b>${t('chan.boss.named', { name: auto[0].label })}</b><small>${autoReason}</small></span>` : '';
   const who = note ? html`<span class="mut">${t('chan.note.onlyHere')}</span>`
     : picks.length ? picks.map(chip)
-    : live() && !autoCanTake ? html`<span class="mut">${fill(t('chan.pick.liveHint'), { at: html`<code>@</code>` })}</span>`
-    : auto.length ? html`<span class="pick auto" data-tip="${t('chan.pick.autoTip')}">${g(auto[0].agent, 'sm')}<b>${t('chan.boss.named', { name: auto[0].label })}</b><small>${t('chan.pick.auto')}</small></span>`
+    : live() && !autoCanTake ? html`${autoChip}<span class="mut">${fill(t('chan.pick.liveHint'), { at: html`<code>@</code>` })}</span>`
+    : auto.length ? autoChip
     : html`<span class="warn-t">${t('chan.pick.youLeadHint')}</span>`;
   return html`<div class="cmp-top" data-part="picks"><span class="mut">${t(note ? 'chan.note' : 'common.assignTo')}</span>${who}<span class="sp"></span>
     ${live() ? '' : html`<div class="seg sm">${[['task', 'common.assign'], ['note', 'chan.note']].map(([k, key]) => html`<button type="button" data-action="chan-mode" data-m="${k}" aria-pressed="${ui.chan.mode === k ? 'true' : 'false'}">${t(key)}</button>`)}</div>`}</div>`;
@@ -332,19 +335,20 @@ const composerHTML = c => html`<div class="composer" data-part="composer">${pick
 /* ---------- 右边：成员 ---------- */
 function peopleHTML(c) {
   if (!c || !ui.chan.people) return html`<aside class="people" data-part="people" hidden></aside>`;
-  const L = c.lead && c.lead !== 'you' ? by(st, c.lead) : null;
+  const leadIds = [...new Set([c.lead, ...(c.leads || [])].filter(id => id && id !== 'you'))];
+  const leadSessionsList = leadIds.map(id => by(st, id)).filter(Boolean);
   const row = (s, role) => html`<div class="prow">${ava(s, s.state)}<button type="button" class="pmain" data-action="chan-mention" data-s="${s.id}" data-tip="${t('chan.people.mention')}">
       <b>${AG[s.agent].name}${role ? html`<i class="role">${role}</i>` : ''}</b><small class="ell">${s.title}</small>${modelTag(mdlOf(null, s))}</button>
       ${stTag(s.state)}</div>`;
   const byDev = {};
   c.members.map(id => by(st, id)).filter(Boolean).forEach(s => (byDev[s.dev] ??= []).push(s));
   const devs = Object.keys(byDev).sort((a, b) => (a === st.home ? -1 : b === st.home ? 1 : 0));
-  const rest = st.S.filter(s => !s.parent && !s.relay && s.id !== c.lead && !c.members.includes(s.id));
+  const rest = st.S.filter(s => !s.parent && !s.relay && !leadIds.includes(s.id) && !c.members.includes(s.id));
   return html`<aside class="people" data-part="people" aria-label="${t('chan.people')}">
     <div class="people-h"><b>${t('chan.people')}</b><span class="sp"></span><button class="px" type="button" data-action="chan-people" aria-label="${t('chan.people.close')}">${icon('x')}</button></div>
-    <h3>${t('stage.leader')}</h3>${L ? row(L, '') : html`<div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>${t('agent.you')}</b><small>${t('chan.people.youLead')}</small></div></div>`}
+    <h3>${t('stage.leader')}</h3>${leadSessionsList.length ? leadSessionsList.map(s => row(s, '')) : html`<div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>${t('agent.you')}</b><small>${t('chan.people.youLead')}</small></div></div>`}
     ${devs.map(d => html`<h3>${devIc(st, d)}${t('chan.people.deviceCount', { name: st.DEV[d]?.name || d, n: byDev[d].length })}</h3>${byDev[d].map(s => row(s, ''))}`)}
-    ${isYou(st) ? '' : html`<h3>${t('agent.you')}</h3><div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>${t('agent.you')}</b><small>${t(live() ? 'chan.people.youLive' : 'chan.people.youDemo')}</small></div></div>`}
+    ${!leadSessionsList.length ? '' : html`<h3>${t('agent.you')}</h3><div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>${t('agent.you')}</b><small>${t(live() ? 'chan.people.youLive' : 'chan.people.youDemo')}</small></div></div>`}
     ${live() ? '' : html`<details class="pull"><summary class="ghost">${icon('plus')}${t('chan.people.add')}</summary>
       ${rest.length ? rest.map(s => html`<button type="button" class="prow pick-in" data-action="chan-pull" data-s="${s.id}">${ava(s, s.state)}<span class="pmain"><b>${AG[s.agent].name}</b><small class="ell">${s.title} · ${devShort(s.dev)}</small></span></button>`) : html`<p class="mut">${t('chan.people.allHere')}</p>`}
     </details>`}</aside>`;

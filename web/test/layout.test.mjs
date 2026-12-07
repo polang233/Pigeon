@@ -146,6 +146,75 @@ test('指挥在本机还有别的对话：都算指挥，收在中心，不再�
   assert.deepEqual(mac2.nodes.find(n => n.a === 'claude').ids, ['s1', 's1a', 'c2']);
 });
 
+test('多个指挥时：两个指挥各自派活，排布不重叠、所有连线和路线都能画出不报错', () => {
+  for (const order of [
+    [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }],
+    [{ agent: 'codex', dev: 'mac' }, { agent: 'claude', dev: 'mac' }],
+  ]) {
+    const st = freshState();
+    st.leads = order;
+    st.lead = { kind: 'agent', ...order[0] };
+    // 两个指挥各有派出去的活：互相派、派给本机普通 agent、派给远程设备
+    st.T.unshift(
+      { id: 't-l1-work', from: 's1', to: 's4', title: 'Claude 派给 Cursor', state: 'flying' },
+      { id: 't-l2-work', from: 's2', to: 's5', title: 'Codex 派给 DSH', state: 'flying' },
+      { id: 't-l2-to-l1', from: 's2', to: 's1', title: 'Codex 派给 Claude', state: 'flying' },
+    );
+    const [mac, win] = pagesOf(st);
+    assert.equal(mac.center.kind, 'lead');
+    assert.equal(mac.center.a, order[0].agent);
+    const lead2Idx = mac.nodes.findIndex(n => n.kind === 'lead' && n.a === order[1].agent);
+    assert.ok(lead2Idx >= 0, '第二个指挥也是 lead 节点');
+    assert.equal(mac.nodes[lead2Idx].from, -2, '第二个指挥不挂在第一个指挥下面');
+
+    const spans = [mac.center, ...mac.nodes].map(n => (n.kind === 'group' ? 2 : 1));
+    const G = { cols: 8, rows: 5, cw: 140, ch: 120, ox: 80, oy: 70 };
+    const cells = defaultCells(mac, G.cols, G.rows);
+    assert.equal(cells[0][0], cells[lead2Idx + 1][0], '两个指挥都在最左列');
+    assert.notEqual(cells[0][1], cells[lead2Idx + 1][1], '两个指挥在不同行不重叠');
+    for (let i = 0; i < mac.nodes.length; i++) {
+      if (mac.nodes[i].from !== -2) assert.ok(cells[i + 1][0] > cells[0][0], `普通节点 ${mac.nodes[i].key} 在指挥右侧`);
+    }
+    const placed = placeCells(G, mac, spans);
+    noOverlap(placed);
+
+    // 所有结构边和路线都能算出合法 SVG 路径，不报错
+    const A = placed.map(({ c, span }) => {
+      const [cx, cy] = [G.ox + (c[0] + (span - 1) / 2) * G.cw, G.oy + c[1] * G.ch];
+      return { cx, cy, rx: span === 2 ? 70 : 30, ry: 30 };
+    });
+    const E = mac.nodes.map((n, k) => (n.from === -2 ? null : edgePath(A[n.from + 1], A[k + 1], 1, false)));
+    assert.ok(E.filter(Boolean).every(e => e.d && Array.isArray(e.g) && e.g.length === 4));
+
+    const rs = routesOf(st, mac);
+    assert.ok(rs.length >= 2, '两个指挥各有路线');
+    for (const r of rs) {
+      assert.ok(r.hops.length >= 2, `路线 ${r.t} 至少有起止两跳`);
+      const rp = routePath(A, r.hops, r.peer, 1, false);
+      assert.ok(rp.d.startsWith('M') && rp.g.length === 4, `路线 ${r.t} 路径完整`);
+    }
+    // 两个指挥互派（t-8f2c / t-l2-to-l1）都能画出路线；各自派给普通 agent 的活要么走结构边、要么走独立路线
+    assert.ok(rs.some(r => r.t === 't-8f2c'), 'Claude → Codex 的活有路线');
+    assert.ok(rs.some(r => r.t === 't-l2-to-l1'), 'Codex → Claude 的活有路线');
+    const cursorIdx = mac.nodes.findIndex(n => n.a === 'cursor');
+    const dshIdx = mac.nodes.findIndex(n => n.a === 'dsh');
+    if (order[0].agent === 'claude') {
+      assert.equal(edgeOf(st, mac, cursorIdx).st, 'live', '主指挥 Claude 派给 Cursor 走结构边');
+      assert.ok(rs.some(r => r.t === 't-l2-work' && r.hops[0] === lead2Idx + 1), '第二个指挥 Codex 派给 DSH 走独立路线');
+    } else {
+      assert.equal(edgeOf(st, mac, dshIdx).st, 'live', '主指挥 Codex 派给 DSH 走结构边');
+      assert.ok(rs.some(r => r.t === 't-l1-work' && r.hops[0] === lead2Idx + 1), '第二个指挥 Claude 派给 Cursor 走独立路线');
+    }
+
+    // 远程页也能正常排和算路线
+    const winA = [win.center, ...win.nodes].map((_, k) => ({ cx: k * 150, cy: 100, rx: 30, ry: 30 }));
+    for (const r of routesOf(st, win)) {
+      assert.ok(r.hops.length >= 2);
+      assert.ok(routePath(winA, r.hops, r.peer, 1, false).d.startsWith('M'));
+    }
+  }
+});
+
 test('拖过的节点先占位，别的绕开；位置按比例换算到新网格', () => {
   const G = { cols: 8, rows: 5 }, p = tree(-1, -1, 0), spans = [1, 1, 1, 1];
   const def = placeCells(G, p, spans);

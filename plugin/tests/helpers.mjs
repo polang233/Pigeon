@@ -1,4 +1,4 @@
-// 测试环境：临时的 ~/.pigeon、假的 CODEX_HOME（带一个假的 state_5.sqlite）、假的 codex 命令、
+// 测试环境：临时的数据目录（PIGEON_HOME）、假的 CODEX_HOME（带一个假的 state_5.sqlite）、假的 codex 命令、
 // 一个记录 POST /ev 的本地 HTTP 服务。全程不碰真实的 Codex 和用户数据。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 // 命令行给人看的话跟着系统语言走：测试里固定成简体，免得断言随跑测试的机器变（要测别的语言的自己设）
 process.env.PIGEON_SYSTEM_LANGS ??= 'zh-Hans';
+// 默认目录是 $XDG_CONFIG_HOME/pigeon（没设时 ~/.config/pigeon）：测试只认临时 HOME，跑测试的机器上设的 XDG_CONFIG_HOME 不能带进来，
+// 不然测试会去读写真实的配置目录。各个测试都是从 process.env 展开出子进程环境的，在这里删掉就都干净了
+delete process.env.XDG_CONFIG_HOME;
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FIX = path.join(HERE, 'fixtures');
@@ -85,7 +88,31 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
     journal: () => JSON.parse(fs.readFileSync(path.join(env.PIGEON_HOME, 'journal.json'), 'utf8')),
     calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
     confirms: () => (fs.existsSync(confirmLog) ? fs.readFileSync(confirmLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+    cleanup: () => {
+      // 若测试结束时还有后台 _watch 子进程未退出，先温和停掉再删临时目录，并重试避免 macOS ENOTEMPTY
+      // 发信号前用 ps 确认命令行/环境里确有 _watch 且属于本次测试临时根目录，绝不误杀 PID 复用后的无关进程
+      try {
+        let realRoot = root;
+        try { realRoot = fs.realpathSync(root); } catch {}
+        const j = JSON.parse(fs.readFileSync(path.join(env.PIGEON_HOME, 'journal.json'), 'utf8'));
+        for (const n of Array.isArray(j?.notes) ? j.notes : []) {
+          const wp = Number(n?.track?.watcher);
+          if (wp > 1 && wp !== process.pid) {
+            try {
+              const cmd = execFileSync('/bin/ps', ['eww', '-o', 'command=', '-p', String(wp)], {
+                encoding: 'utf8',
+                timeout: 1500,
+                stdio: ['ignore', 'pipe', 'ignore'],
+              });
+              if (cmd.includes('_watch') && (cmd.includes(root) || cmd.includes(realRoot))) {
+                process.kill(wp, 'SIGTERM');
+              }
+            } catch {}
+          }
+        }
+      } catch {}
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    } };
 }
 
 // 记录事件的假应用。settings 为 null 时 /api/settings 回 404（当作应用没开设置接口）
@@ -163,6 +190,7 @@ export function pigeonIn(args, env, input) {
     const child = execFile(process.execPath, [PIGEON, ...args], { env, timeout: 60000, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
     });
+    child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
 }

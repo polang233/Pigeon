@@ -19,25 +19,71 @@ export const tById = (st, id) => st.T.find(t => t.id === id);
 export const ruleById = (st, id) => st.RULES.find(r => r.id === id);
 export const cross = (st, t) => by(st, t.from).dev !== by(st, t.to).dev;
 
-/* ---------- 指挥 ---------- */
-export const isYou = st => st.lead.kind === 'you';
-// 指挥在哪台：你自己当指挥时算本机
-export const leadDev = st => (isYou(st) ? st.home : st.lead.dev);
-export const leadKey = st => (isYou(st) ? 'you' : `${st.lead.agent}@${st.lead.dev}`);
-// 指挥的那个对话：这个 agent 在那台上最近一次派活的对话；没派过活就是它在那台上的第一个对话；你当指挥时没有
-export function leadSession(st) {
-  if (isYou(st)) return null;
-  const mine = st.S.filter(s => s.agent === st.lead.agent && s.dev === st.lead.dev && !s.parent);
+/* ---------- 指挥（支持多个；用户随时都能经 Pigeon 派活） ---------- */
+// 规范化的指挥列表：[{ agent, dev }, ...]。兼容只改了 st.lead 的旧状态/测试
+export function leadsOf(st) {
+  if (Array.isArray(st?.leads)) {
+    const l = st.lead, first = st.leads[0];
+    if (l && l.kind === 'you' && st.leads.length) return [];
+    if (l && l.kind === 'agent' && (!first || first.agent !== l.agent || first.dev !== l.dev)) return [{ agent: l.agent, dev: l.dev }];
+    return st.leads;
+  }
+  const l = st?.lead;
+  if (l && l.kind === 'agent' && l.agent && l.dev) return [{ agent: l.agent, dev: l.dev }];
+  return [];
+}
+export const leadKeys = st => leadsOf(st).map(l => `${l.agent}@${l.dev}`);
+export const isLead = (st, a, d) => leadsOf(st).some(l => l.agent === a && l.dev === d);
+export const isLeadKey = (st, k) => !!k && leadKeys(st).includes(k);
+export const isYou = st => leadsOf(st).length === 0;
+// 主指挥在哪台：没有 agent 指挥时算本机
+export const leadDev = st => leadsOf(st)[0]?.dev || st.home;
+export const leadKey = st => leadKeys(st)[0] || 'you';
+// 某个指挥的对话：它在那台上最近一次派活的对话；没派过活就是它在那台上的第一个对话
+export function leadSessionFor(st, l) {
+  if (!l || !l.agent || !l.dev) return null;
+  const mine = st.S.filter(s => s.agent === l.agent && s.dev === l.dev && !s.parent);
   const t = st.T.find(t => mine.some(s => s.id === t.from)); // T 从新到旧
   return t ? by(st, t.from) : mine[0] || null;
+}
+// 第一个指挥的那个对话；没有 agent 指挥时为 null
+export function leadSession(st) {
+  const ls = leadsOf(st);
+  return ls.length ? leadSessionFor(st, ls[0]) : null;
+}
+// 所有指挥在各自设备上的顶层对话
+export function allLeadSessions(st) {
+  const seen = new Set(), out = [];
+  for (const l of leadsOf(st)) {
+    const first = leadSessionFor(st, l);
+    const list = first ? [first, ...st.S.filter(s => s !== first && s.agent === l.agent && s.dev === l.dev && !s.parent)] : st.S.filter(s => s.agent === l.agent && s.dev === l.dev && !s.parent);
+    for (const s of list) if (!seen.has(s.id)) { seen.add(s.id); out.push(s); }
+  }
+  return out;
 }
 // 能不能当指挥：接入页里能发出（out 不是 nope）、开着的 agent
 export const canLead = (st, a, d) => (st.CONN[d] || []).some(c => c.a === a && c.on && c.out !== 'nope');
 export const leadOptions = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] || []).filter(c => c.on && c.out !== 'nope').map(c => `${c.a}@${d}`));
 // 能不能把活交给它：开着、并且能接收（inn 不是 nope）。第一版里本机的 Claude Code 还不能接收
 export const canTake = c => !!c && c.on && c.inn !== 'nope';
-// 读进来的指挥还能不能用：你自己，或者还接着、能发出的那个 agent
+// 照 catalog.mjs 的 receive 决定卡片上写“可接活”还是“只往外派”
+export function canReceiveAgent(a, rows = [], fam = null) {
+  if (fam && typeof fam.receive === 'string') return fam.receive !== 'none';
+  return rows.some(([, c]) => c && c.inn !== 'nope');
+}
+// 读进来的指挥还能不能用：Pigeon（无 agent 指挥），或者还接着、能发出的那个 agent
 export const validLead = (st, l) => !!l && (l.kind === 'you' || (l.kind === 'agent' && canLead(st, l.agent, l.dev)));
+export function validLeads(st, list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set(), out = [];
+  for (const l of list) {
+    if (!l || !l.agent || !l.dev) continue;
+    const k = `${l.agent}@${l.dev}`;
+    if (seen.has(k) || !canLead(st, l.agent, l.dev)) continue;
+    seen.add(k); out.push({ agent: l.agent, dev: l.dev });
+  }
+  return out;
+}
 // 设备名、规则文字里不留尖括号、引号和 &，最多 24 个字
 export const cleanName = v => String(v || '').replace(/[<>"&]/g, '').trim().slice(0, 24);
 
@@ -45,12 +91,16 @@ export const cleanName = v => String(v || '').replace(/[<>"&]/g, '').trim().slic
 export const worst = ss => ['wait', 'error', 'run', 'done', 'idle'].find(x => ss.some(s => s.state === x)) || 'idle';
 
 // 设备改过名没有
-export const named = (st, d) => st.DEV[d].name !== st.DEV[d].def;
+export const named = (st, d) => !!st.DEV[d] && st.DEV[d].name !== st.DEV[d].def;
 const defaultMac = (st, d) => d === st.home && st.DEV[d]?.name === '这台 Mac';
-export const devName = (st, d) => defaultMac(st, d) ? t('device.thisMac') : (st.DEV[d]?.name ?? d);
-// 没改过名时，本机叫“本机”，别的电脑取电脑名“-”前那一段；改过名就用新名字
+export const devName = (st, d) => defaultMac(st, d) ? t('device.thisMac') : (st.DEV[d]?.name ?? (st.HIDDEN || []).find(h => h.id === d)?.name ?? d);
+// 没改过名时，本机叫“本机”，别的电脑取电脑名“-”前那一段；改过名就用新名字；已隐藏/不在线的设备也能安全显示名字
 export const shortDev = (st, d, full) => {
   const D = st.DEV[d];
+  if (!D) {
+    const h = (st.HIDDEN || []).find(x => x.id === d);
+    return h ? h.name : d;
+  }
   if (named(st, d) || (full && defaultMac(st, d))) return devName(st, d);
   if (d === st.home) return t('device.here');
   return full ? D.name : D.name.split('-')[0];
@@ -63,7 +113,7 @@ export const nameOf = (st, k) => {
   return t('names.agentAt', { name: AG[a]?.name || a, device });
 };
 // 写进给指挥看的提示里的同一个名字：总是简体（提示原文不跟界面语言走，见 core/route.js 的 promptText）
-const AG_ZH = { you: '你' };
+const AG_ZH = { you: 'Pigeon' };
 export const promptName = (st, k) => {
   if (k === 'you') return AG_ZH.you;
   const a = agOf(k), d = dvOf(k), D = st.DEV[d];
@@ -123,5 +173,5 @@ export function removalImpact(st, d) {
   const tasks = st.T.filter(t => ids.has(t.from) || ids.has(t.to));
   const tids = new Set(tasks.map(t => t.id));
   const q = st.Q.filter(x => (x.band && tids.has(x.band)) || x.from.dev === d || qDevs(x).includes(d));
-  return { sessions: ids.size, tasks: tasks.length, queue: q.length, isLead: !isYou(st) && st.lead.dev === d };
+  return { sessions: ids.size, tasks: tasks.length, queue: q.length, isLead: leadsOf(st).some(l => l.dev === d) };
 }

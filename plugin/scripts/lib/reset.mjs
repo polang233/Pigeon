@@ -7,10 +7,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { request, pigeonDir, codexHome, journalFile, runsDir } from './common.mjs';
+import {
+  request, pigeonDir, entryDir, defaultDataDir, legacyDefaultDir, legacyDirState, usesLegacyDefault, sameDirPath,
+  codexHome, journalFile, runsDir, validateStorageDir, hasDataMarker, readMovingMarker, isIgnorableDataDirEntry,
+  DSH_PATCH_FILE, MOVED_MARKER_FILE, DATA_MARKER_FILE, ENTRY_SCRIPTS, isForwardingStub,
+} from './common.mjs';
 import { CATALOG, expand } from './catalog.mjs';
 import { placeStatus, placeLabel, remove } from './connect.mjs';
 import { changesDir } from './ledger.mjs';
+import {
+  storageSnapshot, moveStorageData, resetStorageDataDir, abandonInterruptedMove,
+  listCustomResetTargets, autoMigrateDefaultDir, fixLegacyEntryPaths, legacyNotices,
+} from './storage.mjs';
 
 const BUNDLE = 'dev.polang.pigeon';
 const home = () => process.env.HOME || os.homedir();
@@ -19,22 +27,37 @@ const realHome = () => { try { return path.resolve(os.userInfo().homedir) === pa
 const exists = p => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const readJson = p => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
 
+// pigeon：默认目录（~/.config/pigeon，或 $XDG_CONFIG_HOME/pigeon）；legacyPigeon：以前的默认目录 ~/.pigeon
 export const paths = () => {
-  const h = home(), codex = codexHome();
+  const h = home(), codex = codexHome(), def = defaultDataDir(), leg = legacyDefaultDir();
   return {
-    pigeon: path.join(h, '.pigeon'),
+    pigeon: def,
+    legacyPigeon: leg,
     settings: lib('Application Support/Pigeon'),
     prefs: lib(`Preferences/${BUNDLE}.plist`),
     web: [lib(`WebKit/${BUNDLE}`), lib(`Caches/${BUNDLE}`), lib(`HTTPStorages/${BUNDLE}`), lib(`HTTPStorages/${BUNDLE}.binarycookies`), lib(`Saved Application State/${BUNDLE}.savedState`)],
     dev: [lib('WebKit/Pigeon'), lib('Caches/Pigeon')],
     toml: path.join(codex, 'config.toml'),
     hooks: path.join(codex, 'hooks.json'),
-    hookScript: path.join(h, '.pigeon', 'codex-hook.sh'),
+    // hooks.json 里指着这几个位置的转发脚本的都算 Pigeon 的：现在的入口目录、新默认目录、旧默认目录
+    hookScripts: [...new Set([entryDir(), def, leg].map(d => path.join(d, 'codex-hook.sh')))],
     gemini: path.join(h, '.gemini/config/mcp_config.json'),
     cursor: path.join(h, '.cursor/mcp.json'),
     claude: process.env.CLAUDE_CONFIG_DIR || path.join(h, '.claude'),
   };
 };
+
+// 旧默认目录 ~/.pigeon 里还剩什么：
+//   whole 为真：还有数据、真的入口脚本或者数据目录标记（没迁走，或者新旧两边都有东西）——整个目录都是 Pigeon 的，和以前一样整个删；
+//   否则只剩迁走后留下的转发脚本和跳转标记：列出这几个文件，删完目录空了再删目录。
+export function legacyLeft(P = paths()) {
+  if (sameDirPath(P.legacyPigeon, P.pigeon) || !exists(P.legacyPigeon)) return null;
+  const st = legacyDirState(P.legacyPigeon);
+  if (st.hasData || st.hasRealScripts || hasDataMarker(P.legacyPigeon)) return { whole: true, paths: [P.legacyPigeon] };
+  const files = [...ENTRY_SCRIPTS.filter(n => isForwardingStub(path.join(P.legacyPigeon, n))), MOVED_MARKER_FILE]
+    .map(n => path.join(P.legacyPigeon, n)).filter(exists);
+  return files.length ? { whole: false, paths: files } : null;
+}
 
 // 只删 HOME 里面的；HOME 自己和外面的一律不删
 // 两边都换成真实路径再比（临时目录 /var 其实是 /private/var）；目标自己是链接时只删链接，不跟过去
@@ -51,11 +74,24 @@ export function deletable(p) {
   return r !== h && r.startsWith(h + path.sep);
 }
 
-// PIGEON_HOME 改到别处时（测试）：名字里带 pigeon、里面真有 Pigeon 的文件、不是 HOME 或它的上级、不是根，才当作我们的
-export function customDirOk() {
-  const d = path.resolve(pigeonDir()), h = path.resolve(home());
-  if (d === path.resolve(paths().pigeon) || d === '/' || d === h || h.startsWith(d + path.sep)) return false;
-  return /pigeon/i.test(path.basename(d)) && ['journal.json', 'lofts.json', 'dispatch.json', 'runs'].some(n => exists(path.join(d, n)));
+// 自定义数据目录（storage.dataDir 或 PIGEON_HOME）：路径通过校验且必须带有 .pigeon-data 标记文件；
+// 清理时永远不整个删掉用户指定的目录，只删清单里 Pigeon 的文件和子目录（含 .bad-* 与锁文件）
+export function customDirOk(d = pigeonDir()) {
+  const rd = path.resolve(d);
+  if (rd === path.resolve(paths().pigeon)) return false;
+  if (!validateStorageDir(rd, { home: home() }).ok) return false;
+  return hasDataMarker(rd);
+}
+function measureCustomEntries(d) {
+  let size = 0, files = 0;
+  for (const name of listCustomResetTargets(d)) {
+    const p = path.join(d, name);
+    if (!exists(p)) continue;
+    const m = measure(p);
+    size += m.size;
+    files += m.files;
+  }
+  return { size, files };
 }
 
 function measure(p) {
@@ -71,10 +107,10 @@ function measure(p) {
 const countIn = (dir, suffix = '') => { try { return fs.readdirSync(dir).filter(n => !suffix || n.endsWith(suffix)).length; } catch { return 0; } };
 const backupOf = f => { let r = f; try { r = fs.realpathSync(f); } catch {} return r + '.pigeon-bak'; };
 
-const isOurHook = (h, script) => typeof h?.command === 'string' && h.command.includes(script);
+const isOurHook = (h, P) => typeof h?.command === 'string' && P.hookScripts.some(s => h.command.includes(s));
 function hooksInstalled(P) {
   const root = readJson(P.hooks)?.hooks || {};
-  return Object.values(root).some(groups => Array.isArray(groups) && groups.some(g => (g?.hooks || []).some(h => isOurHook(h, P.hookScript))));
+  return Object.values(root).some(groups => Array.isArray(groups) && groups.some(g => (g?.hooks || []).some(h => isOurHook(h, P))));
 }
 
 /* ---------- Claude Code ---------- */
@@ -119,16 +155,24 @@ export const legacyBackups = () => [...CATALOG.flatMap(f => f.places.filter(p =>
 /* ---------- 清单 ---------- */
 export function inventory() {
   const P = paths(), items = [];
-  const dirs = [P.pigeon]; if (path.resolve(pigeonDir()) !== path.resolve(P.pigeon)) dirs.push(pigeonDir());
-  dirs.forEach((d, i) => {
-    const m = measure(d), notes = readJson(path.join(d, 'journal.json'))?.notes?.length || 0;
+  const leg = legacyLeft(P), custom = path.resolve(pigeonDir());
+  const dirs = [{ id: 'data', d: P.pigeon, title: t('data.item.data'), whole: true }];
+  if (leg?.whole) dirs.push({ id: 'data-legacy', d: P.legacyPigeon, title: t('data.item.dataLegacy'), whole: true });
+  if (!sameDirPath(custom, P.pigeon) && !sameDirPath(custom, P.legacyPigeon)) dirs.push({ id: 'data-custom', d: custom, title: t('data.item.dataCustom'), whole: false });
+  for (const { id, d, title, whole } of dirs) {
+    const m = whole ? measure(d) : measureCustomEntries(d), notes = readJson(path.join(d, 'journal.json'))?.notes?.length || 0;
     const parts = [notes && t('data.count.journal', { n: notes }), countIn(path.join(d, 'runs'), '.meta.json') && t('data.count.runs', { n: countIn(path.join(d, 'runs'), '.meta.json') }),
       countIn(path.join(d, 'bodies')) && t('data.count.bodies', { n: countIn(path.join(d, 'bodies')) }), countIn(path.join(d, 'answers')) && t('data.count.answers', { n: countIn(path.join(d, 'answers')) }),
-      exists(path.join(d, 'pigeon-mcp')) && t('data.count.mcp'), exists(path.join(d, 'codex-hook.sh')) && t('data.count.hook')].filter(Boolean);
-    const safe = i === 0 || customDirOk();
-    items.push({ id: i ? 'data-custom' : 'data', group: 'ours', title: i ? t('data.item.dataCustom') : t('data.item.data'), paths: [d],
-      action: safe ? 'delete' : 'manual', exists: exists(d), size: m.size, count: m.files, detail: safe ? parts.join(t('common.listSep')) : t('cli.data.unsafe') });
-  });
+      exists(path.join(d, 'pigeon-mcp')) && t('data.count.mcp'), exists(path.join(d, 'codex-hook.sh')) && t('data.count.hook'),
+      exists(path.join(d, DSH_PATCH_FILE)) && t('data.count.dshPatch')].filter(Boolean);
+    const safe = whole || customDirOk(d);
+    items.push({ id, group: 'ours', title, paths: [d],
+      action: safe ? 'delete' : 'manual', exists: whole ? exists(d) : m.files > 0, size: m.size, count: m.files, detail: safe ? parts.join(t('common.listSep')) : t('cli.data.unsafe') });
+  }
+  if (leg && !leg.whole) {
+    const sz = leg.paths.reduce((n, f) => n + measure(f).size, 0);
+    items.push({ id: 'legacy-entry', group: 'ours', title: t('data.item.legacyEntry'), paths: leg.paths, action: 'delete', exists: true, size: sz, count: leg.paths.length, detail: t('cli.data.legacyEntry') });
+  }
   const sm = measure(P.settings);
   items.push({ id: 'settings', group: 'ours', title: t('data.item.settings'), paths: [P.settings], action: 'delete', exists: exists(P.settings), size: sm.size, count: sm.files });
   const ledger = countIn(changesDir(), '.json');
@@ -163,6 +207,11 @@ export function inventory() {
 export async function resetLocal({ claudePlugin = false, devLeftover = false } = {}) {
   const P = paths(), out = [];
   const note = (id, ok, detail) => out.push({ id, ok, detail });
+  const mv = readMovingMarker();
+  if (mv) {
+    note('moving', false, mv.alive ? t('data.done.moving') : t('data.done.moveInterrupted'));
+    return out;
+  }
   // 别人的配置：只去掉我们那一项（和接入页的“移除”同一套，照样记台账；台账随后跟着数据目录一起删）
   for (const it of mcpItems().filter(x => x.exists)) {
     const [, fam] = it.id.split('-');
@@ -175,7 +224,7 @@ export async function resetLocal({ claudePlugin = false, devLeftover = false } =
       const top = readJson(P.hooks); const hooks = top.hooks;
       for (const ev of Object.keys(hooks)) {
         if (!Array.isArray(hooks[ev])) continue;
-        const groups = hooks[ev].map(g => ({ ...g, hooks: (g.hooks || []).filter(h => !isOurHook(h, P.hookScript)) })).filter(g => g.hooks.length);
+        const groups = hooks[ev].map(g => ({ ...g, hooks: (g.hooks || []).filter(h => !isOurHook(h, P)) })).filter(g => g.hooks.length);
         if (groups.length) hooks[ev] = groups; else delete hooks[ev];
       }
       if (!Object.keys(hooks).length) delete top.hooks;
@@ -223,15 +272,41 @@ export async function resetLocal({ claudePlugin = false, devLeftover = false } =
     }
   }
 
+  // 先记下自定义数据目录和旧默认目录的样子（删除 P.settings 之后 pigeonDir() 就读不到 settings.json 了）
+  const customDir = path.resolve(pigeonDir());
+  const isCustom = !sameDirPath(customDir, P.pigeon) && !sameDirPath(customDir, P.legacyPigeon);
+  const cleanCustom = isCustom && customDirOk(customDir);
+  const leg = legacyLeft(P);
+
   // 我们自己的文件
-  const del = [P.pigeon, P.settings, P.prefs, ...P.web, ...legacyBackups()];
-  if (devLeftover) del.push(...P.dev);
-  if (customDirOk()) del.push(pigeonDir());
-  if (realHome()) spawnSync('/usr/bin/defaults', ['delete', BUNDLE], { stdio: 'ignore' });
-  for (const p of del) {
-    if (!exists(p)) continue;
-    if (!deletable(p) && !(p === pigeonDir() && customDirOk())) { note('delete', false, t('cli.done.notHome', { path: p })); continue; }
+  const rm = p => {
+    if (!exists(p)) return;
+    if (!deletable(p)) { note('delete', false, t('cli.done.notHome', { path: p })); return; }
     try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) { note('delete', false, t('data.done.deleteFailed', { path: p, error: e.message })); }
+  };
+  // 只删目录里 Pigeon 自己的那几样（入口脚本、标记、锁、数据清单里的），目录空了再删目录
+  const rmOwnEntries = (d, { isDefault = false } = {}) => {
+    let names = []; try { names = fs.readdirSync(d); } catch { return; }
+    const own = new Set(listCustomResetTargets(d));
+    for (const name of names) {
+      if (!own.has(name) && !(isDefault && (isIgnorableDataDirEntry(name, { isDefault: true }) || name === DATA_MARKER_FILE))) continue;
+      try { fs.rmSync(path.join(d, name), { recursive: true, force: true }); } catch (e) { note('delete', false, t('data.done.deleteFailed', { path: path.join(d, name), error: e.message })); }
+    }
+    if (isDefault) { try { fs.rmdirSync(d); } catch {} }
+  };
+  // 默认目录：在 HOME 里面就整个删；XDG_CONFIG_HOME 把它指到 HOME 外面时只删 Pigeon 自己的那几样
+  if (exists(P.pigeon)) { if (deletable(P.pigeon)) rm(P.pigeon); else rmOwnEntries(P.pigeon, { isDefault: true }); }
+  // 旧默认目录 ~/.pigeon：还有数据或真的入口脚本就整个删（和以前一样）；只剩转发脚本和跳转标记就删这几个，目录空了再删目录
+  if (leg?.whole) rm(P.legacyPigeon);
+  else if (leg) rmOwnEntries(P.legacyPigeon, { isDefault: true });
+  const del = [P.settings, P.prefs, ...P.web, ...legacyBackups()];
+  if (devLeftover) del.push(...P.dev);
+  if (realHome()) spawnSync('/usr/bin/defaults', ['delete', BUNDLE], { stdio: 'ignore' });
+  for (const p of del) rm(p);
+  // 自定义数据目录：必须带 .pigeon-data 标记才动手；只删清单里 Pigeon 自己的文件和子目录，目录里还有别的东西就留着，永远不整个删掉用户指定的目录
+  if (isCustom) {
+    if (cleanCustom) rmOwnEntries(customDir);
+    else if (exists(customDir)) note('data-custom', false, t('data.done.customNoMarker', { path: customDir }));
   }
   note('files', true, t('data.done.files'));
   return out;
@@ -253,9 +328,123 @@ function print(inv) {
   console.log(lines.join('\n'));
 }
 
+const keepText = it => (it.keep === 'days' ? t('conn.storage.keep.days', { n: it.keepDays })
+  : it.keep === 'entries' ? t('conn.storage.keep.entries', { n: it.maxEntries })
+  : it.keep === 'forever' ? t('conn.storage.keep.forever') : t('conn.storage.keep.tmp'));
+
+function printStorage(st) {
+  const lines = [
+    t('cli.data.storageHeader'),
+    t('cli.data.storageMeta', { dataDir: st.dataDirDisplay, keepDays: st.keepDays, tmpDir: st.tmpDirDisplay }) + (st.envOverride ? ' ' + t('cli.data.storageEnv') : ''),
+  ];
+  if (st.volumeUnmounted && st.unavailableError) {
+    lines.push(`! ${st.unavailableError}`);
+  }
+  if (st.interruptedMove) {
+    lines.push(`! ${t('cli.storage.move.interruptedBanner', {
+      from: st.interruptedMove.fromDisplay || st.interruptedMove.from || '—',
+      to: st.interruptedMove.toDisplay || st.interruptedMove.to || '—',
+      reason: st.interruptedMove.reason || '',
+    })}`);
+  }
+  for (const line of legacyNotices(st)) lines.push(`! ${line}`);
+  lines.push(t('cli.data.entryMeta', { dir: st.entryDirDisplay }));
+  for (const it of st.items) {
+    const title = t(`conn.storage.item.${it.id}`);
+    const what = t(`conn.storage.item.${it.id}.what`);
+    const sz = it.files ? fmtSize(it.size) : t('conn.storage.empty');
+    lines.push(`- ${title}  ${sz}  ${keepText(it)}  ${it.display}`);
+    lines.push(`    ${what}`);
+  }
+  console.log(lines.join('\n'));
+}
+
 export async function dataCmd(args) {
+  const [sub] = args._ || [];
+  // 应用启动时调：把旧默认目录 ~/.pigeon 迁到新默认目录（平时任何 pigeon 命令开头也会自己试一次）。迁不了不算失败。
+  // message 是给人看的那句话，应用原样写进它的日志，所以跟着界面语言走（和 pigeon agents … --json 里的说明一样）
+  if (sub === 'migrate-default') {
+    const r = await autoMigrateDefaultDir({ quiet: true });
+    if (args.json) console.log(JSON.stringify({ ok: true, ...r, usesLegacy: usesLegacyDefault() }));
+    else console.log(r.message || t(r.status === 'deferred' ? 'cli.storage.migrate.inProgress' : 'cli.storage.migrate.notNeeded', { dir: r.toDisplay || storageSnapshot().entryDirDisplay }));
+    return 0;
+  }
   // 给脚本用的 --json 不跟着语言走，清单里的字总是简体
   if (args.json) setLang(SOURCE);
+  // 别的应用的配置里还指着旧目录入口脚本的，改到新位置（记台账，能还原）
+  if (sub === 'fix-paths') {
+    const r = fixLegacyEntryPaths();
+    if (args.json) console.log(JSON.stringify(r));
+    else if (!r.ok && !r.errors?.length) console.log(`✗ ${r.error}`);
+    else {
+      const lines = [
+        ...r.updated.map(x => `✓ ${x.file}${x.change ? t('cli.agents.logged', { id: x.change }) : ''}`),
+        ...r.errors.map(x => `✗ ${t('cli.agents.fileError', { file: x.file, error: x.error })}`),
+      ];
+      console.log(lines.length ? lines.join('\n') : t('cli.storage.fixPaths.none'));
+    }
+    return r.ok ? 0 : 1;
+  }
+  if (sub === 'storage') {
+    const st = storageSnapshot();
+    if (args.json) console.log(JSON.stringify(st));
+    else printStorage(st);
+    return 0;
+  }
+  if (sub === 'use-default') {
+    const r = await resetStorageDataDir();
+    if (args.json) console.log(JSON.stringify(r));
+    else if (r.ok) {
+      console.log(r.volume
+        ? t('cli.storage.resetDefaultVolume', { volume: r.volume, dir: r.defaultDataDirDisplay })
+        : t('cli.storage.resetDefaultDone', { dir: r.defaultDataDirDisplay, prev: r.previousDataDirDisplay }));
+    } else {
+      console.log(`✗ ${r.error}`);
+    }
+    return r.ok ? 0 : 1;
+  }
+  if (sub === 'move') {
+    if (args.abandon) {
+      const r = abandonInterruptedMove();
+      if (args.json) console.log(JSON.stringify(r));
+      else if (r.ok) {
+        const sep = t('common.listSep');
+        console.log(t('cli.storage.move.abandonedDone'));
+        if (r.fromDisplay) {
+          const oldText = r.fromAccessible
+            ? (r.inOldDir.length ? r.inOldDir.join(sep) : t('conn.storage.empty'))
+            : (r.fromError || t('cli.storage.move.inaccessible'));
+          console.log(`- ${t('cli.storage.move.abandonOldDir', { dir: r.fromDisplay, files: oldText })}`);
+        }
+        if (r.toDisplay) {
+          const newText = r.toAccessible
+            ? (r.inNewDir.length ? r.inNewDir.join(sep) : t('conn.storage.empty'))
+            : (r.toError || t('cli.storage.move.inaccessible'));
+          console.log(`- ${t('cli.storage.move.abandonNewDir', { dir: r.toDisplay, files: newText })}`);
+        }
+      } else {
+        console.log(`✗ ${r.error}`);
+      }
+      return r.ok ? 0 : 1;
+    }
+    if (args.from) {
+      const r = { ok: false, error: t('cli.storage.move.noFrom') };
+      if (args.json) console.log(JSON.stringify(r));
+      else console.log(`✗ ${r.error}`);
+      return 64;
+    }
+    const target = args.default ? '' : (args.to !== undefined ? (args.to === true ? '' : args.to) : args._[1]);
+    if (target === undefined) {
+      const r = { ok: false, error: t('cli.storage.move.missing') };
+      if (args.json) console.log(JSON.stringify(r));
+      else console.log(`✗ ${r.error}`);
+      return 64;
+    }
+    const r = await moveStorageData(target);
+    if (args.json) console.log(JSON.stringify(r));
+    else console.log(r.ok ? (r.moved ? t('conn.storage.moved', { moved: r.moved, dir: r.toDisplay }) : t('conn.storage.movedNone', { dir: r.toDisplay })) : `✗ ${r.error}`);
+    return r.ok ? 0 : 1;
+  }
   const appUp = !!(await request('GET', '/api/data', null, 3000))?.json?.items;
   // 应用开着但没有这个接口（旧版）：命令行清了，应用退出时又会把设置、窗口位置写回去，登录项也去不掉
   if (!appUp && (await request('GET', '/api/settings', null, 2000))?.status === 200 && args.reset) {
@@ -264,8 +453,9 @@ export async function dataCmd(args) {
   }
   const inv = appUp ? (await request('GET', '/api/data', null, 5000)).json : inventory();
   if (!args.reset) {
-    if (args.json) console.log(JSON.stringify({ ...inv, via: appUp ? 'app' : 'cli' }, null, 2));
-    else { print(inv); console.log('\n' + t(appUp ? 'cli.data.hintApp' : 'cli.data.hintCli')); }
+    const st = storageSnapshot();
+    if (args.json) console.log(JSON.stringify({ ...inv, storage: st, via: appUp ? 'app' : 'cli' }, null, 2));
+    else { print(inv); console.log(''); printStorage(st); console.log('\n' + t(appUp ? 'cli.data.hintApp' : 'cli.data.hintCli')); }
     return 0;
   }
   if (!args.yes) { print(inv); console.log('\n' + t('cli.data.confirm')); return 1; }

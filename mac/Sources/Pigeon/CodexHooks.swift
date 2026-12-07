@@ -3,9 +3,9 @@ import PigeonNotch
 
 /// 往 Codex 的 ~/.codex/hooks.json 里装 / 卸 Pigeon 的转发 hook。
 ///
-/// - 只增删命令指向 `~/.pigeon/codex-hook.sh` 的那几条，
+/// - 只增删命令指向入口目录里 `codex-hook.sh` 的那几条（`~/.config/pigeon/codex-hook.sh`，以及以前的 `~/.pigeon/codex-hook.sh`），
 ///   用户自己的 hook 原样保留。
-/// - 转发脚本放在 ~/.pigeon 下而不是项目里：项目挪位置也不会让 hook 失效，
+/// - 转发脚本放在入口目录下而不是项目里：项目挪位置也不会让 hook 失效，
 ///   命令字符串不变，Codex 记下的信任也就一直有效（只需要在 Codex 里信任一次）。
 /// - 不写 Codex 的信任记录：信任必须由用户在 Codex 里点。
 enum CodexHooks {
@@ -14,7 +14,8 @@ enum CodexHooks {
 
     static var codexHome: URL { Paths.codexHome }
     static var hooksFile: URL { codexHome.appendingPathComponent("hooks.json") }
-    static let script = Paths.home.appendingPathComponent(".pigeon/codex-hook.sh")
+    static var script: URL { Paths.entryDir.appendingPathComponent("codex-hook.sh") }
+    static var legacyScript: URL { Paths.legacyDefaultDir.appendingPathComponent("codex-hook.sh") }
 
     struct Status: Encodable {
         var installed: Bool
@@ -33,7 +34,7 @@ enum CodexHooks {
                 }
             }
         }
-        let installed = any { isScript($0, script) }
+        let installed = any { isMine($0) }
         let working = installed && lastEventAt != nil
         let detail = !installed ? tr("about.plugin.none")
             : working ? tr("hooks.working")
@@ -70,8 +71,9 @@ enum CodexHooks {
         (hook["command"] as? String)?.contains(url.path) == true
     }
 
+    /// 指着现在的入口目录、新默认目录、旧默认目录里那份转发脚本的都算 Pigeon 的（和 reset.mjs 的 hookScripts 一样）
     private static func isMine(_ hook: [String: Any]) -> Bool {
-        isScript(hook, script)
+        isScript(hook, script) || isScript(hook, legacyScript) || isScript(hook, Paths.defaultDataDir.appendingPathComponent("codex-hook.sh"))
     }
 
     /// 去掉这个事件下属于 Pigeon 的 hook；去掉后空了的分组也删掉
@@ -92,7 +94,7 @@ enum CodexHooks {
         return obj["hooks"] as? [String: Any] ?? [:]
     }
 
-    /// 写之前、写之后都记进台账（~/.pigeon/changes），接入页“改过的文件”里能看对比、能还原
+    /// 写之前、写之后都记进台账（数据目录的 changes/），接入页“改过的文件”里能看对比、能还原
     private static func writeHooks(_ hooks: [String: Any], effect: String) throws(Failure) {
         var top: [String: Any] = [:]
         if let data = try? Data(contentsOf: hooksFile),
@@ -101,15 +103,19 @@ enum CodexHooks {
         var failed: String?
         let why = effect == "add" ? tr("hooks.why.add", ["n": events.count])
             : tr("hooks.why.remove")
-        Ledger.tracked(hooksFile, meta: ["agent": "codex", "place": "hooks", "op": effect, "effect": effect, "kind": "hooks",
-                                         "why": why, "value": ["script": script.path]]) {
-            do {
-                let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-                try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
-                try data.write(to: hooksFile, options: .atomic)
-            } catch {
-                failed = tr("common.writeFailed", ["path": hooksFile.path, "error": error.localizedDescription])
+        do {
+            try Ledger.tracked(hooksFile, meta: ["agent": "codex", "place": "hooks", "op": effect, "effect": effect, "kind": "hooks",
+                                                 "why": why, "value": ["script": script.path]]) {
+                do {
+                    let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                    try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+                    try data.write(to: hooksFile, options: .atomic)
+                } catch {
+                    failed = tr("common.writeFailed", ["path": hooksFile.path, "error": error.localizedDescription])
+                }
             }
+        } catch {
+            throw .io(error.localizedDescription)
         }
         if let failed { throw .io(failed) }
     }

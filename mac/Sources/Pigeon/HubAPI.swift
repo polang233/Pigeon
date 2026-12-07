@@ -16,6 +16,9 @@ extension Hub {
 
     /// 每 2 秒一次
     func loftsTickFired() {
+        if Paths.hasInterruptedStorageMove() {
+            recoverInterruptedMoveIfNeeded()
+        }
         let now = Date()
         var changed = false
         let m = loftsFileMTime()
@@ -195,7 +198,7 @@ extension Hub {
             return (400, Self.jsonData(["error": "请求体必须是 JSON 对象"]))
         }
         let ctx = Dispatch.context(settings: Settings.object(), input: dispatchInput)
-        let s = Dispatch.suggest(text: obj["text"] as? String ?? "", to: obj["to"] as? String, ctx)
+        let s = Dispatch.suggest(text: obj["text"] as? String ?? "", to: obj["to"] as? String, from: obj["from"] as? String, ctx)
         return (200, Self.jsonData(s.json))
     }
 
@@ -204,15 +207,34 @@ extension Hub {
             return respondStatus(conn, 400, Self.jsonData(["error": "请求体必须是 JSON 对象"]), keepAlive: keepAlive)
         }
         dispatchInput = input
+        let curSettings = Settings.object()
+        let leadsJSON = Dispatch.leadsJSON(settings: curSettings)
         var out: [String: Any] = ["text": input.text, "quota": input.quota,
                                   "updated": Int64(Date().timeIntervalSince1970 * 1000),
-                                  "lead": Settings.object()["lead"] ?? ["kind": "agent", "agent": "claude", "loft": "local"]]
+                                  "leads": leadsJSON]
+        if let first = leadsJSON.first {
+            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
+            if let place = first["place"], !place.isEmpty { compat["place"] = place }
+            out["lead"] = compat
+        } else if curSettings["leads"] != nil || curSettings["lead"] != nil {
+            out["lead"] = ["kind": "you"]
+        }
+        if !input.texts.isEmpty { out["texts"] = input.texts }
         if let low = input.low { out["low"] = low }
         if let alive = input.alive { out["alive"] = alive.sorted() }
         let data = Self.jsonData(out)
         do {
-            try FileManager.default.createDirectory(at: Paths.dataDir, withIntermediateDirectories: true)
-            try data.write(to: Paths.dispatchFile, options: .atomic)
+            let dir = try Paths.ensureDataDir()
+            try data.write(to: dir.appendingPathComponent("dispatch.json"), options: .atomic)
+        } catch let e as Paths.DataDirError {
+            let status: Int
+            let code: String
+            switch e {
+            case .storageMoving, .storageRecovering: status = 409; code = "storage_moving"
+            case .storageRecoveryFailed: status = 409; code = "move_interrupted"
+            case .volumeUnmounted: status = 503; code = "volume_unmounted"
+            }
+            return respondStatus(conn, status, Self.jsonData(["ok": false, "code": code, "error": e.localizedDescription]), keepAlive: keepAlive)
         } catch {
             return respondStatus(conn, 500, Self.jsonData(["error": "写 dispatch.json 失败：\(error.localizedDescription)"]), keepAlive: keepAlive)
         }
@@ -348,7 +370,7 @@ extension Hub {
         ]
     }
 
-    /// 设置或本机 Agent 状态变化时同步更新 `~/.pigeon/dispatch.json`，不依赖主窗口是否打开。
+    /// 设置或本机 Agent 状态变化时同步更新数据目录的 `dispatch.json`，不依赖主窗口是否打开。
     func syncDispatchFileIfNeeded() {
         let settings = Settings.object()
         let d = settings["dispatch"] as? [String: Any] ?? [:]
@@ -380,21 +402,36 @@ extension Hub {
             }
         }
 
-        let text = Dispatch.promptText(settings: settings, alive: alive, quota: dispatchInput.quota,
-                                       low: dispatchInput.low, loftNames: loftNames)
+        let leadKeys = Dispatch.leadKeys(settings: settings)
+        let texts = Dictionary(uniqueKeysWithValues: leadKeys.map { k in
+            (k, Dispatch.promptText(settings: settings, alive: alive, quota: dispatchInput.quota,
+                                    low: dispatchInput.low, loftNames: loftNames, forLead: k))
+        })
+        let text = leadKeys.first.flatMap { texts[$0] } ?? ""
         dispatchInput.text = text
+        dispatchInput.texts = texts
         dispatchInput.alive = alive
 
+        let leadsJSON = Dispatch.leadsJSON(settings: settings)
         var out: [String: Any] = [
             "text": text,
+            "texts": texts,
             "quota": dispatchInput.quota,
             "updated": Int64(Date().timeIntervalSince1970 * 1000),
-            "lead": settings["lead"] ?? ["kind": "agent", "agent": "claude", "loft": "local"],
+            "leads": leadsJSON,
             "alive": alive.sorted(),
         ]
+        if let first = leadsJSON.first {
+            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
+            if let place = first["place"], !place.isEmpty { compat["place"] = place }
+            out["lead"] = compat
+        } else if settings["leads"] != nil || settings["lead"] != nil {
+            out["lead"] = ["kind": "you"]
+        }
         if let low = dispatchInput.low { out["low"] = low }
         let data = Self.jsonData(out)
-        try? FileManager.default.createDirectory(at: Paths.dataDir, withIntermediateDirectories: true)
-        try? data.write(to: Paths.dispatchFile, options: .atomic)
+        if let dir = try? Paths.ensureDataDir() {
+            try? data.write(to: dir.appendingPathComponent("dispatch.json"), options: .atomic)
+        }
     }
 }

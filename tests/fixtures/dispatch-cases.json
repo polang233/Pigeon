@@ -67,6 +67,14 @@
     { "name": "改派写的是指挥自己，额度够时照常交", "text": "写一段文案", "lead": "claude@local", "alive": ["antigravity@local"], "quota": {}, "confirmRemote": true,
       "expect": { "rule": "r10", "suggested": "antigravity@local", "fb": false, "ask": false } },
     { "name": "改派写的是 Claude Code，它不是指挥、又接不了活：照常派", "text": "创作一首诗", "lead": "codex@local", "alive": ["antigravity@local", "codex@local"], "quota": { "antigravity@local": 10 }, "confirmRemote": true,
-      "expect": { "rule": "r10", "suggested": "antigravity@local", "fb": false, "ask": false } }
+      "expect": { "rule": "r10", "suggested": "antigravity@local", "fb": false, "ask": false } },
+    { "name": "两个指挥时：Claude 派给带 ask 的 Codex，不能因为 Codex 是指挥就丢掉 ask", "text": "发布 0.2.0", "leads": ["claude@local", "codex@local"], "from": "claude@local", "alive": ["codex@local"], "quota": {}, "confirmRemote": false,
+      "expect": { "rule": "r7", "suggested": "codex@local", "fb": false, "ask": true } },
+    { "name": "两个指挥时：Codex 交给自己做，才不问", "text": "发布 0.2.0", "leads": ["claude@local", "codex@local"], "from": "codex@local", "alive": ["codex@local"], "quota": {}, "confirmRemote": false,
+      "expect": { "rule": "r7", "suggested": "codex@local", "fb": false, "ask": false } },
+    { "name": "两个指挥且没指明发件人：不丢掉 ask", "text": "发布 0.2.0", "leads": ["claude@local", "codex@local"], "alive": ["codex@local"], "quota": {}, "confirmRemote": false,
+      "expect": { "rule": "r7", "suggested": "codex@local", "fb": false, "ask": true } },
+    { "name": "用户自己派给带 ask 的指挥：照样问", "text": "发布 0.2.0", "leads": ["codex@local"], "from": "you", "alive": ["codex@local"], "quota": {}, "confirmRemote": false,
+      "expect": { "rule": "r7", "suggested": "codex@local", "fb": false, "ask": true } }
   ]
 }

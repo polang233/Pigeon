@@ -4,12 +4,12 @@
 // - 每一家默认不能读，要你在接入页它的设置里打开（agents.<id>.mcp.read = masked）；
 // - 只给最近几条你说的话和它的回答，不给工具调用、命令输出、文件内容；
 // - 疑似密钥一律打码（比发消息时查得更宽：还认 key=… token: … 这种写法），打开了也去不掉；
-// - 只读这台 Mac 上的对话；每读一次记一笔到 ~/.pigeon/reads.jsonl，接入页能看到谁读过谁。
+// - 只读这台 Mac 上的对话；每读一次记一笔到数据目录的 reads.jsonl，接入页能看到谁读过谁。
 // 现在读得到：Codex、Claude Code、DeepSeek Harness（尽力而为）。Antigravity 的对话格式不公开，读不到。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pigeonDir, oneLine } from './common.mjs';
+import { pigeonDir, oneLine, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
 import { findRollout, parseLines } from './rollout.mjs';
 import { findDshSession, readZstdFrames } from './agents.mjs';
 import { maskSecrets } from './secrets.mjs';
@@ -105,9 +105,12 @@ export function readConversation({ id, agent = '', limit = 20 }) {
 
 export function logRead(entry) {
   try {
-    fs.mkdirSync(pigeonDir(), { recursive: true });
-    fs.appendFileSync(readsFile(), JSON.stringify({ at: Date.now(), ...entry, title: oneLine(entry.title || '', 60) }) + '\n', { mode: 0o600 });
-  } catch {}
+    waitIfStorageMovingSync();
+    const dir = ensureDataDir(pigeonDir());
+    fs.appendFileSync(path.join(dir, 'reads.jsonl'), JSON.stringify({ at: Date.now(), ...entry, title: oneLine(entry.title || '', 60) }) + '\n', { mode: 0o600 });
+  } catch (e) {
+    process.stderr.write(`Pigeon 记录对话读取日志失败：${e?.message || e}\n`);
+  }
 }
 export function recentReads(limit = 50) {
   try { return fs.readFileSync(readsFile(), 'utf8').trim().split('\n').slice(-limit).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse(); } catch { return []; }

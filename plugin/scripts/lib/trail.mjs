@@ -10,7 +10,8 @@
 // 一步：{ k: 'say' 说的话 | 'think' 想的（摘要）| 'tool' 动手, text, s: 'run' 在做 | 'ok' | 'err', out?（出错时的一小段说明） }
 import fs from 'node:fs';
 import path from 'node:path';
-import { pigeonDir, runsDir } from './common.mjs';
+import { pigeonDir, runsDir, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
+import { keepDays } from './journal.mjs';
 import { AGY_TOOL } from './agents.mjs';
 import { readFrom, findRollout, parseLines } from './rollout.mjs';
 import { getThread } from './codex-state.mjs';
@@ -31,14 +32,25 @@ export function trailTee(band, { skip = () => false } = {}) {
   let bytes = 0, fd = null, off = false;
   const open = () => {
     if (fd != null || off) return;
-    try { fs.mkdirSync(trailsDir(), { recursive: true, mode: 0o700 }); fd = fs.openSync(path.join(trailsDir(), band + '.jsonl'), 'a', 0o600); } catch { off = true; }
+    try {
+      waitIfStorageMovingSync();
+      const dir = path.join(ensureDataDir(pigeonDir()), 'trails');
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fd = fs.openSync(path.join(dir, band + '.jsonl'), 'a', 0o600);
+    } catch (e) {
+      off = true;
+      process.stderr.write(`Pigeon 保存过程记录失败（${band}）：${e?.message || e}\n`);
+    }
   };
   return {
     line(l) {
       if (off || !l.trim() || skip(l)) return;
       if (bytes + l.length > TEE_MAX) return;
       open(); if (fd == null) return;
-      try { fs.writeSync(fd, l + '\n'); bytes += l.length + 1; } catch { off = true; }
+      try { fs.writeSync(fd, l + '\n'); bytes += l.length + 1; } catch (e) {
+        off = true;
+        process.stderr.write(`Pigeon 写入过程记录失败（${band}）：${e?.message || e}\n`);
+      }
     },
     close() { if (fd != null) { try { fs.closeSync(fd); } catch {} fd = null; } },
   };
@@ -240,6 +252,6 @@ export function trailOf(note) {
 }
 export function runTrailOf(id) {
   let text = '';
-  try { text = fs.readFileSync(path.join(runsDir(), id + '.jsonl'), 'utf8'); } catch { return { source: 'run', steps: [], total: 0, note: '还没有输出，或者记录已经清掉了（超过 7 天会清）' }; }
+  try { text = fs.readFileSync(path.join(runsDir(), id + '.jsonl'), 'utf8'); } catch { return { source: 'run', steps: [], total: 0, note: `还没有输出，或者记录已经清掉了（超过 ${keepDays()} 天会清）` }; }
   return { source: 'run', ...tail(runSteps(parseLines(text))) };
 }

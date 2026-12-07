@@ -20,8 +20,11 @@ enum PigeonMain {
 extension PigeonMain {
     static func runHeadless() -> Never {
         let log: @Sendable (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
-        let hub = Hub(webRoot: Paths.resolveWebRoot())
-        Lang.setUp(webRoot: hub.webRoot)
+        let webRoot = Paths.resolveWebRoot()
+        Lang.setUp(webRoot: webRoot)
+        // 旧默认目录 ~/.pigeon 还没迁到 ~/.config/pigeon 的，先迁（迁不了照旧用旧目录，不拦启动）
+        StorageMigration.runOnLaunchIfNeeded()
+        let hub = Hub(webRoot: webRoot)
         hub.start(onReady: { log("Pigeon 本机服务已启动（没有界面）：\(Hub.origin)/") },
                   onFailure: { message in log("Pigeon 无法启动：\(message)"); exit(1) })
         withExtendedLifetime(hub) { dispatchMain() }
@@ -57,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         buildMenu()
         buildWindow()
 
+        // 旧默认目录 ~/.pigeon 还没迁到 ~/.config/pigeon 的，在读数据之前先迁（迁不了照旧用旧目录，不拦启动）
+        StorageMigration.runOnLaunchIfNeeded()
         let show: () -> Void = { [weak self] in self?.showMainWindow(nil) }
         hub = Hub(webRoot: Paths.resolveWebRoot())
         notch = NotchBridge(hub: hub, showWindow: { [weak self] page in self?.showPage(page) })

@@ -7,7 +7,10 @@ import Testing
 @Test func dataResetOnlyDeletesInsideHome() {
     let home = TestEnv.prepare()
     #expect(DataReset.deletable(home) == false)
+    #expect(DataReset.deletable(home.appendingPathComponent(".config/pigeon")))
     #expect(DataReset.deletable(home.appendingPathComponent(".pigeon")))
+    // 默认目录换到 ~/.config/pigeon；清单里的“数据目录”指的是它
+    #expect(DataReset.pigeonDir.path == home.appendingPathComponent(".config/pigeon").path)
     #expect(DataReset.deletable(home.appendingPathComponent("Library/Preferences/dev.polang.pigeon.plist")))
     #expect(DataReset.deletable(URL(fileURLWithPath: "/tmp/pigeon-x")) == false)
     #expect(DataReset.deletable(home.deletingLastPathComponent()) == false)
@@ -80,4 +83,35 @@ import Testing
     #expect(out.lastPathComponent == ".Pigeon-installing.app")
     #expect(throws: (any Error).self) { try InstallPlace.copyIn(base.appendingPathComponent("不存在.app"), to: base.appendingPathComponent("Apps"), name: ".x.app") }
     #expect(!fm.fileExists(atPath: base.appendingPathComponent("Apps/.x.app").path))
+}
+
+/// 自定义数据目录清理：必须带 .pigeon-data 标记，只列清单里 Pigeon 自己的文件和子目录（含 .bad-* 与锁文件），绝不把目录本身或用户的其他文件放进待删列表
+@Test func dataResetCustomDirOnlyTargetsPigeonEntries() throws {
+    let fm = FileManager.default
+    let home = TestEnv.prepare()
+    let custom = home.appendingPathComponent("custom-reset-\(UUID().uuidString)")
+    try fm.createDirectory(at: custom.appendingPathComponent("bodies"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: custom.appendingPathComponent("lofts.json.lock"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: custom.appendingPathComponent("running.lock"), withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: custom) }
+    try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: custom.appendingPathComponent("journal.json"))
+    try Data("bad".utf8).write(to: custom.appendingPathComponent("journal.json.bad-1"))
+    try Data("hi".utf8).write(to: custom.appendingPathComponent("bodies/b-1.md"))
+    try Data("mine".utf8).write(to: custom.appendingPathComponent("my-notes.txt"))
+
+    // 缺少 .pigeon-data 标记时什么都不删
+    #expect(DataReset.customDataTargets(custom).isEmpty)
+
+    // 写上 .pigeon-data 标记后只列出 Pigeon 条目（含 .bad-* 与锁文件）
+    try Data("{\"version\":1}\n".utf8).write(to: custom.appendingPathComponent(".pigeon-data"))
+    let targets = DataReset.customDataTargets(custom)
+    let names = Set(targets.map(\.lastPathComponent))
+    #expect(names.contains("journal.json"))
+    #expect(names.contains("journal.json.bad-1"))
+    #expect(names.contains("lofts.json.lock"))
+    #expect(names.contains("running.lock"))
+    #expect(names.contains(".pigeon-data"))
+    #expect(names.contains("bodies"))
+    #expect(!names.contains("my-notes.txt"))
+    #expect(!targets.contains { $0.standardizedFileURL == custom.standardizedFileURL })
 }

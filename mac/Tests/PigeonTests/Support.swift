@@ -1,7 +1,7 @@
 import Foundation
 @testable import Pigeon
 
-/// 所有测试共用一个临时的 HOME / PIGEON_HOME，绝不碰真的 ~/.pigeon 和应用设置。
+/// 所有测试共用一个临时的 HOME / PIGEON_HOME，绝不碰真的 ~/.config/pigeon、~/.pigeon 和应用设置。
 /// 必须在第一次访问 Paths 之前设好环境变量，所以每个会碰文件的测试开头都调 `TestEnv.prepare()`。
 enum TestEnv {
     static let root: URL = {
@@ -11,6 +11,8 @@ enum TestEnv {
         setenv("PIGEON_HOME", dir.appendingPathComponent(".pigeon").path, 1)
         setenv("CODEX_HOME", dir.appendingPathComponent(".codex").path, 1)
         setenv("PIGEON_PORT", "47419", 1)
+        // 默认目录跟着 XDG_CONFIG_HOME 走：测试里一律不认外面带进来的，免得默认目录落到临时 HOME 外面
+        unsetenv("XDG_CONFIG_HOME")
         unsetenv("CLAUDE_CODE_SESSION_ID")
         return dir
     }()

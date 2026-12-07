@@ -24,10 +24,11 @@ export function ctxOf(args, text) {
 export const SUGGEST_TIMEOUT_MS = 1500;
 const KINDS = ['rule', 'quota', 'override', 'lead'];
 
-export async function whyOf(reason, text, toKey) {
+export async function whyOf(reason, text, toKey, fromKey = '') {
   const why = { kind: 'lead', reason: typeof reason === 'string' ? reason.trim() : '' };
   const body = { text: String(text || '').slice(0, 4000) };
   if (toKey) body.to = toKey;
+  if (fromKey) body.from = fromKey;
   const r = await request('POST', '/api/dispatch/suggest', body, SUGGEST_TIMEOUT_MS);
   if (!r || r.status !== 200 || !r.json || typeof r.json !== 'object') return why;
   const j = r.json;

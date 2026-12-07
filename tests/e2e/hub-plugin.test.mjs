@@ -1,6 +1,6 @@
 // 把应用的本机服务和命令行串起来跑：应用派活 → 自带的 pigeon.mjs → 假的 codex。
 // 要先构建应用：cd mac && swift build。没构建过就跳过。
-// 全程用临时的 HOME、~/.pigeon、CODEX_HOME 和假的 codex，端口 47430 起，不碰真的应用和用户数据。
+// 全程用临时的 HOME、PIGEON_HOME、CODEX_HOME 和假的 codex，端口 47430 起，不碰真的应用和用户数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

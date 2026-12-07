@@ -39,10 +39,10 @@ const facts = it => [size(it.size), it.count ? t(it.id === 'images' ? 'data.coun
 const DEMO = lazy({
   home: '/Users/you', testHome: false, packaged: true, busy: 1,
   items: [
-    { id: 'data', group: 'ours', title: tk('data.item.data'), what: tk('data.item.data.what'), paths: ['/Users/you/.pigeon'], action: 'delete', exists: true, size: 2412000, count: 186,
+    { id: 'data', group: 'ours', title: tk('data.item.data'), what: tk('data.item.data.what'), paths: ['/Users/you/.config/pigeon'], action: 'delete', exists: true, size: 2412000, count: 186,
       get detail() { return [t('data.count.journal', { n: 42 }), t('data.count.runs', { n: 17 }), t('data.count.answers', { n: 30 })].join(t('common.listSep')); } },
     { id: 'settings', group: 'ours', title: tk('data.item.settings'), what: tk('data.item.settings.what'), paths: ['/Users/you/Library/Application Support/Pigeon'], action: 'delete', exists: true, size: 9800, count: 2 },
-    { id: 'changes', group: 'ours', title: tk('data.item.changes'), what: tk('data.item.changes.what'), paths: ['/Users/you/.pigeon/changes'], action: 'delete', exists: true, count: 4, get detail() { return t('data.item.changes.detail', { n: 4 }); } },
+    { id: 'changes', group: 'ours', title: tk('data.item.changes'), what: tk('data.item.changes.what'), paths: ['/Users/you/.config/pigeon/changes'], action: 'delete', exists: true, count: 4, get detail() { return t('data.item.changes.detail', { n: 4 }); } },
     { id: 'backups', group: 'ours', title: tk('data.item.backupsOld'), what: tk('data.item.backupsOld.what'), paths: [], action: 'delete', exists: false, count: 0 },
     { id: 'mcp-codex', group: 'others', get title() { return t('data.item.mcp', { name: t('agents.codex.place.config') }); }, what: tk('data.item.mcp.whatEntry'), paths: ['/Users/you/.codex/config.toml'], action: 'strip', exists: true, detail: tk('data.item.mcp.detailToml') },
     { id: 'mcp-antigravity', group: 'others', get title() { return t('data.item.mcp', { name: t('agents.antigravity.place.config') }); }, what: tk('data.item.mcp.whatEntry'), paths: ['/Users/you/.gemini/config/mcp_config.json'], action: 'strip', exists: false },

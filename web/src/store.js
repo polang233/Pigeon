@@ -34,7 +34,7 @@
 //              ui.chan.picks 是每个频道输入框里 @ 了谁（picksOf），打字本身不发话题；ui.chan.draft 是草稿被清掉了（发完），输入框跟着清
 //   art        有图片加载失败，要退回像素标志
 import { SETTINGS0 } from './core/labels.js';
-import { by, keyOf, agOf, levelsOf, midLevel, leadSession, isYou, validLead } from './core/names.js';
+import { by, keyOf, agOf, levelsOf, midLevel, leadSession, leadsOf, isYou, validLead, validLeads } from './core/names.js';
 import { routeOf, takes } from './core/route.js';
 import { taskChan, seqNow } from './core/channels.js';
 import { createDemo } from './backend/demo.js';
@@ -61,7 +61,8 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       // picks 每个频道输入框里 @ 了谁，mode task 派活 / note 留言，drafts 每个频道输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
       chan: { id: '', focus: '', picks: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
-      conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all' },
+      conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false,
+        open: { ag: { ...(saved.connOpen?.ag || {}) }, dev: { ...(saved.connOpen?.dev || {}) }, setup: !!saved.connOpen?.setup } },
       // 刘海：state 五种样子，pinned 鼠标移开也不收，target 派活对象，mode new 新开对话 / msg 发给 session 那个对话，
       // auto 打字时按规则自动选对象（手动点过对象就不自动了），suggest 规则建议的对象，pick 每个对象选过的模型，q 等你的一队选中第几件
       hud: { state: 'idle', pinned: false, target: data.DEMO.target, mode: 'new', session: '', auto: true, suggest: '', draft: '', pick: {}, q: 0 },
@@ -72,7 +73,18 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   };
   delete state.settings.face; // 上一版的“形象”设置已经去掉
   for (const d in state.NAMES) if (state.DEV[d]) state.DEV[d].name = state.NAMES[d];
-  if (validLead(state, saved.lead)) state.lead = { ...saved.lead };
+  if (Array.isArray(saved.leads)) {
+    state.leads = validLeads(state, saved.leads);
+    state.lead = state.leads.length ? { kind: 'agent', ...state.leads[0] } : { kind: 'you' };
+  } else if (Array.isArray(saved.lead)) {
+    state.leads = validLeads(state, saved.lead);
+    state.lead = state.leads.length ? { kind: 'agent', ...state.leads[0] } : { kind: 'you' };
+  } else if (validLead(state, saved.lead)) {
+    state.lead = { ...saved.lead };
+    state.leads = saved.lead.kind === 'agent' ? [{ agent: saved.lead.agent, dev: saved.lead.dev }] : [];
+  } else if (!Array.isArray(state.leads)) {
+    state.leads = leadsOf(state);
+  }
 
   /* ---------- 订阅和通知 ---------- */
   const subs = new Set();
@@ -143,6 +155,10 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   const conn = {
     togglePlan() { ui.conn.plan = !ui.conn.plan; emit('ui.conn.plan'); },
     toggleModelPanel(key) { ui.conn.mp = ui.conn.mp === key ? '' : key; emit('ui.conn.mp'); },
+    // 接入页卡片和检查清单的展开/收起（记在这台电脑上，刷新数据不收起）
+    toggleConnAg(a, open) { const next = open === undefined ? !ui.conn.open.ag[a] : !!open; if (next) ui.conn.open.ag[a] = true; else delete ui.conn.open.ag[a]; emit('ui.conn.open'); },
+    toggleConnDev(d, open) { const next = open === undefined ? !ui.conn.open.dev[d] : !!open; if (next) ui.conn.open.dev[d] = true; else delete ui.conn.open.dev[d]; emit('ui.conn.open'); },
+    toggleConnSetup(open) { ui.conn.open.setup = open === undefined ? !ui.conn.open.setup : !!open; emit('ui.conn.open'); },
     // 接入页 agent 卡片上的“设置”（交给它的活怎么跑），同时只开一个
     toggleAgentPanel(a) { ui.conn.ap = ui.conn.ap === a ? '' : a; emit('ui.conn.mp'); },
     // 远程设备卡片上的“设置”（中继站）；同时只开一台的。rdel 是点了一次“删除”、等再点一次确认的那条

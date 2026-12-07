@@ -6,11 +6,11 @@
 // 应用模式多一张新装检查清单（/api/setup），移除的设备能恢复；演示模式里设置改的是页面上的示例。
 // 几块：head 页头、setup 检查清单、agents 接入 agent、devs 设备、rules2 协作的规矩、usage 用量、sheet 添加设备、rm 移除确认。
 import { html, raw, bool, fill } from '../html.js';
-import { t, tk, lazy, has, fmtNum } from '../i18n.js';
+import { t, tk, lazy, has, fmtNum, locale } from '../i18n.js';
 import { svg, IC, icon, brand } from '../icons.js';
 import { $, part, patch, reduce } from '../dom.js';
 import { AGENTS, AG, TH, CAP } from '../core/labels.js';
-import { named, shortDev, isPaused, levelsOf, online, leadKey, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
+import { named, shortDev, isPaused, levelsOf, online, leadKey, leadKeys, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
 import { usageShare, FAM, METRIC, PERIOD, fmtTokens } from '../core/usage.js';
 import { devIc, quotaDisc, modelTag, thinkPick, howChip, LINK, icOf } from './parts.js';
 import { registerAll } from '../actions.js';
@@ -26,7 +26,6 @@ const catText = (key, s) => (has(key) ? t(key) : s);
 const agName = f => (f.a === 'other' ? catText('agents.other.name', f.name) : f.name);
 
 let store, st, ui;
-let setupFold = null; // null 按是否全部就绪自动收起；true/false 手动折叠或展开
 const live = () => st.mode === 'live';
 
 const cap = (dir, k) => html`<i class="cap ${k}" role="img" aria-label="${CAP[dir][k]}" data-tip="${CAP[dir][k]}">${icon(dir)}</i>`;
@@ -82,7 +81,7 @@ function waysHTML(a, c) {
     </div>`;
   }
   if (a === 'dsh') {
-    const mcpCmd = `${st.AGS?.wrapper || st.MCP?.wrapper || '~/.pigeon/pigeon-mcp'} --client deepseek --place mcp`;
+    const mcpCmd = `${st.AGS?.wrapper || st.MCP?.wrapper || '~/.config/pigeon/pigeon-mcp'} --client deepseek --place mcp`;
     return html`<div class="cpanel ways">
       ${lb(t('conn.ways.dsh.cli'), t('conn.ways.dsh.cliTip'))}<span class="mut">${det || t('conn.ways.dsh.cliDesc')}</span>
       ${lb(t('conn.ways.dsh.mcp'), t('conn.ways.dsh.mcpTip'))}<span class="cmdcol"><span class="mut">${t('conn.ways.dsh.mcpDesc')}</span>${cmdBox(mcpCmd)}</span>
@@ -150,6 +149,7 @@ function agRunHTML(a) {
   const cwd = (tip) => textOf(path('cwd'), t('conn.run.ag.cwd'), v('cwd', ''), '', t('conn.run.ag.cwdPh'), tip);
   if (a === 'dsh') return html`<div class="cpanel aset">
     <h4>${t('conn.run.ag.title', { name: 'DeepSeek Harness' })}</h4>
+    ${swOf(path('attachMcp'), t('conn.run.dsh.attachMcp'), v('attachMcp', true) !== false, t('conn.run.dsh.attachMcpTip'))}
     ${segRow('dsh', 'sandbox', t('conn.run.sandbox'), [['', t('conn.run.ownDefault')], ['read-only', t('conn.run.sandbox.readOnly')], ['workspace-write', t('conn.run.dsh.write')]], t('conn.run.dsh.sandboxTip'))}
     ${cwd(t('conn.run.dsh.cwdTip'))}
     ${timeout}
@@ -169,15 +169,196 @@ const runHTML = a => { const r = a === 'codex' ? codexRunHTML() : a === 'dsh' ||
   return html`${r}${f ? html`<div class="cpanel aset">${prefsHTML(f)}</div>` : ''}`; };
 const hasRun = (a, c) => (!!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a)) || !!famOf(a)?.added;
 
+/* ---------- 怎么连的：发消息走什么、会在哪留下文件、存储设置 ---------- */
+function fmtBytes(n) {
+  if (!n || n <= 0) return t('conn.storage.empty');
+  if (n < 1024) return `${fmtNum(n)} B`;
+  if (n < 1048576) return `${fmtNum(Math.round(n / 1024))} KB`;
+  const mb = new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return `${mb.format(n / 1048576)} MB`;
+}
+function keepText(it) {
+  if (it.keep === 'days') return t('conn.storage.keep.days', { n: it.keepDays });
+  if (it.keep === 'entries') return t('conn.storage.keep.entries', { n: it.maxEntries });
+  if (it.keep === 'forever') return t('conn.storage.keep.forever');
+  return t('conn.storage.keep.tmp');
+}
+function transportLines(a) {
+  const wrapper = st.STORAGE?.wrapper || st.AGS?.wrapper || st.MCP?.wrapper || '~/.config/pigeon/pigeon-mcp';
+  if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t('conn.how.claude.in') };
+  if (a === 'codex') return { out: t('conn.how.codex.out', { wrapper }), inn: t('conn.how.codex.in') };
+  if (a === 'dsh') {
+    const attachMcp = srv(st, ['agents', 'deepseek', 'attachMcp'], true) !== false;
+    const patch = st.STORAGE?.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml';
+    return {
+      out: t(attachMcp ? 'conn.how.dsh.out' : 'conn.how.dsh.outOff', { wrapper, patch }),
+      inn: t('conn.how.dsh.in'),
+    };
+  }
+  if (a === 'antigravity') {
+    const via = srv(st, ['agents', 'antigravity', 'via'], 'auto');
+    const viaLabel = via === 'cli' ? t('conn.ways.agy.cli') : via === 'app' ? t('conn.ways.agy.app') : t('conn.auto');
+    return { out: t('conn.how.agy.out', { wrapper }), inn: t('conn.how.agy.in', { via: viaLabel }) };
+  }
+  return { out: t('conn.how.other.out', { wrapper }), inn: t('conn.how.other.in') };
+}
+function fallbackStorage() {
+  const cfg = srv(st, ['storage'], {}) || {};
+  const keepDays = Math.max(1, Math.min(365, Math.round(Number(cfg.keepDays)) || 7));
+  const configuredDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : '';
+  const dataDirDisplay = configuredDataDir || '~/.config/pigeon';
+  const configuredTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : '';
+  const tmpDirDisplay = configuredTmpDir || `${dataDirDisplay}/tmp`;
+  const imageDir = srv(st, ['codex', 'imageDir'], 'assets/generated') || 'assets/generated';
+  return {
+    dataDir: dataDirDisplay, dataDirDisplay, defaultDataDir: '~/.config/pigeon', defaultDataDirDisplay: '~/.config/pigeon', configuredDataDir, envOverride: false,
+    keepDays, tmpDir: tmpDirDisplay, tmpDirDisplay, configuredTmpDir, wrapper: '~/.config/pigeon/pigeon-mcp', hookScript: '~/.config/pigeon/codex-hook.sh', dshPatch: '~/.config/pigeon/dsh-mcp.patch.yml', imageDir,
+    items: [
+      { id: 'journal', display: `${dataDirDisplay}/journal.json`, size: 0, files: 0, keep: 'days', keepDays },
+      { id: 'bodies', display: `${dataDirDisplay}/bodies`, size: 0, files: 0, keep: 'days', keepDays },
+      { id: 'answers', display: `${dataDirDisplay}/answers`, size: 0, files: 0, keep: 'days', keepDays },
+      { id: 'trails', display: `${dataDirDisplay}/trails`, size: 0, files: 0, keep: 'days', keepDays },
+      { id: 'runs', display: `${dataDirDisplay}/runs`, size: 0, files: 0, keep: 'days', keepDays },
+      { id: 'tmp', display: tmpDirDisplay, size: 0, files: 0, keep: 'tmp' },
+      { id: 'changes', display: `${dataDirDisplay}/changes`, size: 0, files: 0, keep: 'entries', maxEntries: 300 },
+      { id: 'images', display: imageDir, size: 0, files: 0, keep: 'forever' },
+    ],
+  };
+}
+function storageRowHTML(it) {
+  return html`<div class="strow">
+    <div class="stmain"><b>${t(`conn.storage.item.${it.id}`)}</b><code class="stpath">${it.display}</code><small class="mut">${t(`conn.storage.item.${it.id}.what`)}</small></div>
+    <div class="stmeta"><span class="num">${it.files ? fmtBytes(it.size) : t('conn.storage.empty')}</span><span class="chip2">${keepText(it)}</span></div>
+  </div>`;
+}
+// 每张 agent 卡片里只留“怎么连的”那几行，以及这家 agent 自己特有的文件（如 Codex 的 hook 脚本、生图目录）
+function howBlockHTML(a) {
+  const tr = transportLines(a);
+  const S = st.STORAGE || fallbackStorage();
+  const imgItem = a === 'codex' ? (S.items || []).find(it => it.id === 'images') : null;
+  return html`<div class="cpanel howblock">
+    <h4>${t('conn.how.title')} · ${t('conn.how.transport')}</h4>
+    ${lb(t('conn.how.outLabel'))}<span class="mut">${tr.out}</span>
+    ${lb(t('conn.how.inLabel'))}<span class="mut">${tr.inn}</span>
+    ${a === 'codex' ? html`<h4>${t('conn.how.codex.ownFiles')}</h4>
+      <div class="stfiles">
+        <div class="strow">
+          <div class="stmain"><b>${t('conn.how.codex.hookScript')}</b><code class="stpath">${S.hookScript || '~/.config/pigeon/codex-hook.sh'}</code><small class="mut">${t('conn.how.codex.hookScriptWhat')}</small></div>
+          <div class="stmeta"><span class="chip2">${t('conn.storage.keep.fixed')}</span></div>
+        </div>
+        ${imgItem ? storageRowHTML(imgItem) : ''}
+      </div>` : ''}
+    ${a === 'dsh' ? html`<h4>${t('conn.how.dsh.ownFiles')}</h4>
+      <div class="stfiles">
+        <div class="strow">
+          <div class="stmain"><b>${t('conn.how.dsh.patchFile')}</b><code class="stpath">${S.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml'}</code><small class="mut">${t('conn.how.dsh.patchFileWhat')}</small></div>
+          <div class="stmeta"><span class="chip2">${t('conn.storage.keep.fixed')}</span></div>
+        </div>
+      </div>` : ''}
+  </div>`;
+}
+// 全局的“会在哪留下文件”与存储设置：单独一节放在页面下面，不在每张 agent 卡片里重复
+function storageErrHTML(err) {
+  if (!err) return '';
+  const hasDetail = err.partialRollback || (Array.isArray(err.inNewDir) && err.inNewDir.length) || (Array.isArray(err.rollbackErrors) && err.rollbackErrors.length);
+  return html`<div class="sterr" role="alert">
+    <div class="sterr-head"><p class="bad">${err.error || t('conn.storage.moveFailed')}</p><button class="ghost icon sm" type="button" data-action="storage-err-close" aria-label="${t('menu.close')}">${icon('x')}</button></div>
+    ${hasDetail ? html`
+      ${Array.isArray(err.inNewDir) && err.inNewDir.length ? html`<div class="sterr-list"><b>${t('conn.storage.rollbackNewDir', { dir: err.toDisplay || err.to || '' })}</b><ul>${err.inNewDir.map(f => html`<li><code>${f}</code></li>`)}</ul></div>` : ''}
+      ${Array.isArray(err.inOldDir) && err.inOldDir.length ? html`<div class="sterr-list"><b>${t('conn.storage.rollbackOldDir', { dir: err.fromDisplay || err.from || '' })}</b><ul>${err.inOldDir.map(f => html`<li><code>${f}</code></li>`)}</ul></div>` : ''}
+      ${Array.isArray(err.rollbackErrors) && err.rollbackErrors.length ? html`<div class="sterr-list"><b>${t('conn.storage.rollbackErrors')}</b><ul>${err.rollbackErrors.map(e => html`<li><code>${e}</code></li>`)}</ul></div>` : ''}
+    ` : ''}
+  </div>`;
+}
+function storageAbandonResHTML(res) {
+  if (!res) return '';
+  const listHTML = (dirLabel, accessible, files, err) => html`<div class="sterr-list">
+    <b>${dirLabel}</b>
+    ${!accessible
+      ? html`<p class="mut">${t('conn.storage.abandonInaccessible', { error: err || '' })}</p>`
+      : (Array.isArray(files) && files.length
+        ? html`<ul>${files.map(f => html`<li><code>${f}</code></li>`)}</ul>`
+        : html`<p class="mut">${t('conn.storage.empty')}</p>`)}
+  </div>`;
+  return html`<div class="sterr" role="status">
+    <div class="sterr-head"><p>${t('conn.storage.abandonDone')}</p><button class="ghost icon sm" type="button" data-action="storage-abandon-close" aria-label="${t('menu.close')}">${icon('x')}</button></div>
+    ${res.fromDisplay ? listHTML(t('conn.storage.abandonOldDir', { dir: res.fromDisplay }), res.fromAccessible !== false, res.inOldDir, res.fromError) : ''}
+    ${res.toDisplay ? listHTML(t('conn.storage.abandonNewDir', { dir: res.toDisplay }), res.toAccessible !== false, res.inNewDir, res.toError) : ''}
+  </div>`;
+}
+function storageSectionHTML() {
+  const S = st.STORAGE || fallbackStorage();
+  const cfg = srv(st, ['storage'], {}) || {};
+  const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
+  const draft = ui.conn.storageDraft != null ? ui.conn.storageDraft : cfgDataDir;
+  const cfgKeep = Math.max(1, Math.min(365, Math.round(Number(cfg.keepDays)) || S.keepDays || 7));
+  const cfgTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : (S.configuredTmpDir || '');
+  const items = (S.items || []).filter(it => it.id !== 'images');
+  const backToDefault = !draft.trim() && !!cfgDataDir;
+  const prog = ui.conn.storageMoveProgress || (S.moving ? { done: S.moving.done, total: S.moving.total, phase: S.moving.phase } : null);
+  const moving = !!ui.conn.movingStorage || !!S.moving;
+  const im = S.interruptedMove || null;
+  const recovering = !!ui.conn.recoveringStorage;
+  const movingText = prog && prog.total > 0 ? t('conn.storage.movingProgress', { done: prog.done, total: prog.total }) : t('conn.storage.moving');
+  const moveLabel = moving ? movingText : backToDefault ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
+  const canMove = !moving && !im && !S.envOverride && !S.volumeUnmounted && (draft.trim() !== cfgDataDir);
+  return html`<div data-part="storage"><div class="panel storage-sec">
+    <div class="cpanel howblock">
+      ${im ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.interrupted', { from: im.fromDisplay || im.from || '—', to: im.toDisplay || im.to || '—', reason: im.reason || '' })}</p>
+        <div class="stwarn-act">
+          <button class="btn sm" type="button" data-action="storage-recover" ${moving || recovering ? raw('disabled') : ''}>${recovering ? t('conn.storage.recovering') : t('conn.storage.retryRecoverBtn')}</button>
+          <button class="ghost sm" type="button" data-action="storage-abandon" ${moving || recovering ? raw('disabled') : ''}>${t('conn.storage.abandonMoveBtn')}</button>
+          <small class="mut">${t('conn.storage.abandonNote')}</small>
+        </div>
+      </div>` : ''}
+      ${storageAbandonResHTML(ui.conn.storageAbandonRes)}
+      ${S.volumeUnmounted ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.volumeUnmounted', { volume: S.volume || '', dir: S.dataDirDisplay })}</p>
+        <div class="stwarn-act">
+          <button class="btn sm" type="button" data-action="storage-reset-default" ${moving || !!im ? raw('disabled') : ''}>${t('conn.storage.resetDefaultBtn')}</button>
+          <small class="mut">${t('conn.storage.resetDefaultNote', { volume: S.volume || '' })}</small>
+        </div>
+      </div>` : ''}
+      ${S.legacyPending ? html`<div class="stwarn" role="status">
+        <p class="mut">${t('conn.storage.legacyPending', { oldDir: S.legacyPending.display, newDir: S.legacyPending.targetDisplay })}</p>
+      </div>` : ''}
+      ${S.legacyDirRemaining ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.legacyRemaining', { oldDir: S.legacyDirRemaining.display, newDir: S.legacyDirRemaining.targetDisplay })}</p>
+      </div>` : ''}
+      ${Array.isArray(S.legacyPathRefs) && S.legacyPathRefs.length && !S.legacyPending ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.legacyPathRefs', { files: [...new Set(S.legacyPathRefs.map(r => r.file))].join(t('common.listSep')), dir: S.entryDirDisplay || S.defaultDataDirDisplay || '~/.config/pigeon' })}</p>
+      </div>` : ''}
+      <h4>${t('conn.storage.files')}</h4>
+      <div class="stfiles">${items.map(storageRowHTML)}</div>
+      <small class="mut stentry">${t('conn.storage.entryNote', { mcp: S.wrapper || '~/.config/pigeon/pigeon-mcp', hook: S.hookScript || '~/.config/pigeon/codex-hook.sh', dshPatch: S.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml' })}</small>
+      <h4>${t('conn.storage.settings')}</h4>
+      ${lb(t('conn.storage.dataDir'), t('conn.storage.dataDirTip'))}
+      <span class="stcol">
+        <span class="stmove">
+          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.config/pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving || !!im ? raw('disabled') : ''}>
+          <button class="btn sm" type="button" data-action="storage-move" ${canMove ? '' : raw('disabled')}>${moveLabel}</button>
+        </span>
+        ${moving ? html`<small class="mut" role="status">${movingText}</small>` : ''}
+        ${S.envOverride ? html`<small class="bad">${t('conn.storage.envOverride', { dir: S.dataDirDisplay })}</small>` : ''}
+        ${storageErrHTML(ui.conn.storageMoveErr)}
+        <small class="mut">${t('conn.storage.dataDirNote')}</small>
+      </span>
+      ${numOf('storage.keepDays', t('conn.storage.keepDays'), cfgKeep, 1, 365, t('conn.storage.unitDay'), t('conn.storage.keepDaysTip'))}
+      ${textOf('storage.tmpDir', t('conn.storage.tmpDir'), cfgTmpDir, '', `${S.dataDirDisplay || '~/.config/pigeon'}/tmp`, t('conn.storage.tmpDirTip'))}
+    </div>
+  </div></div>`;
+}
+
 /* ---------- 接入 agent ---------- */
 // 一台设备上的这个 agent：设备、接法、默认模型、能发能收、订阅、开关
 function devRowHTML(d, c) {
   const k = `${d}:${c.a}`, D = st.DEV[d], home = d === st.home;
   const mdl = c.inn === 'nope' ? '' : html`<button type="button" class="mdlbtn" data-action="model-panel" data-dev="${d}" data-a="${c.a}" aria-expanded="${bool(ui.conn.mp === k)}">${c.model ? modelTag({ m: c.model, t: c.think }, TH[c.think] ? t('conn.dev.modelTipThink', { model: c.model, effort: TH[c.think][0] }) : t('conn.dev.modelTip', { model: c.model })) : html`<span class="mdl" data-tip="${t('conn.dev.noModelTip')}"><span>${t('conn.dev.defaultModel')}</span></span>`}</button>`;
-  const isLead = leadKey(st) === `${c.a}@${d}`;
+  const isLeadHere = isLead(st, c.a, d);
   return html`<div class="arow drow ${c.role || ''} ${c.on ? '' : 'off'} ${c.na ? 'na' : ''}">
     <span class="g dev">${devIc(st, d)}</span><b data-tip="${home ? t('device.thisMac') : `${D.host} · ${LINK[D.link].label}`}">${shortDev(st, d, true)}</b>
-    <span class="chips">${c.role === 'gate' ? html`<i class="flag gate" data-tip="${t('conn.dev.gateTip')}">${icon('door')}</i>` : ''}${isLead ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${c.na
+    <span class="chips">${c.role === 'gate' ? html`<i class="flag gate" data-tip="${t('conn.dev.gateTip')}">${icon('door')}</i>` : ''}${isLeadHere ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${c.na
       ? html`<span class="chip2 na" data-tip="${t('conn.dev.naTip', { name: AG[c.a].name })}">${t('conn.notWired')}</span>`
       : html`${mdl}${c.how.map(howChip)}`}</span>
     <span class="caps">${cap('out', c.out)}${cap('in', c.inn)}</span>
@@ -189,18 +370,74 @@ function agentCardHTML(a) {
   const rows = Object.keys(st.DEV).map(d => [d, (st.CONN[d] || []).find(c => c.a === a)]).filter(([, c]) => c);
   const home = (rows.find(([d]) => d === st.home) || [])[1], open = ui.conn.ap === a, run = hasRun(a, home);
   const na = rows.every(([, c]) => c.na), off = !na && rows.every(([, c]) => !c.on || c.na);
-  return html`<section class="acard ${na ? 'na' : ''}" id="ag-${a}">
-    <header><span class="g lg">${brand(a)}</span><h3>${AG[a].name}</h3>${na ? html`<span class="chip2 na">${t('conn.notWired')}</span>` : off ? html`<span class="chip2 offc" data-tip="${t('conn.card.allOffTip')}">${t('conn.card.allOff')}</span>` : ''}${home ? '' : html`<span class="chip2" data-tip="${t('conn.card.remoteOnlyTip')}">${t('conn.card.remoteOnly')}</span>`}<span class="sp"></span>
-      ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="${['codex', 'dsh', 'antigravity'].includes(a) ? t('conn.card.settingsTipRun') : t('conn.card.settingsTip')}">${icon('gear')}<span>${t('set.title')}</span></button>` : ''}${cardActionsHTML(famOf(a))}</header>
-    ${removeAskHTML(famOf(a))}
-    ${home ? waysHTML(a, home) : ''}
-    <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
-    ${run && open ? runHTML(a) : ''}
+  const expanded = !!ui.conn.open?.ag?.[a];
+  const isLeadAny = rows.some(([d, c]) => isLead(st, c.a, d));
+  const canRecv = canReceiveAgent(a, rows, famOf(a));
+  const connText = na ? t('conn.notWired') : off ? t('conn.card.allOff') : !home ? t('conn.card.remoteOnly') : t('conn.card.connected');
+  const statText = [connText, !na ? t(canRecv ? 'conn.card.canReceive' : 'conn.card.noReceive') : ''].filter(Boolean).join(' · ');
+  const prim = home ? [st.home, home] : rows[0];
+  const canLeadPrim = prim && canLead(st, a, prim[0]);
+  const leadPrimOn = prim && isLead(st, a, prim[0]);
+  return html`<section class="acard ${na ? 'na' : ''} ${expanded ? 'open' : 'fold'}" id="ag-${a}">
+    <header>
+      <button type="button" class="acard-main" data-action="ag-card-toggle" data-a="${a}" aria-expanded="${bool(expanded)}">
+        <span class="g lg">${brand(a)}</span>
+        <span class="acard-id"><h3>${AG[a].name}</h3>${isLeadAny ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${na ? html`<span class="chip2 na">${t('conn.notWired')}</span>` : off ? html`<span class="chip2 offc" data-tip="${t('conn.card.allOffTip')}">${t('conn.card.allOff')}</span>` : ''}<span class="ag-stat mut">${statText}</span></span>
+      </button>
+      ${canLeadPrim ? html`<button type="button" class="chip2 leadtog ${leadPrimOn ? 'on' : ''}" data-action="toggle-lead" data-a="${a}" data-dev="${prim[0]}" aria-pressed="${bool(leadPrimOn)}" data-tip="${t(leadPrimOn ? 'conn.lead.unsetTip' : 'conn.lead.setTip')}">${t('stage.leader')}</button>` : ''}
+      ${prim && !prim[1].na ? sw(prim[1].on, 'conn-on', t('conn.dev.switchAria', { dev: st.DEV[prim[0]].name, name: AG[a].name }), { dev: prim[0], a }) : ''}
+      <button type="button" class="ghost icon chev" data-action="ag-card-toggle" data-a="${a}" aria-expanded="${bool(expanded)}" aria-label="${t(expanded ? 'conn.card.collapse' : 'conn.card.expand', { name: AG[a].name })}">${icon(expanded ? 'up' : 'down')}</button>
+    </header>
+    ${expanded ? html`<div class="acard-body">
+      <div class="acard-acts">
+        ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="${['codex', 'dsh', 'antigravity'].includes(a) ? t('conn.card.settingsTipRun') : t('conn.card.settingsTip')}">${icon('gear')}<span>${t('set.title')}</span></button>` : ''}
+        ${cardActionsHTML(famOf(a))}
+      </div>
+      ${removeAskHTML(famOf(a))}
+      ${home ? waysHTML(a, home) : ''}
+      <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
+      ${run && open ? runHTML(a) : ''}
+      ${howBlockHTML(a)}
+    </div>` : ''}
   </section>`;
 }
+function leadChipsHTML() {
+  const opts = leadOptions(st);
+  const configured = Array.isArray(st.ALL_LEADS)
+    ? st.ALL_LEADS
+    : leadsOf(st).map(l => ({ agent: l.agent, dev: l.dev, ...(l.place ? { place: l.place } : {}), online: opts.includes(`${l.agent}@${l.dev}`) && online(st, l.dev) }));
+  const confKeys = new Set(configured.map(l => `${l.agent}@${l.dev}:${l.place || ''}`));
+  const items = [];
+  const seen = new Set();
+  for (const k of opts) {
+    const a = agOf(k), d = dvOf(k), fullKey = `${a}@${d}:`;
+    if (seen.has(fullKey)) continue;
+    seen.add(fullKey);
+    items.push({ agent: a, dev: d, place: '', on: confKeys.has(fullKey), online: online(st, d) });
+  }
+  for (const l of configured) {
+    const place = l.place || '', fullKey = `${l.agent}@${l.dev}:${place}`;
+    if (seen.has(fullKey)) continue;
+    seen.add(fullKey);
+    items.push({ agent: l.agent, dev: l.dev, place, on: true, online: !!l.online });
+  }
+  return html`<span class="leadchips" role="group" aria-label="${t('stage.leader')}">
+    ${items.map(it => {
+      const a = it.agent, d = it.dev, place = it.place, on = it.on, ok = it.online;
+      const baseName = AG[a]?.name || a;
+      const devLabel = d === st.home ? '' : ` · ${shortDev(st, d)}`;
+      const placeLabel = place ? ` (${place})` : '';
+      const label = `${baseName}${devLabel}${placeLabel}`;
+      const tip = !ok
+        ? (on ? t('conn.lead.offlineTip', { name: label }) : t('conn.lead.cantSend', { name: nameOf(st, `${a}@${d}`) }))
+        : t(on ? 'conn.lead.unsetTip' : 'conn.lead.setTip');
+      return html`<button type="button" class="chip2 leadtog ${on ? 'on' : ''} ${!ok ? 'off' : ''}" data-action="toggle-lead" data-a="${a}" data-dev="${d}" data-place="${place}" aria-pressed="${bool(on)}" ${!ok && !on ? raw('disabled') : ''} data-tip="${tip}">${brand(a)}<span>${label}</span>${!ok ? html`<em class="mut">${t('common.offline')}</em>` : ''}${on ? icon('check') : ''}</button>`;
+    })}
+    <span class="chip2 leadpigeon" data-tip="${t('conn.lead.pigeonAlwaysTip')}">${brand('you')}<span>${t('agent.you')}</span></span>
+  </span>`;
+}
 function leadHTML() {
-  const lk = leadKey(st), opts = leadOptions(st);
-  return html`<div class="panel leadrow"><label class="leadpick"><b>${t('stage.leader')}</b><select class="pick" data-action="set-lead" aria-label="${t('stage.leader')}">${opts.map(k => html`<option value="${k}" ${k === lk ? raw('selected') : ''}>${AG[agOf(k)].name} · ${shortDev(st, dvOf(k))}</option>`)}${lk !== 'you' && !opts.includes(lk) ? html`<option value="${lk}" selected>${t('conn.lead.cantSend', { name: nameOf(st, lk) })}</option>` : ''}<option value="you" ${lk === 'you' ? raw('selected') : ''}>${t('conn.lead.you')}</option></select></label>
+  return html`<div class="panel leadrow"><div class="leadpick"><b>${t('stage.leader')}</b>${leadChipsHTML()}</div>
     <small class="mut">${t('conn.lead.note')}</small></div>`;
 }
 // 添加了的才有卡片（顺序照描述里的，自己接的排最后）；有远程设备上的 agent（经 Codex 带起）也照旧列。
@@ -211,7 +448,7 @@ function agentsHTML() {
   const here = order.filter(a => (ags ? !!famOf(a)?.added || (!famOf(a) && inConn(a)) : inConn(a)) || (AGENTS.includes(a) && Object.keys(st.DEV).some(d => d !== st.home && (st.CONN[d] || []).some(c => c.a === a))));
   const notAdded = ags ? ags.list.filter(f => !f.added && f.detected).map(agName) : [];
   return html`<div data-part="agents"><div class="sechead"><h2 id="sec-ag">${t('conn.agents.title')}</h2><span class="sp"></span><button class="btn sm" type="button" data-action="ag-open">${icon('plus')}${t('conn.agents.add')}</button></div>
-    ${here.length ? leadHTML() : ''}
+    ${here.length || (st.ALL_LEADS && st.ALL_LEADS.length) ? leadHTML() : ''}
     ${here.length ? html`<div class="acards">${here.map(agentCardHTML)}</div>`
       : html`<div class="panel agempty"><p>${t('conn.agents.empty')}</p><button class="btn" type="button" data-action="ag-open">${icon('plus')}${t('conn.agents.add')}</button></div>`}
     ${notAdded.length ? html`<p class="note">${t('conn.agents.notAdded', { list: notAdded.join(t('common.listSep')) })}</p>` : ''}</div>`;
@@ -265,16 +502,31 @@ function devPanelHTML(d) {
 /* ---------- 设备 ---------- */
 function devCardHTML(d) {
   const D = st.DEV[d], L = LINK[D.link], home = d === st.home, list = st.CONN[d] || [];
+  const expanded = !!ui.conn.open?.dev?.[d];
+  const onN = list.filter(c => c.on && !c.na).length;
+  const devStat = list.length ? t('conn.dev.agentCount', { n: onN, total: list.length }) : t(live() ? 'conn.dev.noApps' : 'conn.dev.noAgents');
   const retry = live() ? html`<button class="ghost sm" type="button" data-action="reconnect" data-dev="${d}" data-tip="${t('common.reconnectTip')}">${t('common.reconnect')}</button>` : html`<button class="ghost sm" type="button" data-action="reconnect" data-dev="${d}">${t('common.retry')}</button>`;
   const agChip = c => html`<button type="button" class="agchip ${c.on && !c.na ? '' : 'off'}" data-action="ag-jump" data-a="${c.a}" data-tip="${c.na ? t('conn.notWired') : c.on ? t(c.role === 'gate' ? 'conn.dev.chipTipGate' : c.role === 'via' ? 'conn.dev.chipTipVia' : 'conn.dev.chipTip') : t('conn.dev.off')}">${brand(c.a)}<span>${AG[c.a].name}</span>${c.role === 'gate' ? html`<i class="flag gate">${icon('door')}</i>` : ''}</button>`;
-  return html`<section class="dcard ${ui.conn.fresh === d ? 'fresh' : ''}">
-    <header><span class="g dev lg">${devIc(st, d)}</span><h2 class="dname" data-action="rename" data-dev="${d}" data-tip="${named(st, d) ? t('conn.dev.renameTipHost', { host: D.host }) : t('conn.dev.renameTip')}"><span>${D.name}</span>${icon('pen')}</h2>
-      <span class="chip2 link" data-tip="${t('common.labelTip', { label: L.label, tip: L.tip })}">${icOf(L)}<span>${L.label}</span></span>${isPaused(st, d) ? html`<span class="chip2 pz">${icon('pause')}<span>${t('ear.paused')}</span></span>` : ''}${online(st, d) ? '' : html`<span class="chip2 off" role="status">${icon('x')}<span>${t('common.offline')}</span></span>${retry}`}<span class="sp"></span>
-      ${home ? '' : html`<button class="ghost icon ${ui.conn.dp === d ? 'on' : ''}" type="button" data-action="dev-panel" data-dev="${d}" aria-expanded="${bool(ui.conn.dp === d)}" data-tip="${t('conn.dev.settingsTip')}">${icon('gear')}</button>`}
+  return html`<section class="dcard ${ui.conn.fresh === d ? 'fresh' : ''} ${expanded ? 'open' : 'fold'}">
+    <header>
+      <button type="button" class="dcard-main" data-action="dev-card-toggle" data-dev="${d}" aria-expanded="${bool(expanded)}">
+        <span class="g dev lg">${devIc(st, d)}</span>
+        <span class="dcard-id"><b class="dtitle">${D.name}</b><span class="chip2 link" data-tip="${t('common.labelTip', { label: L.label, tip: L.tip })}">${icOf(L)}<span>${L.label}</span></span>${isPaused(st, d) ? html`<span class="chip2 pz">${icon('pause')}<span>${t('ear.paused')}</span></span>` : ''}${online(st, d) ? '' : html`<span class="chip2 off" role="status">${icon('x')}<span>${t('common.offline')}</span></span>`}<span class="ag-stat mut">${devStat}</span></span>
+      </button>
+      ${online(st, d) ? '' : retry}
       <button class="ghost icon ${st.paused.dev[d] ? 'on' : ''}" type="button" data-action="pause-dev" data-dev="${d}" data-tip="${st.paused.dev[d] ? t('conn.dev.resumeTip') : t('conn.dev.pauseTip')}">${icon(st.paused.dev[d] ? 'play' : 'pause')}</button>
-      ${home ? '' : html`<button class="ghost icon" type="button" data-action="rm-dev" data-dev="${d}" data-tip="${live() ? t('conn.dev.removeTipLive') : t('conn.dev.removeTip')}">${icon('more')}</button>`}</header>
-    ${!home && ui.conn.dp === d ? devPanelHTML(d) : ''}
-    <div class="dags">${list.length ? list.map(agChip) : html`<p class="note">${live() ? t('conn.dev.noApps') : t('conn.dev.noAgents')}</p>`}</div></section>`;
+      <button class="ghost icon chev" type="button" data-action="dev-card-toggle" data-dev="${d}" aria-expanded="${bool(expanded)}" aria-label="${t(expanded ? 'conn.dev.collapse' : 'conn.dev.expand', { name: D.name })}">${icon(expanded ? 'up' : 'down')}</button>
+    </header>
+    ${expanded ? html`<div class="dcard-body">
+      <div class="dcard-acts">
+        <h2 class="dname" data-action="rename" data-dev="${d}" data-tip="${named(st, d) ? t('conn.dev.renameTipHost', { host: D.host }) : t('conn.dev.renameTip')}"><span>${D.name}</span>${icon('pen')}</h2>
+        <span class="sp"></span>
+        ${home ? '' : html`<button class="chip2 cxbtn" type="button" data-action="dev-panel" data-dev="${d}" aria-expanded="${bool(ui.conn.dp === d)}" data-tip="${t('conn.dev.settingsTip')}">${icon('gear')}<span>${t('conn.relay.title')}</span></button>`}
+        ${home ? '' : html`<button class="ghost icon" type="button" data-action="rm-dev" data-dev="${d}" data-tip="${live() ? t('conn.dev.removeTipLive') : t('conn.dev.removeTip')}">${icon('more')}</button>`}
+      </div>
+      ${!home && ui.conn.dp === d ? devPanelHTML(d) : ''}
+      <div class="dags">${list.length ? list.map(agChip) : html`<p class="note">${live() ? t('conn.dev.noApps') : t('conn.dev.noAgents')}</p>`}</div>
+    </div>` : ''}</section>`;
 }
 // 应用模式下移除过的设备列在下面，能恢复
 const hiddenHTML = () => (st.HIDDEN || []).length ? html`<div class="panel hiddendev"><span class="mut">${t('conn.hidden')}</span>${st.HIDDEN.map(h => html`<span class="hd"><b>${h.name}</b><button class="ghost sm" type="button" data-action="restore-dev" data-dev="${h.id}">${icon('undo')}${t('conn.restore')}</button></span>`)}</div>` : '';
@@ -290,7 +542,7 @@ function headHTML() {
     : M.state === 'off' ? html`<span class="chip2 mgc off" data-tip="${live() ? t('conn.head.mpOffTipLive') : t('conn.head.mpOffTip')}">${bird}<span>${t('conn.head.mpOff')}</span></span>`
     : M.state === 'demo' && st.MAGPIE.on ? html`<span class="chip2 mgc" data-tip="${t('conn.head.mpDemoTip', { n: st.MAGPIE.groups.length })}">${bird}<span>${t('conn.head.mpOn')}</span></span>` : '';
   const jump = (id, l) => html`<button type="button" data-action="conn-jump" data-v="${id}">${l}</button>`;
-  return html`<div class="head" data-part="head"><h1>${t('nav.conn')}</h1><span class="seg cjump" role="group" aria-label="${t('conn.head.jump')}">${jump('sec-ag', t('conn.head.jumpAgents'))}${jump('sec-dev', t('conn.devs.title'))}${jump('sec-chg', t('conn.head.jumpChg'))}${jump('sec-rules', t('conn.head.jumpRules'))}${jump('sec-use', t('conn.usage.title'))}</span><span class="sp"></span>${chip}
+  return html`<div class="head" data-part="head"><h1>${t('nav.conn')}</h1><span class="seg cjump" role="group" aria-label="${t('conn.head.jump')}">${jump('sec-ag', t('conn.head.jumpAgents'))}${jump('sec-dev', t('conn.devs.title'))}${jump('sec-storage', t('conn.head.jumpStorage'))}${jump('sec-chg', t('conn.head.jumpChg'))}${jump('sec-rules', t('conn.head.jumpRules'))}${jump('sec-use', t('conn.usage.title'))}</span><span class="sp"></span>${chip}
     <span class="legend">${['yes', 'part', 'nope'].map(k => html`<i class="cap ${k}" role="img" aria-label="${t('conn.head.legend', { label: CAP.legend[k] })}" data-tip="${CAP.legend[k]}">${icon('out')}</i>`)}</span></div>`;
 }
 const rules2HTML = () => {
@@ -301,12 +553,17 @@ const rules2HTML = () => {
     : html`<span class="lock" data-tip="${t('conn.rules2.locked')}">${icon('check')}</span>`}</div>`)}</div>`;
 };
 
-/* ---------- 全新安装检查清单（仅应用模式） ---------- */
-const setupAllOk = () => {
-  const S0 = st.SETUP, H = st.HOOKS || {}, cx = (st.CONN[st.home] || []).find(c => c.a === 'codex');
-  const sessN = Math.max(Number(S0?.localSessions) || 0, st.S.filter(s => s.dev === st.home && !s.relay && !s.stub).length);
-  return { sessN, ok: !!S0?.node?.ok && !!S0?.node?.zstd && !!S0?.claudePlugin?.hookReceived && (!cx || !!H.installed) && sessN > 0 };
-};
+/* ---------- 全新安装检查清单（仅应用模式，默认折叠，放在 agent 和设备之后） ---------- */
+export function setupStatus(state = st) {
+  const S0 = state.SETUP, H = state.HOOKS || {}, cx = (state.CONN?.[state.home] || []).find(c => c.a === 'codex');
+  const sessN = Math.max(Number(S0?.localSessions) || 0, (state.S || []).filter(s => s.dev === state.home && !s.relay && !s.stub).length);
+  let pending = 0;
+  if (!S0?.node?.ok || !S0?.node?.zstd) pending++;
+  if (!S0?.claudePlugin?.hookReceived) pending++;
+  if (cx && !H.installed) pending++;
+  if (sessN <= 0) pending++;
+  return { sessN, pending, ok: pending === 0 };
+}
 // 应用是从安装包里（或被系统挪到临时位置）打开的：装插件用的路径推出安装包后就没了，不给命令，改说 conn.transient 那句（应用的 GET /api/setup 的 marketplaceTransient）
 function setupHTML() {
   if (!live() || !st.SETUP) return html`<div data-part="setup" hidden></div>`;
@@ -314,12 +571,12 @@ function setupHTML() {
   const nodeOk = !!S0.node?.ok, zstdOk = !!S0.node?.zstd;
   const claudeOk = !!S0.claudePlugin?.hookReceived, claudeInst = !!S0.claudePlugin?.installed;
   const codexOk = !cx || !!H.installed;
-  const { sessN, ok: allOk } = setupAllOk();
-  const folded = setupFold === null ? allOk : setupFold;
+  const { sessN, pending, ok: allOk } = setupStatus(st);
+  const folded = !ui.conn.open?.setup;
   if (folded) {
     return html`<div data-part="setup"><div class="panel setup-bar ${allOk ? 'ok' : ''}">
       <span class="sdot ${allOk ? 'ok' : 'warn'}"></span>
-      <span>${allOk ? t('conn.setup.ready', { ver: S0.node?.version || '', n: sessN }) : t('conn.setup.folded')}</span>
+      <span><b>${t('conn.setup.title')}</b> · ${allOk ? t('conn.setup.allOk') : t('conn.setup.pending', { n: pending })}</span>
       <span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle">${allOk ? t('conn.setup.details') : t('conn.setup.expand')}</button></div></div>`;
   }
   const cmd1 = S0.marketplacePath ? `/plugin marketplace add ${S0.marketplacePath}` : '';
@@ -327,8 +584,7 @@ function setupHTML() {
   // 经 MCP 互联：已添加的里面，配置里有 Pigeon 那一项的有几家；本机还有没添加的（检测到的）就提一句
   const ags = st.AGS?.list || [], mcpable = ags.filter(f => f.added && f.places.some(p => p.kind !== 'manual'));
   const mcpOn = mcpable.filter(f => f.places.some(p => p.st?.present)), notYet = ags.filter(f => !f.added && f.detected);
-  const lk = leadKey(st), opts = leadOptions(st);
-  const leadPick = html`<select class="pick" data-action="set-lead" aria-label="${t('conn.setup.lead')}">${opts.map(k => html`<option value="${k}" ${k === lk ? raw('selected') : ''}>${AG[agOf(k)].name} · ${shortDev(st, dvOf(k))}</option>`)}${lk !== 'you' && !opts.includes(lk) ? html`<option value="${lk}" selected>${t('conn.lead.cantSend', { name: nameOf(st, lk) })}</option>` : ''}<option value="you" ${lk === 'you' ? raw('selected') : ''}>${t('conn.lead.you')}</option></select>`;
+  const leadPick = leadChipsHTML();
   const row = (kind, title, desc, act = '') => html`<div class="setup-row"><span class="sdot ${kind}"></span><div class="smeta"><b>${title}</b><small class="mut">${desc}</small></div><span class="sp"></span>${act}</div>`;
   return html`<div data-part="setup"><section class="panel setup-card">
     <header><div><b>${t('conn.setup.title')}</b><small class="mut">${t('conn.setup.sub')}</small></div><span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle">${t('common.collapse')}</button></header>
@@ -390,7 +646,7 @@ function rmHTML() {
     <div class="sheet confirm" role="alertdialog" aria-label="${t('conn.rm.aria', { name: D.name })}" aria-describedby="rm-desc">
       <div class="sheet-head"><h2>${t('conn.rm.title', { name: D.name })}</h2><span class="sp"></span><button class="x" type="button" data-action="rm-cancel" aria-label="${t('menu.close')}">×</button></div>
       <div class="sheet-body"><p id="rm-desc">${imp.isLead
-        ? t('conn.rm.isLead', { name: nameOf(st, leadKey(st)) })
+        ? t('conn.rm.isLead', { name: leadsOf(st).filter(l => l.dev === d).map(l => nameOf(st, `${l.agent}@${l.dev}`)).join(t('common.listSep')) })
         : fill(t(live() ? 'conn.rm.live' : 'conn.rm.demo'), { sessions: html`<b>${fmtNum(imp.sessions)}</b>`, tasks: html`<b>${fmtNum(imp.tasks)}</b>`, queue: html`<b>${fmtNum(imp.queue)}</b>` })}</p></div>
       <div class="sheet-foot"><span class="sp"></span>${imp.isLead
         ? html`<button class="btn" type="button" data-action="rm-cancel" data-focus="rm-ok">${t('notch.over.gotIt')}</button>`
@@ -465,10 +721,14 @@ export function mountConn(main) {
   const agents = () => part(main, 'agents', agentsHTML());
   const devs = () => { part(main, 'devs', devsHTML()); if (ui.conn.fresh) store.set('ui.conn.fresh', '', true); };
   const setup = () => part(main, 'setup', setupHTML());
+  const storage = () => part(main, 'storage', storageSectionHTML());
   patch(main, html`<div data-part="head"></div>
-    <div class="body conn">${live() ? html`<div data-part="setup"></div>` : ''}
+    <div class="body conn">
       <div data-part="agents"></div>
       <div data-part="devs"></div>
+      ${live() ? html`<div data-part="setup"></div>` : ''}
+      <h2 id="sec-storage">${t('conn.storage.files')}</h2>
+      <div data-part="storage"></div>
       <h2 id="sec-chg">${t('conn.chg.title')}</h2>
       <div data-part="chg"></div>
       <h2 id="sec-rules">${t('conn.rules2')}</h2>
@@ -478,18 +738,19 @@ export function mountConn(main) {
   const chg = () => part(main, 'chg', changesHTML());
   const agsheet = () => part(main, 'agsheet', addSheetHTML());
   if (!st.AGS) store.reloadAgents?.();
-  part(main, 'head', headHTML()); if (live()) setup(); agents(); devs(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
+  part(main, 'head', headHTML()); agents(); devs(); if (live()) setup(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
   store.loadCodexHooks?.();
   if (ui.conn.dp) store.loadRelay();
   const offs = [
     store.on(['SUB', 'DEV'], () => part(main, 'head', headHTML())),
     // 确认框打开时把焦点放到主按钮上
     store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], ch => { part(main, 'rm', rmHTML()); if (store.touched(ch, 'ui.conn.rm')) $('[data-focus="rm-ok"]', main)?.focus(); }),
-    store.on(['DEV', 'paused', 'SUB', 'ui.conn.plan', 'ui.conn.mp', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP'], agents),
-    store.on(['CHG', 'ui.conn.chg', 'DEV'], chg),
+    store.on(['DEV', 'paused', 'SUB', 'ui.conn.plan', 'ui.conn.mp', 'ui.conn.open', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP', 'STORAGE'], agents),
+    store.on(['STORAGE', 'SRV', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr', 'ui.conn.recoveringStorage', 'ui.conn.storageAbandonRes'], storage),
+    store.on(['CHG', 'ui.conn.chg', 'DEV', 'STORAGE'], chg),
     store.on(['ui.conn.add', 'DEV'], agsheet),
-    store.on(['DEV', 'paused', 'ui.conn.mp', 'RELAY'], devs),
-    store.on(['SETUP', 'HOOKS', 'S', 'DEV', 'lead'], () => { if (live()) setup(); }),
+    store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
+    store.on(['SETUP', 'HOOKS', 'S', 'DEV', 'lead', 'ui.conn.open'], () => { if (live()) setup(); }),
     store.on(['RULES2'], () => part(main, 'rules2', rules2HTML())),
     store.on(['ui.conn.sheet', 'SUB', 'DEV', 'SRV', 'RELAY'], () => part(main, 'sheet', sheetHTML())),
     store.on(['USAGE', 'ui.conn.up', 'ui.conn.um'], () => part(main, 'usage', usageHTML())),
@@ -510,11 +771,13 @@ export function initConn(s) {
   registerAll({
     adddev: () => { store.openSheet(); if (ui.view !== 'conn') store.setView('conn'); },
     'refresh-local': () => after(store.refreshLocal().then(async msg => { if (ui.conn.dp || ui.conn.sheet) await store.loadRelay(); return msg; }), msg => { if (msg) toast(msg); }),
-    'setup-toggle': () => { const cur = setupFold === null ? setupAllOk().ok : setupFold; setupFold = !cur; store.emit('SETUP'); },
+    'setup-toggle': () => store.toggleConnSetup(),
+    'ag-card-toggle': ({ d }) => store.toggleConnAg(d.a),
+    'dev-card-toggle': ({ d }) => { const willOpen = !ui.conn.open?.dev?.[d.dev]; store.toggleConnDev(d.dev); if (willOpen && d.dev !== st.home) store.loadRelay?.(); },
     'setup-cx-hooks': () => after(store.setCodexHooks(true), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksFail'))),
     'copy-cmd': ({ d }) => { navigator.clipboard?.writeText(d.v || '').then(() => toast(t('conn.toast.copied')), () => toast(t('conn.toast.copyManual'))); },
     'conn-jump': ({ d }) => { const el = document.getElementById(d.v); if (el) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); },
-    'ag-jump': ({ d }) => flash(document.getElementById(`ag-${d.a}`)),
+    'ag-jump': ({ d }) => { store.toggleConnAg(d.a, true); store.flush(); flash(document.getElementById(`ag-${d.a}`)); },
     'use-set': ({ d }) => store.set(`ui.conn.${d.k}`, d.v),
     closesheet: () => store.closeSheet(),
     sheetnext: () => store.sheetSet({ step: 2 }),
@@ -537,7 +800,13 @@ export function initConn(s) {
     plan: () => store.togglePlan(),
     // 一键接入（演示）：改完给一个“撤回”
     apply: () => { const before = store.applyPlan(); toast(t('conn.toast.applied', { n: st.PLAN.length, agents: (st.CONN[st.home] || []).length }), { label: t('conn.toast.undo'), run: () => { store.undoPlan(before); toast(t('conn.toast.undone')); } }); },
-    // “接入 agent”最上面和检查清单里的“指挥”下拉
+    // 多个指挥：点一下勾选或取消（支持带接入位置 place 和不在线/远程设备）；保留旧的 set-lead 兼容
+    'toggle-lead': ({ d }) => {
+      const dev = d.dev || st.home, place = d.place || '';
+      const baseName = st.DEV[dev] ? nameOf(st, `${d.a}@${dev}`) : `${AG[d.a]?.name || d.a}（${shortDev(st, dev)}）`;
+      const disp = place ? `${baseName} (${place})` : baseName;
+      after(store.toggleLead(d.a, dev, place), r => { if (r && r.ok) toast(t(r.on ? 'conn.toast.leadOn' : 'conn.toast.leadOff', { name: disp })); });
+    },
     'set-lead': [({ value }) => after(store.setLead(value === 'you' ? { kind: 'you' } : { kind: 'agent', agent: agOf(value), dev: dvOf(value) }), ok => { if (ok) toast(value === 'you' ? t('conn.toast.leadYou') : t('conn.toast.lead', { name: nameOf(st, value) })); }), 'change'],
     'model-panel': ({ d }) => store.toggleModelPanel(`${d.dev}:${d.a}`),
     'conn-model': ({ d }) => { const { d: dv, a } = mpKey(); after(store.setConnModel(dv, a, d.m), c => { if (c) toast(said(c)); }); },
@@ -555,6 +824,95 @@ export function initConn(s) {
     'conn-model-rm': ({ d }) => { const { d: dv, a } = mpKey(); say(store.removeCustomModel(dv, a, d.m)); },
     'cx-hooks': ({ el }) => after(store.setCodexHooks(el.getAttribute('aria-checked') !== 'true'), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksOff'))),
     'srv-set': ({ d }) => after(store.setServer(d.path.split('.'), d.v)),
+    'storage-datadir-input': [({ el }) => {
+      ui.conn.storageDraft = el.value;
+      const btn = el.closest('.stmove')?.querySelector('[data-action="storage-move"]');
+      const S = st.STORAGE || fallbackStorage();
+      const cfg = srv(st, ['storage'], {}) || {};
+      const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
+      if (btn) {
+        const draft = el.value.trim();
+        btn.disabled = !!ui.conn.movingStorage || !!S.moving || !!S.interruptedMove || !!S.envOverride || !!S.volumeUnmounted || draft === cfgDataDir;
+        btn.textContent = !draft && cfgDataDir ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
+      }
+    }, 'input'],
+    'storage-err-close': () => { store.set('ui.conn.storageMoveErr', null); },
+    'storage-abandon-close': () => { store.set('ui.conn.storageAbandonRes', null); },
+    'storage-recover': () => {
+      if (!store.recoverStorageMove || ui.conn.recoveringStorage || ui.conn.movingStorage) return;
+      store.set('ui.conn.recoveringStorage', true);
+      after(Promise.resolve(store.recoverStorageMove()).then(r => {
+        store.set('ui.conn.recoveringStorage', false);
+        if (r && r.recovered) {
+          store.set('ui.conn.storageMoveErr', null);
+          return t('conn.storage.recoverSuccess');
+        }
+        return t('conn.storage.recoverFailed', { reason: r?.error || '' });
+      }, e => {
+        store.set('ui.conn.recoveringStorage', false);
+        throw e;
+      }), msg => { if (msg) toast(msg); });
+    },
+    'storage-abandon': () => {
+      if (!store.abandonStorageMove || ui.conn.recoveringStorage || ui.conn.movingStorage) return;
+      store.set('ui.conn.recoveringStorage', true);
+      after(Promise.resolve(store.abandonStorageMove()).then(r => {
+        store.set('ui.conn.recoveringStorage', false);
+        if (r && r.ok) {
+          store.set('ui.conn.storageAbandonRes', r);
+          store.set('ui.conn.storageMoveErr', null);
+          return t('conn.storage.abandonDone');
+        }
+        throw new Error(r?.error || t('conn.storage.moveFailed'));
+      }, e => {
+        store.set('ui.conn.recoveringStorage', false);
+        throw e;
+      }), msg => { if (msg) toast(msg); });
+    },
+    'storage-reset-default': () => {
+      if (!store.resetStorageDir || ui.conn.movingStorage) return;
+      const vol = st.STORAGE?.volume || '';
+      after(Promise.resolve(store.resetStorageDir()).then(r => {
+        if (r && r.ok) {
+          store.set('ui.conn.storageDraft', null);
+          store.set('ui.conn.storageMoveErr', null);
+          return (r.volume || vol)
+            ? t('conn.storage.resetDefaultDone', { volume: r.volume || vol })
+            : t('conn.storage.resetDefaultDonePlain');
+        }
+        throw new Error(r?.error || t('conn.storage.moveFailed'));
+      }), msg => { if (msg) toast(msg); });
+    },
+    'storage-move': () => {
+      if (!store.moveStorage || ui.conn.movingStorage) return;
+      const S = st.STORAGE || fallbackStorage();
+      const cfg = srv(st, ['storage'], {}) || {};
+      const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
+      const target = (ui.conn.storageDraft != null ? ui.conn.storageDraft : cfgDataDir).trim();
+      store.set('ui.conn.storageMoveErr', null);
+      store.set('ui.conn.storageMoveProgress', { phase: 'preparing', done: 0, total: 0 });
+      store.set('ui.conn.movingStorage', true);
+      after(Promise.resolve(store.moveStorage(target, {
+        onProgress: p => store.set('ui.conn.storageMoveProgress', p),
+      })).then(r => {
+        store.set('ui.conn.movingStorage', false);
+        store.set('ui.conn.storageMoveProgress', null);
+        if (r && r.ok) {
+          store.set('ui.conn.storageDraft', null);
+          store.set('ui.conn.storageMoveErr', null);
+          const dir = r.toDisplay || target || '~/.config/pigeon';
+          if (r.recoveredAfterRestart) return t('conn.storage.movedAfterRestart', { dir });
+          return r.moved ? t('conn.storage.moved', { moved: r.moved, dir }) : t('conn.storage.movedNone', { dir });
+        }
+        store.set('ui.conn.storageMoveErr', r || { error: t('conn.storage.moveFailed') });
+        throw new Error(r?.error || t('conn.storage.moveFailed'));
+      }, e => {
+        store.set('ui.conn.movingStorage', false);
+        store.set('ui.conn.storageMoveProgress', null);
+        store.set('ui.conn.storageMoveErr', e?.body || { error: e?.message || t('conn.storage.moveFailed') });
+        throw e;
+      }), msg => { if (msg) toast(msg); });
+    },
     reconnect: ({ d }) => say(store.reconnect(d.dev)),
     rule2: ({ d }) => store.toggleRule2(d.id),
     'rule2-pick': [({ d, value }) => store.setRule2(d.id, +value), 'change'],
