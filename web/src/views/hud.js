@@ -24,17 +24,23 @@ const hudEl = () => $('#hud');
 /* ---------- 面板里的几种样子 ---------- */
 const pauseBtn = () => html`<button class="hbtn ${st.paused.all ? 'go' : 'no'}" type="button" data-action="pause">${icon(st.paused.all ? 'play' : 'pause')}${t(st.paused.all ? 'common.resume' : 'common.pauseAll')}</button>`;
 
+// 页脚照原生面板（mac/Notch 的 HudFooter）：左边是全部暂停（快速派活、回信两页没有），右边是这一页的按钮，上面一条分隔线；
+// 不放说明小字，也没有关闭按钮（原生面板靠移开鼠标或 Esc 收起）
+const foot = (trailing, pause = true) => html`<div class="acts hfoot"><span>${pause ? pauseBtn() : ''}</span><span>${trailing}</span></div>`;
+const openBtn = v => html`<button class="hbtn" type="button" data-action="nav" data-v="${v}">${t('notch.open')}</button>`;
+const assignBtn = () => html`<button class="hbtn go" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button>`;
+
 function overviewHTML() {
   const live = st.S.filter(s => s.state !== 'idle' && !s.parent);
-  return html`${st.Q.length ? html`<button class="qbanner" type="button" data-action="hud" data-state="confirm"><span>${t('notch.over.waiting', { n: st.Q.length })}</span><span>›</span></button>` : ''}<h3><span>${t('notch.over.live')}</span><span>${fmtNum(live.length)}</span></h3>${live.map(s => html`<div class="row">${g(s.agent, 'sm', s.state)}<div style="min-width:0"><b>${s.title}</b><small>${AG[s.agent].name}${s.dev === st.home ? '' : ' @ ' + st.DEV[s.dev].name} · ${s.state === 'error' ? s.error : s.note}</small></div><span class="tag" style="color:${ST[s.state][1]}">${ST[s.state][0]}</span></div>`)}
-    <div class="acts" style="margin-top:10px"><span>${t('hud.overview.hoverHint')}</span><span><button class="hbtn" type="button" data-action="compose">${t('common.assign')}</button> <button class="hbtn" type="button" data-action="nav" data-v="stage">${t('notch.open')}</button></span></div>`;
+  return html`${st.Q.length ? html`<button class="qbanner" type="button" data-action="hud" data-state="confirm"><span>${t('notch.over.waiting', { n: st.Q.length })}</span><span>›</span></button>` : ''}<h3><span>${t('notch.over.live')}</span><span>${fmtNum(live.length)}</span></h3>${live.slice(0, 6).map(s => html`<div class="row">${g(s.agent, 'sm', s.state)}<div style="min-width:0"><b>${s.title}</b><small>${AG[s.agent].name}${s.dev === st.home ? '' : ' @ ' + st.DEV[s.dev].name} · ${s.state === 'error' ? s.error : s.note}</small></div><span class="tag" style="color:${ST[s.state][1]}">${ST[s.state][0]}</span></div>`)}${live.length > 6 ? html`<button class="hbtn link" type="button" data-action="nav" data-v="stage">${t('notch.over.more', { n: live.length - 6 })}</button>` : ''}
+    ${foot(html`${openBtn('stage')} ${assignBtn()}`)}`;
 }
 
 function replyHTML() {
   const r = tById(st, st.DEMO.reply); if (!r) return html`<h3><span>${t('hud.reply.empty')}</span></h3>`;
   const x = by(st, r.to).agent, y = by(st, r.from).agent;
   return html`<h3><span>${t('hud.state.reply')}</span><span>${t('time.justNow')}</span></h3><div class="route">${g(x, 'sm')}<b>${AG[x].name}</b><span class="arr">→</span>${g(y, 'sm')}<b>${AG[y].name}</b></div><div class="quote">${r.reply.split('\n').map((l, i) => html`${i ? raw('<br>') : ''}${l}`)}</div>
-    <div class="acts"><span>${t('hud.reply.duration', { duration: r.dur })}</span><span><button class="hbtn" type="button" data-action="dismiss">${t('notch.over.gotIt')}</button> <button class="hbtn go" type="button" data-action="fwd">${t('notch.over.toLead')}</button></span></div>`;
+    ${foot(html`<button class="hbtn" type="button" data-action="dismiss">${t('notch.over.gotIt')}</button> <button class="hbtn go" type="button" data-action="fwd">${t('notch.over.toLead')}</button>`, false)}`;
 }
 
 /* ---------- 快速派活：对象、模型、思考强度，几块分开画，打字时不重画输入框 ---------- */
@@ -62,11 +68,12 @@ function cfootHTML() {
   const base = t(msg ? 'compose.toSession' : away ? 'compose.crossNew' : 'compose.localNew');
   const where = !online(st, d) ? t('compose.offline', { name: st.DEV[d].name })
     : away && askOn(st, 'cross') ? t('compose.confirmLater', { base }) : base;
-  return html`<div class="acts" data-part="cfoot"><span>${where}</span><span><button class="hbtn" type="button" data-action="hud" data-state="idle">${t('common.cancel')}</button> <button class="hbtn go" type="button" data-action="send">${t('compose.send')}</button></span></div>`;
+  // 发到哪、要不要先确认，照原生放在“发出”的悬停提示里
+  return html`<div class="acts hfoot" data-part="cfoot"><span></span><span><button class="hbtn" type="button" data-action="hud" data-state="idle">${t('common.cancel')}</button> <button class="hbtn go" type="button" data-action="send" data-tip="${where}">${icon('send')}${t('compose.send')}</button></span></div>`;
 }
 function composeHTML() {
   const msg = ui.hud.mode === 'msg' && by(st, ui.hud.session);
-  return html`<h3><span>${msg ? t('compose.titleTo', { title: msg.title }) : t(ui.hud.mode === 'new' && !ui.hud.auto ? 'hud.compose.newSession' : 'hud.state.compose')}</span><span>${t('hud.compose.shortcut')}</span></h3>${cgridHTML()}
+  return html`<h3><span>${msg ? t('compose.titleTo', { title: msg.title }) : t(ui.hud.mode === 'new' && !ui.hud.auto ? 'hud.compose.newSession' : 'hud.state.compose')}</span></h3>${cgridHTML()}
     <input class="field" id="hud-input" data-action="draft" placeholder="${t('compose.placeholder')}" autocomplete="off" aria-label="${t('compose.text.aria')}" value="${ui.hud.draft}">${csugHTML()}${cfootHTML()}`;
 }
 
@@ -112,7 +119,7 @@ function qDetail(q, x) {
 }
 
 function queueHTML() {
-  if (!st.Q.length) return html`<h3><span>${t('hud.queue.empty')}</span></h3><p class="qempty">${t('hud.queue.emptyHint')}</p><div class="acts"><span><button class="hbtn" type="button" data-action="compose">${t('common.assign')}</button></span><span>${pauseBtn()}</span></div>`;
+  if (!st.Q.length) return html`<div class="acts hempty"><span>${pauseBtn()}</span><span>${openBtn('stage')} ${assignBtn()}</span></div>`;
   const qSel = Math.max(0, Math.min(ui.hud.q, st.Q.length - 1)), now = store.clock();
   store.set('ui.hud.q', qSel, true);
   const it = (q, i) => {
@@ -120,15 +127,15 @@ function queueHTML() {
     const right = q.paused ? html`<em class="qpz">${t('hud.queue.paused')}</em>` : q.kind === 'cross' ? html`<em class="qleft" data-deadline="${q.deadline}">${left(q)}</em>` : html`<em>${queueAge(q.created, now)}</em>`;
     return html`<div class="qi ${on ? 'on' : ''}"><button type="button" class="qh" data-action="hud-q" data-i="${i}" aria-expanded="${bool(on)}"><i class="qk ${q.kind}">${QK[q.kind]}</i>${g(x.from.agent, 'sm')}<span class="arr">→</span><span class="tos">${tos}</span><span class="ell">${x.title}</span>${right}</button>${on ? qDetail(q, x) : ''}</div>`;
   };
-  return html`<h3><span>${t('notch.queue.title', { n: st.Q.length })}</span><span class="keys">${t('hud.queue.keys')}</span></h3><div class="qlist">${st.Q.map(it)}</div>
-    <div class="acts qfoot"><span>${t(st.paused.all ? 'hud.queue.pausedHint' : 'hud.queue.pauseHint')}</span><span>${pauseBtn()}</span></div>`;
+  return html`<h3 data-tip="${t('hud.queue.keys')}"><span>${t('notch.queue.title', { n: st.Q.length })}</span></h3><div class="qlist">${st.Q.map(it)}</div>
+    ${foot(openBtn('tasks'))}`;
 }
 
 function drawBody() {
   const s = ui.hud.state;
   hudEl().dataset.state = s;
   const body = { idle: () => '', overview: overviewHTML, confirm: queueHTML, reply: replyHTML, compose: composeHTML }[s]();
-  patch($('#hud-body'), html`<div>${body ? html`<div class="hud-pad"><button class="hud-x" type="button" data-action="hud" data-state="idle" aria-label="${t('hud.close.aria')}">${icon('x')}</button>${body}</div>` : ''}</div>`);
+  patch($('#hud-body'), html`<div>${body ? html`<div class="hud-pad">${body}</div>` : ''}</div>`);
 }
 
 // 刘海收起时那一排：外形（贴着刘海还是灵动岛）、两侧（左边在干活的 agent，右边等你的数量）、灯效（分段横条或环绕的光）。

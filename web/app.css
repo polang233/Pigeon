@@ -781,7 +781,6 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 [data-notch="off"] .hud-pad { padding-top: 12px; }
 
 /* 刘海里等你的一队 */
-.hud .keys { font-size: 10.5px; color: #8b8d96; }
 .hud .qlist { display: grid; gap: 4px; max-height: min(420px, calc(100vh - 160px)); overflow: auto; }
 .hud .qi { border-radius: 11px; }
 .hud .qi.on { background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
@@ -813,7 +812,9 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 .hud .qparts .ell { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #c9cbd2; }
 .hud .acts { flex-wrap: wrap; row-gap: 6px; }
 .hud .acts > span { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.hud .qfoot { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); }
+/* 页脚照原生面板：上面一条分隔线，左边全部暂停、右边这一页的按钮；没什么事时只有这一行，不画线 */
+.hud .hfoot { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); }
+.hud .hempty { padding-top: 4px; }
 .hbtn { display: inline-flex; align-items: center; gap: 5px; }
 .hbtn svg { width: 13px; height: 13px; }
 .hbtn.link { border-color: transparent; background: none; color: #9b9da6; padding: 5px 6px; }
@@ -931,7 +932,6 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
   .t-rules .trow { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr); }
   .t-rules .trow > :nth-child(2), .t-rules .trow > :nth-child(4), .t-rules .trow > :nth-child(6), .t-rules .trow > :nth-child(7), .t-rules .trow > :nth-child(8), .t-rules .trow > :nth-child(9), .t-rules .trow > :nth-child(10) { display: none; }
 }
-
 /* 十列排一行要很宽的窗口才放得下：agent 的名字加“· 哪台”本来就长，英文的规则名和选项更长。
    放不下时名字、下拉都被截掉，“没照做”还会伸出表格。所以窗口不够宽时每条规则排两行：
    第一行是名字、交给谁、额度不够时；第二行是“建议/照做”“发之前”和本周次数。
@@ -976,6 +976,7 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
   .t-rules .trow > :nth-child(8) { grid-area: 2 / 7 / 3 / 9; }
   .t-rules .trow > :nth-child(9) { display: none; }
 }
+
 /* 接入：默认模型、magpie */
 .mdlbtn { border: 1px solid transparent; background: none; border-radius: 6px; padding: 1px 4px; display: inline-flex; align-items: center; }
 .mdlbtn:hover { border-color: var(--line2); } .mdlbtn[aria-expanded="true"] { border-color: var(--text); }
@@ -998,9 +999,9 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 .chip2.mgc svg { width: 13px; height: 13px; }
 .flow2 .ell, .flow2 .ell b, .flow2 .ell small, .flow2 .f-src b, .flow2 .f-src small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .flow2 .f-src .box > div { min-width: 0; }
-.t-rules + .cols { margin-top: 6px; }
 /* 英文规则名长：两边的间隔收窄，把地方让给中间那一列 */
 @media (min-width: 761px) { :lang(en) .flow2 { grid-template-columns: minmax(130px, 190px) minmax(170px, 1fr) minmax(170px, 250px); column-gap: clamp(28px, 4vw, 56px); } }
+.t-rules + .cols { margin-top: 6px; }
 
 /* 第十一版：magpie 没开时页头的标签变淡 */
 .chip2.mgc.off { opacity: .6; }
@@ -1081,13 +1082,9 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 
 /* 刘海：右上角关闭、暂停中、倒计时、建议的对象、空的一队 */
 .hud-pad { position: relative; }
-.hud-x { position: absolute; right: 8px; top: 0; width: 24px; height: 24px; border: 0; border-radius: 7px; background: none; color: #9b9da6; display: grid; place-items: center; padding: 0; }
-.hud-x:hover { background: rgba(255,255,255,.1); color: #f2f2f4; }
-.hud-x svg { width: 13px; height: 13px; }
 .hud-pad > h3:nth-child(2), .hud-pad > .qbanner:nth-child(2) { margin-right: 28px; }
 .hud .qpz { font-style: normal; font-size: 11px; color: #f0b44a; }
 .hud .qleft { color: #ff8a7e; font-variant-numeric: tabular-nums; }
-.hud .qempty { color: #9b9da6; font-size: 12px; margin: 0 0 10px; }
 .hud .csug { margin: -4px 0 8px; font-size: 11.5px; color: #9b9da6; display: flex; align-items: center; gap: 6px; }
 .hud .csug .hbtn.link { padding: 1px 6px; font-size: 11.5px; }
 
