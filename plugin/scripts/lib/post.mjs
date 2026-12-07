@@ -458,7 +458,8 @@ export async function newCmd(args) {
 
   let sendText = sc.text;
   if (needAsk) {
-    const a = await askUser(note, post, sc, text, pr.project.name, o, askKind);
+    // 本机只给了目录、没对上项目时 pr.project 是空的：用目录名
+    const a = await askUser(note, post, sc, text, pr.project ? pr.project.name : path.basename(cwd), o, askKind);
     if (!a.ok) { await move(band, { state: 'refused', reason: a.reason, error: a.error }); return o.refused(note, a.error, a.reason); }
     sendText = a.text;
     await move(band, { state: 'queued' });

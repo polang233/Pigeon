@@ -244,6 +244,19 @@ test('pigeon mcp：不是指挥的 agent 新开 DSH 先问你，等的时候 pin
   } finally { client.kill(); await app.close(); e.cleanup(); }
 });
 
+test('pigeon mcp：不是指挥的 agent 派给本机 Codex，只给目录没给项目也照样先问，不报错', async () => {
+  const { e, app } = await relayEnv({ ask: 'release' });
+  const client = startMcpProc(['--client', 'cursor'], e.env);
+  try {
+    await init(client, 'cursor');
+    const res = await client.call({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'pigeon_new', arguments: { agent: 'codex', title: '转派', cwd: e.root, message: '帮我看看' } } });
+    assert.ok(!res.result.isError, res.result.content[0].text);
+    assert.equal(app.asks.length, 1);
+    assert.equal(app.asks[0].project, path.basename(e.root));
+    assert.notEqual(e.journal().notes[0].state, 'refused');
+  } finally { client.kill(); await app.close(); e.cleanup(); }
+});
+
 test('pigeon mcp：转派被拦下就不起 DSH；关掉“转派前问我”就直接发', async () => {
   const { e, app } = await relayEnv({ ask: 'block' });
   const client = startMcpProc(['--client', 'cursor'], e.env);
