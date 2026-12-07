@@ -231,6 +231,7 @@ extension Hub {
             let code: String
             switch e {
             case .storageMoving, .storageRecovering: status = 409; code = "storage_moving"
+            case .storageRecoveryFailed: status = 409; code = "move_interrupted"
             case .volumeUnmounted: status = 503; code = "volume_unmounted"
             }
             return respondStatus(conn, status, Self.jsonData(["ok": false, "code": code, "error": e.localizedDescription]), keepAlive: keepAlive)

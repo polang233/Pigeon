@@ -87,11 +87,25 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
     confirms: () => (fs.existsSync(confirmLog) ? fs.readFileSync(confirmLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
     cleanup: () => {
       // 若测试结束时还有后台 _watch 子进程未退出，先温和停掉再删临时目录，并重试避免 macOS ENOTEMPTY
+      // 发信号前用 ps 确认命令行/环境里确有 _watch 且属于本次测试临时根目录，绝不误杀 PID 复用后的无关进程
       try {
+        let realRoot = root;
+        try { realRoot = fs.realpathSync(root); } catch {}
         const j = JSON.parse(fs.readFileSync(path.join(env.PIGEON_HOME, 'journal.json'), 'utf8'));
         for (const n of Array.isArray(j?.notes) ? j.notes : []) {
           const wp = Number(n?.track?.watcher);
-          if (wp > 1 && wp !== process.pid) { try { process.kill(wp, 'SIGTERM'); } catch {} }
+          if (wp > 1 && wp !== process.pid) {
+            try {
+              const cmd = execFileSync('/bin/ps', ['eww', '-o', 'command=', '-p', String(wp)], {
+                encoding: 'utf8',
+                timeout: 1500,
+                stdio: ['ignore', 'pipe', 'ignore'],
+              });
+              if (cmd.includes('_watch') && (cmd.includes(root) || cmd.includes(realRoot))) {
+                process.kill(wp, 'SIGTERM');
+              }
+            } catch {}
+          }
         }
       } catch {}
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });

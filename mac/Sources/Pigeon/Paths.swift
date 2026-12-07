@@ -79,6 +79,7 @@ enum Paths {
         case volumeUnmounted(volume: String, dir: String)
         case storageMoving(pid: Int32)
         case storageRecovering
+        case storageRecoveryFailed(reason: String)
 
         var errorDescription: String? {
             switch self {
@@ -88,6 +89,9 @@ enum Paths {
                 return "数据目录正在搬家中（PID \(pid)），请稍后再试。"
             case .storageRecovering:
                 return "上次数据目录搬家未完成，正在自动恢复，恢复完成前暂不写入，请稍后再试。"
+            case let .storageRecoveryFailed(reason):
+                let detail = reason.isEmpty ? "请检查新旧目录" : reason
+                return "上次数据目录搬家未完成且无法自动恢复（\(detail)）。请在接入页重试或放弃上次搬家，或运行 pigeon data move --abandon（不会删除数据文件）。"
             }
         }
     }
@@ -157,9 +161,16 @@ enum Paths {
         return Double(tv.tv_sec) * 1000.0 + Double(tv.tv_usec) / 1000.0
     }
 
-    /// 只认当前用户自己、且 PID > 1 的活进程（不把 root/系统进程的 EPERM 当成 Pigeon 活着）
+    /// 判进程是否存在：PID <= 1 一律判死；kill(pid, 0) 返回 EPERM（如沙箱拒绝发信号）时按进程存在处理，再交由启动时间比对排除复用的 PID。
+    static func pidAlive(_ pid: Int32, signalCheck: (Int32) -> (Int32, Int32) = { (Darwin.kill($0, 0), errno) }) -> Bool {
+        guard pid > 1 else { return false }
+        let (rc, err) = signalCheck(pid)
+        if rc == 0 { return true }
+        return err != ESRCH
+    }
+
     static func ownPidAlive(_ pid: Int32) -> Bool {
-        pid > 1 && Darwin.kill(pid, 0) == 0
+        pidAlive(pid)
     }
 
     static func isIgnorableDataDirEntry(_ name: String, isDefault: Bool) -> Bool {
@@ -343,12 +354,14 @@ enum Paths {
         let host = obj["host"] as? String ?? ""
         let sameHost = isSameHost(host)
         var alive = false
-        if sameHost {
+        if (obj["stopped"] as? Bool) == true {
+            alive = false
+        } else if sameHost {
             let startedAt = (obj["startedAt"] as? NSNumber)?.doubleValue ?? 0
             let updatedAt = (obj["updatedAt"] as? NSNumber)?.doubleValue ?? 0
             let boot = bootTimeMs()
             let beforeBoot = (startedAt > 0 && startedAt < boot - 2000) || (startedAt == 0 && updatedAt > 0 && updatedAt < boot - 2000)
-            if !beforeBoot && ownPidAlive(pid) {
+            if !beforeBoot && pidAlive(pid) {
                 if let actualStart = procStartTimeMs(pid) {
                     let recordedStart = (obj["pidStartAt"] as? NSNumber)?.doubleValue ?? 0
                     if recordedStart > 0 && abs(actualStart - recordedStart) > 5000 {
@@ -382,49 +395,117 @@ enum Paths {
     private static let recoveryLock = NSLock()
     nonisolated(unsafe) static var onInterruptedMove: (@Sendable () -> Void)?
     nonisolated(unsafe) private static var bgRecovering = false
-    nonisolated(unsafe) private static var lastBgRecoverAttempt = Date.distantPast
+    nonisolated(unsafe) private static var bgRecoveryFailCount = 0
+    nonisolated(unsafe) private static var bgNextRecoveryAttempt = Date.distantPast
+    nonisolated(unsafe) private static var bgLastMarkerToken = ""
+    nonisolated(unsafe) private static var failedRecoveryToken = ""
+    nonisolated(unsafe) private static var failedRecoveryReason: String? = nil
 
-    /// 发现死进程搬家标记时触发一次恢复（应用开着时走 Hub 回调，无 Hub 时后台起一次 `pigeon data storage --json`）
+    static func setRecoveryFailure(token: String, reason: String) {
+        recoveryLock.lock()
+        failedRecoveryToken = token
+        failedRecoveryReason = reason
+        recoveryLock.unlock()
+    }
+
+    static func clearRecoveryFailure() {
+        recoveryLock.lock()
+        failedRecoveryToken = ""
+        failedRecoveryReason = nil
+        bgRecoveryFailCount = 0
+        bgNextRecoveryAttempt = Date.distantPast
+        bgLastMarkerToken = ""
+        recoveryLock.unlock()
+    }
+
+    static func recoveryFailureReason(forToken token: String) -> String? {
+        recoveryLock.lock()
+        defer { recoveryLock.unlock() }
+        guard let reason = failedRecoveryReason else { return nil }
+        if !token.isEmpty && !failedRecoveryToken.isEmpty && failedRecoveryToken != token { return nil }
+        return reason
+    }
+
+    /// 发现死进程搬家标记时触发一次恢复（应用开着时走 Hub 回调，无 Hub 时后台起一次 `pigeon data storage --json`，失败后退避 30–60 秒）
     static func triggerInterruptedMoveRecovery() {
         if let cb = onInterruptedMove {
             cb()
             return
         }
+        let token = (activeStorageMove()?["token"] as? String) ?? ""
         recoveryLock.lock()
-        let shouldRun = !bgRecovering && Date().timeIntervalSince(lastBgRecoverAttempt) > 2
+        if !token.isEmpty && token != bgLastMarkerToken {
+            bgLastMarkerToken = token
+            bgRecoveryFailCount = 0
+            bgNextRecoveryAttempt = Date.distantPast
+            failedRecoveryToken = ""
+            failedRecoveryReason = nil
+        }
+        let shouldRun = !bgRecovering && Date() >= bgNextRecoveryAttempt
         if shouldRun {
             bgRecovering = true
-            lastBgRecoverAttempt = Date()
         }
         recoveryLock.unlock()
         guard shouldRun else { return }
         DispatchQueue.global(qos: .userInitiated).async {
+            var reason: String? = nil
+            var stillInterrupted = false
             defer {
                 recoveryLock.lock()
                 bgRecovering = false
+                if stillInterrupted {
+                    bgRecoveryFailCount += 1
+                    let delay: TimeInterval = bgRecoveryFailCount == 1 ? 30 : 60
+                    bgNextRecoveryAttempt = Date().addingTimeInterval(delay)
+                    failedRecoveryToken = token
+                    failedRecoveryReason = reason ?? "无法自动恢复"
+                } else {
+                    bgRecoveryFailCount = 0
+                    bgNextRecoveryAttempt = Date.distantPast
+                    failedRecoveryToken = ""
+                    failedRecoveryReason = nil
+                }
                 recoveryLock.unlock()
             }
             guard let node = Detector.which("node"),
-                  let scripts = PluginScripts.locate() else { return }
+                  let scripts = PluginScripts.locate() else {
+                stillInterrupted = hasInterruptedStorageMove()
+                return
+            }
             var env = ProcessInfo.processInfo.environment
             env["HOME"] = Paths.home.path
             if let envHome = Paths.envValue("PIGEON_HOME") { env["PIGEON_HOME"] = envHome }
-            _ = Runner.run(executable: node, arguments: [scripts.appendingPathComponent("pigeon.mjs").path, "data", "storage", "--json"],
-                           stdin: nil, environment: env, cwd: Paths.home, timeout: 60)
+            let r = Runner.run(executable: node, arguments: [scripts.appendingPathComponent("pigeon.mjs").path, "data", "storage", "--json"],
+                               stdin: nil, environment: env, cwd: Paths.home, timeout: 60)
+            stillInterrupted = hasInterruptedStorageMove()
+            if stillInterrupted,
+               let obj = (try? JSONSerialization.jsonObject(with: r.stdout)) as? [String: Any],
+               let im = obj["interruptedMove"] as? [String: Any],
+               let why = im["reason"] as? String, !why.isEmpty {
+                reason = why
+            }
         }
+    }
+
+    /// 写数据目录前统一检查搬家标记：正在搬抛出 storageMoving；死标记触发恢复，若恢复已失败过则抛 storageRecoveryFailed 而非一直报“正在自动恢复”。
+    static func checkStorageMoveForWrite() throws {
+        guard let m = activeStorageMove() else { return }
+        if (m["alive"] as? Bool) == true {
+            let pid = (m["pid"] as? NSNumber)?.int32Value ?? 0
+            throw DataDirError.storageMoving(pid: pid)
+        }
+        let token = (m["token"] as? String) ?? ""
+        triggerInterruptedMoveRecovery()
+        if let reason = recoveryFailureReason(forToken: token) {
+            throw DataDirError.storageRecoveryFailed(reason: reason)
+        }
+        throw DataDirError.storageRecovering
     }
 
     /// 写数据目录前统一调用：检查搬家标记（活着拒绝，已死触发恢复且恢复完成前拒绝写入）与外接盘挂载，建好后补 .pigeon-data 标记。
     @discardableResult
     static func ensureDataDir(_ dir: URL = Paths.dataDir) throws -> URL {
-        if let m = activeStorageMove() {
-            if (m["alive"] as? Bool) == true {
-                let pid = (m["pid"] as? NSNumber)?.int32Value ?? 0
-                throw DataDirError.storageMoving(pid: pid)
-            }
-            triggerInterruptedMoveRecovery()
-            throw DataDirError.storageRecovering
-        }
+        try checkStorageMoveForWrite()
         let normDir = normalizePath(dir.path)
         let normConfigured = normalizePath(Paths.dataDir.path)
         let target = normDir.lowercased() == normConfigured.lowercased()

@@ -261,6 +261,22 @@ function storageErrHTML(err) {
     ` : ''}
   </div>`;
 }
+function storageAbandonResHTML(res) {
+  if (!res) return '';
+  const listHTML = (dirLabel, accessible, files, err) => html`<div class="sterr-list">
+    <b>${dirLabel}</b>
+    ${!accessible
+      ? html`<p class="mut">${t('conn.storage.abandonInaccessible', { error: err || '' })}</p>`
+      : (Array.isArray(files) && files.length
+        ? html`<ul>${files.map(f => html`<li><code>${f}</code></li>`)}</ul>`
+        : html`<p class="mut">${t('conn.storage.empty')}</p>`)}
+  </div>`;
+  return html`<div class="sterr" role="status">
+    <div class="sterr-head"><p>${t('conn.storage.abandonDone')}</p><button class="ghost icon sm" type="button" data-action="storage-abandon-close" aria-label="${t('menu.close')}">${icon('x')}</button></div>
+    ${res.fromDisplay ? listHTML(t('conn.storage.abandonOldDir', { dir: res.fromDisplay }), res.fromAccessible !== false, res.inOldDir, res.fromError) : ''}
+    ${res.toDisplay ? listHTML(t('conn.storage.abandonNewDir', { dir: res.toDisplay }), res.toAccessible !== false, res.inNewDir, res.toError) : ''}
+  </div>`;
+}
 function storageSectionHTML() {
   const S = st.STORAGE || fallbackStorage();
   const cfg = srv(st, ['storage'], {}) || {};
@@ -272,15 +288,26 @@ function storageSectionHTML() {
   const backToDefault = !draft.trim() && !!cfgDataDir;
   const prog = ui.conn.storageMoveProgress || (S.moving ? { done: S.moving.done, total: S.moving.total, phase: S.moving.phase } : null);
   const moving = !!ui.conn.movingStorage || !!S.moving;
+  const im = S.interruptedMove || null;
+  const recovering = !!ui.conn.recoveringStorage;
   const movingText = prog && prog.total > 0 ? t('conn.storage.movingProgress', { done: prog.done, total: prog.total }) : t('conn.storage.moving');
   const moveLabel = moving ? movingText : backToDefault ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
-  const canMove = !moving && !S.envOverride && !S.volumeUnmounted && (draft.trim() !== cfgDataDir);
+  const canMove = !moving && !im && !S.envOverride && !S.volumeUnmounted && (draft.trim() !== cfgDataDir);
   return html`<div data-part="storage"><div class="panel storage-sec">
     <div class="cpanel howblock">
+      ${im ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.interrupted', { from: im.fromDisplay || im.from || '—', to: im.toDisplay || im.to || '—', reason: im.reason || '' })}</p>
+        <div class="stwarn-act">
+          <button class="btn sm" type="button" data-action="storage-recover" ${moving || recovering ? raw('disabled') : ''}>${recovering ? t('conn.storage.recovering') : t('conn.storage.retryRecoverBtn')}</button>
+          <button class="ghost sm" type="button" data-action="storage-abandon" ${moving || recovering ? raw('disabled') : ''}>${t('conn.storage.abandonMoveBtn')}</button>
+          <small class="mut">${t('conn.storage.abandonNote')}</small>
+        </div>
+      </div>` : ''}
+      ${storageAbandonResHTML(ui.conn.storageAbandonRes)}
       ${S.volumeUnmounted ? html`<div class="stwarn" role="alert">
         <p class="bad">${t('conn.storage.volumeUnmounted', { volume: S.volume || '', dir: S.dataDirDisplay })}</p>
         <div class="stwarn-act">
-          <button class="btn sm" type="button" data-action="storage-reset-default" ${moving ? raw('disabled') : ''}>${t('conn.storage.resetDefaultBtn')}</button>
+          <button class="btn sm" type="button" data-action="storage-reset-default" ${moving || !!im ? raw('disabled') : ''}>${t('conn.storage.resetDefaultBtn')}</button>
           <small class="mut">${t('conn.storage.resetDefaultNote', { volume: S.volume || '' })}</small>
         </div>
       </div>` : ''}
@@ -291,7 +318,7 @@ function storageSectionHTML() {
       ${lb(t('conn.storage.dataDir'), t('conn.storage.dataDirTip'))}
       <span class="stcol">
         <span class="stmove">
-          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving ? raw('disabled') : ''}>
+          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving || !!im ? raw('disabled') : ''}>
           <button class="btn sm" type="button" data-action="storage-move" ${canMove ? '' : raw('disabled')}>${moveLabel}</button>
         </span>
         ${moving ? html`<small class="mut" role="status">${movingText}</small>` : ''}
@@ -701,7 +728,7 @@ export function mountConn(main) {
     // 确认框打开时把焦点放到主按钮上
     store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], ch => { part(main, 'rm', rmHTML()); if (store.touched(ch, 'ui.conn.rm')) $('[data-focus="rm-ok"]', main)?.focus(); }),
     store.on(['DEV', 'paused', 'SUB', 'ui.conn.plan', 'ui.conn.mp', 'ui.conn.open', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP', 'STORAGE'], agents),
-    store.on(['STORAGE', 'SRV', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr'], storage),
+    store.on(['STORAGE', 'SRV', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr', 'ui.conn.recoveringStorage', 'ui.conn.storageAbandonRes'], storage),
     store.on(['CHG', 'ui.conn.chg', 'DEV', 'STORAGE'], chg),
     store.on(['ui.conn.add', 'DEV'], agsheet),
     store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
@@ -787,11 +814,43 @@ export function initConn(s) {
       const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
       if (btn) {
         const draft = el.value.trim();
-        btn.disabled = !!ui.conn.movingStorage || !!S.moving || !!S.envOverride || !!S.volumeUnmounted || draft === cfgDataDir;
+        btn.disabled = !!ui.conn.movingStorage || !!S.moving || !!S.interruptedMove || !!S.envOverride || !!S.volumeUnmounted || draft === cfgDataDir;
         btn.textContent = !draft && cfgDataDir ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
       }
     }, 'input'],
     'storage-err-close': () => { store.set('ui.conn.storageMoveErr', null); },
+    'storage-abandon-close': () => { store.set('ui.conn.storageAbandonRes', null); },
+    'storage-recover': () => {
+      if (!store.recoverStorageMove || ui.conn.recoveringStorage || ui.conn.movingStorage) return;
+      store.set('ui.conn.recoveringStorage', true);
+      after(Promise.resolve(store.recoverStorageMove()).then(r => {
+        store.set('ui.conn.recoveringStorage', false);
+        if (r && r.recovered) {
+          store.set('ui.conn.storageMoveErr', null);
+          return t('conn.storage.recoverSuccess');
+        }
+        return t('conn.storage.recoverFailed', { reason: r?.error || '' });
+      }, e => {
+        store.set('ui.conn.recoveringStorage', false);
+        throw e;
+      }), msg => { if (msg) toast(msg); });
+    },
+    'storage-abandon': () => {
+      if (!store.abandonStorageMove || ui.conn.recoveringStorage || ui.conn.movingStorage) return;
+      store.set('ui.conn.recoveringStorage', true);
+      after(Promise.resolve(store.abandonStorageMove()).then(r => {
+        store.set('ui.conn.recoveringStorage', false);
+        if (r && r.ok) {
+          store.set('ui.conn.storageAbandonRes', r);
+          store.set('ui.conn.storageMoveErr', null);
+          return t('conn.storage.abandonDone');
+        }
+        throw new Error(r?.error || t('conn.storage.moveFailed'));
+      }, e => {
+        store.set('ui.conn.recoveringStorage', false);
+        throw e;
+      }), msg => { if (msg) toast(msg); });
+    },
     'storage-reset-default': () => {
       if (!store.resetStorageDir || ui.conn.movingStorage) return;
       const vol = st.STORAGE?.volume || '';

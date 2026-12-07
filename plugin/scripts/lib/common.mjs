@@ -33,16 +33,25 @@ export function procStartTimeMs(pid) {
     const out = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(n)], {
       encoding: 'utf8',
       timeout: 1500,
-      env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+      env: { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' },
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
     if (!out) return 0;
-    const ms = Date.parse(out);
+    const ms = Date.parse(`${out} UTC`);
     return Number.isFinite(ms) ? ms : 0;
   } catch {
     return 0;
   }
 }
+
+// 搬家清单：只搬 Pigeon 的数据和台账；入口脚本（pigeon-mcp、codex-hook.sh）固定留在 ~/.pigeon/ 不跟着搬
+export const PIGEON_ENTRIES = [
+  'journal.json', 'lofts.json', 'dispatch.json', 'mcp-seen.json', 'reads.jsonl',
+  'bodies', 'answers', 'trails', 'runs', 'changes', 'tmp', 'models',
+];
+
+// 随数据一起搬走的坏文件留底（journal.json.bad-*、lofts.json.bad-*）
+export const isPigeonBackupFile = name => /^(journal|lofts)\.json\.bad-/.test(String(name || ''));
 
 export function isIgnorableDataDirEntry(name, { isDefault = false } = {}) {
   const s = String(name || '');
@@ -444,7 +453,7 @@ export const isBand = s => /^b-[0-9a-f]{10}$/.test(String(s || ''));
 
 /* ---------- 参数 ---------- */
 // --k v / --k=v / --flag / -n 20 / -- 后面整体算正文。flags 里列的键永远是开关，不吃后面的参数。
-export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin', 'force', 'probe', 'default'];
+export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin', 'force', 'probe', 'default', 'abandon'];
 export function parseArgs(argv, flags = BOOL_FLAGS) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -638,11 +647,23 @@ export async function patchSettings(mutate, { moveToken = '', timeoutMs } = {}) 
     mutate(raw);
     const curDataDir = String(before?.storage?.dataDir || '').trim();
     const nextDataDir = String(raw?.storage?.dataDir || '').trim();
-    if (curDataDir !== nextDataDir) {
+    if (moveToken) {
       const m = readMovingMarker();
-      const tokenValid = !!(m && m.phase === 'saving_settings' && moveToken && m.token === moveToken);
-      if (m && m.alive && !tokenValid) {
-        return { ok: false, explicitRejection: true, where: target, error: '数据目录正在搬家中，不能同时修改 storage.dataDir。' };
+      const tokenValid = !!(m && m.alive && m.phase === 'saving_settings' && m.token === moveToken);
+      if (!tokenValid) {
+        return { ok: false, explicitRejection: true, where: target, error: '搬家提交令牌已失效或阶段不匹配，已拒绝修改设置。' };
+      }
+    } else if (curDataDir !== nextDataDir) {
+      const m = readMovingMarker();
+      if (m) {
+        return {
+          ok: false,
+          explicitRejection: true,
+          where: target,
+          error: m.alive
+            ? '数据目录正在搬家中，不能同时修改 storage.dataDir。'
+            : '上次数据目录搬家未完成且尚未恢复，请先恢复或运行 pigeon data move --abandon 后再修改 storage.dataDir。',
+        };
       }
     }
     const err = checkStoragePatch(before, raw);
@@ -674,10 +695,18 @@ export function readJson(file, fallback) {
 export function readMovingMarker() {
   const f = movingMarkerFile();
   let st;
-  try { st = fs.lstatSync(f); } catch { return null; }
+  try { st = fs.lstatSync(f); } catch (e) {
+    if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return null;
+    return { corrupt: true, ioError: true, alive: true, file: f, mtimeMs: Date.now(), error: e?.message || String(e) };
+  }
   if (!st.isFile()) return null;
+  let text = '';
+  try { text = fs.readFileSync(f, 'utf8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return null;
+    return { corrupt: true, ioError: true, alive: true, file: f, mtimeMs: st.mtimeMs, error: e?.message || String(e) };
+  }
   let data = null;
-  try { data = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {
+  try { data = JSON.parse(text); } catch {
     return { corrupt: true, alive: (Date.now() - st.mtimeMs) < 5000, file: f, mtimeMs: st.mtimeMs };
   }
   if (!data || typeof data !== 'object') {
@@ -685,7 +714,9 @@ export function readMovingMarker() {
   }
   const sameHost = isSameHost(data.host);
   let alive = false;
-  if (sameHost) {
+  if (data.stopped === true) {
+    alive = false;
+  } else if (sameHost) {
     const pid = Number(data.pid);
     const startedAt = Number(data.startedAt) || 0;
     const updatedAt = Number(data.updatedAt) || 0;
@@ -703,6 +734,7 @@ export function readMovingMarker() {
           alive = true;
         }
       } else {
+        // 拿不准是死是活时按活处理，绝不误触发恢复
         alive = true;
       }
     }
@@ -712,7 +744,7 @@ export function readMovingMarker() {
   return { ...data, alive, file: f, mtimeMs: st.mtimeMs };
 }
 
-function safeMovingLogPath(entryRoot, logFile) {
+export function safeMovingLogPath(entryRoot, logFile) {
   const name = String(logFile || '').trim();
   if (!name || path.basename(name) !== name || !/^\.pigeon-moving-[a-z0-9]+\.log$/.test(name)) return '';
   return path.join(entryRoot, name);
@@ -732,11 +764,16 @@ export function removeMovingMarkerIfToken(file, expectedToken, { logFile = '' } 
   }
 }
 
-function readMovingLog(entryRoot, logFile) {
+export function readMovingLog(entryRoot, logFile) {
+  if (!logFile) return { hasPlan: false, missing: true, noLogFile: true, badLines: 0, planned: [], done: [], unmatchedBegin: [] };
   const full = safeMovingLogPath(entryRoot, logFile);
-  if (!full) return { planned: [], done: [], unmatchedBegin: [] };
+  if (!full) return { hasPlan: false, missing: true, badLines: 0, planned: [], done: [], unmatchedBegin: [], error: '搬家日志路径无效' };
   let text = '';
-  try { text = fs.readFileSync(full, 'utf8'); } catch { return { planned: [], done: [], unmatchedBegin: [] }; }
+  try { text = fs.readFileSync(full, 'utf8'); } catch (e) {
+    return { hasPlan: false, missing: true, badLines: 0, planned: [], done: [], unmatchedBegin: [], error: e.message };
+  }
+  let hasPlan = false;
+  let badLines = 0;
   const planned = [];
   const done = [];
   const doneSet = new Set();
@@ -745,10 +782,11 @@ function readMovingLog(entryRoot, logFile) {
     const s = line.trim();
     if (!s) continue;
     let obj;
-    try { obj = JSON.parse(s); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
-    if (obj.op === 'plan' && Array.isArray(obj.files)) {
-      for (const rel of obj.files) if (typeof rel === 'string' && rel) planned.push(rel);
+    try { obj = JSON.parse(s); } catch { badLines++; continue; }
+    if (!obj || typeof obj !== 'object') { badLines++; continue; }
+    if (obj.op === 'plan' && Array.isArray(obj.files) && obj.files.every(x => typeof x === 'string' && x)) {
+      hasPlan = true;
+      for (const rel of obj.files) planned.push(rel);
     } else if (obj.op === 'begin' && typeof obj.rel === 'string' && obj.rel) {
       begun.push(obj.rel);
     } else if (obj.op === 'done' && typeof obj.rel === 'string' && obj.rel) {
@@ -757,7 +795,40 @@ function readMovingLog(entryRoot, logFile) {
     }
   }
   const unmatchedBegin = begun.filter(rel => !doneSet.has(rel));
-  return { planned, done, unmatchedBegin };
+  return { hasPlan, missing: false, badLines, planned, done, unmatchedBegin };
+}
+
+export function collectManifestFiles(rootDir) {
+  const files = [];
+  const errors = [];
+  let topNames;
+  try {
+    topNames = fs.readdirSync(rootDir);
+  } catch (e) {
+    return { ok: false, files: [], errors: [`无法扫描目录（${rootDir}）：${e.message}`] };
+  }
+  const entrySet = new Set(PIGEON_ENTRIES);
+  const roots = topNames.filter(n => entrySet.has(n) || isPigeonBackupFile(n));
+  const walk = rel => {
+    const full = path.join(rootDir, rel);
+    let st;
+    try { st = fs.lstatSync(full); } catch (e) {
+      if (e && e.code !== 'ENOENT') errors.push(`${rel}: ${e.message}`);
+      return;
+    }
+    if (st.isDirectory() && !st.isSymbolicLink()) {
+      let names;
+      try { names = fs.readdirSync(full); } catch (e) {
+        errors.push(`${rel}: ${e.message}`);
+        return;
+      }
+      for (const n of names) walk(path.join(rel, n));
+      return;
+    }
+    files.push(rel);
+  };
+  for (const name of roots) walk(name);
+  return { ok: errors.length === 0, files, errors };
 }
 
 function pathExistsLstat(p) {
@@ -817,7 +888,7 @@ function pruneEmptyDirsLocal(dir) {
   } catch {}
 }
 
-function cleanDeadLocksInDir(dir, deadPid) {
+export function cleanDeadLocksInDir(dir, deadPid) {
   if (!dir || !fs.existsSync(dir)) return;
   for (const base of ['journal.json.lock', 'lofts.json.lock', 'running.lock']) {
     const lock = path.join(dir, base);
@@ -848,7 +919,7 @@ function cleanPartialMoveTemps(dstCur) {
 // - 可达性前置检查：需要搬回文件时先确认新旧目录都已挂载且可读写，够不着则保留标记、报清楚错、什么都不动。
 // - 完整搬回：已搬清单 + 追加日志 + current（目标在、源不在的半路改名文件）一并搬回；两边都有同名文件时绝不删除，改名留底并报告。
 // - 未完全成功时保留标记，由 waitIfStorageMoving 抛 StorageMovingError 阻止写入。
-export function recoverInterruptedMoveSync({ quiet = false } = {}) {
+export function recoverInterruptedMoveSync({ quiet = false, waitForLock = true } = {}) {
   const initial = readMovingMarker();
   if (!initial || initial.alive) return { recovered: false, active: !!initial, errors: [], conflicts: [] };
   const lockBase = initial.file + '.recover';
@@ -859,6 +930,9 @@ export function recoverInterruptedMoveSync({ quiet = false } = {}) {
       if (m.alive) return { recovered: false, active: true, errors: [], conflicts: [] };
       const f = m.file;
       if (m.corrupt) {
+        if (m.ioError) {
+          return { recovered: false, blocked: true, action: 'blocked_io', rolledBack: 0, errors: [m.error || '无法读取搬家标记'], conflicts: [] };
+        }
         try {
           const st = fs.lstatSync(f);
           if (st.mtimeMs === m.mtimeMs) fs.rmSync(f, { force: true });
@@ -907,15 +981,32 @@ export function recoverInterruptedMoveSync({ quiet = false } = {}) {
       if (m.current) addCand(m.current);
       for (const rel of log.planned) addCand(rel);
 
-      const mayHaveMoved = candOrdered.length > 0
-        || ['moving', 'saving_settings', 'verifying_settings', 'rolling_back'].includes(m.phase);
+      const activeMovePhase = ['moving', 'saving_settings', 'verifying_settings', 'rolling_back'].includes(m.phase);
+      const hasLegacyInline = !m.logFile && ((Array.isArray(m.moved) && (m.moved.length > 0 || (Number(m.total) || 0) === 0)) || !!m.current);
+      const planMissing = activeMovePhase && !log.hasPlan && !hasLegacyInline;
+      const mayHaveMoved = candOrdered.length > 0 || activeMovePhase;
 
-      // 恢复之前先确认新旧目录都够得着；够不着就保留标记、报清楚错，什么都不动
+      // 恢复之前先确认新旧目录都够得着；
+      // 新目录不存在而它所在的卷挂着：里面不可能有文件，直接清掉标记照旧目录继续
       if (from && to && mayHaveMoved) {
         const fromCheck = checkDirAccessible(from, '旧数据');
         if (!fromCheck.ok) {
           if (!quiet) process.stderr.write(`Pigeon 发现上次数据目录搬家未完成，但${fromCheck.error}；已保留恢复标记，未改动任何文件。\n`);
           return { recovered: false, blocked: true, action: 'blocked', rolledBack: 0, errors: [fromCheck.error], conflicts: [], from, to };
+        }
+        const toVol = checkVolumeMounted(to);
+        if (!toVol.ok) {
+          const msg = volumeUnmountedMessage(toVol.volume, to);
+          if (!quiet) process.stderr.write(`Pigeon 发现上次数据目录搬家未完成，但${msg}；已保留恢复标记，未改动任何文件。\n`);
+          return { recovered: false, blocked: true, action: 'blocked', rolledBack: 0, errors: [msg], conflicts: [], from, to };
+        }
+        let toMissing = false;
+        try { fs.lstatSync(to); } catch (e) { if (e && e.code === 'ENOENT') toMissing = true; }
+        if (toMissing) {
+          cleanDeadLocksInDir(from, deadPid);
+          removeMovingMarkerIfToken(f, m.token, { logFile: m.logFile });
+          if (!quiet) process.stderr.write(`Pigeon 发现上次数据目录搬家未完成，但新目录已不存在（${to}），已清理搬家标记并继续使用旧目录。\n`);
+          return { recovered: true, action: 'cleaned_missing_target', rolledBack: 0, errors: [], conflicts: [], from, to };
         }
         const toCheck = checkDirAccessible(to, '新数据');
         if (!toCheck.ok) {
@@ -937,12 +1028,26 @@ export function recoverInterruptedMoveSync({ quiet = false } = {}) {
           if (pathExistsLstat(srcCur)) cleanPartialMoveTemps(dstCur);
         }
 
+        const knownFromRecord = new Set(candOrdered);
+        if (planMissing) {
+          // 读不到完整计划时不猜：照搬家清单扫描新目录里“目标在、源不在”的项并搬回；做不到就保留标记报错
+          const scan = collectManifestFiles(to);
+          if (scan.errors.length > 0) {
+            errors.push(...scan.errors);
+          }
+          for (const rel of scan.files) addCand(rel);
+        }
+
         for (let i = candOrdered.length - 1; i >= 0; i--) {
           const rel = candOrdered[i];
           const src = path.join(from, rel);
           const dst = path.join(to, rel);
           if (!pathExistsLstat(dst)) continue;
           if (pathExistsLstat(src)) {
+            if (planMissing && !knownFromRecord.has(rel)) {
+              errors.push(`${rel}（搬家计划缺失或损坏，且新旧目录均有同名文件，无法自动判断）`);
+              continue;
+            }
             // 两边都有同名文件：绝不删除任何一份，把目标侧副本改名留底到旧目录旁边并报告
             const backup = uniqueConflictBackupPath(src);
             try {
@@ -995,8 +1100,8 @@ export function recoverInterruptedMoveSync({ quiet = false } = {}) {
           process.stderr.write(`Pigeon 发现上次数据目录搬家未完成，自动搬回 ${rolledBack} 个文件，仍有部分未能搬回（标记已保留）：${errors.join('; ')}\n`);
         }
       }
-      return { recovered: errors.length === 0, action: 'rolled_back', rolledBack, errors, conflicts, from, to };
-    });
+      return { recovered: errors.length === 0, action: planMissing ? 'rolled_back_manifest' : 'rolled_back', rolledBack, errors, conflicts, from, to };
+    }, { tries: waitForLock ? LOCK_TRIES : 0 });
   } catch (e) {
     if (e instanceof LockBusy) return { recovered: false, busy: true, active: true, errors: [], conflicts: [] };
     return { recovered: false, errors: [e.message], conflicts: [] };
@@ -1015,7 +1120,7 @@ export async function waitIfStorageMoving({ maxWaitMs, stepMs = 50 } = {}) {
     const m = readMovingMarker();
     if (!m) return;
     if (!m.alive) {
-      const rec = recoverInterruptedMoveSync();
+      const rec = recoverInterruptedMoveSync({ waitForLock: false });
       if (rec.recovered) continue;
       if (rec.busy) {
         if (Date.now() >= deadline) {
@@ -1024,7 +1129,7 @@ export async function waitIfStorageMoving({ maxWaitMs, stepMs = 50 } = {}) {
         await sleep(stepMs);
         continue;
       }
-      throw new StorageMovingError(`上次数据目录搬家未完成且自动恢复失败：${(rec.errors || []).join('; ') || '请检查新旧目录后重试'}。本次写入已取消。`);
+      throw new StorageMovingError(`上次数据目录搬家未完成且无法自动恢复（${(rec.errors || []).join('; ') || '请检查新旧目录'}）。请检查新旧目录后重试，或运行 pigeon data move --abandon 放弃上次搬家（不会删除数据文件）。本次写入已取消。`);
     }
     if (Date.now() >= deadline) {
       throw new StorageMovingError(`数据目录正在搬家（PID ${m.pid}），等待超时，本次写入已取消。`);
@@ -1040,7 +1145,7 @@ export function waitIfStorageMovingSync({ maxWaitMs, stepMs = 50 } = {}) {
     const m = readMovingMarker();
     if (!m) return;
     if (!m.alive) {
-      const rec = recoverInterruptedMoveSync();
+      const rec = recoverInterruptedMoveSync({ waitForLock: false });
       if (rec.recovered) continue;
       if (rec.busy) {
         if (Date.now() >= deadline) {
@@ -1049,7 +1154,7 @@ export function waitIfStorageMovingSync({ maxWaitMs, stepMs = 50 } = {}) {
         Atomics.wait(nap, 0, 0, stepMs);
         continue;
       }
-      throw new StorageMovingError(`上次数据目录搬家未完成且自动恢复失败：${(rec.errors || []).join('; ') || '请检查新旧目录后重试'}。本次写入已取消。`);
+      throw new StorageMovingError(`上次数据目录搬家未完成且无法自动恢复（${(rec.errors || []).join('; ') || '请检查新旧目录'}）。请检查新旧目录后重试，或运行 pigeon data move --abandon 放弃上次搬家（不会删除数据文件）。本次写入已取消。`);
     }
     if (Date.now() >= deadline) {
       throw new StorageMovingError(`数据目录正在搬家（PID ${m.pid}），等待超时，本次写入已取消。`);
@@ -1082,7 +1187,7 @@ function ownerDead(dir, o) {
 }
 const tmpName = lock => `${lock}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
 function tryLock(lock) {
-  if (!fs.existsSync(lock)) {
+  const attemptAcquire = () => {
     const token = crypto.randomBytes(8).toString('hex'), tmp = tmpName(lock);
     fs.mkdirSync(tmp);
     try {
@@ -1090,18 +1195,31 @@ function tryLock(lock) {
       // 改名到已经存在、里面有东西的目录会失败：说明刚被别人拿走了
       try { fs.renameSync(tmp, lock); return token; } catch (e) { if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(e.code)) throw e; }
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    return '';
+  };
+  if (!fs.existsSync(lock)) {
+    const token = attemptAcquire();
+    if (token) return token;
   }
   const o = readOwner(lock);
   if (ownerDead(lock, o)) {
     // 挪走再看：挪走的确实是刚才判死的那把才删；挪错了（这期间别人刚拿到）就放回去
     const gone = tmpName(lock) + '.stale';
+    let cleaned = false;
     try {
       fs.renameSync(lock, gone);
       const g = readOwner(gone);
-      if ((g && o && g.token === o.token) || (!g && !o)) fs.rmSync(gone, { recursive: true, force: true });
+      if ((g && o && g.token === o.token) || (!g && !o)) {
+        fs.rmSync(gone, { recursive: true, force: true });
+        cleaned = true;
+      }
       // 挪错了：放回去；放不回去（又有人刚拿到）也不能删——那可能是别人正在用的锁，改名留在一边，不再参与判断
       else { try { fs.renameSync(gone, lock); } catch { try { fs.renameSync(gone, gone + '.orphan'); } catch {} } }
     } catch {}
+    if (cleaned && !fs.existsSync(lock)) {
+      const token = attemptAcquire();
+      if (token) return token;
+    }
   }
   return '';
 }
@@ -1125,7 +1243,7 @@ export async function withLock(file, fn) {
   try { return await fn(); } finally { unlock(lock, token); }
 }
 // 同步版：等锁时用 Atomics.wait 停住整个事件循环（最多约 10 秒）。只在没有子进程输出要接、没有定时器要跑的地方用
-export function withLockSync(file, fn) {
+export function withLockSync(file, fn, { tries = LOCK_TRIES } = {}) {
   const dir = path.dirname(file);
   const vol = checkVolumeMounted(dir);
   if (!vol.ok) throw new DataDirUnavailableError(volumeUnmountedMessage(vol.volume, dir), { ...vol, dir });
@@ -1133,7 +1251,7 @@ export function withLockSync(file, fn) {
   fs.mkdirSync(dir, { recursive: true });
   const nap = new Int32Array(new SharedArrayBuffer(4));
   let token = '';
-  for (let i = 0; !(token = tryLock(lock)); i++) { if (i > LOCK_TRIES) throw new LockBusy(busyMsg(lock)); Atomics.wait(nap, 0, 0, LOCK_STEP); }
+  for (let i = 0; !(token = tryLock(lock)); i++) { if (i >= tries) throw new LockBusy(busyMsg(lock)); Atomics.wait(nap, 0, 0, LOCK_STEP); }
   try { return fn(); } finally { unlock(lock, token); }
 }
 
@@ -1181,7 +1299,14 @@ export function codexAppRunning() {
 export function pidAlive(pid) {
   const n = Number(pid);
   if (!Number.isInteger(n) || n <= 1) return false;
-  try { process.kill(n, 0); return true; } catch { return false; }
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (e) {
+    if (e && e.code === 'ESRCH') return false;
+    // EPERM（如沙箱拒绝发信号）等拿不准是死是活时按进程存在处理，再交由启动时间比对排除复用的 PID
+    return true;
+  }
 }
 
 const SENDER_AGENTS = {

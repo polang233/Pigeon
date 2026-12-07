@@ -115,18 +115,45 @@ extension Hub {
         }
     }
 
-    /// 发现上次搬家进程中途退出留下死标记时触发一次 `pigeon data storage` 自动搬回并清锁；正在恢复时不重复触发
-    func recoverInterruptedMoveIfNeeded() {
-        guard !storageRecovering, !storageMove.running, Paths.hasInterruptedStorageMove() else { return }
-        guard Date().timeIntervalSince(lastRecoveryAttempt) >= 2 else { return }
+    /// 发现上次搬家进程中途退出留下死标记时触发一次 `pigeon data storage` 自动搬回并清锁；
+    /// 恢复失败后退避 30 秒 → 60 秒再试，不每 2 秒起一次 node 进程，并记下失败原因让写入接口报清楚错。
+    func recoverInterruptedMoveIfNeeded(force: Bool = false) {
+        guard !storageRecovering, !storageMove.running,
+              let marker = Paths.activeStorageMove(),
+              (marker["alive"] as? Bool) != true else { return }
+        let token = (marker["token"] as? String) ?? ""
+        if !token.isEmpty && token != lastRecoveryMarkerToken {
+            lastRecoveryMarkerToken = token
+            recoveryFailCount = 0
+            nextRecoveryAttempt = Date.distantPast
+            Paths.clearRecoveryFailure()
+        }
+        if !force {
+            guard Date() >= nextRecoveryAttempt else { return }
+        }
         storageRecovering = true
         lastRecoveryAttempt = Date()
-        performPigeonJSON(["data", "storage"], timeout: 0) { [weak self] _, _ in
+        performPigeonJSON(["data", "storage"], timeout: 0) { [weak self] _, body in
             guard let self else { return }
             self.storageRecovering = false
             if !Paths.hasInterruptedStorageMove() {
+                self.recoveryFailCount = 0
+                self.nextRecoveryAttempt = Date.distantPast
+                self.lastRecoveryMarkerToken = ""
+                Paths.clearRecoveryFailure()
                 self.scheduleLoftsPush()
                 self.syncDispatchFileIfNeeded()
+            } else {
+                var reason = ""
+                if let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                   let im = obj["interruptedMove"] as? [String: Any],
+                   let why = im["reason"] as? String {
+                    reason = why
+                }
+                self.recoveryFailCount += 1
+                let delay: TimeInterval = self.recoveryFailCount == 1 ? 30 : 60
+                self.nextRecoveryAttempt = Date().addingTimeInterval(delay)
+                Paths.setRecoveryFailure(token: token, reason: reason.isEmpty ? "无法自动恢复" : reason)
             }
         }
     }
@@ -239,6 +266,58 @@ extension Hub {
         }
         performPigeonJSON(["data", "use-default"]) { [weak self] status, body in
             self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+        }
+    }
+
+    /// POST /api/storage/recover：用户手动点“再试一次”恢复上次中断的搬家（立即尝试，不受退避限制）。
+    func handleStorageRecover(conn: HTTPConnection, keepAlive: Bool) {
+        if storageMove.running || Paths.isStorageMoving() {
+            return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": tr("agentsApi.storageMove.inProgress")]), keepAlive: keepAlive)
+        }
+        nextRecoveryAttempt = Date.distantPast
+        let token = (Paths.activeStorageMove()?["token"] as? String) ?? ""
+        performPigeonJSON(["data", "storage"], timeout: 0) { [weak self] status, body in
+            guard let self else { return }
+            guard status == 200, let snap = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
+                return self.respondStatus(conn, status, body, keepAlive: keepAlive)
+            }
+            if let im = snap["interruptedMove"] as? [String: Any] {
+                let reason = (im["reason"] as? String) ?? "无法自动恢复"
+                self.recoveryFailCount = max(1, self.recoveryFailCount + 1)
+                let delay: TimeInterval = self.recoveryFailCount == 1 ? 30 : 60
+                self.nextRecoveryAttempt = Date().addingTimeInterval(delay)
+                Paths.setRecoveryFailure(token: token, reason: reason)
+                let out: [String: Any] = ["ok": true, "recovered": false, "error": reason, "storage": snap]
+                self.respondStatus(conn, 200, Self.jsonData(out), keepAlive: keepAlive)
+            } else {
+                self.recoveryFailCount = 0
+                self.nextRecoveryAttempt = Date.distantPast
+                self.lastRecoveryMarkerToken = ""
+                Paths.clearRecoveryFailure()
+                self.scheduleLoftsPush()
+                self.syncDispatchFileIfNeeded()
+                let out: [String: Any] = ["ok": true, "recovered": true, "storage": snap]
+                self.respondStatus(conn, 200, Self.jsonData(out), keepAlive: keepAlive)
+            }
+        }
+    }
+
+    /// POST /api/storage/abandon：放弃上次中断且未恢复的搬家（只清标记和日志、不删任何数据文件，列出各目录文件）。
+    func handleStorageAbandon(conn: HTTPConnection, keepAlive: Bool) {
+        if storageMove.running || Paths.isStorageMoving() {
+            return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": tr("agentsApi.storageMove.inProgress")]), keepAlive: keepAlive)
+        }
+        performPigeonJSON(["data", "move", "--abandon"]) { [weak self] status, body in
+            guard let self else { return }
+            if status == 200 {
+                self.recoveryFailCount = 0
+                self.nextRecoveryAttempt = Date.distantPast
+                self.lastRecoveryMarkerToken = ""
+                Paths.clearRecoveryFailure()
+                self.scheduleLoftsPush()
+                self.syncDispatchFileIfNeeded()
+            }
+            self.respondStatus(conn, status, body, keepAlive: keepAlive)
         }
     }
 

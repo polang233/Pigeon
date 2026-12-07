@@ -278,13 +278,12 @@ extension Hub {
             guard let agy = Self.agyPath() else { return completion(400, fail(400, tr("send.err.noAgy")).1) }
             guard let script = Self.agyTerminalScript(session: req["session"] as? String ?? "", cwd: req["cwd"] as? String ?? "", agy: agy) else { return completion(400, fail(400, "对话 id 里有不能用的字符").1) }
             let dir = Paths.tmpDir, file = dir.appendingPathComponent("agy-resume.command")
-            if let m = Paths.activeStorageMove() {
-                if (m["alive"] as? Bool) == true {
-                    let pid = (m["pid"] as? NSNumber)?.int32Value ?? 0
-                    return completion(409, fail(409, Paths.DataDirError.storageMoving(pid: pid).localizedDescription).1)
-                }
-                Paths.triggerInterruptedMoveRecovery()
-                return completion(409, fail(409, Paths.DataDirError.storageRecovering.localizedDescription).1)
+            do {
+                try Paths.checkStorageMoveForWrite()
+            } catch let e as Paths.DataDirError {
+                return completion(409, fail(409, e.localizedDescription).1)
+            } catch {
+                return completion(409, fail(409, error.localizedDescription).1)
             }
             if let vol = Paths.unmountedVolume(of: dir) {
                 return completion(503, fail(503, Paths.DataDirError.volumeUnmounted(volume: vol, dir: dir.path).localizedDescription).1)

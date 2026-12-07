@@ -310,6 +310,16 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       emit('SRV', 'STORAGE');
       return { ok: true, dataDir: '', defaultDataDirDisplay: '~/.pigeon', volume: '' };
     },
+    recoverStorageMove() {
+      st.STORAGE = buildDemoStorage();
+      emit('STORAGE');
+      return { ok: true, recovered: true, storage: st.STORAGE };
+    },
+    abandonStorageMove() {
+      st.STORAGE = buildDemoStorage();
+      emit('STORAGE');
+      return { ok: true, abandoned: true, fromDisplay: '~/.pigeon', toDisplay: '', inOldDir: [], inNewDir: [], fromAccessible: true, toAccessible: true };
+    },
     setMcp(client, enable) {
       const M = st.MCP || (st.MCP = { clients: {} }); M.clients = { ...M.clients, [client]: { ...(M.clients?.[client] || {}), installed: !!enable } };
       emit('DEV'); return t(enable ? 'demo.mcp.enabled' : 'demo.mcp.disabled', { name: AG[client === 'deepseek' ? 'dsh' : client]?.name || client });

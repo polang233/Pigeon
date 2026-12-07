@@ -7,23 +7,18 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   homeDir, entryDir, pigeonDir, tmpDir, storageConfig, validateStorageDir, dataDirState,
-  readSettingsFile, readJson, patchSettings, withLock, pidAlive, CODEX_DEFAULTS,
+  readSettingsFile, readJson, patchSettings, withLock, withLockSync, LockBusy, pidAlive, CODEX_DEFAULTS,
   DATA_MARKER_FILE, MOVED_MARKER_FILE, movingMarkerFile, readMovingMarker,
   recoverInterruptedMoveSync, writeDataMarker, writeMovedMarker, removeMovedMarker,
   hasDataMarker, isLegacyDefaultDataDir, localHostname, procStartTimeMs,
-  removeMovingMarkerIfToken, request,
+  removeMovingMarkerIfToken, request, PIGEON_ENTRIES, isPigeonBackupFile,
+  readMovingLog, collectManifestFiles, cleanDeadLocksInDir,
+  checkVolumeMounted, volumeUnmountedMessage,
 } from './common.mjs';
 import { familyOf, canonId, isCustomId, tilde, expand } from './catalog.mjs';
 import { t } from './i18n.mjs';
 
-// 搬家清单：只搬 Pigeon 的数据和台账；入口脚本（pigeon-mcp、codex-hook.sh）固定留在 ~/.pigeon/ 不跟着搬
-export const PIGEON_ENTRIES = [
-  'journal.json', 'lofts.json', 'dispatch.json', 'mcp-seen.json', 'reads.jsonl',
-  'bodies', 'answers', 'trails', 'runs', 'changes', 'tmp', 'models',
-];
-
-// 随数据一起搬走的坏文件留底（journal.json.bad-*、lofts.json.bad-*）
-export const isPigeonBackupFile = name => /^(journal|lofts)\.json\.bad-/.test(String(name || ''));
+export { PIGEON_ENTRIES, isPigeonBackupFile };
 
 // Pigeon 留在数据目录里的锁与原子写临时文件（清理时顺带删，搬家收尾时清掉残留）
 export const isPigeonLockOrTemp = name => {
@@ -107,7 +102,7 @@ function imageStats(dataDir, imageDir) {
 }
 
 export function storageSnapshot(raw = readSettingsFile().raw) {
-  recoverInterruptedMoveSync();
+  const rec = recoverInterruptedMoveSync();
   const cfg = storageConfig(raw);
   const state = dataDirState(raw);
   const dataDir = state.dir;
@@ -156,6 +151,19 @@ export function storageSnapshot(raw = readSettingsFile().raw) {
     toDisplay: mv.to ? tilde(mv.to) : '',
   } : null;
 
+  const interruptedMove = mv && !mv.alive ? {
+    pid: Number(mv.pid) || 0,
+    startedAt: Number(mv.startedAt) || 0,
+    updatedAt: Number(mv.updatedAt) || 0,
+    phase: mv.phase || 'moving',
+    from: mv.from ? path.resolve(mv.from) : '',
+    to: mv.to ? path.resolve(mv.to) : '',
+    fromDisplay: mv.from ? tilde(path.resolve(mv.from)) : '',
+    toDisplay: mv.to ? tilde(path.resolve(mv.to)) : '',
+    reason: (rec?.errors && rec.errors.length ? rec.errors.join('; ') : '') || mv.lastError || t('cli.storage.move.recoverUnknown'),
+    corrupt: !!mv.corrupt,
+  } : null;
+
   return {
     ok: true,
     dataDir,
@@ -167,6 +175,7 @@ export function storageSnapshot(raw = readSettingsFile().raw) {
     volumeUnmounted: state.unmounted,
     ...(state.unmounted ? { volume: state.volume, mountPath: state.mountPath, unavailableError: state.error } : {}),
     ...(moving ? { moving } : {}),
+    ...(interruptedMove ? { interruptedMove } : {}),
     keepDays: cfg.keepDays,
     tmpDir: effectiveTmp,
     tmpDirDisplay: tilde(effectiveTmp),
@@ -184,10 +193,23 @@ export async function resetStorageDataDir({ saveSettings = patchSettings } = {})
   if (process.env.PIGEON_HOME) {
     return { ok: false, code: 'env_override', error: t('cli.storage.move.envOverride') };
   }
-  recoverInterruptedMoveSync();
+  const rec = recoverInterruptedMoveSync();
   const mv = readMovingMarker();
-  if (mv && mv.alive) {
-    return { ok: false, code: 'move_in_progress', error: t('cli.storage.move.inProgress', { pid: mv.pid }) };
+  if (mv) {
+    if (mv.alive) {
+      return { ok: false, code: 'move_in_progress', error: t('cli.storage.move.inProgress', { pid: mv.pid }) };
+    }
+    const reason = (rec?.errors && rec.errors.length ? rec.errors.join('; ') : '') || mv.lastError || t('cli.storage.move.recoverUnknown');
+    return {
+      ok: false,
+      code: 'move_interrupted',
+      from: mv.from ? path.resolve(mv.from) : '',
+      to: mv.to ? path.resolve(mv.to) : '',
+      fromDisplay: mv.from ? tilde(path.resolve(mv.from)) : '',
+      toDisplay: mv.to ? tilde(path.resolve(mv.to)) : '',
+      reason,
+      error: t('cli.storage.move.interruptedHint', { reason }),
+    };
   }
   const st = dataDirState();
   const saved = await saveSettings(s => {
@@ -208,6 +230,109 @@ export async function resetStorageDataDir({ saveSettings = patchSettings } = {})
     defaultDataDir: defaultDir,
     defaultDataDirDisplay: tilde(defaultDir),
   };
+}
+
+function inspectMoveSide(dir, extraRels = []) {
+  if (!dir) return { accessible: false, exists: false, files: [], error: '' };
+  const resolved = path.resolve(dir);
+  const vol = checkVolumeMounted(resolved);
+  if (!vol.ok) {
+    return { accessible: false, exists: false, files: [], error: volumeUnmountedMessage(vol.volume, resolved) };
+  }
+  let st;
+  try {
+    st = fs.statSync(resolved);
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return { accessible: true, exists: false, files: [], error: '' };
+    return { accessible: false, exists: false, files: [], error: e.message };
+  }
+  if (!st.isDirectory()) {
+    return { accessible: false, exists: true, files: [], error: `路径不是文件夹：${resolved}` };
+  }
+  const found = new Set();
+  const scan = collectManifestFiles(resolved);
+  for (const rel of scan.files) found.add(rel);
+  for (const rel of extraRels) {
+    if (rel && exists(path.join(resolved, rel))) found.add(rel);
+  }
+  return {
+    accessible: scan.ok,
+    exists: true,
+    files: [...found].sort(),
+    error: scan.errors.length ? scan.errors.join('; ') : '',
+  };
+}
+
+// 明确放弃上次已中断且未恢复的搬家：只在搬家进程确实已死时可用。
+// 只清标记和日志、清理死锁，绝不删除任何数据文件，并列出新旧目录目前各自有哪些文件。
+export function abandonInterruptedMove() {
+  const initial = readMovingMarker();
+  if (!initial) {
+    return { ok: false, code: 'no_interrupted_move', error: t('cli.storage.move.noInterrupted') };
+  }
+  if (initial.alive) {
+    return { ok: false, code: 'move_in_progress', pid: initial.pid, error: t('cli.storage.move.abandonAlive', { pid: initial.pid }) };
+  }
+  const lockBase = initial.file + '.recover';
+  try {
+    return withLockSync(lockBase, () => {
+      const m = readMovingMarker();
+      if (!m) {
+        return { ok: false, code: 'no_interrupted_move', error: t('cli.storage.move.noInterrupted') };
+      }
+      if (m.alive) {
+        return { ok: false, code: 'move_in_progress', pid: m.pid, error: t('cli.storage.move.abandonAlive', { pid: m.pid }) };
+      }
+      const from = m.from ? path.resolve(m.from) : '';
+      const to = m.to ? path.resolve(m.to) : '';
+      const deadPid = Number(m.pid) || 0;
+      const log = readMovingLog(path.dirname(m.file), m.logFile);
+      const tracked = new Set();
+      if (Array.isArray(m.moved)) for (const r of m.moved) if (r) tracked.add(r);
+      for (const r of log.done) tracked.add(r);
+      for (const r of log.unmatchedBegin) tracked.add(r);
+      for (const r of log.planned) tracked.add(r);
+      if (m.current) tracked.add(m.current);
+      const trackedList = [...tracked].sort();
+
+      const oldSide = inspectMoveSide(from, trackedList);
+      const newSide = inspectMoveSide(to, trackedList);
+
+      if (oldSide.accessible && oldSide.exists) cleanDeadLocksInDir(from, deadPid);
+      if (newSide.accessible && newSide.exists) cleanDeadLocksInDir(to, deadPid);
+
+      if (m.corrupt) {
+        try {
+          const st = fs.lstatSync(m.file);
+          if (st.mtimeMs === m.mtimeMs) fs.rmSync(m.file, { force: true });
+        } catch {}
+      } else {
+        removeMovingMarkerIfToken(m.file, m.token, { logFile: m.logFile });
+      }
+
+      return {
+        ok: true,
+        abandoned: true,
+        from,
+        to,
+        fromDisplay: from ? tilde(from) : '',
+        toDisplay: to ? tilde(to) : '',
+        phase: m.phase || '',
+        fromAccessible: oldSide.accessible,
+        toAccessible: newSide.accessible,
+        ...(oldSide.error ? { fromError: oldSide.error } : {}),
+        ...(newSide.error ? { toError: newSide.error } : {}),
+        inOldDir: oldSide.files,
+        inNewDir: newSide.files,
+        ...(trackedList.length ? { plannedFiles: trackedList } : {}),
+      };
+    });
+  } catch (e) {
+    if (e instanceof LockBusy) {
+      return { ok: false, code: 'recover_busy', error: t('cli.storage.move.recoverBusy') };
+    }
+    return { ok: false, code: 'io', error: e.message };
+  }
 }
 
 // 查当前数据目录里有没有在路上的活（journal.json 里未终结的纸条 + running/ 里还活着的 pigeon run）
@@ -297,6 +422,11 @@ function rollbackMovedDetailed(allPairs, movedPairs, moveFile) {
   return { rolledBack, rollbackErrors, inOldDir, inNewDir };
 }
 
+function verifyOwnMovingMarker(file, expectedToken) {
+  const cur = readJson(file, null);
+  return !!(cur && typeof cur === 'object' && String(cur.token || '') === String(expectedToken || ''));
+}
+
 function acquireMovingMarker(initial) {
   const file = movingMarkerFile();
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -311,25 +441,50 @@ function acquireMovingMarker(initial) {
       if (cur && cur.alive) {
         return { ok: false, pid: cur.pid };
       }
-      recoverInterruptedMoveSync();
+      const rec = recoverInterruptedMoveSync();
       // 如果恢复失败留下文件且不是活进程，避免死循环
-      if (attempt === 1) return { ok: false, pid: cur?.pid || 0, stale: true };
+      if (attempt === 1) {
+        const reason = (rec?.errors && rec.errors.length ? rec.errors.join('; ') : '') || cur?.lastError || '';
+        return { ok: false, pid: cur?.pid || 0, stale: true, from: cur?.from || '', to: cur?.to || '', reason };
+      }
     }
   }
   return { ok: false, pid: 0 };
 }
 
 function updateMovingMarker(file, state) {
+  if (!verifyOwnMovingMarker(file, state.token)) return false;
   try {
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     const fd = fs.openSync(tmp, 'w', 0o600);
     try { fs.writeSync(fd, JSON.stringify(state, null, 2)); } finally { fs.closeSync(fd); }
+    if (!verifyOwnMovingMarker(file, state.token)) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      return false;
+    }
     fs.renameSync(tmp, file);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function releaseMovingMarker(file, token, logFile = '') {
   removeMovingMarkerIfToken(file, token, { logFile });
+}
+
+function cleanDeadRunningSlots(dir) {
+  const runDir = path.join(dir, 'running');
+  let names = [];
+  try { names = fs.readdirSync(runDir); } catch { return; }
+  for (const name of names) {
+    const dot = name.indexOf('.');
+    if (dot <= 0) continue;
+    const pid = Number(name.slice(0, dot));
+    if (!Number.isInteger(pid) || pid <= 1 || !pidAlive(pid)) {
+      try { fs.rmSync(path.join(runDir, name), { force: true }); } catch {}
+    }
+  }
 }
 
 async function currentConfiguredResolvedDir(defaultDir) {
@@ -358,7 +513,24 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
   if (process.env.PIGEON_HOME) {
     return { ok: false, code: 'env_override', error: t('cli.storage.move.envOverride') };
   }
-  recoverInterruptedMoveSync();
+  const initRec = recoverInterruptedMoveSync();
+  const existingMv = readMovingMarker();
+  if (existingMv) {
+    if (existingMv.alive) {
+      return { ok: false, code: 'move_in_progress', error: t('cli.storage.move.inProgress', { pid: existingMv.pid || '?' }) };
+    }
+    const reason = (initRec?.errors && initRec.errors.length ? initRec.errors.join('; ') : '') || existingMv.lastError || t('cli.storage.move.recoverUnknown');
+    return {
+      ok: false,
+      code: 'move_interrupted',
+      from: existingMv.from ? path.resolve(existingMv.from) : '',
+      to: existingMv.to ? path.resolve(existingMv.to) : '',
+      fromDisplay: existingMv.from ? tilde(path.resolve(existingMv.from)) : '',
+      toDisplay: existingMv.to ? tilde(path.resolve(existingMv.to)) : '',
+      reason,
+      error: t('cli.storage.move.interruptedHint', { reason }),
+    };
+  }
 
   const srcState = dataDirState();
   if (srcState.unmounted) {
@@ -408,12 +580,25 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
   };
   const acq = acquireMovingMarker(markerState);
   if (!acq.ok) {
+    if (acq.stale) {
+      const reason = acq.reason || t('cli.storage.move.recoverUnknown');
+      return {
+        ok: false,
+        code: 'move_interrupted',
+        from: acq.from ? path.resolve(acq.from) : '',
+        to: acq.to ? path.resolve(acq.to) : '',
+        reason,
+        error: t('cli.storage.move.interruptedHint', { reason }),
+      };
+    }
     return { ok: false, code: 'move_in_progress', error: t('cli.storage.move.inProgress', { pid: acq.pid || '?' }) };
   }
   const mFile = acq.file;
   const logPath = path.join(path.dirname(mFile), logFile);
   let logFd = null;
   let lastMarkerWrite = 0;
+  let markerLost = false;
+  let keepMarker = false;
 
   const appendLog = (entry) => {
     if (logFd == null) return;
@@ -424,7 +609,9 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
     const now = Date.now();
     Object.assign(markerState, patch, { updatedAt: now });
     if (force || now - lastMarkerWrite >= 150) {
-      updateMovingMarker(mFile, markerState);
+      if (!updateMovingMarker(mFile, markerState)) {
+        markerLost = true;
+      }
       lastMarkerWrite = now;
     }
     if (onProgress) onProgress({ phase: markerState.phase, done: markerState.done, total: markerState.total, current: markerState.current });
@@ -472,10 +659,42 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
 
     const moved = [];
     let lastTouch = Date.now();
+
+    const markerLostResult = (stage, { settingsMayBeUpdated = false } = {}) => {
+      const inOldDir = [];
+      const inNewDir = [];
+      for (const p of pairs) {
+        if (exists(p.src)) inOldDir.push(p.rel);
+        if (exists(p.dst)) inNewDir.push(p.rel);
+      }
+      const sep = t('common.listSep');
+      return {
+        ok: false,
+        code: 'marker_lost',
+        stage,
+        ...(settingsMayBeUpdated ? { settingsMayBeUpdated: true } : {}),
+        from: rf,
+        to: rt,
+        fromDisplay: tilde(rf),
+        toDisplay: tilde(rt),
+        moved: 0,
+        total: pairs.length,
+        inOldDir,
+        inNewDir,
+        error: t('cli.storage.move.markerLost', {
+          newDir: tilde(rt),
+          inNew: inNewDir.length ? inNewDir.join(sep) : t('conn.storage.empty'),
+          oldDir: tilde(rf),
+          inOld: inOldDir.length ? inOldDir.join(sep) : t('conn.storage.empty'),
+        }),
+      };
+    };
+
     const failResult = (code, errMsg) => {
       syncProgress({ phase: 'rolling_back', current: '' });
       const rb = rollbackMovedDetailed(pairs, moved, moveFile);
-      if (rb.rollbackErrors.length === 0 && createdTarget) {
+      const incompleteRollback = rb.rollbackErrors.length > 0 || rb.inNewDir.length > 0;
+      if (!incompleteRollback && createdTarget) {
         try {
           for (const p of moved) {
             const top = p.rel.split(path.sep)[0];
@@ -489,17 +708,22 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
         } catch {}
       }
       const sep = t('common.listSep');
-      const detail = rb.rollbackErrors.length
+      const detail = incompleteRollback
         ? t('cli.storage.move.partialRollbackDetail', {
           error: errMsg,
           rolledBack: rb.rolledBack,
-          failed: rb.rollbackErrors.join('; '),
+          failed: rb.rollbackErrors.join('; ') || t('cli.storage.move.recoverUnknown'),
           newDir: tilde(rt),
           inNew: rb.inNewDir.length ? rb.inNewDir.join(sep) : t('conn.storage.empty'),
           oldDir: tilde(rf),
           inOld: rb.inOldDir.length ? rb.inOldDir.join(sep) : t('conn.storage.empty'),
         })
         : t('cli.storage.move.rolledBack', { error: errMsg, rolledBack: rb.rolledBack });
+      if (incompleteRollback) {
+        // 回滚有任何一项没成功时，标记和日志都留着，交给恢复逻辑以后收并拦住后续写入
+        keepMarker = true;
+        markerState.lastError = detail;
+      }
       return {
         ok: false,
         code,
@@ -510,7 +734,7 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
         moved: 0,
         total: pairs.length,
         rolledBack: rb.rolledBack,
-        partialRollback: rb.rollbackErrors.length > 0,
+        partialRollback: incompleteRollback,
         inOldDir: rb.inOldDir,
         inNewDir: rb.inNewDir,
         ...(rb.rollbackErrors.length ? { rollbackErrors: rb.rollbackErrors } : {}),
@@ -520,6 +744,7 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
 
     let processed = 0;
     for (const p of pairs) {
+      if (markerLost) return markerLostResult('moving');
       if (Date.now() - lastTouch > 15000) { touchLockDirs(rf); lastTouch = Date.now(); }
       appendLog({ op: 'begin', rel: p.rel });
       try {
@@ -545,7 +770,15 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
       }
     }
 
+    // 进 saving_settings 之前核对标记还在且令牌仍是自己的；不是就停下按失败处理，绝不写设置或报成功
+    if (markerLost || !verifyOwnMovingMarker(mFile, token)) {
+      return markerLostResult('saving_settings');
+    }
+
     syncProgress({ phase: 'saving_settings', current: '' }, { force: true });
+    if (markerLost) {
+      return markerLostResult('saving_settings');
+    }
     const saved = await saveSettings(s => {
       s.storage = s.storage && typeof s.storage === 'object' ? s.storage : {};
       s.storage.dataDir = settingValue;
@@ -565,7 +798,15 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
       }
     }
 
+    // 提交（committed）之前再次核对标记还在且令牌仍是自己的；不是就停下按失败处理并如实报告
+    if (markerLost || !verifyOwnMovingMarker(mFile, token)) {
+      return markerLostResult('committed', { settingsMayBeUpdated: true });
+    }
+
     syncProgress({ phase: 'committed', current: '' }, { force: true });
+    if (markerLost) {
+      return markerLostResult('committed', { settingsMayBeUpdated: true });
+    }
     removeMovedMarker(rt);
     writeDataMarker(rt);
 
@@ -573,6 +814,8 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
     if (exists(rf)) {
       try { writeMovedMarker(rf, rt); } catch {}
       try { fs.rmSync(path.join(rf, DATA_MARKER_FILE), { force: true }); } catch {}
+      // 提交收尾时顺手删掉旧目录 running/ 里进程已死的残留槽位，避免以后搬回旧目录时被拦
+      cleanDeadRunningSlots(rf);
       // 只清源目录里搬空了的 Pigeon 子目录和残留临时文件，不删源目录本身
       for (const name of [...PIGEON_ENTRIES, 'running']) {
         const sub = path.join(rf, name);
@@ -606,9 +849,20 @@ export async function moveStorageData(toInput, { moveFile = defaultMoveFile, sav
           withLock(path.join(rf, 'running'), runMove)));
     }
     return await runMove();
+  } catch (e) {
+    if (['moving', 'saving_settings', 'verifying_settings', 'rolling_back'].includes(markerState.phase) && !markerLost) {
+      keepMarker = true;
+      markerState.lastError = e?.message || String(e);
+    }
+    throw e;
   } finally {
     if (logFd != null) { try { fs.closeSync(logFd); } catch {} logFd = null; }
-    releaseMovingMarker(mFile, token, logFile);
+    if (keepMarker) {
+      // 锁已释放、日志已关闭：标记为 stopped 交给恢复逻辑接管（即使本进程尚未退出也不会误判为仍在搬家）
+      updateMovingMarker(mFile, { ...markerState, stopped: true, updatedAt: Date.now() });
+    } else {
+      releaseMovingMarker(mFile, token, logFile);
+    }
   }
 }
 

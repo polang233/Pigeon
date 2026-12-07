@@ -652,6 +652,23 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         return r;
       });
     },
+    recoverStorageMove() {
+      return api('/api/storage/recover', { method: 'POST', body: {} }).then(async r => {
+        if (r && r.storage && Array.isArray(r.storage.items)) {
+          raw.storage = r.storage; gen.storage++; rebuild();
+        } else {
+          await be.reloadStorage();
+        }
+        await refetchSettings();
+        return r;
+      });
+    },
+    abandonStorageMove() {
+      return api('/api/storage/abandon', { method: 'POST', body: {} }).then(async r => {
+        await Promise.all([be.reloadStorage(), refetchSettings()]);
+        return r;
+      });
+    },
     setAutostart(enable) {
       return api('/api/autostart', { method: 'POST', body: { enable: !!enable } }).then(a => {
         if (a && typeof a === 'object') { raw.autostart = a; gen.autostart++; rebuild(); }

@@ -411,8 +411,9 @@ enum DataReset {
     static func perform(_ opt: Options, scripts: URL? = nil) -> (results: [[String: Any]], after: [URL]?) {
         var out: [[String: Any]] = []
         func note(_ id: String, _ ok: Bool, _ text: String) { out.append(["id": id, "ok": ok, "detail": text]) }
-        if Paths.activeStorageMove() != nil {
-            note("moving", false, tr("data.done.moving"))
+        if let mv = Paths.activeStorageMove() {
+            let alive = (mv["alive"] as? Bool) == true
+            note("moving", false, alive ? tr("data.done.moving") : tr("data.done.moveInterrupted"))
             return (out, nil)
         }
         let fm = FileManager.default
@@ -560,9 +561,12 @@ extension Hub {
               obj["confirm"] as? String == "reset" else {
             return respondStatus(conn, 400, Self.jsonData(["error": "请求体要带 \"confirm\": \"reset\""]), keepAlive: keepAlive)
         }
-        if storageMove.running || Paths.activeStorageMove() != nil {
-            let msg = tr("data.done.moving")
-            let body = Self.jsonData(["ok": false, "code": "move_in_progress", "quitting": false, "error": msg,
+        let moveMarker = Paths.activeStorageMove()
+        if storageMove.running || moveMarker != nil {
+            let alive = storageMove.running || (moveMarker?["alive"] as? Bool) == true
+            let msg = alive ? tr("data.done.moving") : tr("data.done.moveInterrupted")
+            let code = alive ? "move_in_progress" : "move_interrupted"
+            let body = Self.jsonData(["ok": false, "code": code, "quitting": false, "error": msg,
                                       "results": [["id": "moving", "ok": false, "detail": msg]]])
             return respondStatus(conn, 409, body, keepAlive: keepAlive)
         }

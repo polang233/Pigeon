@@ -61,6 +61,9 @@ final class Hub: @unchecked Sendable {
     var storageMove = StorageMoveState()
     var storageRecovering = false
     var lastRecoveryAttempt = Date.distantPast
+    var recoveryFailCount = 0
+    var nextRecoveryAttempt = Date.distantPast
+    var lastRecoveryMarkerToken = ""
 
     // 测试里可以换掉的外部依赖
     var pluginScriptsOverride: URL?
@@ -315,7 +318,11 @@ final class Hub: @unchecked Sendable {
             handleStorageMove(req, conn: conn, keepAlive: keepAlive)
         case ("POST", "/api/storage/reset-dir"):
             handleStorageResetDir(conn: conn, keepAlive: keepAlive)
-        case (_, "/api/storage"), (_, "/api/storage/move"), (_, "/api/storage/reset-dir"):
+        case ("POST", "/api/storage/recover"):
+            handleStorageRecover(conn: conn, keepAlive: keepAlive)
+        case ("POST", "/api/storage/abandon"):
+            handleStorageAbandon(conn: conn, keepAlive: keepAlive)
+        case (_, "/api/storage"), (_, "/api/storage/move"), (_, "/api/storage/reset-dir"), (_, "/api/storage/recover"), (_, "/api/storage/abandon"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/mcp"):
             respondJSON(conn, MCPInstall.body(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()), keepAlive: keepAlive)
@@ -471,19 +478,27 @@ final class Hub: @unchecked Sendable {
         return nil
     }
 
-    /// 搬家过程中拒绝除搬家提交本身（仅在 saving_settings 阶段且带匹配 X-Pigeon-Move-Token）以外的任何对 storage.dataDir 的改写
+    /// 搬家过程中拒绝除搬家提交本身（仅在 saving_settings 阶段且带匹配 X-Pigeon-Move-Token）以外的任何对 storage.dataDir 的改写；
+    /// 只要请求带了 X-Pigeon-Move-Token 头，就必须存在活标记、令牌一致且阶段是 saving_settings，否则一律 409（挡住超时回滚后迟到的 PATCH）。
     private func checkDataDirMoveGuard(current: [String: Any], next: [String: Any], req: HTTPRequest) -> String? {
+        let active = Paths.activeStorageMove()
+        let activeAlive = (active?["alive"] as? Bool) == true
+        if let given = req.header("x-pigeon-move-token") {
+            let phase = active?["phase"] as? String ?? ""
+            let expected = active?["token"] as? String ?? ""
+            if activeAlive && phase == "saving_settings" && !expected.isEmpty && given == expected { return nil }
+            return "搬家提交令牌已失效或阶段不匹配，已拒绝修改设置。"
+        }
         let curVal = Paths.trimJSWhitespace((current["storage"] as? [String: Any])?["dataDir"] as? String ?? "")
         let nextVal = Paths.trimJSWhitespace((next["storage"] as? [String: Any])?["dataDir"] as? String ?? "")
         guard curVal != nextVal else { return nil }
-        let active = Paths.activeStorageMove()
-        let activeAlive = (active?["alive"] as? Bool) == true
-        guard storageMove.running || activeAlive else { return nil }
-        let phase = active?["phase"] as? String ?? ""
-        let expected = active?["token"] as? String ?? ""
-        let given = req.header("x-pigeon-move-token") ?? ""
-        if phase == "saving_settings" && !expected.isEmpty && given == expected { return nil }
-        return "数据目录正在搬家中，不能同时修改 storage.dataDir。"
+        if storageMove.running || activeAlive {
+            return "数据目录正在搬家中，不能同时修改 storage.dataDir。"
+        }
+        if active != nil {
+            return "上次数据目录搬家未完成且尚未恢复，请先恢复或放弃上次搬家后再修改 storage.dataDir。"
+        }
+        return nil
     }
 
     private static func clearMovedMarkerIfDataDirChanged(current: [String: Any], next: [String: Any]) {
@@ -610,7 +625,7 @@ final class Hub: @unchecked Sendable {
             guard let dot = name.firstIndex(of: ".") else { continue }
             let pidStr = String(name[..<dot]), taskID = String(name[name.index(after: dot)...])
             guard let pid = Int32(pidStr), pid > 0, !taskID.isEmpty else { continue }
-            if Paths.ownPidAlive(pid) {
+            if Paths.pidAlive(pid) {
                 alive.insert(taskID)
             } else if allowCleanup {
                 try? fm.removeItem(at: dir.appendingPathComponent(name))

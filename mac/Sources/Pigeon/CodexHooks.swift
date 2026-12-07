@@ -101,15 +101,19 @@ enum CodexHooks {
         var failed: String?
         let why = effect == "add" ? tr("hooks.why.add", ["n": events.count])
             : tr("hooks.why.remove")
-        Ledger.tracked(hooksFile, meta: ["agent": "codex", "place": "hooks", "op": effect, "effect": effect, "kind": "hooks",
-                                         "why": why, "value": ["script": script.path]]) {
-            do {
-                let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-                try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
-                try data.write(to: hooksFile, options: .atomic)
-            } catch {
-                failed = tr("common.writeFailed", ["path": hooksFile.path, "error": error.localizedDescription])
+        do {
+            try Ledger.tracked(hooksFile, meta: ["agent": "codex", "place": "hooks", "op": effect, "effect": effect, "kind": "hooks",
+                                                 "why": why, "value": ["script": script.path]]) {
+                do {
+                    let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                    try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+                    try data.write(to: hooksFile, options: .atomic)
+                } catch {
+                    failed = tr("common.writeFailed", ["path": hooksFile.path, "error": error.localizedDescription])
+                }
             }
+        } catch {
+            throw .io(error.localizedDescription)
         }
         if let failed { throw .io(failed) }
     }

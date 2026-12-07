@@ -17,8 +17,12 @@ const NO_DATADIR_CMDS = new Set([undefined, 'help', '--help', '-h', 'data', 'ope
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   const args = parseArgs(rest);
-  // 任何命令启动时检查是否有上次中断未搬完的数据目录，发现死进程标记则自动搬回并清掉残留锁
-  recoverInterruptedMoveSync();
+  // 启动时只试一次恢复锁，拿不到就跳过，不让 pigeon help 等命令卡 10 多秒；等待留给真正写数据目录的路径。
+  // 显式放弃上次中断搬家（data move --abandon）时交由该子命令自己处理，不在启动时重复报恢复失败。
+  const isAbandonMove = cmd === 'data' && args._[0] === 'move' && !!args.abandon;
+  if (!isAbandonMove) {
+    recoverInterruptedMoveSync({ waitForLock: false });
+  }
   if (!NO_DATADIR_CMDS.has(cmd)) {
     const st = dataDirState();
     if (st.unmounted) {

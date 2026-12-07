@@ -20,6 +20,69 @@ const ASPECT = { square: '正方形（1:1）', landscape: '横版（3:2）', por
 const KINDS = ['image', 'code', 'review', 'general'];
 const report = ev => emit('PigeonRun', ev);
 
+// 串行上报队列：应用正常时保序发送；应用卡住积压时只保留最新一条 activity，
+// 收到 end 前把还没发的 activity 全部丢掉，并对 end 的总等待时间封顶，避免退出被积压拖住。
+export function createReportQueue(sendFn = report, { endTimeoutMs = 2500 } = {}) {
+  const pending = [];
+  let pumping = false;
+  let ended = false;
+
+  const pump = async () => {
+    if (pumping) return;
+    pumping = true;
+    try {
+      while (pending.length > 0) {
+        const next = pending.shift();
+        if (ended && next.ev.phase === 'activity') {
+          next.resolve();
+          continue;
+        }
+        try { await sendFn(next.ev); } catch {}
+        next.resolve();
+      }
+    } finally {
+      pumping = false;
+    }
+  };
+
+  const enqueue = ev => new Promise(resolve => {
+    if (ev.phase === 'activity') {
+      if (ended) return resolve();
+      for (let i = pending.length - 1; i >= 0; i--) {
+        if (pending[i].ev.phase === 'activity') {
+          pending[i].resolve();
+          pending.splice(i, 1);
+        }
+      }
+    }
+    if (ev.phase === 'end') {
+      ended = true;
+      for (let i = pending.length - 1; i >= 0; i--) {
+        if (pending[i].ev.phase === 'activity') {
+          pending[i].resolve();
+          pending.splice(i, 1);
+        }
+      }
+    }
+    pending.push({ ev, resolve });
+    pump();
+  });
+
+  return {
+    push: ev => {
+      const p = enqueue(ev);
+      if (ev.phase === 'end' && endTimeoutMs > 0) {
+        let timer;
+        return Promise.race([
+          p.finally(() => clearTimeout(timer)),
+          new Promise(r => { timer = setTimeout(r, endTimeoutMs); }),
+        ]);
+      }
+      return p;
+    },
+  };
+}
+
 export const keepOf = s => (s.sessionMode ? s.sessionMode !== 'temp' : s.showInCodex !== false);
 export const openWhenOf = s => (['start', 'end', 'never'].includes(s.openWhen) ? s.openWhen : s.autoOpen ? 'end' : 'never');
 const OPEN_WHEN = { start: '（一开始就在 Codex 里打开，跑完前只能看）', end: '（做完后在 Codex 里打开）', never: '' };
@@ -214,8 +277,8 @@ export async function run(args) {
 
   let threadId = null, lastMsg = '', usage = null, timedOut = false, failed = false, buf = '';
   const errs = [];
-  let reportChain = Promise.resolve();
-  const queueReport = ev => { reportChain = reportChain.then(() => report(ev), () => report(ev)); return reportChain; };
+  const reportQueue = createReportQueue(report);
+  const queueReport = ev => reportQueue.push(ev);
   // 后面不管哪一步出错（上报、写日志失败、codex 起不来），都要把占的位放掉
   let code;
   try {

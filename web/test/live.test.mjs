@@ -349,3 +349,54 @@ test('moveStorage：应用搬家中途重启导致轮询拿不到 result，重�
   assert.equal(res.ok, true, '重启丢了轮询结果但存储已切换时应判定成功: ' + JSON.stringify(res));
   assert.equal(res.toDisplay, '~/my-pigeon');
 });
+
+test('R5-必须修 #3：recoverStorageMove 与 abandonStorageMove 分别调 POST /api/storage/recover 与 /api/storage/abandon 并刷新存储状态', async () => {
+  const r = BASE();
+  let interrupted = {
+    from: '/Users/demo/.pigeon',
+    to: '/Volumes/MissingDisk/pigeon',
+    fromDisplay: '~/.pigeon',
+    toDisplay: '/Volumes/MissingDisk/pigeon',
+    reason: '磁盘未挂载',
+  };
+  r['/api/storage'] = () => ({
+    dataDir: '/Users/demo/.pigeon',
+    dataDirDisplay: '~/.pigeon',
+    defaultDataDir: '/Users/demo/.pigeon',
+    defaultDataDirDisplay: '~/.pigeon',
+    configuredDataDir: '',
+    ...(interrupted ? { interruptedMove: interrupted } : {}),
+    items: [],
+  });
+  r['/api/storage/recover'] = () => ({
+    ok: true,
+    recovered: false,
+    error: '磁盘未挂载',
+    storage: r['/api/storage'](),
+  });
+  r['/api/storage/abandon'] = () => {
+    interrupted = null;
+    return {
+      ok: true,
+      abandoned: true,
+      fromDisplay: '~/.pigeon',
+      toDisplay: '/Volumes/MissingDisk/pigeon',
+      inOldDir: ['journal.json'],
+      inNewDir: [],
+      toAccessible: false,
+    };
+  };
+  const { s, sent } = await boot(r);
+  assert.ok(s.state.STORAGE?.interruptedMove, '初始应读到 interruptedMove');
+
+  const recRes = await s.recoverStorageMove();
+  assert.equal(recRes.recovered, false);
+  assert.ok(sent.some(x => x.path === '/api/storage/recover' && x.method === 'POST'));
+
+  const abRes = await s.abandonStorageMove();
+  assert.equal(abRes.ok, true);
+  assert.equal(abRes.abandoned, true);
+  assert.deepEqual(abRes.inOldDir, ['journal.json']);
+  assert.ok(sent.some(x => x.path === '/api/storage/abandon' && x.method === 'POST'));
+  assert.equal(s.state.STORAGE?.interruptedMove, undefined, '放弃后刷新 STORAGE 应清除 interruptedMove');
+});

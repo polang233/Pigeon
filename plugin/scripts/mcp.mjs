@@ -12,7 +12,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   pigeonDir, codexHome, loftsFile, isBand, parseArgs, loadSettings, readJson, normalizeAgentName,
-  leadsFromSettings, isLeadAgent, HOME, waitIfStorageMovingSync, ensureDataDir,
+  leadsFromSettings, isLeadAgent, HOME, ensureDataDir, readMovingMarker, recoverInterruptedMoveSync,
 } from './lib/common.mjs';
 import { recent, STATE_ZH } from './lib/journal.mjs';
 import { relayIds } from './lib/relays.mjs';
@@ -39,9 +39,15 @@ export function agentLabel(id, raw = {}) {
 }
 const seenFile = () => path.join(pigeonDir(), 'mcp-seen.json');
 // 记一笔握手：接入页“试一下”看最近一次是什么时候、哪个客户端
+// 搬家或恢复期间不阻塞 MCP 握手，记不上就直接跳过，避免客户端握手超时
 export function recordSeen(key, info) {
   try {
-    waitIfStorageMovingSync();
+    const mv = readMovingMarker();
+    if (mv) {
+      if (mv.alive) return;
+      const rec = recoverInterruptedMoveSync({ quiet: true, waitForLock: false });
+      if (!rec.recovered) return;
+    }
     const dir = ensureDataDir(pigeonDir());
     const f = path.join(dir, 'mcp-seen.json');
     const cur = readJson(f, {}) || {};

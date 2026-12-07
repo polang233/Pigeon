@@ -11,7 +11,7 @@ import { request, pigeonDir, codexHome, journalFile, runsDir, validateStorageDir
 import { CATALOG, expand } from './catalog.mjs';
 import { placeStatus, placeLabel, remove } from './connect.mjs';
 import { changesDir } from './ledger.mjs';
-import { storageSnapshot, moveStorageData, resetStorageDataDir, listCustomResetTargets } from './storage.mjs';
+import { storageSnapshot, moveStorageData, resetStorageDataDir, abandonInterruptedMove, listCustomResetTargets } from './storage.mjs';
 
 const BUNDLE = 'dev.polang.pigeon';
 const home = () => process.env.HOME || os.homedir();
@@ -179,7 +179,7 @@ export async function resetLocal({ claudePlugin = false, devLeftover = false } =
   const note = (id, ok, detail) => out.push({ id, ok, detail });
   const mv = readMovingMarker();
   if (mv) {
-    note('moving', false, t('data.done.moving'));
+    note('moving', false, mv.alive ? t('data.done.moving') : t('data.done.moveInterrupted'));
     return out;
   }
   // 别人的配置：只去掉我们那一项（和接入页的“移除”同一套，照样记台账；台账随后跟着数据目录一起删）
@@ -299,6 +299,13 @@ function printStorage(st) {
   if (st.volumeUnmounted && st.unavailableError) {
     lines.push(`! ${st.unavailableError}`);
   }
+  if (st.interruptedMove) {
+    lines.push(`! ${t('cli.storage.move.interruptedBanner', {
+      from: st.interruptedMove.fromDisplay || st.interruptedMove.from || '—',
+      to: st.interruptedMove.toDisplay || st.interruptedMove.to || '—',
+      reason: st.interruptedMove.reason || '',
+    })}`);
+  }
   for (const it of st.items) {
     const title = t(`conn.storage.item.${it.id}`);
     const what = t(`conn.storage.item.${it.id}.what`);
@@ -332,6 +339,29 @@ export async function dataCmd(args) {
     return r.ok ? 0 : 1;
   }
   if (sub === 'move') {
+    if (args.abandon) {
+      const r = abandonInterruptedMove();
+      if (args.json) console.log(JSON.stringify(r));
+      else if (r.ok) {
+        const sep = t('common.listSep');
+        console.log(t('cli.storage.move.abandonedDone'));
+        if (r.fromDisplay) {
+          const oldText = r.fromAccessible
+            ? (r.inOldDir.length ? r.inOldDir.join(sep) : t('conn.storage.empty'))
+            : (r.fromError || t('cli.storage.move.inaccessible'));
+          console.log(`- ${t('cli.storage.move.abandonOldDir', { dir: r.fromDisplay, files: oldText })}`);
+        }
+        if (r.toDisplay) {
+          const newText = r.toAccessible
+            ? (r.inNewDir.length ? r.inNewDir.join(sep) : t('conn.storage.empty'))
+            : (r.toError || t('cli.storage.move.inaccessible'));
+          console.log(`- ${t('cli.storage.move.abandonNewDir', { dir: r.toDisplay, files: newText })}`);
+        }
+      } else {
+        console.log(`✗ ${r.error}`);
+      }
+      return r.ok ? 0 : 1;
+    }
     if (args.from) {
       const r = { ok: false, error: t('cli.storage.move.noFrom') };
       if (args.json) console.log(JSON.stringify(r));
