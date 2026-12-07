@@ -1,4 +1,4 @@
-// 任务记录 ~/.pigeon/journal.json：Pigeon 命令写，Mac 应用读。只存元数据，不存正文。
+// 任务记录（数据目录的 journal.json，默认 ~/.config/pigeon/journal.json）：Pigeon 命令写，Mac 应用读。只存元数据，不存正文。
 // 发件的命令、后台看护进程、wait 可能同时写，所以写之前先拿一把目录锁，写临时文件再改名。
 import fs from 'node:fs';
 import path from 'node:path';

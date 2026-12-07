@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   LOCAL, LOCAL_NAME, sleep, clip, oneLine, fmtDur, fingerprint, newBand, isBand, emit, loadSettings, patchSettings,
-  codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
+  readSettingsFile, codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
   waitIfStorageMovingSync, ensureDataDir,
 } from './common.mjs';
 import { addNote, getNote, patchNote, recent, readJournal, keepDays, TERMINAL, STATE_ZH } from './journal.mjs';
@@ -15,10 +15,11 @@ import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
-import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
+import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
 import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
 import { detectSecrets, maskSecrets } from './secrets.mjs';
+import { t as tr } from './i18n.mjs';
 import { askApp, whyOf, ctxOf, toKeyOf, ASK_MAX_CHARS } from './meta.mjs';
 
 export const PIGEON_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pigeon.mjs');
@@ -121,7 +122,7 @@ export function makeNote({ band, kind, replyTo, chain, count, from, to, via, tex
   return {
     band, chain: chain || band, count, kind, reply_to: replyTo || '', model, effort,
     from, to: { loft: to.loft, loft_name: to.loft_name || (to.loft === LOCAL ? LOCAL_NAME : ''), agent: to.agent || 'codex', session: to.session || '', title: to.title || '' },
-    // track.machine：发件和看护的进程在哪台机器上，别的机器（共用 ~/.pigeon 时）不能拿 pid 判它死活。
+    // track.machine：发件和看护的进程在哪台机器上，别的机器（共用数据目录时）不能拿 pid 判它死活。
     // （track.host 是中继要发到的那台设备，别混用）
     via, state: 'queued', created: now, updated: now, fingerprint: fingerprint(text), error: '', ...extra, track: { machine: os.hostname(), ...track },
   };
@@ -695,6 +696,7 @@ async function launchOther(o, note, d, post, args, text) {
   // 设置里的默认：DSH 的权限、Antigravity 新开对话用哪一档（接入页“默认模型”）、各自的超时
   const { raw } = await loadSettings(), cfg = agentCfg(raw, d.agent);
   if (d.agent === DSH && !d.mode && DSH_MODES.includes(cfg.sandbox)) d.mode = cfg.sandbox;
+  if (d.agent === DSH) d.attachMcp = cfg.attachMcp !== false;
   if (d.agent === AGY && !d.session) {
     // 模型：命令里写的 > 接入页选的“默认模型” > Antigravity 自己的默认；系列 + 思考强度拼成它认的 id
     const list = agyModelsCached();
@@ -764,7 +766,14 @@ async function watchDsh(note, d) {
   const bin = dshBin();
   if (!bin) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 DeepSeek Harness 的命令行。' }); return 0; }
   const cwd = t.cwd && fs.existsSync(t.cwd) ? t.cwd : HOME;
-  const child = spawn(bin, dshArgs({ session: d.session || '', mode: d.mode || '' }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PIGEON_BAND: band } });
+  const attachMcp = d.attachMcp !== undefined ? d.attachMcp !== false : agentCfg(readSettingsFile().raw, DSH).attachMcp !== false;
+  let patch = '';
+  if (attachMcp && !dshHasOwnPigeonMcp()) {
+    try { patch = ensureDshPatch(); } catch (e) {
+      process.stderr.write(tr('cli.dsh.patchFailed', { error: e?.message || String(e) }) + '\n');
+    }
+  }
+  const child = spawn(bin, dshArgs({ session: d.session || '', mode: d.mode || '', patch }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PIGEON_BAND: band } });
   child.stdin.end(message);
   await move(band, { state: 'flying' });
   const tee = trailTee(band);

@@ -164,6 +164,78 @@ import Testing
         }
     }
 
+    /// 默认目录：~/.config/pigeon；设了 XDG_CONFIG_HOME（绝对路径）用 $XDG_CONFIG_HOME/pigeon。和 plugin/tests/default-migrate.test.mjs 第一条对着
+    @Test func defaultDirFollowsXdgConfigHome() {
+        let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
+        #expect(Paths.defaultDataDir(home: home).path == "/Users/someone/.config/pigeon")
+        #expect(Paths.defaultDataDir(home: home, xdgConfigHome: "/Users/someone/cfg").path == "/Users/someone/cfg/pigeon")
+        #expect(Paths.defaultDataDir(home: home, xdgConfigHome: "/Users/someone/cfg/").path == "/Users/someone/cfg/pigeon")
+        // 相对路径、空串不认（XDG 规范要求绝对路径）
+        #expect(Paths.defaultDataDir(home: home, xdgConfigHome: "relative/cfg").path == "/Users/someone/.config/pigeon")
+        #expect(Paths.defaultDataDir(home: home, xdgConfigHome: "  ").path == "/Users/someone/.config/pigeon")
+    }
+
+    /// 旧默认目录 ~/.pigeon 还有没有没迁走的东西；新默认目录算不算已经有东西。和 common.mjs 的 legacyDirState / defaultDirOccupied 同一套规则
+    @Test func legacyDirStateAndOccupied() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("pigeon-legacy-state-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        func stub(_ name: String) -> Data { Data("#!/bin/sh\n\(Paths.forwardStubTag)\nexec \"/new/\(name)\" \"$@\"\n".utf8) }
+
+        // 不存在：没什么要迁的
+        let none = Paths.legacyDirState(base.appendingPathComponent("nope"))
+        #expect(!none.exists && !none.pending)
+
+        // 真的入口脚本：要迁
+        let real = base.appendingPathComponent("real")
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexec node x\n".utf8).write(to: real.appendingPathComponent("pigeon-mcp"))
+        let realState = Paths.legacyDirState(real)
+        #expect(realState.exists && realState.hasRealScripts && !realState.hasStubs && realState.pending)
+        #expect(!Paths.isForwardingStub(real.appendingPathComponent("pigeon-mcp")))
+
+        // 只有数据：要迁；留过跳转标记（数据搬去别处了）就不算
+        let data = base.appendingPathComponent("data")
+        try fm.createDirectory(at: data.appendingPathComponent("runs"), withIntermediateDirectories: true)
+        try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: data.appendingPathComponent("journal.json"))
+        let dataState = Paths.legacyDirState(data)
+        #expect(dataState.hasData && Set(dataState.dataNames) == ["journal.json", "runs"] && dataState.pending)
+        try Data("{\"version\":1,\"to\":\"\(base.appendingPathComponent("elsewhere").path)\"}\n".utf8).write(to: data.appendingPathComponent(Paths.movedMarkerFile))
+        let movedState = Paths.legacyDirState(data)
+        #expect(movedState.hasData && movedState.moved && !movedState.pending)
+
+        // 迁完了：只剩转发脚本和跳转标记
+        let done = base.appendingPathComponent("done")
+        try fm.createDirectory(at: done, withIntermediateDirectories: true)
+        for name in Paths.entryScripts { try stub(name).write(to: done.appendingPathComponent(name)) }
+        try Data("{\"version\":1,\"to\":\"/new\"}\n".utf8).write(to: done.appendingPathComponent(Paths.movedMarkerFile))
+        let doneState = Paths.legacyDirState(done)
+        #expect(doneState.hasStubs && !doneState.hasRealScripts && !doneState.hasData && !doneState.pending)
+        #expect(Paths.isForwardingStub(done.appendingPathComponent("codex-hook.sh")))
+
+        // 新默认目录：不存在、只有入口脚本和标记、锁——都不算有东西；有数据或别的文件才算
+        let target = base.appendingPathComponent("target")
+        #expect(!Paths.defaultDirOccupied(target))
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        for name in ["pigeon-mcp", "codex-hook.sh", Paths.dshPatchFile, Paths.dataMarkerFile, Paths.movingMarkerFile, ".DS_Store"] {
+            try Data("x".utf8).write(to: target.appendingPathComponent(name))
+        }
+        #expect(!Paths.defaultDirOccupied(target))
+        try Data("{}".utf8).write(to: target.appendingPathComponent("journal.json"))
+        #expect(Paths.defaultDirOccupied(target))
+    }
+
+    /// 设了 PIGEON_HOME（测试里一直设着）时什么都不迁：不看旧目录，也不起 node
+    @Test func migrationSkippedUnderPigeonHome() {
+        TestEnv.prepare()
+        #expect(Paths.envValue("PIGEON_HOME") != nil)
+        #expect(!Paths.usesLegacyDefault)
+        #expect(Paths.activeDefaultDir.path == Paths.defaultDataDir.path)
+        #expect(!StorageMigration.needsRun())
+        #expect(StorageMigration.runOnLaunchIfNeeded() == "skipped")
+    }
+
     @Test func diskContentValidation() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("pigeon-path-check-\(UUID().uuidString)")
@@ -248,11 +320,30 @@ import Testing
         #expect(Paths.validateStorageDir(prevUsed.path, home: base, checkContents: true).ok, "只剩 .pigeon-moved 和锁/临时文件应允许搬回")
 
         let defOnlyEntry = base.appendingPathComponent("def-entry-home")
-        let defPigeon = defOnlyEntry.appendingPathComponent(".pigeon")
+        let defPigeon = defOnlyEntry.appendingPathComponent(".config/pigeon")
         try fm.createDirectory(at: defPigeon, withIntermediateDirectories: true)
         try Data("#!/bin/sh\n".utf8).write(to: defPigeon.appendingPathComponent("pigeon-mcp"))
         try Data("#!/bin/sh\n".utf8).write(to: defPigeon.appendingPathComponent("codex-hook.sh"))
+        try Data("patches: []\n".utf8).write(to: defPigeon.appendingPathComponent("dsh-mcp.patch.yml"))
         #expect(Paths.validateStorageDir(defPigeon.path, home: defOnlyEntry, checkContents: true).ok, "默认目录只有入口脚本应允许搬入")
+
+        // 新默认目录 ~/.config/pigeon 没有标记时也凭 journal.json 认一次并补上标记
+        let newDefHome = base.appendingPathComponent("new-def-home")
+        let newDef = newDefHome.appendingPathComponent(".config/pigeon")
+        try fm.createDirectory(at: newDef, withIntermediateDirectories: true)
+        try Data("{\"version\":1,\"notes\":[]}".utf8).write(to: newDef.appendingPathComponent("journal.json"))
+        #expect(Paths.validateStorageDir(newDef.path, home: newDefHome, checkContents: true).ok)
+        #expect(Paths.hasDataMarker(newDef))
+
+        // 迁走以后的旧 ~/.pigeon（只剩转发脚本）不再是默认目录：不能当数据目录用
+        let migratedHome = base.appendingPathComponent("migrated-home")
+        let oldPigeon = migratedHome.appendingPathComponent(".pigeon")
+        try fm.createDirectory(at: oldPigeon, withIntermediateDirectories: true)
+        for name in Paths.entryScripts {
+            try Data("#!/bin/sh\n\(Paths.forwardStubTag)\nexec \"/x/\(name)\" \"$@\"\n".utf8).write(to: oldPigeon.appendingPathComponent(name))
+        }
+        let oldRes = Paths.validateStorageDir(oldPigeon.path, home: migratedHome, checkContents: true)
+        #expect(!oldRes.ok && oldRes.code == "not_empty", "只剩转发脚本的旧 ~/.pigeon 不该再被当成数据目录")
 
         // 小问题 7：上级目录无权限读（stat 报 EACCES）时返回 code=io，不按不存在放行
         let lockedParent = base.appendingPathComponent("locked-parent")

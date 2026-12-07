@@ -17,8 +17,8 @@ export const CATALOG = [
     blurb: 'OpenAI 的编程 agent。Pigeon 能给它的对话发消息、新开对话；接上 MCP 后它也能往外派活。',
     places: [{ id: 'config', label: 'Codex 应用和 codex 命令行（共用这一份）', kind: 'toml', surface: 'both', file: '~/.codex/config.toml', restart: '在 Codex 里新开一个对话' }] },
   { id: 'deepseek', name: 'DeepSeek Harness', short: 'DSH', color: '#6f8dff', letter: 'D', receive: 'cli',
-    blurb: 'DeepSeek 的编程 agent。Pigeon 用它自带的命令行在后台跑活、取回回信，不用改它的配置。',
-    places: [{ id: 'mcp', label: 'DeepSeek Harness 的 MCP 设置（可选）', kind: 'manual', surface: 'desktop', optional: true, how: '想让它也能往外派活：在它的 MCP 设置里加一个命令行服务，命令填下面这条。它的 MCP 配置存在按档案分的 YAML 补丁（~/.dsh/profiles/desktop/cordis.patch.yml，带 !!js 标签且整段覆盖 servers），Pigeon 不直接改写。' }] },
+    blurb: 'DeepSeek 的编程 agent。Pigeon 用它自带的命令行在后台跑活、取回回信，启动时自动带上 Pigeon MCP，不用改它的配置。',
+    places: [{ id: 'mcp', label: 'DeepSeek Harness 桌面应用的 MCP（可选）', kind: 'manual', surface: 'desktop', optional: true, how: 'Pigeon 派给它的活会自动带上 Pigeon MCP，不用手动加。只有想让你自己在 DeepSeek Harness 桌面应用里开的对话也能往外派活，才需要在它的 MCP 设置里加一个命令行服务，命令填下面这条。' }] },
   { id: 'antigravity', name: 'Antigravity', short: 'AGY', color: '#8ab4f8', letter: 'A', receive: 'cli',
     blurb: 'Google 的编程 agent。Pigeon 经它的命令行 agy 或应用派活；接上 MCP 后它也能往外派活。',
     places: [{ id: 'config', label: 'Antigravity 应用', kind: 'json', surface: 'desktop', file: '~/.gemini/config/mcp_config.json', restart: '在 Antigravity 里新开一个对话' }] },
@@ -48,7 +48,7 @@ for (const f of CATALOG) {
   }
 }
 
-export const WRAPPER = '/Users/you/.pigeon/pigeon-mcp';
+export const WRAPPER = '/Users/you/.config/pigeon/pigeon-mcp';
 const CONTAINER = { copilot: 'servers' };
 
 // 示例原文：Cursor 里已经有别的服务和注释，VS Code 的有 inputs，Gemini CLI 的是空文件，Codex 的有别的表
@@ -114,7 +114,7 @@ export function demoChanges(now = Date.now()) {
     { id: '20261202-093000-d4e5f6', at: now - 49 * H, file: '~/.codex/config.toml', get why() { return t('demo.chg.add', { name: codexF.name, place: codexF.places[0].label }); }, agent: 'codex', op: 'add', effect: 'add', now: 'same',
       get beforeText() { return tomlBefore(); }, get afterText() { return demoAfter(codexF, codexF.places[0], tomlBefore()); } },
     { id: '20261202-092900-0a0b0c', at: now - 49.1 * H, file: '~/.codex/hooks.json', get why() { return t('sample.agents.why.hooks', { n: 8 }); }, agent: 'codex', op: 'add', effect: 'add', kind: 'hooks', now: 'same',
-      beforeText: null, afterText: '{\n  "hooks" : {\n    "Stop" : [\n      { "hooks" : [ { "command" : "\\"/Users/you/.pigeon/codex-hook.sh\\"", "type" : "command" } ] }\n    ]\n  }\n}' },
+      beforeText: null, afterText: '{\n  "hooks" : {\n    "Stop" : [\n      { "hooks" : [ { "command" : "\\"/Users/you/.config/pigeon/codex-hook.sh\\"", "type" : "command" } ] }\n    ]\n  }\n}' },
     { id: '20261128-180000-9f9f9f', at: now - 150 * H, file: '~/.gemini/config/mcp_config.json', get why() { return t('sample.agents.why.legacy'); }, agent: '', op: 'legacy', effect: '', kind: 'legacy', now: 'unknown',
       beforeText: '', afterText: null, currentText: '' },
   ];

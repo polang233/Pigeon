@@ -1,4 +1,4 @@
-// 测试环境：临时的 ~/.pigeon、假的 CODEX_HOME（带一个假的 state_5.sqlite）、假的 codex 命令、
+// 测试环境：临时的数据目录（PIGEON_HOME）、假的 CODEX_HOME（带一个假的 state_5.sqlite）、假的 codex 命令、
 // 一个记录 POST /ev 的本地 HTTP 服务。全程不碰真实的 Codex 和用户数据。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 // 命令行给人看的话跟着系统语言走：测试里固定成简体，免得断言随跑测试的机器变（要测别的语言的自己设）
 process.env.PIGEON_SYSTEM_LANGS ??= 'zh-Hans';
+// 默认目录是 $XDG_CONFIG_HOME/pigeon（没设时 ~/.config/pigeon）：测试只认临时 HOME，跑测试的机器上设的 XDG_CONFIG_HOME 不能带进来，
+// 不然测试会去读写真实的配置目录。各个测试都是从 process.env 展开出子进程环境的，在这里删掉就都干净了
+delete process.env.XDG_CONFIG_HOME;
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FIX = path.join(HERE, 'fixtures');

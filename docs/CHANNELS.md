@@ -53,7 +53,7 @@
 
 现在任务记录里不存正文，只有 80 字的预览，应用一重启标题就变成"（内容没保存）"。群聊要留得住历史，所以频道要存正文：
 
-- **只存在本机。** 每个频道一个文件 `~/.pigeon/channels/<频道 id>.jsonl`，一行一条，只往后追加。频道列表另存 `~/.pigeon/channels.json`。
+- **只存在本机。** 每个频道一个文件 `~/.config/pigeon/channels/<频道 id>.jsonl`（数据目录里），一行一条，只往后追加。频道列表另存 `~/.config/pigeon/channels.json`。
 - **存多久。** 默认 30 天，设置里可以改，也能一键清空某个频道或全部。
 - **单条上限。** 正文超过 2 万字的截断，写明截掉了多少。
 - **像密钥的字符串。** 按发出去时的样子存：你选了"打码后放行"就存打码后的。
@@ -116,7 +116,7 @@
 
 定下来以后搬进 `CONTRACT.md`。
 
-`~/.pigeon/channels.json`：
+`~/.config/pigeon/channels.json`：
 
 ```json
 {
@@ -140,7 +140,7 @@
 }
 ```
 
-`~/.pigeon/channels/<id>.jsonl`，一行一条：
+`~/.config/pigeon/channels/<id>.jsonl`，一行一条：
 
 ```json
 { "id": "m-3f9a02", "ts": 1794370024000, "kind": "task", "band": "b-3f9a02c1d7", "chain": "b-3f9a02c1d7",

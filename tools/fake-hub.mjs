@@ -115,7 +115,7 @@ let usageOn = true;
 // 新装检查清单（GET /api/setup）和统一 MCP（GET/POST /api/mcp）
 let plugin = { installed: true, hookReceived: true };
 const setupOf = () => ({ version: { app: '0.5.0', build: '5', plugin: '0.5.0', claudePlugin: '0.2.0' }, node: { ok: true, path: '/usr/local/bin/node', version: 'v22.15.0', zstd: true }, claudePlugin: plugin, codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', pigeonScript: '', localSessions: 3 });
-const mcp = { wrapper: '~/.pigeon/pigeon-mcp', script: '', nodeOk: true, clients: {
+const mcp = { wrapper: '~/.config/pigeon/pigeon-mcp', script: '', nodeOk: true, clients: {
   codex: { installed: true, configPath: '~/.codex/config.toml', detail: '' },
   antigravity: { installed: false, configPath: '~/.gemini/config/mcp_config.json', detail: '' },
   cursor: { installed: false, configPath: '~/.cursor/mcp.json', detail: '' },
@@ -149,7 +149,7 @@ for (const a of ['ChatGPT.app', 'Cursor.app', 'Antigravity.app', 'DeepSeek Harne
 fs.mkdirSync(join(SANDBOX, 'bin'), { recursive: true });
 function pigeonCli(args) {
   return new Promise(resolve => {
-    const env = { ...process.env, HOME: SANDBOX, PIGEON_HOME: join(SANDBOX, '.pigeon'), CODEX_HOME: join(SANDBOX, '.codex'), CLAUDE_CONFIG_DIR: join(SANDBOX, '.claude'),
+    const env = { ...process.env, HOME: SANDBOX, PIGEON_HOME: join(SANDBOX, '.config', 'pigeon'), CODEX_HOME: join(SANDBOX, '.codex'), CLAUDE_CONFIG_DIR: join(SANDBOX, '.claude'),
       PIGEON_PORT: String(PORT), PIGEON_APPS_DIRS: join(SANDBOX, 'Applications'), PIGEON_BIN_DIRS: join(SANDBOX, 'bin'), PIGEON_CHANGE_BY: 'app' };
     delete env.CLAUDE_CODE_SESSION_ID;
     const child = spawn(process.execPath, [PIGEON, ...args, '--json'], { env, cwd: SANDBOX });

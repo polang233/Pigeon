@@ -808,7 +808,8 @@ extension HubHTTPTests {
         defer { hub.stop() }
         let c = Client(port: 47494)
         let fm = FileManager.default
-        let defDir = Paths.home.appendingPathComponent(".pigeon", isDirectory: true)
+        let defDir = Paths.defaultDataDir
+        #expect(defDir.path == Paths.home.appendingPathComponent(".config/pigeon").path)
         let dirA = TestEnv.root.appendingPathComponent("moved-a-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: defDir, withIntermediateDirectories: true)
         try fm.createDirectory(at: dirA, withIntermediateDirectories: true)

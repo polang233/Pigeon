@@ -615,7 +615,7 @@ final class Hub: @unchecked Sendable {
         return String(String.UnicodeScalarView(s.unicodeScalars.prefix(limit)))
     }
 
-    /// 扫描 `~/.pigeon/running/` 得到当前确实还活着的 `pigeon run` task_id（顺手清掉已经退出的残留锁文件）。
+    /// 扫描数据目录的 `running/` 得到当前确实还活着的 `pigeon run` task_id（顺手清掉已经退出的残留锁文件）。
     private static func aliveRunTaskIDs(allowCleanup: Bool = true) -> Set<String> {
         let fm = FileManager.default
         let dir = Paths.runningDir
@@ -634,7 +634,7 @@ final class Hub: @unchecked Sendable {
         return alive
     }
 
-    /// `{ "runs": [...] }`：读 `~/.pigeon/runs/*.meta.json`，把已经不在跑的孤儿 `running` 修正为 `failed`。
+    /// `{ "runs": [...] }`：读数据目录的 `runs/*.meta.json`，把已经不在跑的孤儿 `running` 修正为 `failed`。
     static func runsBody() -> Data {
         let fm = FileManager.default
         let dir = Paths.runsDir

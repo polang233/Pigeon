@@ -7,7 +7,7 @@
 - 接入页改成“添加”：不再把作者试过的几家固定列出来加开关。空的时候只有“添加 agent”，点开挑一家（本机检测到的排前面并标出来，没检测到的也能选），先看会改哪个文件、加哪几行（改之前和改之后的对比），有需要再选一两项（命令行还是桌面端、它能不能往外派活），确认了才写。添加成功后它才出现在接入页上，接着露出更多设置：能不能派活、能不能读别家的对话、让它当指挥，原来那些模型、权限、超时的设置照旧；能“试一下”（Pigeon 这边的入口能不能用、它最近一次连上来是什么时候、哪个客户端），能移除。
 - 能添加的多了 Gemini CLI、Windsurf、VS Code 里的 GitHub Copilot、Cline，Claude 桌面应用算 Claude 这一家的“桌面端”（和 Claude Code 分开接、身份算同一家）。这几家只写了描述，还没有在真机上试过。另有“别的支持 MCP 的客户端”：起个名字，给出要加的那几行，Pigeon 不替你改文件。
 - 改别的 agent 的配置只加（只删）指向 Pigeon 的那一项，别的一个字不动：按文字改，注释、缩进、键的顺序、换行、链接、权限都照原样（以前 Cursor、Antigravity 的 JSON 是整份重写、键按字母排）。移除后文件和加之前逐字节一样；原来是空文件的写回空文件，Pigeon 新建的删掉。
-- 新的一节“Pigeon 改过的文件”：每次改别的应用的文件（添加、移除、开关 Codex 事件回调、还原）都先把原文存进 `~/.pigeon/changes`，记下哪个文件、什么时候、为什么。每一笔能看对比、一键还原；你之后自己又改过那个文件的，还原时说明并只撤掉 Pigeon 那几行，不冲掉你后来的改动。以前放在别人目录里的 `.pigeon-bak` 挪进来，标成旧备份（只能确认后整份换回）。命令行：`pigeon changes`、`pigeon changes show <编号>`、`pigeon changes restore <编号>`；接 agent 也能在命令行做：`pigeon agents`、`pigeon agents plan|add|remove|test <id>`。
+- 新的一节“Pigeon 改过的文件”：每次改别的应用的文件（添加、移除、开关 Codex 事件回调、还原）都先把原文存进 Pigeon 自己的数据目录（`~/.config/pigeon/changes`），记下哪个文件、什么时候、为什么。每一笔能看对比、一键还原；你之后自己又改过那个文件的，还原时说明并只撤掉 Pigeon 那几行，不冲掉你后来的改动。以前放在别人目录里的 `.pigeon-bak` 挪进来，标成旧备份（只能确认后整份换回）。命令行：`pigeon changes`、`pigeon changes show <编号>`、`pigeon changes restore <编号>`；接 agent 也能在命令行做：`pigeon agents`、`pigeon agents plan|add|remove|test <id>`。
 - 已经在用旧开关的：升级后第一次打开，检测到的 Claude Code、Codex、DeepSeek Harness、Antigravity 和配置里已经有 Pigeon 的几家自动算已添加，原来的设置都在，不用重新接。
 - 任何添加了的 agent 都能当指挥，经 MCP 收发、读回信。MCP 服务认得出是哪一家（添加时写进那几行的 `--client`，加上握手时报的客户端名），认不出的不当成你，派的活一律先等你放行。新工具：`pigeon_whoami`（我是谁、谁是指挥、我能不能派活）、`pigeon_agents`（有谁能接活、怎么派）、`pigeon_conversation`（读别家的对话）；工具说明重写，没见过 Pigeon 的模型也看得懂。经 MCP 来的 Claude 桌面应用和别家一样，不是指挥就先问你。
 - 每家能不能往外派活（先问我、直接派、不行），能不能读别家的对话（默认不行；打开了也只给最近 20 条你说的话和回答，不含工具输出，疑似密钥一律打码，每读一次都记下来）。
@@ -18,6 +18,8 @@
 - 命令行 `pigeon doctor`、`pigeon data`、帮助和用法跟着应用设置里的语言说话，没设时看系统语言；给脚本用的 `--json` 不变。
 - 接入页（含添加 agent、改过的文件、对比和还原）和命令行 `pigeon agents`、`pigeon changes` 也跟着语言走。
 - README 和文档还只有简体中文；给 agent 看的中继指令、派活建议、MCP 服务的说明和工具、`pigeon settings` 的输出不翻。
+- Pigeon 自己的文件换了地方：从 `~/.pigeon` 换到 `~/.config/pigeon`（设了 `XDG_CONFIG_HOME` 就用 `$XDG_CONFIG_HOME/pigeon`），不再在主目录下多占一个点开头的文件夹。已经在用的不用管：升级后第一次打开应用、或者跑任何一条 `pigeon` 命令时自动迁一次，记录和入口脚本一起过去；Codex、Cursor、Antigravity 这些应用的配置里 Pigeon 那一项的路径跟着改（只换那一个路径，注释和别的内容不动，每个文件记一笔，在“Pigeon 改过的文件”里能看对比、能还原）；旧位置只留两个转发用的小脚本，你手动粘到别处的旧路径照样能用。有活还在路上时先不迁，下次再试；迁不了也不耽误用，照旧用 `~/.pigeon`，并说一句为什么。你自己把数据目录改到别处的，数据不动，只迁入口脚本；设了 `PIGEON_HOME` 的什么都不迁；新旧两个位置都有东西时不合并也不删，用新的，并提醒旧的还在。`pigeon doctor`、`pigeon data`、接入页“会在哪留下文件”显示新位置；还有配置指着旧位置时会提醒，`pigeon data fix-paths` 能一次改过来。设置 → 数据的“清理并退出”连旧位置留下的也一起清掉。
+- 派给 DeepSeek Harness 的活，启动时自动带上 Pigeon MCP，它干活的时候也能往外派活、读回信，不用再去它的设置里手动加。接入页 DeepSeek Harness 的设置里多一个开关“让它也能往外派活（带上 Pigeon MCP）”，默认开；你自己的 headless 配置里已经加过 Pigeon 的，不会重复加。它不是指挥时，往外派的活照旧先等你放行。接入页和 `pigeon agents deepseek` 里它的说明也改对了：手动加 MCP 只在想让你自己在 DeepSeek Harness 桌面应用里开的对话也能派活时才需要。
 
 ## 0.5.0（2026-12-04）
 

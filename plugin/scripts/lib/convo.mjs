@@ -4,7 +4,7 @@
 // - 每一家默认不能读，要你在接入页它的设置里打开（agents.<id>.mcp.read = masked）；
 // - 只给最近几条你说的话和它的回答，不给工具调用、命令输出、文件内容；
 // - 疑似密钥一律打码（比发消息时查得更宽：还认 key=… token: … 这种写法），打开了也去不掉；
-// - 只读这台 Mac 上的对话；每读一次记一笔到 ~/.pigeon/reads.jsonl，接入页能看到谁读过谁。
+// - 只读这台 Mac 上的对话；每读一次记一笔到数据目录的 reads.jsonl，接入页能看到谁读过谁。
 // 现在读得到：Codex、Claude Code、DeepSeek Harness（尽力而为）。Antigravity 的对话格式不公开，读不到。
 import fs from 'node:fs';
 import os from 'node:os';

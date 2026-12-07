@@ -370,7 +370,7 @@ extension Hub {
         ]
     }
 
-    /// 设置或本机 Agent 状态变化时同步更新 `~/.pigeon/dispatch.json`，不依赖主窗口是否打开。
+    /// 设置或本机 Agent 状态变化时同步更新数据目录的 `dispatch.json`，不依赖主窗口是否打开。
     func syncDispatchFileIfNeeded() {
         let settings = Settings.object()
         let d = settings["dispatch"] as? [String: Any] ?? [:]

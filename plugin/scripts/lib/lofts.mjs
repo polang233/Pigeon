@@ -1,4 +1,4 @@
-// 设备（电脑）和上面的对话。本机现读 sqlite，远程的来自上一次经中继站刷新的缓存 ~/.pigeon/lofts.json。
+// 设备（电脑）和上面的对话。本机现读 sqlite，远程的来自上一次经中继站刷新的缓存（数据目录的 lofts.json）。
 import path from 'node:path';
 import {
   loftsFile, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLockSync, LockBusy,

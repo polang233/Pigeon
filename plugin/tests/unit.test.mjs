@@ -487,6 +487,21 @@ test('数据目录路径校验：与 Swift 共用 tests/fixtures/storage-path-ca
   fs.writeFileSync(path.join(legacyDefault, 'journal.json'), '{"version":1,"notes":[]}');
   assert.equal(validateStorageDir(legacyDefault, { home: base, checkContents: true }).ok, true);
   assert.equal(fs.existsSync(path.join(legacyDefault, '.pigeon-data')), true, '应自动补上 .pigeon-data 标记');
+  // 现在的默认 ~/.config/pigeon 同样：里面有入口脚本、没有标记也认
+  const newDefault = path.join(base, '.config', 'pigeon');
+  fs.mkdirSync(newDefault, { recursive: true });
+  fs.writeFileSync(path.join(newDefault, 'pigeon-mcp'), '#!/bin/sh\n');
+  fs.writeFileSync(path.join(newDefault, 'dsh-mcp.patch.yml'), '- insert: []\n');
+  assert.equal(validateStorageDir(newDefault, { home: base, checkContents: true }).ok, true, '默认目录里只有入口脚本和 DSH 补丁：算空的');
+  fs.writeFileSync(path.join(newDefault, 'journal.json'), '{"version":1,"notes":[]}');
+  assert.equal(validateStorageDir(newDefault, { home: base, checkContents: true }).ok, true);
+  assert.equal(fs.existsSync(path.join(newDefault, '.pigeon-data')), true);
+  // 迁走以后的 ~/.pigeon（只剩转发脚本和跳转标记）不再当默认目录：不能把数据目录指回去
+  const stubOnly = path.join(base, 'home2', '.pigeon');
+  fs.mkdirSync(stubOnly, { recursive: true });
+  fs.writeFileSync(path.join(stubOnly, 'pigeon-mcp'), "#!/bin/sh\n# pigeon-forward-stub\nexec '/x/pigeon-mcp' \"$@\"\n");
+  fs.writeFileSync(path.join(stubOnly, '.pigeon-moved'), '{"version":1,"to":"/x","at":1}');
+  assert.equal(validateStorageDir(stubOnly, { home: path.join(base, 'home2'), checkContents: true }).code, 'not_empty');
 
   const userDir = path.join(base, 'user-files');
   fs.mkdirSync(userDir);
@@ -521,19 +536,19 @@ test('数据目录路径校验：与 Swift 共用 tests/fixtures/storage-path-ca
   assert.equal(fs.existsSync('/Volumes/PigeonUnmountedDisk-UnitTest'), false);
 });
 
-test('存储设置与一步搬家：入口脚本固定 ~/.pigeon、在路上拒绝、中途失败回滚、pruneArtifacts 防误删', async () => {
+test('存储设置与一步搬家：入口脚本固定留在默认目录、在路上拒绝、中途失败回滚、pruneArtifacts 防误删', async () => {
   const { spawnSync } = await import('node:child_process');
   const { PIGEON } = await import('./helpers.mjs');
   const { moveStorageData } = await import('../scripts/lib/storage.mjs');
   const home = tmp();
-  const defaultDir = path.join(home, '.pigeon');
+  const defaultDir = path.join(home, '.config', 'pigeon');
   const customDir = path.join(home, 'custom-pigeon-data');
   const customTmp = path.join(home, 'custom-tmp');
   const setFile = path.join(home, 'Library/Application Support/Pigeon/settings.json');
   fs.mkdirSync(path.dirname(setFile), { recursive: true });
   fs.writeFileSync(setFile, JSON.stringify({ storage: { keepDays: 2, tmpDir: customTmp } }));
 
-  // 在默认 ~/.pigeon 放入口脚本（不能搬）、Pigeon 数据（要搬）和无关文件（不能动）
+  // 在默认目录 ~/.config/pigeon 放入口脚本（不能搬）、Pigeon 数据（要搬）和无关文件（不能动）
   fs.mkdirSync(path.join(defaultDir, 'bodies'), { recursive: true });
   fs.writeFileSync(path.join(defaultDir, 'pigeon-mcp'), '#!/bin/sh\n', { mode: 0o755 });
   fs.writeFileSync(path.join(defaultDir, 'codex-hook.sh'), '#!/bin/sh\n', { mode: 0o755 });
@@ -566,8 +581,8 @@ test('存储设置与一步搬家：入口脚本固定 ~/.pigeon、在路上拒�
   assert.equal(JSON.parse(fs.readFileSync(setFile, 'utf8')).storage.dataDir, customDir, '搬完才改设置');
   assert.ok(fs.existsSync(path.join(customDir, 'journal.json')));
   assert.ok(fs.existsSync(path.join(customDir, 'bodies/b-1.md')));
-  assert.ok(fs.existsSync(path.join(defaultDir, 'pigeon-mcp')), 'pigeon-mcp 固定留在 ~/.pigeon');
-  assert.ok(fs.existsSync(path.join(defaultDir, 'codex-hook.sh')), 'codex-hook.sh 固定留在 ~/.pigeon');
+  assert.ok(fs.existsSync(path.join(defaultDir, 'pigeon-mcp')), 'pigeon-mcp 固定留在默认目录');
+  assert.ok(fs.existsSync(path.join(defaultDir, 'codex-hook.sh')), 'codex-hook.sh 固定留在默认目录');
   assert.ok(!fs.existsSync(path.join(customDir, 'pigeon-mcp')), '入口脚本不跟着搬');
   assert.ok(!fs.existsSync(path.join(customDir, 'codex-hook.sh')), 'codex-hook.sh 不跟着搬');
   assert.ok(fs.existsSync(path.join(defaultDir, 'unrelated.txt')), '无关文件不搬也不删');
@@ -580,8 +595,9 @@ test('存储设置与一步搬家：入口脚本固定 ~/.pigeon、在路上拒�
   assert.equal(snap.tmpDir, customTmp);
   assert.equal(snap.keepDays, 2);
   assert.equal(snap.envOverride, false);
-  assert.equal(snap.wrapper, '~/.pigeon/pigeon-mcp');
-  assert.equal(snap.hookScript, '~/.pigeon/codex-hook.sh');
+  assert.equal(snap.wrapper, '~/.config/pigeon/pigeon-mcp');
+  assert.equal(snap.hookScript, '~/.config/pigeon/codex-hook.sh');
+  assert.equal(snap.dshPatch, '~/.config/pigeon/dsh-mcp.patch.yml');
   assert.equal(snap.oldData, undefined);
 
   // 4. PIGEON_HOME 优先于 storage.dataDir
@@ -595,7 +611,7 @@ test('存储设置与一步搬家：入口脚本固定 ~/.pigeon、在路上拒�
   assert.equal(snapEnv.dataDir, envDir);
   assert.equal(snapEnv.envOverride, true);
 
-  // 5. 中途失败时回滚已搬的文件，设置不改（仅在临时目录间搬，不碰真实 ~/.pigeon）
+  // 5. 中途失败时回滚已搬的文件，设置不改（仅在临时目录间搬，不碰真实的数据目录）
   const dirC = path.join(home, 'custom-pigeon-c');
   const prevSet = process.env.PIGEON_SETTINGS_FILE;
   const prevHome = process.env.PIGEON_HOME;
@@ -749,7 +765,7 @@ test('搬家半途崩溃自动搬回、死进程标记与残留锁清理、搬 .
   const home = tmp();
   const dirA = path.join(home, 'dir-a');
   const dirB = path.join(home, 'dir-b');
-  const entry = path.join(home, '.pigeon');
+  const entry = path.join(home, '.config', 'pigeon');
   const setFile = path.join(home, 'Library/Application Support/Pigeon/settings.json');
   fs.mkdirSync(path.dirname(setFile), { recursive: true });
   fs.mkdirSync(entry, { recursive: true });
@@ -828,7 +844,7 @@ test('搬家半途崩溃自动搬回、死进程标记与残留锁清理、搬 .
   assert.equal(fs.existsSync(path.join(dirD, 'journal.json.bad-123')), true, 'journal.json.bad-* 应一并搬走');
 });
 
-test('外接盘未挂载：不建目录、不退回 ~/.pigeon，命令行报清盘名与改回命令，use-default 只改设置不搬数据', async () => {
+test('外接盘未挂载：不建目录、不退回默认目录，命令行报清盘名与改回命令，use-default 只改设置不搬数据', async () => {
   const { spawnSync } = await import('node:child_process');
   const { PIGEON } = await import('./helpers.mjs');
   const home = tmp();
@@ -844,7 +860,8 @@ test('外接盘未挂载：不建目录、不退回 ~/.pigeon，命令行报清�
   assert.match(rLog.stderr, /PigeonTestExternal-NotMounted/);
   assert.match(rLog.stderr, /pigeon data use-default/);
   assert.equal(fs.existsSync('/Volumes/PigeonTestExternal-NotMounted'), false, '绝不能在 /Volumes 下建假文件夹');
-  assert.equal(fs.existsSync(path.join(home, '.pigeon/journal.json')), false, '绝不能悄悄退回 ~/.pigeon');
+  assert.equal(fs.existsSync(path.join(home, '.config/pigeon/journal.json')), false, '绝不能悄悄退回默认目录');
+  assert.equal(fs.existsSync(path.join(home, '.pigeon')), false, '也不会冒出旧的 ~/.pigeon');
 
   // pigeon data storage --json 返回 volumeUnmounted: true 且保持原路径
   const rSnap = spawnSync(process.execPath, [PIGEON, 'data', 'storage', '--json'], { encoding: 'utf8', env });

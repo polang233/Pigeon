@@ -366,12 +366,12 @@ test('多个指挥：toggleLead 可同时勾选多个指挥，迁移旧的单个
   assert.deepEqual(s2.state.leads, [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }]);
 });
 
-test('存储设置（演示）：一步换目录搬数据、入口脚本留在 ~/.pigeon、非法路径拒绝', async () => {
+test('存储设置（演示）：默认目录是 ~/.config/pigeon，一步换目录搬数据、入口脚本留在默认目录、非法路径拒绝', async () => {
   const s = fresh(), st = s.state;
   assert.equal(st.STORAGE.keepDays, 7);
-  assert.equal(st.STORAGE.dataDirDisplay, '~/.pigeon');
-  assert.equal(st.STORAGE.wrapper, '~/.pigeon/pigeon-mcp');
-  assert.equal(st.STORAGE.hookScript, '~/.pigeon/codex-hook.sh');
+  assert.equal(st.STORAGE.dataDirDisplay, '~/.config/pigeon');
+  assert.equal(st.STORAGE.wrapper, '~/.config/pigeon/pigeon-mcp');
+  assert.equal(st.STORAGE.hookScript, '~/.config/pigeon/codex-hook.sh');
   s.setServer(['storage', 'keepDays'], 14);
   assert.equal(st.STORAGE.keepDays, 14);
   assert.equal(st.STORAGE.items.find(x => x.id === 'bodies').keepDays, 14);
@@ -381,15 +381,16 @@ test('存储设置（演示）：一步换目录搬数据、入口脚本留在 ~
   assert.equal(st.STORAGE.tmpDirDisplay, '~/my-tmp');
   assert.equal(s.moveStorage('relative/dir').ok, false);
   assert.equal(s.moveStorage('~/Desktop').ok, false);
-  assert.equal(st.STORAGE.dataDirDisplay, '~/.pigeon', '非法路径不改设置');
+  assert.equal(st.STORAGE.dataDirDisplay, '~/.config/pigeon', '非法路径不改设置');
   const mv = s.moveStorage('~/my-pigeon');
   assert.equal(mv.ok, true);
   assert.equal(st.STORAGE.dataDirDisplay, '~/my-pigeon');
-  assert.equal(st.STORAGE.wrapper, '~/.pigeon/pigeon-mcp', '入口脚本不跟着搬');
-  assert.equal(st.STORAGE.hookScript, '~/.pigeon/codex-hook.sh', 'Codex 回调脚本不跟着搬');
+  assert.equal(st.STORAGE.wrapper, '~/.config/pigeon/pigeon-mcp', '入口脚本不跟着搬');
+  assert.equal(st.STORAGE.hookScript, '~/.config/pigeon/codex-hook.sh', 'Codex 回调脚本不跟着搬');
+  assert.equal(st.STORAGE.dshPatch, '~/.config/pigeon/dsh-mcp.patch.yml', 'DSH 的 MCP 补丁也不跟着搬');
   const back = s.moveStorage('');
   assert.equal(back.ok, true);
-  assert.equal(st.STORAGE.dataDirDisplay, '~/.pigeon');
+  assert.equal(st.STORAGE.dataDirDisplay, '~/.config/pigeon');
 });
 
 test('接入页卡片接活能力：按 catalog.mjs 的 receive 字段决定', () => {

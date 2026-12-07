@@ -370,7 +370,7 @@ Pigeon 让一个 agent 指挥别的 agent 干活，包括别的电脑上的 agen
 - 跨设备发送前查密钥（`secrets.mode`：提醒、自动打码、关），"打码后放行"发出去的是占位符。网页、命令行、刘海三处用同一份用例。
 - 全部暂停和每台设备暂停（`POST /api/pause`）：消息先排着（`queued` 加 `paused`），后台进程在继续后送出，最多排 `post.pauseMaxMin` 分钟（默认 120）。
 - 指挥可以是本机的 Claude Code，或者你自己。指挥是你时，从刘海的快速派活（`POST /api/send`）发出，应用用自带的 `pigeon.mjs` 去发，发件人是 `you`；应用自己发出的消息可以重发（原文只在内存里）。
-- 分派规则：存在 `settings.dispatch.rules`；网页把写进提示的原文交给应用（`PUT /api/dispatch`，写到 `~/.pigeon/dispatch.json`），插件的 `prompt-hint.mjs` 在指挥是 Claude Code 时每一轮追加到它的提示里；`pigeon send/new/run --reason` 记理由，消息的 `why.kind`（规则、额度改派、指挥改判、指挥判断）由 `POST /api/dispatch/suggest` 算出。
+- 分派规则：存在 `settings.dispatch.rules`；网页把写进提示的原文交给应用（`PUT /api/dispatch`，写到数据目录的 `dispatch.json`，默认 `~/.config/pigeon/dispatch.json`），插件的 `prompt-hint.mjs` 在指挥是 Claude Code 时每一轮追加到它的提示里；`pigeon send/new/run --reason` 记理由，消息的 `why.kind`（规则、额度改派、指挥改判、指挥判断）由 `POST /api/dispatch/suggest` 算出。
 - 额度和模型列表经应用的只读 magpie 代理（`/api/magpie/*`）读，账号邮箱换成占位符。
 - 原生刘海面板（`mac/Notch/`）：收起、悬停总览、等你处理、回信到了、快速派活五种状态，关掉刘海后同样的面板在菜单栏图标下。`POST /api/notch` 让网页和设置里的演示按钮打开它。
 - 应用打包时（`mac/scripts/build-app.sh`）把 `plugin/scripts/` 一起放进 `Pigeon.app/Contents/Resources/plugin/scripts/`，并去掉 `web/test/`、`web/README.md`、`web/art/local/`。2026-11-14 从头跑过一遍，打出 12MB 的 `build/Pigeon.app`；不开界面起了一次打包后的程序，它能放出自带的网页、能跑自带的命令行。带界面的打包应用没有打开用过。

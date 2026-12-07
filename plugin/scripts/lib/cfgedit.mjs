@@ -189,6 +189,49 @@ export function jsonFind(text, containerPath, name) {
   return { present: !!member, value: member?.node.value };
 }
 
+// 只换一项里某个字符串的值（比如 pigeon 那一项的 command），这一项别的键、注释、缩进、顺序都不动。
+// 没有这一项、这个键不是字符串、或者值本来就是它：原样返回，changed 是 false
+export function jsonSetString(text, containerPath, name, key, value) {
+  if (blankJson(text)) return { text, changed: false };
+  const entry = jsonLocation(text, containerPath).container?.entries.get(name)?.node;
+  const member = entry?.members ? entry.entries.get(key) : undefined;
+  if (!member || typeof member.node.value !== 'string' || member.node.value === value) return { text, changed: false };
+  return { text: splice(text, member.node.start, member.node.end, JSON.stringify(value)), changed: true };
+}
+
+// Codex 的 hooks.json（{ hooks: { 事件: [ { hooks: [ { command } ] } ] } }）里每一条 command 字符串的位置
+function hookCommandNodes(text) {
+  if (blankJson(text)) return [];
+  const events = parseJson(text).root.entries.get('hooks')?.node;
+  if (!events?.members) return [];
+  const out = [];
+  for (const ev of events.members) {
+    for (const group of Array.isArray(ev.node.entries) ? ev.node.entries : []) {
+      const hooks = group?.members ? group.entries.get('hooks')?.node.entries : undefined;
+      for (const h of Array.isArray(hooks) ? hooks : []) {
+        const cmd = h?.members ? h.entries.get('command')?.node : undefined;
+        if (cmd && typeof cmd.value === 'string') out.push(cmd);
+      }
+    }
+  }
+  return out;
+}
+
+// 命令里带着这个脚本路径的 hook 有哪几条
+export function jsonFindHookCommands(text, scriptPath) {
+  if (!scriptPath) return [];
+  return hookCommandNodes(text).filter(n => n.value.includes(scriptPath)).map(n => n.value);
+}
+
+// 只把 hooks.json 里指向旧脚本的 command 换成新脚本的路径，别的 hook、注释、缩进、键的顺序都不动
+export function jsonUpdateHookCommands(text, oldScript, newScript) {
+  if (!oldScript || !newScript || oldScript === newScript) return { text, changed: false, count: 0 };
+  const nodes = hookCommandNodes(text).filter(n => n.value.includes(oldScript));
+  let out = text;
+  for (const n of nodes.sort((x, y) => y.start - x.start)) out = splice(out, n.start, n.end, JSON.stringify(n.value.replaceAll(oldScript, newScript)));
+  return { text: out, changed: out !== text, count: nodes.length };
+}
+
 export function jsonAdd(text, containerPath, name, value) {
   // 没有文件或只有空白：写一份最小的。原来的空白文件由调用方从备份里还原（移除时 dropEmptyFile 返回 null）
   if (blankJson(text)) {
@@ -448,6 +491,7 @@ const startsWithKeys = (path, prefix) => prefix.length <= path.length && prefix.
 function scanToml(text, keys) {
   const headers = [];
   const values = new Map();
+  const spans = new Map();
   let section = { keys: [] };
   let table;
   let leadingComments;
@@ -479,7 +523,10 @@ function scanToml(text, keys) {
         if (section.target) {
           if (section === table && dotted.keys.length === 1) {
             const value = tomlSimpleValue(text.slice(valueStart, valueEnd));
-            if (value !== undefined) values.set(dotted.keys[0], value);
+            if (value !== undefined) {
+              values.set(dotted.keys[0], value);
+              spans.set(dotted.keys[0], { start: valueStart, end: valueEnd });
+            }
           }
         } else {
           const path = [...section.keys, ...dotted.keys];
@@ -490,12 +537,23 @@ function scanToml(text, keys) {
     leadingComments = undefined;
     start = end;
   }
-  return { table, other, values: Object.fromEntries(values), headers };
+  return { table, other, values: Object.fromEntries(values), headers, spans };
 }
 
 export function tomlFind(text, keys) {
   const { table, other, values } = scanToml(text ?? '', keys);
   return { present: !!table, other, values };
+}
+
+// 只换这张表里某个字符串键的值（比如 [mcp_servers.pigeon] 的 command），表里别的键、子表、注释都不动
+export function tomlSetString(text, keys, key, value) {
+  const original = text ?? '';
+  const { table, values, spans } = editableToml(original, keys);
+  const span = table ? spans.get(key) : undefined;
+  if (!span || typeof values[key] !== 'string' || values[key] === value) return { text, changed: false };
+  const raw = original.slice(span.start, span.end);
+  const lead = raw.match(/^[ \t]*/)[0], trail = raw.match(/[ \t\r]*$/)[0];
+  return { text: splice(original, span.start, span.end, lead + tomlQuoted(value) + trail), changed: true };
 }
 
 function editableToml(text, keys) {

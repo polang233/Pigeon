@@ -8,7 +8,7 @@ import http from 'node:http';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { makeEnv, fakeApp, pigeon, until } from './helpers.mjs';
-import { dshEvent, readZstdFrames, dshSessions, agyAnswer, agyWaiting, agentOfArg, dshArgs, agySlug } from '../scripts/lib/agents.mjs';
+import { dshEvent, readZstdFrames, dshSessions, agyAnswer, agyWaiting, agentOfArg, dshArgs, agySlug, dshPatchYaml, dshHasOwnPigeonMcp } from '../scripts/lib/agents.mjs';
 
 const zst = typeof zlib.zstdCompressSync === 'function';
 const frames = lines => Buffer.concat(lines.map(l => zlib.zstdCompressSync(Buffer.from(JSON.stringify(l) + '\n'))));
@@ -22,6 +22,11 @@ test('dsh 的事件：对话编号、正文、最终回复；没正常结束的�
   assert.equal(dshEvent('{"type":"status","phase":"turn_start"}'), null);
   assert.equal(dshEvent('不是 JSON'), null);
   assert.deepEqual(dshArgs({ session: 's', mode: 'read-only' }), ['headless', '--json', '--session-id', 's', '--permission-mode', 'read-only', '-']);
+  // 带补丁时：--patch 紧跟在 headless 后面、--json 前面（真的 dsh 只认这个顺序）
+  assert.deepEqual(dshArgs({ session: 's', mode: 'read-only', patch: '/p/dsh-mcp.patch.yml' }),
+    ['headless', '--patch', '/p/dsh-mcp.patch.yml', '--json', '--session-id', 's', '--permission-mode', 'read-only', '-']);
+  assert.deepEqual(dshArgs({ patch: '/p/x.yml' }), ['headless', '--patch', '/p/x.yml', '--json', '-']);
+  assert.deepEqual(dshArgs(), ['headless', '--json', '-']);
   assert.equal(agentOfArg('DSH'), 'deepseek');
   assert.equal(agentOfArg('agy'), 'antigravity');
   assert.equal(agentOfArg('cursor'), '');
@@ -83,6 +88,17 @@ for (const o of out) console.log(JSON.stringify(o));
   return f;
 }
 
+// Pigeon 起 DSH 时带的补丁：往 headless 档案的服务列表里插一个 mcp-pigeon
+const DSH_PATCH = wrapper => `- insert:
+    - id: mcp-pigeon
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: pigeon
+        transport: stdio
+        command: '${wrapper}'
+        args: ['--client', 'deepseek', '--place', 'mcp']
+`;
+
 test('新开 DSH 对话、接着已有对话说：回信存下来能读；--sandbox 只读传给 dsh', async () => {
   const e = makeEnv(); const app = await fakeApp(); e.env.PIGEON_PORT = String(app.port);
   try {
@@ -97,7 +113,12 @@ test('新开 DSH 对话、接着已有对话说：回信存下来能读；--sand
     assert.equal(n.to.session, 'session-fake-0001');
     assert.ok(!JSON.stringify(n).includes('复审一下这个改动'), '任务记录里没有正文');
     const call = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n')[0]);
-    assert.deepEqual(call.argv, ['headless', '--json', '--permission-mode', 'read-only', '-']);
+    // 默认带上 Pigeon MCP：--patch 紧跟在 headless 后面、--json 前面，指着入口目录里 Pigeon 自己生成的补丁
+    const patch = path.join(e.pigeonHome, 'dsh-mcp.patch.yml'), wrapper = path.join(e.pigeonHome, 'pigeon-mcp');
+    assert.deepEqual(call.argv, ['headless', '--patch', patch, '--json', '--permission-mode', 'read-only', '-']);
+    assert.equal(fs.readFileSync(patch, 'utf8'), DSH_PATCH(wrapper), '补丁内容：往 headless 档案里插一个 mcp-pigeon，命令是入口脚本的绝对路径');
+    assert.ok(fs.statSync(wrapper).mode & 0o100, '入口脚本在、能执行');
+    assert.equal(fs.existsSync(path.join(e.env.DSH_HOME, 'profiles')), false, '不往 DSH 自己的目录里写东西');
     assert.equal(fs.realpathSync(call.cwd), fs.realpathSync(e.root));
     r = await pigeon(['read', band], e.env);
     assert.match(r.stdout, /收到：复审一下这个改动/);
@@ -113,6 +134,91 @@ test('新开 DSH 对话、接着已有对话说：回信存下来能读；--sand
     r = await pigeon(['new', '--agent', 'cursor', 'hi'], e.env);
     assert.equal(r.code, 64);
   } finally { await app.close(); e.cleanup(); }
+});
+
+test('DSH 往外派活的开关关掉时不带 --patch，也不生成补丁', async () => {
+  const e = makeEnv({ settings: { agents: { deepseek: { attachMcp: false } } } });
+  const app = await fakeApp(); e.env.PIGEON_PORT = String(app.port);
+  try {
+    const log = path.join(e.root, 'dsh.log');
+    Object.assign(e.env, { PIGEON_DSH_BIN: fakeDsh(e.root), FAKE_DSH_LOG: log, DSH_HOME: path.join(e.root, 'dsh') });
+    const r = await pigeon(['new', '--agent', 'dsh', '--cwd', e.root, 'hi'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const band = bandOf(r.stdout);
+    await until(() => e.journal().notes.find(n => n.band === band)?.state === 'home');
+    const call = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n')[0]);
+    assert.deepEqual(call.argv, ['headless', '--json', '-']);
+    assert.equal(fs.existsSync(path.join(e.pigeonHome, 'dsh-mcp.patch.yml')), false);
+    // pigeon agents deepseek 如实说：没带
+    const show = await pigeon(['agents', 'deepseek', '--json'], e.env);
+    const tr = JSON.parse(show.stdout).transport;
+    assert.match(tr.outbound, /已在设置里关掉/);
+    assert.match(tr.inbound, /headless 档案/);
+  } finally { await app.close(); e.cleanup(); }
+});
+
+test('你自己的 DSH headless 补丁里已经有 mcp-pigeon：不再叠一份（只读它，不改它）', async () => {
+  const e = makeEnv(); const app = await fakeApp(); e.env.PIGEON_PORT = String(app.port);
+  try {
+    const log = path.join(e.root, 'dsh.log'), dshHome = path.join(e.root, 'dsh');
+    Object.assign(e.env, { PIGEON_DSH_BIN: fakeDsh(e.root), FAKE_DSH_LOG: log, DSH_HOME: dshHome });
+    const own = path.join(dshHome, 'profiles', 'headless', 'cordis.patch.yml');
+    fs.mkdirSync(path.dirname(own), { recursive: true });
+    const text = "# 我自己加的\n- insert:\n    - id: mcp-pigeon   # 用我自己的入口\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: pigeon\n        transport: stdio\n        command: /opt/mine/pigeon-mcp\n";
+    fs.writeFileSync(own, text);
+    const r = await pigeon(['new', '--agent', 'dsh', '--cwd', e.root, 'hi'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const band = bandOf(r.stdout);
+    await until(() => e.journal().notes.find(n => n.band === band)?.state === 'home');
+    assert.deepEqual(JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n')[0]).argv, ['headless', '--json', '-']);
+    assert.equal(fs.readFileSync(own, 'utf8'), text, '你的补丁一个字没动');
+    assert.equal(fs.existsSync(path.join(e.pigeonHome, 'dsh-mcp.patch.yml')), false);
+  } finally { await app.close(); e.cleanup(); }
+});
+
+test('DSH 补丁：内容、入口位置变了会重写、认你自己补丁里的 mcp-pigeon；pigeon agents deepseek 说清怎么连的', async () => {
+  assert.equal(dshPatchYaml('/a/b/pigeon-mcp'), DSH_PATCH('/a/b/pigeon-mcp'));
+  assert.match(dshPatchYaml("/Users/o'neil/x y/pigeon-mcp"), /command: '\/Users\/o''neil\/x y\/pigeon-mcp'\n/, '路径里的单引号按 YAML 的写法转义');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-dshpatch-'));
+  const f = path.join(dir, 'profiles', 'headless', 'cordis.patch.yml');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  try {
+    assert.equal(dshHasOwnPigeonMcp(path.join(dir, 'none')), false, '没有这个文件');
+    for (const [text, want] of [
+      ['- insert:\n    - id: mcp-pigeon\n', true],
+      ['- insert:\n    - id: "mcp-pigeon"\n', true],
+      ["- insert:\n    - name: x\n      id: 'mcp-pigeon'  # 说明\n", true],
+      ['- insert:\n    - id: mcp-other\n', false],
+      ['# - id: mcp-pigeon\n- insert:\n    - id: mcp-pigeon-old\n', false],
+    ]) { fs.writeFileSync(f, text); assert.equal(dshHasOwnPigeonMcp(dir), want, JSON.stringify(text)); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+
+  const e = makeEnv();
+  try {
+    // 入口位置变了（这里把补丁改成指着别处的样子）：下次起 DSH 前按现在的入口重写
+    const { ensureDshPatch } = await import('../scripts/lib/agents.mjs');
+    const keep = { ...process.env };
+    Object.assign(process.env, e.env);
+    try {
+      const patch = path.join(e.pigeonHome, 'dsh-mcp.patch.yml');
+      fs.mkdirSync(e.pigeonHome, { recursive: true });
+      fs.writeFileSync(patch, DSH_PATCH('/old/place/pigeon-mcp'));
+      assert.equal(ensureDshPatch(), patch);
+      assert.equal(fs.readFileSync(patch, 'utf8'), DSH_PATCH(path.join(e.pigeonHome, 'pigeon-mcp')));
+      const ino = fs.statSync(patch).ino;
+      ensureDshPatch();
+      assert.equal(fs.statSync(patch).ino, ino, '内容没变就不重写');
+    } finally { for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k]; Object.assign(process.env, keep); }
+    const show = await pigeon(['agents', 'deepseek', '--json'], e.env);
+    assert.equal(show.code, 0, show.stdout + show.stderr);
+    const j = JSON.parse(show.stdout);
+    assert.match(j.transport.inbound, /Pigeon 在后台用它的 headless 档案起 dsh headless --json/);
+    assert.match(j.transport.outbound, /Pigeon 起它的时候用 --patch .*dsh-mcp\.patch\.yml 带上/);
+    assert.deepEqual(j.transport.configs, [j.storage.dshPatch]);
+    const text = await pigeon(['agents', 'deepseek'], e.env);
+    assert.match(text.stdout, /往外派：走 Pigeon MCP：Pigeon 起它的时候用 --patch/);
+    assert.match(text.stdout, /接活：Pigeon 在后台用它的 headless 档案起/);
+  } finally { e.cleanup(); }
 });
 
 // 假的 Antigravity：agentapi 脚本 + 本机服务（GetAllCascadeTrajectories、GetCascadeTrajectorySteps），令牌对了才回
@@ -227,7 +333,8 @@ test('设置里的默认：DSH 的权限、在 Pigeon 应用里派活时的目�
     let band = bandOf(r.stdout);
     await until(() => e.journal().notes.find(n => n.band === band)?.state === 'home');
     const call = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n')[0]);
-    assert.deepEqual(call.argv, ['headless', '--json', '--permission-mode', 'read-only', '-'], '设置里的只读');
+    const patch = path.join(e.pigeonHome, 'dsh-mcp.patch.yml');
+    assert.deepEqual(call.argv, ['headless', '--patch', patch, '--json', '--permission-mode', 'read-only', '-'], '设置里的只读');
     assert.equal(fs.realpathSync(call.cwd), fs.realpathSync(dir));
     const n = e.journal().notes.find(x => x.band === band);
     assert.ok(n.track.deadline - n.created <= 3 * 60000 + 1000, '超时用设置里的 3 分钟');
@@ -235,7 +342,7 @@ test('设置里的默认：DSH 的权限、在 Pigeon 应用里派活时的目�
     r = await pigeon(['new', '--agent', 'dsh', '--sandbox', 'workspace-write', '--cwd', e.root, 'hi'], e.env);
     band = bandOf(r.stdout);
     await until(() => e.journal().notes.find(n => n.band === band)?.state === 'home');
-    assert.deepEqual(JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n')[1]).argv.slice(2, 4), ['--permission-mode', 'workspace-write']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n')[1]).argv, ['headless', '--patch', patch, '--json', '--permission-mode', 'workspace-write', '-']);
     // Antigravity 没写 --model：用接入页选的 pro
     r = await pigeon(['new', '--agent', 'antigravity', 'hi'], e.env);
     band = bandOf(r.stdout);

@@ -159,7 +159,7 @@ extension Hub {
     }
 
     /// POST /api/storage/move：后台异步搬数据目录（不受 60 秒 agentsTimeout 限制）。
-    /// 来源固定是现在的数据目录，请求体只接受 { to }（空串表示搬回默认 ~/.pigeon）。
+    /// 来源固定是现在的数据目录，请求体只接受 { to }（空串表示搬回默认目录）。
     /// 立刻返回 202 { ok: true, running: true, jobId }，网页轮询 GET /api/storage/move 看进度和结果。
     func handleStorageMove(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
         let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] ?? [:]
@@ -259,7 +259,7 @@ extension Hub {
         respondStatus(conn, 200, Self.jsonData(["ok": true, "running": false]), keepAlive: keepAlive)
     }
 
-    /// POST /api/storage/reset-dir：只把设置里的 storage.dataDir 改回空串（默认 ~/.pigeon），不搬数据。
+    /// POST /api/storage/reset-dir：只把设置里的 storage.dataDir 改回空串（默认目录），不搬数据。
     func handleStorageResetDir(conn: HTTPConnection, keepAlive: Bool) {
         if storageMove.running || Paths.isStorageMoving() {
             return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": tr("agentsApi.storageMove.inProgress")]), keepAlive: keepAlive)

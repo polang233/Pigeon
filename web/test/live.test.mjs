@@ -313,7 +313,7 @@ test('moveStorage：后台异步搬家轮询进度不受 70 秒时限约束，�
     return { ok: true, running: false, jobId: 'job1', status: 200, result: { ok: true, to: '~/my-pigeon', toDisplay: '~/my-pigeon', moved: 5, total: 5 } };
   };
   r['/api/storage'] = { dataDirDisplay: '~/my-pigeon', items: [] };
-  r['/api/storage/reset-dir'] = () => ({ ok: true, dataDir: '', defaultDataDirDisplay: '~/.pigeon', volume: 'MyDisk' });
+  r['/api/storage/reset-dir'] = () => ({ ok: true, dataDir: '', defaultDataDirDisplay: '~/.config/pigeon', volume: 'MyDisk' });
   const { s, sent } = await boot(r);
   const progress = [];
   const res = await s.moveStorage('~/my-pigeon', { onProgress: p => progress.push(p), pollMs: 10 });
@@ -342,8 +342,8 @@ test('moveStorage：应用搬家中途重启导致轮询拿不到 result，重�
     return { ok: true, running: false };
   };
   r['/api/storage'] = () => switched
-    ? { dataDir: '/Users/demo/my-pigeon', dataDirDisplay: '~/my-pigeon', defaultDataDir: '/Users/demo/.pigeon', defaultDataDirDisplay: '~/.pigeon', configuredDataDir: '~/my-pigeon', items: [] }
-    : { dataDir: '/Users/demo/.pigeon', dataDirDisplay: '~/.pigeon', defaultDataDir: '/Users/demo/.pigeon', defaultDataDirDisplay: '~/.pigeon', configuredDataDir: '', items: [] };
+    ? { dataDir: '/Users/demo/my-pigeon', dataDirDisplay: '~/my-pigeon', defaultDataDir: '/Users/demo/.config/pigeon', defaultDataDirDisplay: '~/.config/pigeon', configuredDataDir: '~/my-pigeon', items: [] }
+    : { dataDir: '/Users/demo/.config/pigeon', dataDirDisplay: '~/.config/pigeon', defaultDataDir: '/Users/demo/.config/pigeon', defaultDataDirDisplay: '~/.config/pigeon', configuredDataDir: '', items: [] };
   const { s } = await boot(r);
   const res = await s.moveStorage('~/my-pigeon', { pollMs: 10 });
   assert.equal(res.ok, true, '重启丢了轮询结果但存储已切换时应判定成功: ' + JSON.stringify(res));
@@ -353,17 +353,17 @@ test('moveStorage：应用搬家中途重启导致轮询拿不到 result，重�
 test('R5-必须修 #3：recoverStorageMove 与 abandonStorageMove 分别调 POST /api/storage/recover 与 /api/storage/abandon 并刷新存储状态', async () => {
   const r = BASE();
   let interrupted = {
-    from: '/Users/demo/.pigeon',
+    from: '/Users/demo/.config/pigeon',
     to: '/Volumes/MissingDisk/pigeon',
-    fromDisplay: '~/.pigeon',
+    fromDisplay: '~/.config/pigeon',
     toDisplay: '/Volumes/MissingDisk/pigeon',
     reason: '磁盘未挂载',
   };
   r['/api/storage'] = () => ({
-    dataDir: '/Users/demo/.pigeon',
-    dataDirDisplay: '~/.pigeon',
-    defaultDataDir: '/Users/demo/.pigeon',
-    defaultDataDirDisplay: '~/.pigeon',
+    dataDir: '/Users/demo/.config/pigeon',
+    dataDirDisplay: '~/.config/pigeon',
+    defaultDataDir: '/Users/demo/.config/pigeon',
+    defaultDataDirDisplay: '~/.config/pigeon',
     configuredDataDir: '',
     ...(interrupted ? { interruptedMove: interrupted } : {}),
     items: [],
@@ -379,7 +379,7 @@ test('R5-必须修 #3：recoverStorageMove 与 abandonStorageMove 分别调 POST
     return {
       ok: true,
       abandoned: true,
-      fromDisplay: '~/.pigeon',
+      fromDisplay: '~/.config/pigeon',
       toDisplay: '/Volumes/MissingDisk/pigeon',
       inOldDir: ['journal.json'],
       inNewDir: [],

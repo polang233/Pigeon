@@ -172,7 +172,7 @@ export function createMock(now = Date.now()) {
   } };
   // 接入页 agent 卡片里的开关：Codex 的回调、统一 MCP 装没装
   const HOOKS = { installed: true, working: true, detail: t('sample.hooks.detail') };
-  const MCP = { nodeOk: true, wrapper: '~/.pigeon/pigeon-mcp', clients: { codex: { installed: true }, antigravity: { installed: true }, cursor: { installed: true } } };
+  const MCP = { nodeOk: true, wrapper: '~/.config/pigeon/pigeon-mcp', clients: { codex: { installed: true }, antigravity: { installed: true }, cursor: { installed: true } } };
   // 经 pigeon run 交给 Codex 的活能选的模型
   const CODEXM = [{ slug: 'gpt-5.5', name: 'GPT-5.5', efforts: ['low', 'medium', 'high', 'xhigh'] }, { slug: 'gpt-5.5-mini', name: 'GPT-5.5 mini', efforts: ['low', 'medium', 'high'] }];
   // 自己填的模型名：那台电脑上自定义的模型

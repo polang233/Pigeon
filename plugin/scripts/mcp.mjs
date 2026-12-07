@@ -5,7 +5,7 @@
 // 约定：stdout 只能写单行 JSON-RPC 响应和通知，任何日志都写到 stderr，子命令一律捕获 stdout。
 //
 // 认身份：接入时写进对方配置的 --client <哪一家> --place <哪个位置>，加上握手时的 clientInfo（没写 --client 时按名字认，
-// 见 lib/catalog.mjs）。认不出的不当成“你”：它派的活一律先等你放行。每次握手记到 ~/.pigeon/mcp-seen.json，接入页的“试一下”看它。
+// 见 lib/catalog.mjs）。认不出的不当成“你”：它派的活一律先等你放行。每次握手记到数据目录的 mcp-seen.json，接入页的“试一下”看它。
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -21,6 +21,7 @@ import { agyModelsCached, agyCliBin } from './lib/agents.mjs';
 import { ruleHits, hitLine, leadKeyOf } from './lib/hint.mjs';
 import { CATALOG, familyOf, canonId, familyFromClientName, isCustomId } from './lib/catalog.mjs';
 import { readConversation, logRead } from './lib/convo.mjs';
+import { autoMigrateDefaultDir } from './lib/storage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PIGEON_SCRIPT = path.join(HERE, 'pigeon.mjs');
@@ -736,6 +737,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
 }
 
 export async function startStdioServer(argv = []) {
+  try { await autoMigrateDefaultDir(); } catch {}
   const args = parseArgs(argv);
   const client = typeof args.client === 'string' ? args.client : '';
   const place = typeof args.place === 'string' ? args.place : '';

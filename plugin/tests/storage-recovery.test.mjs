@@ -21,7 +21,7 @@ function makeTempHome(prefix = 'pigeon-stor-') {
   };
   return {
     home,
-    defaultDir: path.join(home, '.pigeon'),
+    defaultDir: path.join(home, '.config', 'pigeon'),
     setFile,
     env,
     cleanup: () => {
@@ -84,7 +84,7 @@ test('#1 改回默认目录：默认→A→B 后 use-default 与 patchSettings �
 
     // data storage 解析结果必须是默认目录，绝不能再跳回 B
     const snap = JSON.parse(spawnSync(process.execPath, [PIGEON, 'data', 'storage', '--json'], { encoding: 'utf8', env: h.env }).stdout);
-    assert.equal(snap.dataDir, path.resolve(h.defaultDir), '改回默认后实际数据目录应为 ~/.pigeon');
+    assert.equal(snap.dataDir, path.resolve(h.defaultDir), '改回默认后实际数据目录应为默认目录 ~/.config/pigeon');
 
     // 即使设置直接改成空串（经 patchSettings），哪怕默认目录里留着跳转标记也应清掉且不跳走
     fs.writeFileSync(h.setFile, JSON.stringify({ storage: { dataDir: dirB } }));
@@ -336,7 +336,7 @@ test('#5 主机名比较不分大小写：大小写差异仍判同机，死进�
 });
 
 // 必须修 #6：搬不回以前用过的目录（A→B→A 仅剩 .pigeon-moved 与锁/临时文件；明确指定 ~/.pigeon 且只有入口脚本）
-test('#6 搬回以前用过的目录：A→B→A 可行；明确写 ~/.pigeon 且只有入口脚本也通过', async () => {
+test('#6 搬回以前用过的目录：A→B→A 可行；明确写默认目录且只有入口脚本也通过', async () => {
   const h = makeTempHome('pigeon-fix6-');
   try {
     const dirA = path.join(h.home, 'dir-a');
@@ -360,12 +360,12 @@ test('#6 搬回以前用过的目录：A→B→A 可行；明确写 ~/.pigeon �
     assert.equal(JSON.parse(r.stdout).ok, true);
     assert.equal(fs.existsSync(path.join(dirA, 'journal.json')), true);
 
-    // 明确指定 ~/.pigeon，里面只有入口脚本（无 .pigeon-data，无 .pigeon-moved）也要能通过校验并搬过去
+    // 明确指定默认目录（~/.config/pigeon），里面只有入口脚本（无 .pigeon-data，无 .pigeon-moved）也要能通过校验并搬过去
     fs.mkdirSync(h.defaultDir, { recursive: true });
     fs.writeFileSync(path.join(h.defaultDir, 'pigeon-mcp'), '#!/bin/sh\n');
     fs.writeFileSync(path.join(h.defaultDir, 'codex-hook.sh'), '#!/bin/sh\n');
     r = spawnSync(process.execPath, [PIGEON, 'data', 'move', '--to', h.defaultDir, '--json'], { encoding: 'utf8', env: h.env });
-    assert.equal(r.status, 0, '明确指定 ~/.pigeon 且只有入口脚本应允许搬入: ' + r.stderr + r.stdout);
+    assert.equal(r.status, 0, '明确指定默认目录且只有入口脚本应允许搬入: ' + r.stderr + r.stdout);
     assert.equal(JSON.parse(r.stdout).ok, true);
     assert.equal(fs.existsSync(path.join(h.defaultDir, 'journal.json')), true);
   } finally { h.cleanup(); }

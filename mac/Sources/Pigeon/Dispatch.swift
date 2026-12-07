@@ -201,7 +201,7 @@ enum Dispatch {
         }
     }
 
-    /// 生成写进 `~/.pigeon/dispatch.json` 供指定指挥读取的派活建议文本，脱离主窗口 WebView 也能独立计算。
+    /// 生成写进数据目录的 `dispatch.json` 供指定指挥读取的派活建议文本，脱离主窗口 WebView 也能独立计算。
     static func promptText(settings: [String: Any], alive: Set<String>, quota: [String: Double] = [:],
                            low: Double? = nil, loftNames: [String: String] = [:], forLead: String? = nil) -> String {
         guard let me = forLead ?? leadKey(settings: settings) else { return "" }

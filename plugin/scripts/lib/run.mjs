@@ -9,9 +9,11 @@ import zlib from 'node:zlib';
 import { whyOf } from './meta.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
+import { findLegacyPathRefs, findLegacyDirRemaining, findLegacyPending, legacyNotices } from './storage.mjs';
+import { tilde } from './catalog.mjs';
 import {
   HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome,
-  pigeonDir, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy,
+  pigeonDir, entryDir, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy,
   TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir,
   readMovingMarker, pidAlive,
 } from './common.mjs';
@@ -459,8 +461,11 @@ export async function doctor() {
   const agy = agyCliBin();
   const agyApp = agentapiBin();
   const agyLive = agyApp ? agyHub() : null;
+  const dataPath = tilde(pigeonDir());
+  const entryPath = tilde(entryDir());
   const lines = [
     t('cli.doctor.node', { v: process.version }) + (zstdOk ? '' : t('cli.doctor.nodeOld')),
+    t('cli.doctor.dataDir', { dir: dataPath }) + (entryPath !== dataPath ? t('cli.doctor.entryDir', { dir: entryPath }) : ''),
     t('cli.doctor.claude', { cmd: claude.cmd, plugin: claude.plugin ? t('cli.doctor.configured') : t('cli.doctor.pluginMissing') }),
     t('cli.doctor.codexCmd', { v: bin || t('common.notFound') }),
     t('cli.doctor.codexLogin', { v: { true: t('cli.doctor.loggedIn'), false: t('cli.doctor.loggedOut'), null: t('cli.doctor.unknown') }[String(codexLoggedIn(bin))] }),
@@ -471,6 +476,8 @@ export async function doctor() {
     t('cli.doctor.relay', { v: post.relayThread || t('cli.doctor.relayNone') }),
   ];
   if (app && app.json && app.json.codex) lines.push(t('cli.doctor.codexState', { v: app.json.codex.detail }));
+  // 旧默认目录 ~/.pigeon 的事：还没迁成、两边都有东西、还有配置指着旧位置
+  for (const line of legacyNotices({ legacyPending: findLegacyPending(), legacyDirRemaining: findLegacyDirRemaining(), legacyPathRefs: findLegacyPathRefs() })) lines.push(`! ${line}`);
   console.log(lines.join('\n'));
   return bin ? 0 : 3;
 }

@@ -54,6 +54,107 @@ enum Paths {
     static let dataMarkerFile = ".pigeon-data"
     static let movedMarkerFile = ".pigeon-moved"
     static let movingMarkerFile = ".pigeon-moving.json"
+    static let dshPatchFile = "dsh-mcp.patch.yml"
+    static let forwardStubTag = "# pigeon-forward-stub"
+
+    /// 入口脚本的名字（旧位置迁走后各留一个同名的转发脚本）
+    static let entryScripts = ["pigeon-mcp", "codex-hook.sh"]
+    /// 搬家清单：数据目录里属于 Pigeon 的那几样（和 plugin/scripts/lib/common.mjs 的 PIGEON_ENTRIES 一致）
+    static let dataEntryNames: Set<String> = [
+        "journal.json", "lofts.json", "dispatch.json", "mcp-seen.json", "reads.jsonl",
+        "bodies", "answers", "trails", "runs", "changes", "tmp", "models",
+    ]
+
+    /// 以前的默认目录 ~/.pigeon（0.5.x 及更早）
+    static var legacyDefaultDir: URL {
+        URL(fileURLWithPath: normalizePath(home.appendingPathComponent(".pigeon").path), isDirectory: true)
+    }
+
+    static var defaultDataDir: URL {
+        defaultDataDir(home: home)
+    }
+
+    static func defaultDataDir(home targetHome: URL, xdgConfigHome: String? = nil) -> URL {
+        let normTarget = normalizePath(targetHome.path)
+        let normHome = normalizePath(Paths.home.path)
+        let rawXdg = xdgConfigHome ?? (normTarget == normHome ? envValue("XDG_CONFIG_HOME") : nil)
+        if let raw = rawXdg?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty, raw.hasPrefix("/") {
+            return URL(fileURLWithPath: normalizePath((raw as NSString).appendingPathComponent("pigeon")), isDirectory: true)
+        }
+        return URL(fileURLWithPath: normalizePath(targetHome.appendingPathComponent(".config/pigeon").path), isDirectory: true)
+    }
+
+    static var displayDefaultDir: String {
+        let dir = normalizePath(defaultDataDir.path)
+        let h = normalizePath(home.path)
+        if dir == h { return "~" }
+        if dir.hasPrefix(h + "/") { return "~" + dir.dropFirst(h.count) }
+        return dir
+    }
+
+    static func isForwardingStub(_ url: URL) -> Bool {
+        guard isRegularFile(url.path),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value, size <= 1024,
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
+        return text.contains(forwardStubTag)
+    }
+
+    // MARK: 默认目录用哪个：新的 ~/.config/pigeon，还是没迁走的旧 ~/.pigeon
+    // 和 plugin/scripts/lib/common.mjs 的 legacyDirState / defaultDirOccupied / usesLegacyDefault 是同一套规则，改一边要改另一边。
+    // 不记在进程里，每次看磁盘：应用开着的时候命令行把目录迁走了，应用下一次读写自己就跟过去。
+
+    /// 旧默认目录 ~/.pigeon 现在的样子
+    struct LegacyDirState {
+        var exists = false
+        /// 入口脚本还是真的（不是转发脚本）
+        var hasRealScripts = false
+        /// 已经换成转发脚本
+        var hasStubs = false
+        /// 留过跳转标记（数据已经搬去别处）
+        var moved = false
+        /// 还在里面的数据（搬家清单里的那几样）
+        var dataNames: [String] = []
+        var hasData: Bool { !dataNames.isEmpty }
+        /// 还有没迁走的东西：入口脚本是真的，或者有数据而且没留过跳转标记
+        var pending: Bool { hasRealScripts || (hasData && !moved) }
+    }
+
+    static func legacyDirState(_ dir: URL? = nil) -> LegacyDirState {
+        let legacy = dir ?? legacyDefaultDir
+        var out = LegacyDirState()
+        guard isDirectory(legacy), let names = try? FileManager.default.contentsOfDirectory(atPath: legacy.path) else { return out }
+        out.exists = true
+        for name in names {
+            if entryScripts.contains(name) {
+                if isForwardingStub(legacy.appendingPathComponent(name)) { out.hasStubs = true } else { out.hasRealScripts = true }
+            } else if name == "running" || dataEntryNames.contains(name)
+                        || name.range(of: #"^(journal|lofts)\.json\.bad-"#, options: .regularExpression) != nil {
+                out.dataNames.append(name)
+            }
+        }
+        out.moved = readMovedMarker(legacy) != nil
+        return out
+    }
+
+    /// 新默认目录里已经有东西了：数据，或者不是 Pigeon 的文件。只有入口脚本、标记文件、锁这些不算
+    static func defaultDirOccupied(_ dir: URL? = nil) -> Bool {
+        let target = dir ?? defaultDataDir
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: target.path) else { return false }
+        return names.contains { $0 != dataMarkerFile && !isIgnorableDataDirEntry($0, isDefault: true) }
+    }
+
+    /// 旧目录还有没迁走的东西、新目录又是空的：这会儿照旧用 ~/.pigeon（自动迁移没轮到或者没迁成）。设了 PIGEON_HOME 时不相干
+    static var usesLegacyDefault: Bool {
+        guard envValue("PIGEON_HOME") == nil else { return false }
+        let legacy = legacyDefaultDir, target = defaultDataDir
+        guard normalizePath(legacy.path).lowercased() != normalizePath(target.path).lowercased() else { return false }
+        return legacyDirState(legacy).pending && !defaultDirOccupied(target)
+    }
+
+    /// 现在用着的默认目录
+    static var activeDefaultDir: URL { usesLegacyDefault ? legacyDefaultDir : defaultDataDir }
 
     static let forbiddenHomeDirs: Set<String> = [
         "desktop", "documents", "downloads", "pictures", "movies", "music", "library", "applications", "public", "sites",
@@ -84,7 +185,7 @@ enum Paths {
         var errorDescription: String? {
             switch self {
             case let .volumeUnmounted(volume, dir):
-                return "数据目录在磁盘「\(volume)」上（\(dir)），这个盘现在没接着。请接上「\(volume)」后再试，或运行 pigeon data use-default 改回默认目录 ~/.pigeon（只改设置，原来的数据仍留在「\(volume)」上）。"
+                return "数据目录在磁盘「\(volume)」上（\(dir)），这个盘现在没接着。请接上「\(volume)」后再试，或运行 pigeon data use-default 改回默认目录 \(Paths.displayDefaultDir)（只改设置，原来的数据仍留在「\(volume)」上）。"
             case let .storageMoving(pid):
                 return "数据目录正在搬家中（PID \(pid)），请稍后再试。"
             case .storageRecovering:
@@ -180,7 +281,7 @@ enum Paths {
         if name.range(of: #"^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$"#, options: .regularExpression) != nil { return true }
         if name.range(of: #"^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$"#, options: .regularExpression) != nil { return true }
         if isDefault {
-            if name == "pigeon-mcp" || name == "codex-hook.sh" || name == movingMarkerFile { return true }
+            if name == "pigeon-mcp" || name == "codex-hook.sh" || name == dshPatchFile || name == movingMarkerFile { return true }
             if name.hasPrefix(".pigeon-moving.json.") { return true }
             if name.range(of: #"^\.pigeon-moving-[a-z0-9]+\.log$"#, options: .regularExpression) != nil { return true }
         }
@@ -287,8 +388,10 @@ enum Paths {
     }
 
     static func isLegacyDefaultDataDir(_ resolved: String, home: URL = Paths.home) -> Bool {
-        let def = normalizePath(home.appendingPathComponent(".pigeon").path)
-        guard resolved.lowercased() == def.lowercased() else { return false }
+        let lower = resolved.lowercased()
+        let def = normalizePath(defaultDataDir(home: home).path).lowercased()
+        let leg = normalizePath(home.appendingPathComponent(".pigeon").path).lowercased()
+        guard lower == def || lower == leg else { return false }
         for name in ["journal.json", "dispatch.json"] {
             if isRegularFile((resolved as NSString).appendingPathComponent(name)) { return true }
         }
@@ -327,7 +430,7 @@ enum Paths {
         let s = trimJSWhitespace(rawDataDir)
         let target: URL
         if s.isEmpty {
-            target = home.appendingPathComponent(".pigeon", isDirectory: true)
+            target = normalizePath(home.path) == normalizePath(Paths.home.path) ? activeDefaultDir : defaultDataDir(home: home)
         } else {
             let check = validateStorageDir(s, home: home, checkContents: false)
             guard check.ok, !check.resolved.isEmpty else { return }
@@ -340,9 +443,7 @@ enum Paths {
 
     static var movingMarkerURL: URL { entryDir.appendingPathComponent(movingMarkerFile) }
 
-    /// 读取全局搬家标记 `~/.pigeon/.pigeon-moving.json`，附带 `alive`（进程是否仍在运行）。
-    static func activeStorageMove() -> [String: Any]? {
-        let f = movingMarkerURL
+    private static func readMovingMarker(at f: URL) -> [String: Any]? {
         guard isRegularFile(f.path) else { return nil }
         let mtime = ((try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date) ?? .distantPast
         guard let data = try? Data(contentsOf: f),
@@ -381,6 +482,23 @@ enum Paths {
         }
         obj["alive"] = alive
         return obj
+    }
+
+    /// 读取全局搬家标记（入口目录里的 `.pigeon-moving.json`），附带 `alive`（进程是否仍在运行）。
+    /// 默认目录从 ~/.pigeon 迁到 ~/.config/pigeon 时标记放在旧目录里，所以新旧两个默认目录都看一眼。
+    static func activeStorageMove() -> [String: Any]? {
+        let primary = movingMarkerURL
+        if let first = readMovingMarker(at: primary) { return first }
+        if envValue("PIGEON_HOME") == nil {
+            for dir in [defaultDataDir, legacyDefaultDir] {
+                let alt = dir.appendingPathComponent(movingMarkerFile)
+                if normalizePath(alt.path).lowercased() != normalizePath(primary.path).lowercased(),
+                   let found = readMovingMarker(at: alt) {
+                    return found
+                }
+            }
+        }
+        return nil
     }
 
     static func isStorageMoving() -> Bool {
@@ -523,7 +641,9 @@ enum Paths {
         }
         if !hasDataMarker(target) {
             let normTarget = normalizePath(target.path)
-            let isDefault = normTarget.lowercased() == normalizePath(home.appendingPathComponent(".pigeon").path).lowercased()
+            let normLower = normTarget.lowercased()
+            let isDefault = normLower == normalizePath(defaultDataDir.path).lowercased()
+                || normLower == normalizePath(activeDefaultDir.path).lowercased()
             let empty = ((try? fm.contentsOfDirectory(atPath: target.path)) ?? []).filter { !isIgnorableDataDirEntry($0, isDefault: isDefault) }.isEmpty
             if empty || isDefault || isLegacyDefaultDataDir(normTarget) {
                 writeDataMarker(target)
@@ -618,12 +738,13 @@ enum Paths {
                         return StorageDirCheck(ok: false, code: "not_empty", error: "临时目录里已有其他文件（\(resolved)），请换一个空目录或新目录。")
                     }
                 } else {
-                    let isDefault = resolved.lowercased() == normalizePath(home.appendingPathComponent(".pigeon").path).lowercased()
+                    let isDefault = resolved.lowercased() == normalizePath(defaultDataDir(home: home).path).lowercased()
                     let remaining = names.filter { !isIgnorableDataDirEntry($0, isDefault: isDefault) }
                     if !remaining.isEmpty {
                         let url = URL(fileURLWithPath: resolved, isDirectory: true)
                         if !hasDataMarker(url) {
-                            if isDefault && isLegacyDefaultDataDir(resolved, home: home) {
+                            // 默认目录（新的 ~/.config/pigeon，或者以前的 ~/.pigeon）没有标记时凭 journal.json / dispatch.json 认一次，补上标记
+                            if isLegacyDefaultDataDir(resolved, home: home) {
                                 writeDataMarker(url)
                             } else if isDefault && readMovedMarker(url) != nil {
                                 // 默认目录之前搬走留了跳转标记，搬回默认目录时允许
@@ -638,17 +759,18 @@ enum Paths {
         return StorageDirCheck(ok: true, empty: false, resolved: resolved)
     }
 
-    /// 入口脚本目录（pigeon-mcp、codex-hook.sh）与全局搬家标记固定留在 ~/.pigeon（测试里设了 PIGEON_HOME 时走 PIGEON_HOME），不随 storage.dataDir 搬走。
+    /// 入口脚本目录（pigeon-mcp、codex-hook.sh、dsh-mcp.patch.yml）与全局搬家标记固定留在默认入口目录（~/.config/pigeon 或 $XDG_CONFIG_HOME/pigeon；设了 PIGEON_HOME 时走 PIGEON_HOME），不随 storage.dataDir 搬走。
     static var entryDir: URL {
         if let custom = envValue("PIGEON_HOME") {
             return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
         }
-        return home.appendingPathComponent(".pigeon", isDirectory: true)
+        return activeDefaultDir
     }
 
     /// 按设置解析数据目录（不跟 `.pigeon-moved` 跳转，设置明确指向哪个目录就用哪个目录）
     static func resolveConfiguredDataDir(settings: [String: Any], home: URL = Paths.home) -> URL {
-        var base = URL(fileURLWithPath: normalizePath(home.appendingPathComponent(".pigeon").path), isDirectory: true)
+        let defURL = normalizePath(home.path) == normalizePath(Paths.home.path) ? activeDefaultDir : defaultDataDir(home: home)
+        var base = URL(fileURLWithPath: normalizePath(defURL.path), isDirectory: true)
         if let storage = settings["storage"] as? [String: Any],
            let raw = storage["dataDir"] as? String {
             let check = validateStorageDir(raw, home: home)
@@ -659,8 +781,8 @@ enum Paths {
         return base
     }
 
-    /// ~/.pigeon：任务记录、设备和对话的缓存、run 记录。优先 PIGEON_HOME 环境变量，其次经过校验的 storage.dataDir，默认 ~/.pigeon。
-    /// 若配置在未挂载的外接盘，原样返回该路径（不悄悄退回 ~/.pigeon，避免数据分裂）。
+    /// 默认 ~/.config/pigeon（设了 XDG_CONFIG_HOME 用 $XDG_CONFIG_HOME/pigeon）：任务记录、设备和对话的缓存、run 记录。优先 PIGEON_HOME 环境变量，其次经过校验的 storage.dataDir，最后默认目录。
+    /// 若配置在未挂载的外接盘，原样返回该路径（不悄悄退回默认目录，避免数据分裂）。
     static var dataDir: URL {
         if let custom = envValue("PIGEON_HOME") {
             return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL

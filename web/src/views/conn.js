@@ -81,7 +81,7 @@ function waysHTML(a, c) {
     </div>`;
   }
   if (a === 'dsh') {
-    const mcpCmd = `${st.AGS?.wrapper || st.MCP?.wrapper || '~/.pigeon/pigeon-mcp'} --client deepseek --place mcp`;
+    const mcpCmd = `${st.AGS?.wrapper || st.MCP?.wrapper || '~/.config/pigeon/pigeon-mcp'} --client deepseek --place mcp`;
     return html`<div class="cpanel ways">
       ${lb(t('conn.ways.dsh.cli'), t('conn.ways.dsh.cliTip'))}<span class="mut">${det || t('conn.ways.dsh.cliDesc')}</span>
       ${lb(t('conn.ways.dsh.mcp'), t('conn.ways.dsh.mcpTip'))}<span class="cmdcol"><span class="mut">${t('conn.ways.dsh.mcpDesc')}</span>${cmdBox(mcpCmd)}</span>
@@ -149,6 +149,7 @@ function agRunHTML(a) {
   const cwd = (tip) => textOf(path('cwd'), t('conn.run.ag.cwd'), v('cwd', ''), '', t('conn.run.ag.cwdPh'), tip);
   if (a === 'dsh') return html`<div class="cpanel aset">
     <h4>${t('conn.run.ag.title', { name: 'DeepSeek Harness' })}</h4>
+    ${swOf(path('attachMcp'), t('conn.run.dsh.attachMcp'), v('attachMcp', true) !== false, t('conn.run.dsh.attachMcpTip'))}
     ${segRow('dsh', 'sandbox', t('conn.run.sandbox'), [['', t('conn.run.ownDefault')], ['read-only', t('conn.run.sandbox.readOnly')], ['workspace-write', t('conn.run.dsh.write')]], t('conn.run.dsh.sandboxTip'))}
     ${cwd(t('conn.run.dsh.cwdTip'))}
     ${timeout}
@@ -183,13 +184,14 @@ function keepText(it) {
   return t('conn.storage.keep.tmp');
 }
 function transportLines(a) {
-  const wrapper = st.STORAGE?.wrapper || st.AGS?.wrapper || st.MCP?.wrapper || '~/.pigeon/pigeon-mcp';
+  const wrapper = st.STORAGE?.wrapper || st.AGS?.wrapper || st.MCP?.wrapper || '~/.config/pigeon/pigeon-mcp';
   if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t('conn.how.claude.in') };
   if (a === 'codex') return { out: t('conn.how.codex.out', { wrapper }), inn: t('conn.how.codex.in') };
   if (a === 'dsh') {
-    const autoPlace = famOf('dsh')?.places?.find(p => p.kind !== 'manual');
+    const attachMcp = srv(st, ['agents', 'deepseek', 'attachMcp'], true) !== false;
+    const patch = st.STORAGE?.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml';
     return {
-      out: autoPlace ? t('conn.how.dsh.outAuto', { wrapper, file: autoPlace.file }) : t('conn.how.dsh.out', { wrapper }),
+      out: t(attachMcp ? 'conn.how.dsh.out' : 'conn.how.dsh.outOff', { wrapper, patch }),
       inn: t('conn.how.dsh.in'),
     };
   }
@@ -204,13 +206,13 @@ function fallbackStorage() {
   const cfg = srv(st, ['storage'], {}) || {};
   const keepDays = Math.max(1, Math.min(365, Math.round(Number(cfg.keepDays)) || 7));
   const configuredDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : '';
-  const dataDirDisplay = configuredDataDir || '~/.pigeon';
+  const dataDirDisplay = configuredDataDir || '~/.config/pigeon';
   const configuredTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : '';
   const tmpDirDisplay = configuredTmpDir || `${dataDirDisplay}/tmp`;
   const imageDir = srv(st, ['codex', 'imageDir'], 'assets/generated') || 'assets/generated';
   return {
-    dataDir: dataDirDisplay, dataDirDisplay, defaultDataDir: '~/.pigeon', defaultDataDirDisplay: '~/.pigeon', configuredDataDir, envOverride: false,
-    keepDays, tmpDir: tmpDirDisplay, tmpDirDisplay, configuredTmpDir, wrapper: '~/.pigeon/pigeon-mcp', hookScript: '~/.pigeon/codex-hook.sh', imageDir,
+    dataDir: dataDirDisplay, dataDirDisplay, defaultDataDir: '~/.config/pigeon', defaultDataDirDisplay: '~/.config/pigeon', configuredDataDir, envOverride: false,
+    keepDays, tmpDir: tmpDirDisplay, tmpDirDisplay, configuredTmpDir, wrapper: '~/.config/pigeon/pigeon-mcp', hookScript: '~/.config/pigeon/codex-hook.sh', dshPatch: '~/.config/pigeon/dsh-mcp.patch.yml', imageDir,
     items: [
       { id: 'journal', display: `${dataDirDisplay}/journal.json`, size: 0, files: 0, keep: 'days', keepDays },
       { id: 'bodies', display: `${dataDirDisplay}/bodies`, size: 0, files: 0, keep: 'days', keepDays },
@@ -241,10 +243,17 @@ function howBlockHTML(a) {
     ${a === 'codex' ? html`<h4>${t('conn.how.codex.ownFiles')}</h4>
       <div class="stfiles">
         <div class="strow">
-          <div class="stmain"><b>${t('conn.how.codex.hookScript')}</b><code class="stpath">${S.hookScript || '~/.pigeon/codex-hook.sh'}</code><small class="mut">${t('conn.how.codex.hookScriptWhat')}</small></div>
+          <div class="stmain"><b>${t('conn.how.codex.hookScript')}</b><code class="stpath">${S.hookScript || '~/.config/pigeon/codex-hook.sh'}</code><small class="mut">${t('conn.how.codex.hookScriptWhat')}</small></div>
           <div class="stmeta"><span class="chip2">${t('conn.storage.keep.fixed')}</span></div>
         </div>
         ${imgItem ? storageRowHTML(imgItem) : ''}
+      </div>` : ''}
+    ${a === 'dsh' ? html`<h4>${t('conn.how.dsh.ownFiles')}</h4>
+      <div class="stfiles">
+        <div class="strow">
+          <div class="stmain"><b>${t('conn.how.dsh.patchFile')}</b><code class="stpath">${S.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml'}</code><small class="mut">${t('conn.how.dsh.patchFileWhat')}</small></div>
+          <div class="stmeta"><span class="chip2">${t('conn.storage.keep.fixed')}</span></div>
+        </div>
       </div>` : ''}
   </div>`;
 }
@@ -311,14 +320,23 @@ function storageSectionHTML() {
           <small class="mut">${t('conn.storage.resetDefaultNote', { volume: S.volume || '' })}</small>
         </div>
       </div>` : ''}
+      ${S.legacyPending ? html`<div class="stwarn" role="status">
+        <p class="mut">${t('conn.storage.legacyPending', { oldDir: S.legacyPending.display, newDir: S.legacyPending.targetDisplay })}</p>
+      </div>` : ''}
+      ${S.legacyDirRemaining ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.legacyRemaining', { oldDir: S.legacyDirRemaining.display, newDir: S.legacyDirRemaining.targetDisplay })}</p>
+      </div>` : ''}
+      ${Array.isArray(S.legacyPathRefs) && S.legacyPathRefs.length && !S.legacyPending ? html`<div class="stwarn" role="alert">
+        <p class="bad">${t('conn.storage.legacyPathRefs', { files: [...new Set(S.legacyPathRefs.map(r => r.file))].join(t('common.listSep')), dir: S.entryDirDisplay || S.defaultDataDirDisplay || '~/.config/pigeon' })}</p>
+      </div>` : ''}
       <h4>${t('conn.storage.files')}</h4>
       <div class="stfiles">${items.map(storageRowHTML)}</div>
-      <small class="mut stentry">${t('conn.storage.entryNote', { mcp: S.wrapper || '~/.pigeon/pigeon-mcp', hook: S.hookScript || '~/.pigeon/codex-hook.sh' })}</small>
+      <small class="mut stentry">${t('conn.storage.entryNote', { mcp: S.wrapper || '~/.config/pigeon/pigeon-mcp', hook: S.hookScript || '~/.config/pigeon/codex-hook.sh', dshPatch: S.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml' })}</small>
       <h4>${t('conn.storage.settings')}</h4>
       ${lb(t('conn.storage.dataDir'), t('conn.storage.dataDirTip'))}
       <span class="stcol">
         <span class="stmove">
-          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving || !!im ? raw('disabled') : ''}>
+          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.config/pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving || !!im ? raw('disabled') : ''}>
           <button class="btn sm" type="button" data-action="storage-move" ${canMove ? '' : raw('disabled')}>${moveLabel}</button>
         </span>
         ${moving ? html`<small class="mut" role="status">${movingText}</small>` : ''}
@@ -327,7 +345,7 @@ function storageSectionHTML() {
         <small class="mut">${t('conn.storage.dataDirNote')}</small>
       </span>
       ${numOf('storage.keepDays', t('conn.storage.keepDays'), cfgKeep, 1, 365, t('conn.storage.unitDay'), t('conn.storage.keepDaysTip'))}
-      ${textOf('storage.tmpDir', t('conn.storage.tmpDir'), cfgTmpDir, '', `${S.dataDirDisplay || '~/.pigeon'}/tmp`, t('conn.storage.tmpDirTip'))}
+      ${textOf('storage.tmpDir', t('conn.storage.tmpDir'), cfgTmpDir, '', `${S.dataDirDisplay || '~/.config/pigeon'}/tmp`, t('conn.storage.tmpDirTip'))}
     </div>
   </div></div>`;
 }
@@ -882,7 +900,7 @@ export function initConn(s) {
         if (r && r.ok) {
           store.set('ui.conn.storageDraft', null);
           store.set('ui.conn.storageMoveErr', null);
-          const dir = r.toDisplay || target || '~/.pigeon';
+          const dir = r.toDisplay || target || '~/.config/pigeon';
           if (r.recoveredAfterRestart) return t('conn.storage.movedAfterRestart', { dir });
           return r.moved ? t('conn.storage.moved', { moved: r.moved, dir }) : t('conn.storage.movedNone', { dir });
         }

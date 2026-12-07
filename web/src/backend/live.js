@@ -629,7 +629,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
               finalRes = {
                 ok: true,
                 to: cur.dataDir || wantTo,
-                toDisplay: cur.dataDirDisplay || wantTo || '~/.pigeon',
+                toDisplay: cur.dataDirDisplay || wantTo || '~/.config/pigeon',
                 dataDir: cur.configuredDataDir ?? '',
                 moved: 0,
                 recoveredAfterRestart: true,

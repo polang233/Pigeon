@@ -398,7 +398,7 @@ final class NotchBridge {
     }
 
     /// 非空的字符串，否则 nil
-    /// ~/.pigeon/models/antigravity.json → 刘海派活面板的模型选项和它自己的默认
+    /// 数据目录的 models/antigravity.json → 刘海派活面板的模型选项和它自己的默认
     static func antigravityModels() -> ([ModelOption], (model: String?, effort: String?)) {
         guard let data = try? Data(contentsOf: Paths.antigravityModelsFile),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ([], (nil, nil)) }

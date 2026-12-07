@@ -123,12 +123,12 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 
 `storage`：数据与临时文件位置、保留天数。
 
-- `storage.dataDir`：数据目录路径（支持 `~` 展开；留空默认 `~/.pigeon`）。优先级：`PIGEON_HOME` 环境变量 > `storage.dataDir` > `~/.pigeon`。入口脚本（`pigeon-mcp`、`codex-hook.sh`）和全局搬家标记（`.pigeon-moving.json`）固定留在 `~/.pigeon`，不随数据目录搬走。
+- `storage.dataDir`：数据目录路径（支持 `~` 展开；留空用默认目录）。默认目录是 `~/.config/pigeon`，设了 `XDG_CONFIG_HOME`（绝对路径）时是 `$XDG_CONFIG_HOME/pigeon`；0.5.x 及以前是 `~/.pigeon`，升级后第一次运行自动迁过去（见「默认目录和自动迁移」）。优先级：`PIGEON_HOME` 环境变量 > `storage.dataDir` > 默认目录。入口脚本（`pigeon-mcp`、`codex-hook.sh`）、DSH 的补丁文件（`dsh-mcp.patch.yml`）和全局搬家标记（`.pigeon-moving.json`）固定留在默认目录（下面叫“入口目录”；设了 `PIGEON_HOME` 时是它），不随数据目录搬走。
   - **路径校验（Node 与 Swift 共用 `tests/fixtures/storage-path-cases.json`）**：只接受空串、绝对路径或 `~/` 开头（首尾空白裁剪与 Node `String.prototype.trim()` 完全一致：去 `U+FEFF`、不去 `U+0085`）；对字面路径和已存在前缀的真实路径（跟随符号链接）用同一套规则判两次。拒绝相对路径、`~user/`、`/`、系统顶层目录、`HOME` 及常用顶层文件夹本身（含 `~/Library`）、`~/.codex`、`~/.claude`、`~/.cursor`、`~/.gemini`、`~/Library/Application Support/Pigeon` 及其下任意路径，以及 `/Volumes/<盘名>` 盘根本身（其下子目录允许）。目录存在但不可读/无权限时统一返回 `code: "io"`。
-  - **目录标记（`.pigeon-data`）**：Pigeon 在自己的数据目录（含默认 `~/.pigeon`）里写 `.pigeon-data`。已有且非空的目录只凭 `.pigeon-data` 接受（老的 `~/.pigeon` 凭 `journal.json` 或 `dispatch.json` 认一次并自动补上标记；不再凭 `runs`/`models`/`tmp` 这类常见子目录名认）。目录里只剩 `.pigeon-moved` 与 Pigeon 自己的锁/临时文件时按空目录放行（可搬回以前用过的目录）；目标明确写 `~/.pigeon` 且里面只有入口脚本（`pigeon-mcp`、`codex-hook.sh`）及全局搬家标记时同样放行。自定义目录下，过期清理（`pruneArtifacts`）与重置动手前都会检查 `.pigeon-data`，缺少标记则什么都不删并报告。
-  - **跳转标记（`.pigeon-moved`）与改回默认目录**：设置（`storage.dataDir`，空串表示 `~/.pigeon`）明确指向哪个目录就用哪个目录，不被该目录里的旧 `.pigeon-moved` 带走；`.pigeon-moved` 只用于搬家期间拿着旧路径的并发进程。`pigeon data use-default`、`POST /api/storage/reset-dir` 以及经设置接口把 `storage.dataDir` 改回空串或新路径时，会顺手清掉目标目录（或 `~/.pigeon`）里的 `.pigeon-moved`。
-  - **外接盘未挂载**：`storage.dataDir` 落在 `/Volumes/<盘名>/…` 且该盘未挂载时，绝不在 `/Volumes` 下新建假目录，也不悄悄退回 `~/.pigeon`。命令行直接报清盘名、提示接上再试或运行 `pigeon data use-default` 改回默认目录；网页“会在哪留下文件”一节显示同样提示及“改回默认目录”按钮（只改设置不搬数据，原数据仍留在原盘）。
-  - **一步换目录并搬数据**：由 `POST /api/storage/move` 或 `pigeon data move --to <目录>` / `--default` 发起（不再接受 `--from`，来源固定为当前数据目录）。搬之前写全局标记 `~/.pigeon/.pigeon-moving.json`（含进程号、UTC 进程启动时间 `pidStartAt`、POSIX `gethostname` 主机名、令牌、阶段与进度），并写一次性计划与追加日志 `~/.pigeon/.pigeon-moving-<token>.log`（O(N) 追加写入，避免平方级重写），同时锁住源目录的 `journal.json`、`lofts.json`、`running`；有在路上的任务则拒绝。搬清单内的全部 Pigeon 数据及 `journal.json.bad-*`、`lofts.json.bad-*`（搬运途中单个源文件若恰好 `ENOENT` 不再存在则跳过该文件，不整次回滚）。搬家进程在进入 `saving_settings` 前和提交（`committed`）前都会核对标记仍在且令牌仍属于自己，否则立即停止并按失败如实报告，绝不报成功。搬运期间 Node 与 Swift 写入方、`pruneArtifacts`、`liveRuns`、`releaseSlot`、`Ledger.tracked`（先确认台账可写再改别人配置）以及清理重置（`pigeon data --reset` / `POST /api/data/reset`）均先看全局搬家标记（等待或拒绝；`mcp.mjs` 握手记录 `recordSeen` 遇搬家直接跳过不阻塞）。请求只要带了 `X-Pigeon-Move-Token` 头，就必须存在活标记、令牌相同且阶段为 `saving_settings`，否则一律回 `409`（挡住超时回滚后迟到的 PATCH）。若提交设置的 `PATCH /api/settings` 超时未收到明确结果，先切离 `saving_settings` 再重读设置：已写入则向前提交，未写入则回滚；回滚有任何一项未成功时，保留标记（写 `stopped: true`）与日志交由恢复逻辑接管并继续拦截后续写入。全部搬完才改设置，并在旧目录留 `.pigeon-moved` 跳转标记、顺手清理旧目录 `running/` 里已死进程的残留槽位；等锁进程拿到锁后重新核对数据目录或看到 `.pigeon-moved` 就放掉旧锁切去新目录重写，长驻 `mcp.mjs` 也会自动改盯新目录的 `dispatch.json`。网页轮询 `GET /api/storage/move` 若因应用重启拿不到 `result`，会重读 `/api/storage` 按实际目录状态判断成败。
+  - **目录标记（`.pigeon-data`）**：Pigeon 在自己的数据目录（含默认目录）里写 `.pigeon-data`。已有且非空的目录只凭 `.pigeon-data` 接受（默认目录（现在的 `~/.config/pigeon`，或者还没迁走的旧 `~/.pigeon`）凭 `journal.json` 或 `dispatch.json` 认一次并自动补上标记；不再凭 `runs`/`models`/`tmp` 这类常见子目录名认）。目录里只剩 `.pigeon-moved` 与 Pigeon 自己的锁/临时文件时按空目录放行（可搬回以前用过的目录）；目标明确写默认目录且里面只有入口脚本（`pigeon-mcp`、`codex-hook.sh`、`dsh-mcp.patch.yml`）及全局搬家标记时同样放行；迁走以后只剩转发脚本的旧 `~/.pigeon` 不再是默认目录，不能当数据目录。自定义目录下，过期清理（`pruneArtifacts`）与重置动手前都会检查 `.pigeon-data`，缺少标记则什么都不删并报告。
+  - **跳转标记（`.pigeon-moved`）与改回默认目录**：设置（`storage.dataDir`，空串表示默认目录）明确指向哪个目录就用哪个目录，不被该目录里的旧 `.pigeon-moved` 带走；`.pigeon-moved` 只用于搬家期间拿着旧路径的并发进程。`pigeon data use-default`、`POST /api/storage/reset-dir` 以及经设置接口把 `storage.dataDir` 改回空串或新路径时，会顺手清掉目标目录（或默认目录）里的 `.pigeon-moved`。
+  - **外接盘未挂载**：`storage.dataDir` 落在 `/Volumes/<盘名>/…` 且该盘未挂载时，绝不在 `/Volumes` 下新建假目录，也不悄悄退回默认目录。命令行直接报清盘名、提示接上再试或运行 `pigeon data use-default` 改回默认目录；网页“会在哪留下文件”一节显示同样提示及“改回默认目录”按钮（只改设置不搬数据，原数据仍留在原盘）。
+  - **一步换目录并搬数据**：由 `POST /api/storage/move` 或 `pigeon data move --to <目录>` / `--default` 发起（不再接受 `--from`，来源固定为当前数据目录）。搬之前写全局标记 `<入口目录>/.pigeon-moving.json`（含进程号、UTC 进程启动时间 `pidStartAt`、POSIX `gethostname` 主机名、令牌、阶段与进度），并写一次性计划与追加日志 `<入口目录>/.pigeon-moving-<token>.log`（O(N) 追加写入，避免平方级重写），同时锁住源目录的 `journal.json`、`lofts.json`、`running`；有在路上的任务则拒绝。搬清单内的全部 Pigeon 数据及 `journal.json.bad-*`、`lofts.json.bad-*`（搬运途中单个源文件若恰好 `ENOENT` 不再存在则跳过该文件，不整次回滚）。搬家进程在进入 `saving_settings` 前和提交（`committed`）前都会核对标记仍在且令牌仍属于自己，否则立即停止并按失败如实报告，绝不报成功。搬运期间 Node 与 Swift 写入方、`pruneArtifacts`、`liveRuns`、`releaseSlot`、`Ledger.tracked`（先确认台账可写再改别人配置）以及清理重置（`pigeon data --reset` / `POST /api/data/reset`）均先看全局搬家标记（等待或拒绝；`mcp.mjs` 握手记录 `recordSeen` 遇搬家直接跳过不阻塞）。请求只要带了 `X-Pigeon-Move-Token` 头，就必须存在活标记、令牌相同且阶段为 `saving_settings`，否则一律回 `409`（挡住超时回滚后迟到的 PATCH）。若提交设置的 `PATCH /api/settings` 超时未收到明确结果，先切离 `saving_settings` 再重读设置：已写入则向前提交，未写入则回滚；回滚有任何一项未成功时，保留标记（写 `stopped: true`）与日志交由恢复逻辑接管并继续拦截后续写入。全部搬完才改设置，并在旧目录留 `.pigeon-moved` 跳转标记、顺手清理旧目录 `running/` 里已死进程的残留槽位；等锁进程拿到锁后重新核对数据目录或看到 `.pigeon-moved` 就放掉旧锁切去新目录重写，长驻 `mcp.mjs` 也会自动改盯新目录的 `dispatch.json`。网页轮询 `GET /api/storage/move` 若因应用重启拿不到 `result`，会重读 `/api/storage` 按实际目录状态判断成败。
   - **崩溃自动恢复、存活判定与放弃出路**：Node 与 Swift 均用 POSIX `gethostname` 且不分大小写比主机名；同机存活判定遵循“拿不准按活处理、绝不误恢复”——`pid <= 1` 与 `ESRCH` 判死，`EPERM`（如沙箱拒绝发信号）按进程存在处理，再靠 `startedAt` 早于本次开机时间和 `pidStartAt` 与实际进程启动时间（Node 侧 `TZ=UTC` 跑 `ps -o lstart=` 按 UTC 解析，不受时区变更影响）的比对排除 PID 复用。命令启动时只试一次恢复锁（拿不到立即跳过，不卡住 `pigeon help` 等命令），等待留给真正写数据目录的路径；删标记前核对 `token`。恢复前确认新旧目录可达：若未提交且新目录不存在但所在卷已挂载，直接清标记照旧目录继续；若处于 `moving`/`saving_settings`/`verifying_settings`/`rolling_back` 阶段却读不到完整计划（日志缺失或计划行损坏），不猜 0 个文件，照搬家清单扫描新目录把“目标在、源不在”的项搬回，遇到扫描失败或同名冲突无法判断则保留标记报错。恢复失败时，`data storage --json` 与 `GET /api/storage` 暴露 `interruptedMove`（含 `from`/`to`/`reason`），报错文案明确区分“正在搬”和“上次中断恢复失败”，`pigeon data use-default` 亦拒绝并指向 `pigeon data move --abandon`。用户可运行 `pigeon data move --abandon`（或网页点击“放弃”）在搬家进程已死时显式放弃：仅删标记与日志，不删任何数据文件，并列出新旧目录里当前各自的文件；也可在网页点“再试一次”（`POST /api/storage/recover`）。应用后台恢复失败后退避 30→60 秒再试，且 `ensureDataDir` / `PUT /api/dispatch` 明确报告恢复失败而非一直提示“正在自动恢复”。
 - `storage.keepDays`：任务记录（`journal.json`）、发出的正文（`bodies/`）、回信（`answers/`）、过程（`trails/`）与 Codex 派活日志（`runs/`）的保留天数，默认 `7`（范围 `1`–`365`）。
 - `storage.tmpDir`：临时文件目录（支持 `~` 展开；留空默认 `<dataDir>/tmp`），目前用于保存 Mac 应用打开 `agy` 终端对话时的 `agy-resume.command` 脚本。
@@ -137,10 +137,10 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 
 | 请求 | 说明 |
 |---|---|
-| `GET /api/storage` | 返回当前生效的数据目录、临时目录、保留天数、`PIGEON_HOME` 是否覆盖、外接盘是否未挂载（`volumeUnmounted`/`volume`/`unavailableError`）、正在进行的搬家进度（`moving`）、上次被打断且尚未恢复的状态（`interruptedMove`，含 `from`/`to`/`reason`），以及各类文件的路径、大小与保留周期（与 `pigeon data storage --json` 同源）。 |
-| `POST /api/storage/move` | 请求体 `{"to":"…"}`（空串表示搬回默认 `~/.pigeon`；带 `from` 回 `400`）。在后台启动 `pigeon data move`（不受 60 秒命令超时限制），立即返回 `202 {"ok":true,"running":true,"jobId":"…"}`；已有搬家进行中回 `409`。 |
+| `GET /api/storage` | 返回当前生效的数据目录、临时目录、保留天数、`PIGEON_HOME` 是否覆盖、外接盘是否未挂载（`volumeUnmounted`/`volume`/`unavailableError`）、正在进行的搬家进度（`moving`）、上次被打断且尚未恢复的状态（`interruptedMove`，含 `from`/`to`/`reason`），以及各类文件的路径、大小与保留周期（与 `pigeon data storage --json` 同源）。还有 `defaultDataDir` / `defaultDataDirDisplay`（默认目录）、`entryDir` / `entryDirDisplay`（入口目录）、`dshPatch`（DSH 补丁文件的位置），以及和旧默认目录有关的三样（没有就不带）：`legacyPending`（`{ dir, display, targetDir, targetDisplay }`：还在用 `~/.pigeon`，没迁成）、`legacyDirRemaining`（多一个 `items`：新目录已经在用，旧目录里还有没迁走的数据或真的入口脚本）、`legacyPathRefs`（`[{ kind, agent, place, label, file, command }]`：别的应用的配置里还指着旧目录入口脚本的几项）。 |
+| `POST /api/storage/move` | 请求体 `{"to":"…"}`（空串表示搬回默认目录；带 `from` 回 `400`）。在后台启动 `pigeon data move`（不受 60 秒命令超时限制），立即返回 `202 {"ok":true,"running":true,"jobId":"…"}`；已有搬家进行中回 `409`。 |
 | `GET /api/storage/move` | 轮询搬家进度与结果：进行中返回 `{"ok":true,"running":true,"phase":"…","done":…,"total":…}`；完成后返回 `{"ok":true,"running":false,"status":…,"result":{…}}`（`result` 原样包含 `moved` 或失败时的 `inNewDir`/`inOldDir`/`rollbackErrors`）。 |
-| `POST /api/storage/reset-dir` | 只将设置里的 `storage.dataDir` 改回空串（默认 `~/.pigeon`），不搬运文件（与 `pigeon data use-default --json` 同源）。搬家进行中或存在未恢复中断标记时回 `409`。 |
+| `POST /api/storage/reset-dir` | 只将设置里的 `storage.dataDir` 改回空串（默认目录），不搬运文件（与 `pigeon data use-default --json` 同源）。搬家进行中或存在未恢复中断标记时回 `409`。 |
 | `POST /api/storage/recover` | 手动重试恢复上次中断的数据目录搬家（立即尝试，不受 30–60 秒退避限制），返回 `{"ok":true,"recovered":true|false,"storage":{…},"error"?:…}`。 |
 | `POST /api/storage/abandon` | 放弃上次中断且未恢复的数据目录搬家（与 `pigeon data move --abandon --json` 同源，仅在搬家进程已死时可用）；只清标记与日志、不删任何数据文件，返回 `inOldDir`/`inNewDir` 等详情。 |
 
@@ -173,7 +173,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 | 请求 | 说明 |
 |---|---|
-| `GET /api/codex/hooks` | 返回 `{installed, working, detail}`。`installed` 表示已安装（`~/.codex/hooks.json` 里有指向 `~/.pigeon/codex-hook.sh` 的 hook），`working` 表示已收到事件，`detail` 是给人看的中文状态。 |
+| `GET /api/codex/hooks` | 返回 `{installed, working, detail}`。`installed` 表示已安装（`~/.codex/hooks.json` 里有指向入口目录里 `codex-hook.sh` 的 hook；迁移前指着 `~/.pigeon/codex-hook.sh` 的也算），`working` 表示已收到事件，`detail` 是给人看的中文状态。 |
 | `POST /api/codex/hooks` | 请求体 `{"enable":true}` 或 `{"enable":false}`，立刻安装或停用，返回更新后的同结构状态。会修改本机 Codex 配置。 |
 
 设置面板每次打开都 GET 状态，开关反映 `installed`，显示 `detail`。切换立即 POST，失败回拨并显示错误；不进入 `settings.json`，也不等“保存”。
@@ -225,33 +225,39 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 | 变量 | 说明 |
 |---|---|
 | `PIGEON_PORT` | 应用端口，默认 47321 |
-| `PIGEON_HOME` | 数据目录，默认 `~/.pigeon`（应用和插件都认） |
+| `PIGEON_HOME` | 数据目录兼入口目录（应用和插件都认）。设了它就完全照它来：不看 `storage.dataDir`，也不做默认目录的自动迁移 |
+| `XDG_CONFIG_HOME` | 设了（绝对路径）时默认目录是 `$XDG_CONFIG_HOME/pigeon`，没设是 `~/.config/pigeon` |
 | `PIGEON_SETTINGS_FILE` | 指定设置文件，设了就不再找默认位置 |
 | `PIGEON_CODEX_BIN` | 指定 `codex` 命令 |
 | `PIGEON_WEB_ROOT` | 应用使用的网页目录 |
 | `PIGEON_TASK_ID` | `pigeon run` 给 Codex 子进程设置的任务 id |
 | `PIGEON_SYSTEM_LANGS` | 命令行当成系统语言列表用的值（逗号分隔，比如 `ja-JP,en`），测试用；不设时读 macOS 的 `AppleLanguages`，再不行看 `LANG` 这类变量 |
 
-`pigeon run` 的并发槽位放在 `~/.pigeon/running`。
+`pigeon run` 的并发槽位放在数据目录的 `running/`。
 
 ### 本机文件
 
+下面的 `<数据目录>` 默认是 `~/.config/pigeon`（见设置里的 `storage.dataDir`）；`<入口目录>` 是默认目录本身，不随 `storage.dataDir` 变。两个都没改过时是同一个目录。
+
 | 路径 | 说明 |
 |---|---|
-| `~/.pigeon/journal.json` | 任务记录。插件写，应用读。默认保留 `storage.keepDays` 天（7 天）。 |
-| `~/.pigeon/bodies/` | 发出去的正文（打码后）。保留 `storage.keepDays` 天。 |
-| `~/.pigeon/answers/` | DeepSeek Harness 与 Antigravity 的回信存档。保留 `storage.keepDays` 天。 |
-| `~/.pigeon/trails/` | 后台命令行执行的每一步过程（每件最多 4 MB）。保留 `storage.keepDays` 天。 |
-| `~/.pigeon/lofts.json` | 设备和对话的缓存。插件写，应用读。 |
-| `~/.pigeon/runs/` | `pigeon run` 的记录。保留 `storage.keepDays` 天。 |
-| `~/.pigeon/tmp/` | 临时文件目录（可由 `storage.tmpDir` 修改），目前用于打开 `agy` 终端对话的 `agy-resume.command`。 |
-| `~/.pigeon/changes/` | Pigeon 改过的别的应用的文件：一笔一个 `<id>.json`，加 `<id>.before`、`<id>.after` 原文（最多留 300 笔）。插件和应用都写，见「Pigeon 改过的文件」。 |
-| `~/.pigeon/pigeon-mcp` | MCP 入口脚本（`0755`），应用维护，指向“应用程序”里那份 `mcp.mjs`。 |
-| `~/.pigeon/mcp-seen.json` | 每家最近一次和 MCP 服务握手：`{ "<agent>": { at, clientName, clientVersion, place, from, protocol } }`，认不出的记在 `_unknown`。MCP 服务写，“试一下”读。 |
-| `~/.pigeon/reads.jsonl` | 经 MCP 读别家对话的记录，一行一次：`{ at, reader, agent, id, title, count, masked }`。 |
-| `~/.pigeon/.pigeon-data` | 数据目录标记文件（每个 Pigeon 数据目录内都有，包括默认 `~/.pigeon` 与自定义目录），供路径校验、过期清理与重置确认目录归属。 |
-| `~/.pigeon/.pigeon-moved` | 数据搬走后留在旧目录里的跳转标记（记录新目录路径），避免并发进程在旧目录新建文件。 |
-| `~/.pigeon/.pigeon-moving.json` | 全局搬家状态与进度标记（固定留在 `~/.pigeon/` 不随数据目录搬走），记进程号、启动时间、主机名、令牌、阶段与进度，搭配 `~/.pigeon/.pigeon-moving-<token>.log` 追加写日志，供读写互斥与崩溃自动回滚。 |
+| `<数据目录>/journal.json` | 任务记录。插件写，应用读。默认保留 `storage.keepDays` 天（7 天）。 |
+| `<数据目录>/bodies/` | 发出去的正文（打码后）。保留 `storage.keepDays` 天。 |
+| `<数据目录>/answers/` | DeepSeek Harness 与 Antigravity 的回信存档。保留 `storage.keepDays` 天。 |
+| `<数据目录>/trails/` | 后台命令行执行的每一步过程（每件最多 4 MB）。保留 `storage.keepDays` 天。 |
+| `<数据目录>/lofts.json` | 设备和对话的缓存。插件写，应用读。 |
+| `<数据目录>/runs/` | `pigeon run` 的记录。保留 `storage.keepDays` 天。 |
+| `<数据目录>/tmp/` | 临时文件目录（可由 `storage.tmpDir` 修改），目前用于打开 `agy` 终端对话的 `agy-resume.command`。 |
+| `<数据目录>/changes/` | Pigeon 改过的别的应用的文件：一笔一个 `<id>.json`，加 `<id>.before`、`<id>.after` 原文（最多留 300 笔）。插件和应用都写，见「Pigeon 改过的文件」。 |
+| `<入口目录>/pigeon-mcp` | MCP 入口脚本（`0755`），应用维护，指向“应用程序”里那份 `mcp.mjs`。 |
+| `<入口目录>/codex-hook.sh` | Codex 事件回调的转发脚本（`0755`），开了“接收 Codex 自己的事件”时应用写。 |
+| `<入口目录>/dsh-mcp.patch.yml` | Pigeon 起 DeepSeek Harness 时用 `--patch` 带上的补丁（`0600`），内容是加一个 `mcp-pigeon` 服务；每次起 DSH 前核对，入口脚本位置变了就重写。见「DeepSeek Harness 和 Antigravity」。 |
+| `<数据目录>/mcp-seen.json` | 每家最近一次和 MCP 服务握手：`{ "<agent>": { at, clientName, clientVersion, place, from, protocol } }`，认不出的记在 `_unknown`。MCP 服务写，“试一下”读。 |
+| `<数据目录>/reads.jsonl` | 经 MCP 读别家对话的记录，一行一次：`{ at, reader, agent, id, title, count, masked }`。 |
+| `<数据目录>/.pigeon-data` | 数据目录标记文件（每个 Pigeon 数据目录内都有，包括默认目录与自定义目录），供路径校验、过期清理与重置确认目录归属。 |
+| `<数据目录>/.pigeon-moved` | 数据搬走后留在旧目录里的跳转标记（记录新目录路径），避免并发进程在旧目录新建文件。 |
+| `<入口目录>/.pigeon-moving.json` | 全局搬家状态与进度标记（固定留在入口目录，不随数据目录搬走；默认目录从 `~/.pigeon` 迁走的那一次放在 `~/.pigeon` 里），记进程号、启动时间、主机名、令牌、阶段与进度，搭配同目录的 `.pigeon-moving-<token>.log` 追加写日志，供读写互斥与崩溃自动回滚。 |
+| `~/.pigeon/pigeon-mcp`、`~/.pigeon/codex-hook.sh`、`~/.pigeon/.pigeon-moved` | 只有从 0.5.x 升上来的才有：迁走以后留在旧位置的两个转发脚本（只 `exec` 新位置的同名脚本）和跳转标记。见「默认目录和自动迁移」。 |
 | `~/Library/Application Support/Pigeon/settings.json` | 设置，应用写。 |
 
 `journal.json`：
@@ -311,6 +317,55 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 实际文件里还有几个额外字段：顶层的 `remoteUpdated`（上次经中继站读远程的时间），远程会话的 `projectId`。读取方应忽略不认识的字段。
 
+### 默认目录和自动迁移
+
+默认目录从 `~/.pigeon` 换到 `~/.config/pigeon`（设了 `XDG_CONFIG_HOME` 且是绝对路径时用 `$XDG_CONFIG_HOME/pigeon`）。它既是默认的数据目录，也是入口目录。用哪个目录每次都看磁盘决定，不另外记：
+
+- 设了 `PIGEON_HOME`：就是它，下面的都不相干。
+- 旧目录 `~/.pigeon` 里还有没迁走的东西（入口脚本还是真的，或者有数据而且没留过跳转标记），新目录又是空的（不存在，或者只有入口脚本、标记、锁）：这会儿照旧用 `~/.pigeon`。
+- 别的情况用新目录。
+
+Node（`plugin/scripts/lib/common.mjs` 的 `legacyDirState` / `defaultDirOccupied` / `usesLegacyDefault`）和 Swift（`mac/Sources/Pigeon/Paths.swift` 同名的几个）是同一套规则，改一边要改另一边。
+
+**什么时候迁**：任何 `pigeon` 命令开头、MCP 服务启动、应用启动（应用调 `pigeon data migrate-default --json`）都试一次；`pigeon data --reset`、`pigeon data move --abandon` 不试。迁移只有一份实现（`plugin/scripts/lib/storage.mjs` 的 `autoMigrateDefaultDir`），和 `pigeon data move` 共用搬家那一套：全局标记、追加日志、锁、在路上的活的检查、失败回滚、被打断后的恢复。这一次的标记写在旧目录里（`~/.pigeon/.pigeon-moving.json`，`kind: "default_migrate"`）。
+
+**顺序**（保证任何时刻别的应用的配置都不会指着一个不存在的文件）：
+
+1. `preparing`：写标记和计划，锁住旧目录；有在路上的活就不迁。
+2. 把入口脚本抄到新目录（`pigeon-mcp`、`codex-hook.sh`，原样、`0755`）。这时旧位置的还在，两边都能用。
+3. `moving`：把数据（和 `pigeon data move` 同一张清单）搬到新目录。设置里的 `storage.dataDir` 指着别处时跳过这一步，数据不动。
+4. `updating_configs`：把别的应用的配置里指着旧入口脚本的路径改成新位置的（见下）。
+5. `writing_stubs`：旧位置的两个入口脚本换成转发脚本，删掉旧位置的 `dsh-mcp.patch.yml`（下次起 DSH 时在新位置重写）；旧目录留跳转标记 `.pigeon-moved`，新目录写 `.pigeon-data`。
+6. `committed`：清标记。
+
+第 4 步之前失败或被打断：搬回去（数据回旧目录，新目录里这次写的入口脚本删掉，这次新建的目录删掉），和没迁过一样，下次再试。到了第 4 步以后被打断：下次恢复时接着做完（补改配置、补写转发脚本）。
+
+**不迁的情况**：
+
+| 情况 | 结果 |
+|---|---|
+| 设了 `PIGEON_HOME` | 什么都不迁（`skipped` / `env_override`） |
+| 没有旧目录，或者已经迁过 | 什么都不做（`skipped`） |
+| 新旧两边都有东西 | 不合并、不删，用新目录，说一句旧目录还在（`both_exist`） |
+| 有在路上的活（没结束的消息、占着槽位的 `pigeon run`） | 这次不迁，照旧用 `~/.pigeon`，下次再试（`deferred` / `busy`） |
+| 别的进程正在搬、上次搬家被打断还没恢复、数据盘没接着、搬的时候出错 | 同上（`deferred`） |
+| 设置里的 `storage.dataDir` 指着别处 | 数据不动，只迁入口脚本和全局标记（`migrated`，`entriesOnly: true`） |
+
+迁不了不算命令失败：照旧用 `~/.pigeon`，在标准错误里说一句（一个进程只说一次），标准输出（包括 `--json`）不受影响。
+
+**改别的应用的配置**：只改 Pigeon 自己加的那一项，而且只换那一个路径字符串——描述（`catalog.mjs`）里每个能自动添加的位置的 `pigeon` 一项的 `command`（Codex 的 `[mcp_servers.pigeon]`，Antigravity、Cursor、Claude 桌面应用、Gemini CLI、Windsurf、VS Code、Cline 的 `<容器>.pigeon`），和 `~/.codex/hooks.json` 里指着 `codex-hook.sh` 的 hook 命令。值不是旧入口脚本路径的（你自己改过的）不动；注释、格式、别的项不动，不做整文件的字符串替换。每改一个文件记一笔台账（`op: "migrate"`、`effect: "edit"`，`value` / `prevValue` 是新旧路径），在“Pigeon 改过的文件”里能看对比、能还原；还原以后配置指回旧路径，靠旧位置的转发脚本照样能用。某个文件读不懂、写不进去时跳过它，别的照改，迁移不因此失败。你手动粘到别处的路径（DSH 桌面应用的 MCP 设置、别的 MCP 客户端）Pigeon 看不到，也靠转发脚本继续能用。
+
+**迁完以后旧目录里**只有三样：`pigeon-mcp`、`codex-hook.sh`（转发脚本：`#!/bin/sh`、一行 `# pigeon-forward-stub`、`exec '<新位置的同名脚本>' "$@"`）和 `.pigeon-moved`。
+
+命令：
+
+| 命令 | 说明 |
+|---|---|
+| `pigeon data migrate-default [--json]` | 现在就试一次（应用启动时调的就是它）。`--json` 回 `{ ok: true, status: "migrated" \| "deferred" \| "both_exist" \| "skipped", reason?, message?, from, to, fromDisplay, toDisplay, moved?, entriesOnly?, updatedConfigs?, configErrors?, stubErrors?, busy?, usesLegacy }`；`message` 是给人看的那句话，跟着界面语言。迁不了退出码也是 0 |
+| `pigeon data fix-paths [--json]` | 配置里还指着旧位置时（迁移时那个文件读不懂、之后还原过、之后又从旧版本添加过）手动再改一次：新位置缺入口脚本就先补上，再照上面的规矩改配置、记台账，最后把旧位置还是真的入口脚本换成转发脚本。不碰数据。回 `{ ok, updated: [{ file, agent, place }], errors: [...], code?, error? }`；还在用旧目录（没迁成）、设了 `PIGEON_HOME`、正在搬家时不做，`ok` 是 `false` 并带原因 |
+
+`pigeon doctor`、`pigeon data`、接入页“会在哪留下文件”显示现在用的目录，并在这三种情况各提示一句：还在用旧目录（`legacyPending`）、两边都有东西（`legacyDirRemaining`）、还有配置指着旧位置（`legacyPathRefs`，提示运行 `pigeon data fix-paths`）。
+
 ### 消息的状态
 
 | `state` | 界面上叫 | 旧叫法 | 含义 |
@@ -349,8 +404,8 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 | 请求 | 说明 |
 |---|---|
-| `GET /api/notes` | 读 `~/.pigeon/journal.json`，返回 `{ "notes": [...] }`，按 `updated` 从新到旧，最多 100 条。文件不存在返回 `{ "notes": [] }`。应用自己发出、原文还在内存里的消息多一个 `retryable: true`（见「应用自己派活」）。 |
-| `GET /api/lofts` | 读 `~/.pigeon/lofts.json` 原样返回。文件不存在返回 `{ "version": 1, "updated": 0, "lofts": [ { "id": "local", "name": "这台 Mac", "online": true, "sessions": [], "projects": [] } ] }`。 |
+| `GET /api/notes` | 读数据目录的 `journal.json`，返回 `{ "notes": [...] }`，按 `updated` 从新到旧，最多 100 条。文件不存在返回 `{ "notes": [] }`。应用自己发出、原文还在内存里的消息多一个 `retryable: true`（见「应用自己派活」）。 |
+| `GET /api/lofts` | 读数据目录的 `lofts.json` 原样返回。文件不存在返回 `{ "version": 1, "updated": 0, "lofts": [ { "id": "local", "name": "这台 Mac", "online": true, "sessions": [], "projects": [] } ] }`。 |
 
 其余接口不变。页面加载时用 `GET /api/notes` 恢复最近的任务记录，之后靠 SSE 里的 `PigeonNote` 更新。
 
@@ -603,19 +658,33 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 ### DeepSeek Harness 和 Antigravity
 
-2026-11-24 加上。都只在这台 Mac 上，不经中继站、不问放行，由后台看护进程跑。回信拿到后存一份在 `~/.pigeon/answers/<编号>.md`（只有自己能读；它们的对话记录不像 Codex 那样好按编号找），任务记录里照旧不存正文。线上的 agent 名字是 `deepseek` 和 `antigravity`。
+2026-11-24 加上。都只在这台 Mac 上，不经中继站、不问放行，由后台看护进程跑。回信拿到后存一份在数据目录的 `answers/<编号>.md`（只有自己能读；它们的对话记录不像 Codex 那样好按编号找），任务记录里照旧不存正文。线上的 agent 名字是 `deepseek` 和 `antigravity`。
 
-- **DeepSeek Harness（DSH）**：用它自带的命令行 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`（测试时 `PIGEON_DSH_BIN`）。新开对话跑 `dsh headless --json -`（正文从标准输入给），接着已有对话加 `--session-id <id>`；`--sandbox read-only|workspace-write` 传成 `--permission-mode`，不写用它自己的默认（能改工作目录）。模型用它自己配的。事件 `session` 给出对话 id，`final` 是回复。对话存在 `$DSH_HOME/sessions/<目录>/<id>/session.v4.jsonl.zstd`（默认 `~/.dsh`，几段 zstd 接在一起），插件从这里列出最近的对话和标题。
+- **DeepSeek Harness（DSH）**：用它自带的命令行 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`（测试时 `PIGEON_DSH_BIN`）。新开对话跑 `dsh headless --patch <入口目录>/dsh-mcp.patch.yml --json -`（正文从标准输入给），接着已有对话加 `--session-id <id>`；`--patch` 紧跟在 `headless --json` 后面，在 `--session-id`、`--permission-mode` 和末尾的 `-` 前面（见下面“DSH 带上 Pigeon MCP”）；`--sandbox read-only|workspace-write` 传成 `--permission-mode`，不写用它自己的默认（能改工作目录）。模型用它自己配的。事件 `session` 给出对话 id，`final` 是回复。对话存在 `$DSH_HOME/sessions/<目录>/<id>/session.v4.jsonl.zstd`（默认 `~/.dsh`，几段 zstd 接在一起），插件从这里列出最近的对话和标题。
+- **DSH 带上 Pigeon MCP**：Pigeon 起 DSH 时默认用 `--patch` 给它的 headless 档案加一个 MCP 服务，这样它干活时也能往外派活、读回信，不用改它的任何配置。补丁文件由 Pigeon 生成和维护，放在入口目录（`<入口目录>/dsh-mcp.patch.yml`，`0600`），每次起 DSH 前核对内容，入口脚本位置变了就重写；算在数据清单和清理范围里。内容：
+
+  ```yaml
+  - insert:
+      - id: mcp-pigeon
+        name: '@deepseek-ai/dsh-mcp-client'
+        config:
+          serverName: pigeon
+          transport: stdio
+          command: '<入口目录>/pigeon-mcp'
+          args: ['--client', 'deepseek', '--place', 'mcp']
+  ```
+
+  两种情况不带 `--patch`：设置里 `agents.deepseek.attachMcp` 是 `false`（接入页 DSH 的设置里“让它也能往外派活（带上 Pigeon MCP）”，默认开）；你自己的 headless 补丁 `$DSH_HOME/profiles/headless/cordis.patch.yml` 里已经有 `id: mcp-pigeon`（只读着看一眼，不改它，免得同一个服务加两遍）。补丁文件写不出来时照常起 DSH、不带 `--patch`，在标准错误里说一句。DSH 不在指挥列表里时，它经 MCP 往外派活照样按 `agents.deepseek.mcp.send` 走（默认先问你）。`pigeon agents deepseek` 和接入页的“连接方式”里，“收”是 Pigeon 起它的 headless 档案，“发”是启动时带上的 Pigeon MCP。
 - **Antigravity**：新开对话 `agentapi new-conversation --model=<模型 id> --title=<标题> <正文>`，接着说 `agentapi send-message <对话 id> <正文>`（`~/.gemini/antigravity/bin/agentapi`，测试时 `PIGEON_AGY_AGENTAPI`）。`agentapi` 要环境变量 `ANTIGRAVITY_LS_ADDRESS`、`ANTIGRAVITY_CSRF_TOKEN`，插件从 `~/.gemini/antigravity/daemon/hub_*.json`（测试时 `PIGEON_AGY_HOME`）读它本机服务的端口和令牌，进程不在了就算没开。状态和回复读它本机服务的 `GetAllCascadeTrajectories`、`GetCascadeTrajectorySteps`（令牌经 curl 的标准输入给）：不在跑了、发出之后有了 `PLANNER_RESPONSE`，就是回信。**这是它自己界面用的内部接口，不是公开的，Antigravity 升级可能会变。** 新开的对话不绑目录，要看的文件得写完整路径。它读工作区外的文件时会停下来等用户批准（那一步 `status` 是 `WAITING`、带 `requestedInteraction`）：插件把“在等你批准：…”写进任务的 `error`，对话在 `lofts` 里标 `state: "wait"`，Pigeon 不替你点。
 - **Antigravity 命令行 `agy`**（2026-05 出的官方命令行，`~/.local/bin/agy`，测试时 `PIGEON_AGY_BIN`；和桌面应用共用登录，不用开应用）：装了就默认走它。新开对话跑 `agy -p= --input-format stream-json --output-format stream-json [--model <id>] [--mode accept-edits|auto|plan] --print-timeout <分钟>m`，在派活的目录里，正文从标准输入给一行 `{"event":"user","message":{"content":"…"}}`；接着已有对话加 `--conversation <id>`，目录用它原来的。输出一行一个事件：`step_update` 里有 `conversation_id`，`result` 里有 `conversation_id`、`status`（`SUCCESS` 才算回信）、`response`、`usage`；拿到 `result` 就停掉进程。要人批准的操作在这种模式下会跳过（soft-deny），说明在错误输出里，插件把它附在回信末尾；退出码照样是 0，所以只看 `status`。它的对话概况在 `~/.gemini/antigravity-cli/conversation_summaries.db`（测试时 `PIGEON_AGY_CLI_HOME`），插件从这里列出对话，标 `via: "cli"`；这些对话默认不显示在桌面应用里，桌面应用的对话标 `via: "app"`。给已有对话发时跟着它原来在哪。设置 `agents.antigravity.via`：`auto`（默认，装了 `agy` 就用它）、`cli`、`app`；`agents.antigravity.mode` 是命令行的 `--mode`；`agents.antigravity.cwd` 同 DSH 的。模型列表应用没开时用 `agy models` 读。`GET /api/agents/models` 的 `antigravity.cli` 是装没装 `agy`。
-- **Antigravity 的模型**：`pigeon models antigravity [--json]` 读它本机服务的 `GetAvailableModels`，按它推荐的顺序列出来：同一系列的几档思考强度并成一个（`{ id: "gemini-4-neon", name, efforts: ["low","medium","high","xhigh"], tag }`），Orchestrator、GPT-OSS 这类不分档的单列；`default` 是它自己的默认（`defaultAgentModelId`，比如 `gemini-4-neon-high`，拆成 `{ model, effort }`）。读到就存一份在 `~/.pigeon/models/antigravity.json`，Antigravity 没开时用这份。新开对话时系列 + 思考强度拼成它认的 id（`gemini-4-neon` + `high` → `gemini-4-neon-high`），这个系列没有的强度直接拒（退出码 64）。模型的选法：命令里的 `--model`/`--effort` > 接入页的“默认模型”（`devices.models["antigravity@local"]`）> 它自己的默认。老的 `flash_lite`、`flash`、`pro` 档位照样认，但 `flash_lite` 落到很旧的 gemini-3.5-flash-lite，不要用。
-- `GET /api/agents/models`：应用跑 `pigeon models --json`，回 `{ "antigravity": { "updated", "live", "default": { "model", "effort" }, "models": [ … ] } }`。网页打开时读一次；刘海的派活面板直接读 `~/.pigeon/models/antigravity.json`。
+- **Antigravity 的模型**：`pigeon models antigravity [--json]` 读它本机服务的 `GetAvailableModels`，按它推荐的顺序列出来：同一系列的几档思考强度并成一个（`{ id: "gemini-4-neon", name, efforts: ["low","medium","high","xhigh"], tag }`），Orchestrator、GPT-OSS 这类不分档的单列；`default` 是它自己的默认（`defaultAgentModelId`，比如 `gemini-4-neon-high`，拆成 `{ model, effort }`）。读到就存一份在数据目录的 `models/antigravity.json`，Antigravity 没开时用这份。新开对话时系列 + 思考强度拼成它认的 id（`gemini-4-neon` + `high` → `gemini-4-neon-high`），这个系列没有的强度直接拒（退出码 64）。模型的选法：命令里的 `--model`/`--effort` > 接入页的“默认模型”（`devices.models["antigravity@local"]`）> 它自己的默认。老的 `flash_lite`、`flash`、`pro` 档位照样认，但 `flash_lite` 落到很旧的 gemini-3.5-flash-lite，不要用。
+- `GET /api/agents/models`：应用跑 `pigeon models --json`，回 `{ "antigravity": { "updated", "live", "default": { "model", "effort" }, "models": [ … ] } }`。网页打开时读一次；刘海的派活面板直接读数据目录的 `models/antigravity.json`。
 - **命令行**：`pigeon new --agent dsh|antigravity [--cwd <目录>] [--model …] [--effort …] [--sandbox …] --title … "<话>"`；`pigeon send --to <对话 id 或标题>` 认得出是它们的对话。`--agent` 认 `codex`、`dsh`、`deepseek`、`antigravity`、`agy`。
 - **对话列表**：`lofts.json` 本机那台的 `sessions` 里加上它们最近的对话（`agent` 是 `deepseek` 或 `antigravity`）；有消息正在等它回的标 `state: "run"`。
 - **设置**：`agents.deepseek` 和 `agents.antigravity`，接入页那一行的“设置”里改。`sandbox`（只 DSH：`read-only`、`workspace-write`，空串是它自己的默认）是没在命令里写 `--sandbox` 时用的权限；`cwd`（只 DSH）是在 Pigeon 应用里派活、没说目录时的工作目录，空串是主目录（Claude Code 派的活用它当前的目录，带 `PIGEON_SEND_ID` 环境变量的才算应用派的）；`timeoutMin` 是到点还没做完就停掉、记成没回音；0（默认）不限，等它做完。DSH 和 agy 是插件起的进程，停掉活也就停了，所以默认不限；不限时仍有 4 小时的上限，免得进程一直挂着。agy 的 `--print-timeout` 跟着它：0 传 `0`（agy 自己的默认也是不限），否则传剩下的分钟数。Antigravity 新开对话没写 `--model` 时，用 `devices.models["antigravity@local"].model`（接入页的“默认模型”）。
 - **应用派活**：`POST /api/send` 的 `to.agent` 现在可以是 `deepseek` 或 `antigravity`（只能 `loft: "local"`），应用跑 `pigeon new --agent …` 或 `pigeon send`。`POST /api/open` 对它们是打开那个应用；Antigravity 命令行（`via: "cli"`）的对话在桌面应用里看不到（agy 和应用的对话分开存，官方还没打通），所以带上 `via: "cli"` 和 `cwd` 时，应用在“终端”里跑 `agy -r <id>`（先 cd 到那个目录，agy 的历史按目录分）。
-- **全文**：发出去的正文（打码以后的样子）存在 `~/.pigeon/bodies/<编号>.md`，回信照旧（DSH、Antigravity 存在 `~/.pigeon/answers/<编号>.md`，Codex 从对话记录里读），都只有自己能读。`pigeon read <编号> --json` 输出 `{ ok, band, state, body, answer, error, progress }`；应用的 `GET /api/notes/<编号>` 就是跑它，任务详情和频道里按 Markdown 显示全文。这个改动以前发的消息没有 `body`。
-- **过程**：接活的 agent 一步步做了什么。`pigeon trail <编号|run 的 id> --json` 输出 `{ ok, id, source, steps: [{ k: say|think|tool, text, s: run|ok|err, out? }], total, note?, state? }`，最多给最后 300 步；应用的 `GET /api/trail/<编号>` 就是跑它，频道里每件派活下面的“过程”和顶上的“现在”用它。从哪读：DSH、Antigravity 命令行由看护进程把输出另存在 `~/.pigeon/trails/<编号>.jsonl`（只有自己能读，一件最多 4 MB，7 天后清掉）；本机 Codex 读它自己的对话记录里带着编号的那一轮；`pigeon run` 读 `runs/<id>.jsonl`。经 Antigravity 应用的、经中继站到别的电脑的读不到过程，`steps` 是空的，`note` 说为什么。这个改动以前派的 DSH、Antigravity 活没有过程。
+- **全文**：发出去的正文（打码以后的样子）存在数据目录的 `bodies/<编号>.md`，回信照旧（DSH、Antigravity 存在 `answers/<编号>.md`，Codex 从对话记录里读），都只有自己能读。`pigeon read <编号> --json` 输出 `{ ok, band, state, body, answer, error, progress }`；应用的 `GET /api/notes/<编号>` 就是跑它，任务详情和频道里按 Markdown 显示全文。这个改动以前发的消息没有 `body`。
+- **过程**：接活的 agent 一步步做了什么。`pigeon trail <编号|run 的 id> --json` 输出 `{ ok, id, source, steps: [{ k: say|think|tool, text, s: run|ok|err, out? }], total, note?, state? }`，最多给最后 300 步；应用的 `GET /api/trail/<编号>` 就是跑它，频道里每件派活下面的“过程”和顶上的“现在”用它。从哪读：DSH、Antigravity 命令行由看护进程把输出另存在数据目录的 `trails/<编号>.jsonl`（只有自己能读，一件最多 4 MB，7 天后清掉）；本机 Codex 读它自己的对话记录里带着编号的那一轮；`pigeon run` 读 `runs/<id>.jsonl`。经 Antigravity 应用的、经中继站到别的电脑的读不到过程，`steps` 是空的，`note` 说为什么。这个改动以前派的 DSH、Antigravity 活没有过程。
 - **在做什么**：经 agy 跑时，看护进程读它输出里 `state: "ACTIVE"` 的 `step_update`，把这一步写成一句话（“写 sfx/hit.wav（第 12 步）”），存进纸条的 `progress` 并随 `PigeonNote` 事件发给应用，最多三秒一次；做完清空。任务详情里显示成“正在：…”。
 
 ### 分派规则的建议
@@ -624,12 +693,12 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 | 请求 | 说明 |
 |---|---|
-| `PUT /api/dispatch` | 网页在规则、额度、设备、指挥变了时发：`{ "text": "写给默认指挥的提示原文", "texts": { "claude@local": "…", "codex@local": "…" }, "low": 20, "quota": { "codex@local": 16 }, "alive": ["codex@local", "…"] }`。应用记在内存里，并写到 `~/.pigeon/dispatch.json`（加 `updated`、`leads`、`lead`） |
+| `PUT /api/dispatch` | 网页在规则、额度、设备、指挥变了时发：`{ "text": "写给默认指挥的提示原文", "texts": { "claude@local": "…", "codex@local": "…" }, "low": 20, "quota": { "codex@local": 16 }, "alive": ["codex@local", "…"] }`。应用记在内存里，并写到数据目录的 `dispatch.json`（加 `updated`、`leads`、`lead`） |
 | `POST /api/dispatch/suggest` | 请求体 `{ "text": "任务文字", "to": "codex@local" }`（`to` 可以不给）。回 `{ "rule": "r3", "suggested": "codex@local", "fb": false, "ask": true, "kind": "rule" }`；没有规则命中时 `rule`、`suggested` 是空串。给了 `to` 才有 `kind`：`rule`、`quota`、`override`、`lead` |
 
 - 判法：从上到下，跳过关着的、没命中的、交给的那家不在 `alive` 里的；命中的那条如果 `quota[to] < low` 并且 `fb` 在 `alive` 里，就改派给 `fb`（`fb: true`）。规则读设置里的 `dispatch.rules`；还没收到过 `PUT /api/dispatch` 时 `alive` 当作不限、`quota` 当作没有。
 - `ask`：规则写了问，或者 `suggested` 不在本机并且 `post.confirmRemote` 没关。
-- 插件的 `prompt-hint.mjs` 在 `claude@local` 属于指挥列表时，每一轮把 `~/.pigeon/dispatch.json` 里 `texts["claude@local"]`（没有则退回 `text`）写进提示。文件读不到就不写。
+- 插件的 `prompt-hint.mjs` 在 `claude@local` 属于指挥列表时，每一轮把数据目录的 `dispatch.json` 里 `texts["claude@local"]`（没有则退回 `text`）写进提示。文件读不到就不写。
 - 统一 MCP（`plugin/scripts/mcp.mjs`）根据 `leads` 判断客户端是不是其中一位指挥，把对应的 `texts["<id>@local"]`（或 `text`）写进 `instructions` 和 `pigeon://rules`，并在 `pigeon_whoami` 返回 `leads` 数组（同时保留 `lead`）。
 - 插件发消息时调 `/api/dispatch/suggest` 拿 `kind` 填 `why.kind`；应用没开就填 `lead`。
 
@@ -683,7 +752,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 | 请求 | 说明 |
 |---|---|
-| `GET /api/mcp` | 返回包装脚本路径 `~/.pigeon/pigeon-mcp`、`mcp.mjs` 路径、`nodeOk`，以及 `clients`（`codex`、`antigravity`、`cursor`）各自的 `{ installed, configPath, detail }` |
+| `GET /api/mcp` | 返回包装脚本路径 `<入口目录>/pigeon-mcp`、`mcp.mjs` 路径、`nodeOk`，以及 `clients`（`codex`、`antigravity`、`cursor`）各自的 `{ installed, configPath, detail }` |
 | `POST /api/mcp` | 请求体 `{ "client": "codex" \| "antigravity" \| "cursor", "enable": true \| false }`。现在等于添加、移除那一家（`pigeon agents add|remove`，只加只删那一项、记台账）。成功回 `200` 和上面的状态，广播 `{"type":"mcp",…}` 和 `{"type":"agents"}`；参数非法、配置读不懂回 `400`。网页已经不用它，留给老的命令行和脚本 |
 
 ### 接入 agent（0.6 起）
@@ -703,7 +772,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 要加的那一项（JSON 文件是 `<容器>.pigeon`，Codex 是 `[mcp_servers.pigeon]` 表）：
 
 ```json
-{ "command": "/Users/<你>/.pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
+{ "command": "/Users/<你>/.config/pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
 ```
 
 VS Code 的多一个 `"type": "stdio"`。改的规矩（`plugin/scripts/lib/cfgedit.mjs`）：按文字改，只动这一项和它旁边那个逗号；缩进、换行（`\n` / `\r\n`）照原文件；注释、键的顺序、别的服务原样；已有 `pigeon` 就原位换值；是链接就改它指向的文件，权限照旧。读不懂的（坏 JSON、容器不是对象、重复的键、TOML 里用别的写法写了 pigeon）不改，回错。
@@ -714,7 +783,7 @@ VS Code 的多一个 `"type": "stdio"`。改的规矩（`plugin/scripts/lib/cfge
 |---|---|---|
 | Claude | `plugin`（手动：装插件） / `desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` 的 `mcpServers` |
 | Codex | `config`（应用和命令行共用） | `$CODEX_HOME/config.toml` |
-| DeepSeek Harness | `mcp`（手动，可选） | 配置文件位置没有公开说明，给命令自己加 |
+| DeepSeek Harness | `mcp`（手动，可选） | Pigeon 派给它的活启动时自动带上 Pigeon MCP（`--patch`），不用加。这一项只管你自己在它桌面应用里开的对话：配置文件位置没有公开说明，给命令自己加 |
 | Antigravity | `config` | `~/.gemini/config/mcp_config.json` 的 `mcpServers` |
 | Cursor | `config` | `~/.cursor/mcp.json` 的 `mcpServers` |
 | Gemini CLI | `config` | `~/.gemini/settings.json` 的 `mcpServers` |
@@ -725,13 +794,14 @@ VS Code 的多一个 `"type": "stdio"`。改的规矩（`plugin/scripts/lib/cfge
 设置里新加的字段：
 
 - `agents.<id>.added`：`{ at, places: [...], by: "app" | "cli" | "migrated" }`，`null` 或没有是没添加。`<id>` 是描述里的 id（DeepSeek Harness 是 `deepseek`），自己接的是 `x-<名字>`，还多 `name`、`custom: true`。
+- `agents.deepseek.attachMcp`：Pigeon 起 DeepSeek Harness 时带不带 Pigeon MCP（`--patch`），默认带；只有明确写 `false` 才不带。和 `agents.deepseek` 下别的运行设置放在一起。
 - `agents.<id>.mcp`：`{ send: "ask" | "yes" | "no", read: "off" | "masked" }`，默认 `ask`、`off`。`send` 是它不是指挥时经 MCP 往外派活：`ask` 先排进等你的一队（`relay`），`yes` 直接派，`no` 拒绝；往别的电脑发照样先问你。`read` 是能不能用 `pigeon_conversation` 读别家的对话。
 - `connect.v`：`1` 表示 0.5.0 及以前的“开关”已经迁移过。第一次读 agent 列表时，把检测到的 Claude Code、Codex、DeepSeek Harness、Antigravity 和配置里已经有 `pigeon` 的几家记成已添加（`by: "migrated"`），`devices.off` 这些原来的设置不动；迁移只做一次，之后移除的不会又冒出来。
 - `lead.agent` 可以是任何一家已添加、能发出的（配置里那一项在）的 agent，比如 `gemini`。
 
 ### Pigeon 改过的文件
 
-每一次改别的应用的文件（添加、移除 agent，开关 Codex 事件回调，还原）都先存原文、再记一笔，放在 `~/.pigeon/changes/`，不在别人的目录里留备份：
+每一次改别的应用的文件（添加、移除 agent，开关 Codex 事件回调，默认目录迁移时改路径，还原）都先存原文、再记一笔，放在数据目录的 `changes/`，不在别人的目录里留备份：
 
 ```json
 { "v": 1, "id": "20261204-211123-f8112c", "at": 1796389883796, "file": "~/.cursor/mcp.json", "real": "/Users/you/.cursor/mcp.json",
@@ -742,7 +812,7 @@ VS Code 的多一个 `"type": "stdio"`。改的规矩（`plugin/scripts/lib/cfge
   "restoredBy": "20261204-211142-665a2e", "restoredAt": 1796389902000 }
 ```
 
-`op`：`add`、`remove`、`restore`、`legacy`（0.5.0 之前的 `.pigeon-bak`，第一次用台账时挪进来，原文件旁边的删掉）。`effect` 是这一笔对 Pigeon 那一项做了什么（`add` / `remove`），还原时据此只撤那一项。`kind`：`json`、`toml`、`hooks`（应用写的 Codex 事件回调，`value.script` 是转发脚本路径）、`legacy`。最多留 300 笔。
+`op`：`add`、`remove`、`restore`、`migrate`（默认目录从 `~/.pigeon` 迁走时，或者 `pigeon data fix-paths`，把这一项里入口脚本的路径换成新位置的）、`legacy`（0.5.0 之前的 `.pigeon-bak`，第一次用台账时挪进来，原文件旁边的删掉）。`effect` 是这一笔对 Pigeon 那一项做了什么（`add` / `remove` / `edit`），还原时据此只撤那一项；`edit` 的多一个 `prevValue`（改之前的值），只撤那一项时是把 `value` 里的那个字符串换回 `prevValue`（现在的值已经不是 Pigeon 写的那个就不动）。`kind`：`json`、`toml`、`hooks`（应用写的 Codex 事件回调，`value.script` 是转发脚本路径）、`legacy`。最多留 300 笔。
 
 | 请求 | 命令行 | 说明 |
 |---|---|---|
@@ -798,12 +868,15 @@ stdio JSON-RPC 2.0，协议版本认 `2025-06-18`、`2025-03-26`、`2024-11-05`�
 
 | id | 路径 | 处理 |
 |---|---|---|
-| `data` | `~/.pigeon/`（`PIGEON_HOME` 改到别处时另有 `data-custom`，名字里带 pigeon 才删） | 删掉 |
+| `data` | 默认目录 `~/.config/pigeon/`（或 `$XDG_CONFIG_HOME/pigeon/`）：数据、入口脚本、DSH 的补丁文件 | 删掉。`XDG_CONFIG_HOME` 把它指到 HOME 外面时只删里面 Pigeon 自己的那几样，目录空了再删目录 |
+| `data-legacy` | 旧默认目录 `~/.pigeon/`，里面还有数据、真的入口脚本或者 `.pigeon-data` 时才有（没迁走，或者新旧两边都有东西） | 整个删掉 |
+| `legacy-entry` | 迁走以后留在 `~/.pigeon/` 里的转发脚本（`pigeon-mcp`、`codex-hook.sh`）和 `.pigeon-moved` | 删掉这几个；目录空了再删目录。`~/.pigeon` 里只有不认得的东西时不当成 Pigeon 的，不列也不动 |
+| `data-custom` | `storage.dataDir` 或 `PIGEON_HOME` 指着默认目录以外的地方时才有 | 带 `.pigeon-data` 标记才动手，只删清单里 Pigeon 自己的文件和子目录，不整个删目录；没有标记的列成 `manual` |
 | `settings` | `~/Library/Application Support/Pigeon/`（设置、`usage.json`） | 删掉 |
-| `changes` | `~/.pigeon/changes/`（台账） | 跟着数据目录删；列出来是让你先去“改过的文件”里还原 |
+| `changes` | 数据目录的 `changes/`（台账） | 跟着数据目录删；列出来是让你先去“改过的文件”里还原 |
 | `backups` | 描述里每个配置文件旁边还没挪进台账的旧 `*.pigeon-bak` | 删掉 |
 | `mcp-<id>`（几个位置的是 `mcp-<id>-<位置>`） | 描述里每个配置文件里 Pigeon 加的那一项；Codex、Antigravity、Cursor 一直列着，别的有了才列（插件的 `pigeon agents footprint`） | 只去掉那一项（`pigeon agents remove --all --keep-added --drop-shell`，和“移除”同一套）；去掉后只剩空壳（空 TOML、`{}`、只剩一个空容器）就删文件。没有 node 时退回应用里只认三家的老办法 |
-| `codex-hooks` | `~/.codex/hooks.json` 里指向 `~/.pigeon/codex-hook.sh` 的条目 | 只去掉这几条；去掉后只剩 `{}` 就删文件 |
+| `codex-hooks` | `~/.codex/hooks.json` 里指向入口目录、新默认目录或旧默认目录 `~/.pigeon` 里那份 `codex-hook.sh` 的条目 | 只去掉这几条；去掉后只剩 `{}` 就删文件 |
 | `login` | 登录项（`SMAppService.mainApp`） | 取消 |
 | `prefs` | `~/Library/Preferences/dev.polang.pigeon.plist` | 删掉（真主目录时还 `defaults delete`） |
 | `webdata` | `~/Library/WebKit/dev.polang.pigeon`、`Caches/…`、`HTTPStorages/…`、`Saved Application State/….savedState` | 删掉（真主目录时先清 `WKWebsiteDataStore`） |
@@ -814,7 +887,7 @@ stdio JSON-RPC 2.0，协议版本认 `2025-06-18`、`2025-03-26`、`2024-11-05`�
 
 Antigravity、Cursor 的配置去掉 pigeon 后只剩空的 `mcpServers` 时删文件。清理前先停掉还在跑的 Pigeon 后台进程（`running/` 里和没结束的消息 `track.watcher` / `track.asker` 记的进程，只停命令行里有 `pigeon.mjs` 的）。
 
-命令行：`pigeon data [--json]` 列清单；`pigeon data --reset --yes [--claude-plugin] [--dev-leftover]` 清理。应用开着时交给应用（应用清完退出）；应用开着但没有这个接口（旧版）时不清，请先退出应用；应用打不开时命令行自己清，登录项取消不了，会说去哪里处理。`PIGEON_HOME` 改到别处时，只有名字带 pigeon、里面真有 Pigeon 的文件、不是 HOME 或它的上级的目录才会删。
+命令行：`pigeon data [--json]` 列清单；`pigeon data --reset --yes [--claude-plugin] [--dev-leftover]` 清理。应用开着时交给应用（应用清完退出）；应用开着但没有这个接口（旧版）时不清，请先退出应用；应用打不开时命令行自己清，登录项取消不了，会说去哪里处理。`storage.dataDir` 或 `PIGEON_HOME` 指着默认目录以外的地方时，那个目录要通过路径校验、带 `.pigeon-data` 标记才清，而且只删里面 Pigeon 自己的那几样。`pigeon data --reset` 开头不做默认目录的自动迁移（马上要清掉，不先去改别的应用的配置）：还没迁走的 `~/.pigeon` 按 `data-legacy` 整个删。
 
 ### 新装检查（`GET /api/setup`）补充的字段
 

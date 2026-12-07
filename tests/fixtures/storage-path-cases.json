@@ -4,7 +4,8 @@
   "cases": [
     { "name": "空串表示恢复默认", "input": "", "ok": true, "empty": true },
     { "name": "全空白也算空串", "input": "   ", "ok": true, "empty": true },
-    { "name": "默认目录 ~/.pigeon", "input": "~/.pigeon", "ok": true, "resolved": "/Users/tester/.pigeon" },
+    { "name": "默认目录 ~/.config/pigeon", "input": "~/.config/pigeon", "ok": true, "resolved": "/Users/tester/.config/pigeon" },
+    { "name": "以前的默认目录 ~/.pigeon", "input": "~/.pigeon", "ok": true, "resolved": "/Users/tester/.pigeon" },
     { "name": "HOME 下的自定义子目录", "input": "~/pigeon-data", "ok": true, "resolved": "/Users/tester/pigeon-data" },
     { "name": "~/Documents 下的子目录允许", "input": "~/Documents/pigeon-data", "ok": true, "resolved": "/Users/tester/Documents/pigeon-data" },
     { "name": "绝对路径自定义目录", "input": "/tmp/pigeon-custom", "ok": true, "resolved": "/tmp/pigeon-custom" },

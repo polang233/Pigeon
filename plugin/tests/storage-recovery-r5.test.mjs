@@ -20,7 +20,7 @@ function makeTempHome(prefix = 'pigeon-r5-') {
   };
   return {
     home,
-    defaultDir: path.join(home, '.pigeon'),
+    defaultDir: path.join(home, '.config', 'pigeon'),
     setFile,
     env,
     cleanup: () => {

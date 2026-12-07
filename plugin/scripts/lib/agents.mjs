@@ -9,7 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { HOME, pidAlive, pigeonDir, readJson, writeJsonAtomic, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
+import {
+  HOME, homeDir, pidAlive, pigeonDir, entryDir, DSH_PATCH_FILE, readJson, writeJsonAtomic,
+  waitIfStorageMovingSync, ensureDataDir,
+} from './common.mjs';
+import { ensureWrapper, wrapperPath } from './connect.mjs';
 
 export const DSH = 'deepseek', AGY = 'antigravity';
 // pigeon new --agent 认的写法
@@ -21,20 +25,65 @@ export const AGY_TIERS = ['flash_lite', 'flash', 'pro'];
 
 /* ---------- DSH ---------- */
 const DSH_CLI = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-export const dshHome = () => process.env.DSH_HOME || path.join(HOME, '.dsh');
+export const dshHome = () => process.env.DSH_HOME || path.join(homeDir(), '.dsh');
 export function dshBin() {
   const cands = [
     process.env.PIGEON_DSH_BIN,
     DSH_CLI,
-    path.join(HOME, 'Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'),
+    path.join(homeDir(), 'Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'),
     ...(process.env.PATH || '').split(':').filter(Boolean).map(d => path.join(d, 'dsh')),
   ];
   for (const c of cands) if (c) { try { fs.accessSync(c, fs.constants.X_OK); return c; } catch {} }
   return '';
 }
-// 跑一件事的参数：正文从标准输入给，不出现在进程列表里
-export function dshArgs({ session = '', mode = '' } = {}) {
-  return ['headless', '--json', ...(session ? ['--session-id', session] : []), ...(mode ? ['--permission-mode', mode] : []), '-'];
+const yamlSingleQuote = s => `'${String(s).replace(/'/g, "''")}'`;
+
+// Pigeon 为 DSH headless 生成和维护的 MCP 补丁文件（放在入口目录里，入口位置变化时自动重写）
+export const dshPatchFile = () => path.join(entryDir(), DSH_PATCH_FILE);
+export function dshPatchYaml(wrapper = wrapperPath()) {
+  return `- insert:\n    - id: mcp-pigeon\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: pigeon\n        transport: stdio\n        command: ${yamlSingleQuote(wrapper)}\n        args: ['--client', 'deepseek', '--place', 'mcp']\n`;
+}
+export function ensureDshPatch({ wrapper } = {}) {
+  const w = wrapper || ensureWrapper();
+  const file = dshPatchFile();
+  const yaml = dshPatchYaml(w);
+  let cur = '';
+  try { cur = fs.readFileSync(file, 'utf8'); } catch {}
+  if (cur !== yaml) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, yaml, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+  return file;
+}
+
+// 检查用户自己的 headless 补丁里是否已经有 id: mcp-pigeon（只读不改；已有就不再叠一份，避免同名服务器冲突）
+export const dshHeadlessPatchFile = (home = dshHome()) => path.join(home, 'profiles', 'headless', 'cordis.patch.yml');
+export function dshHasOwnPigeonMcp(home = dshHome()) {
+  let text = '';
+  try { text = fs.readFileSync(dshHeadlessPatchFile(home), 'utf8'); } catch { return false; }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const code = line.replace(/\s+#.*$/, '').trim();
+    if (/^(?:-\s+)?id\s*:\s*(?:'mcp-pigeon'|"mcp-pigeon"|mcp-pigeon)\s*$/.test(code)) return true;
+  }
+  return false;
+}
+
+// 跑一件事的参数：正文从标准输入给，不出现在进程列表里。
+// --patch 是 dsh 启动器自己的参数，必须紧跟在档案名后面、排在所有给应用的参数（--json 等）之前；
+// 放到 --json 后面真的 dsh 会报 unknown option '--patch'（0.x 实测）
+export function dshArgs({ session = '', mode = '', patch = '' } = {}) {
+  return [
+    'headless',
+    ...(patch ? ['--patch', patch] : []),
+    '--json',
+    ...(session ? ['--session-id', session] : []),
+    ...(mode ? ['--permission-mode', mode] : []),
+    '-',
+  ];
 }
 
 // 几段 zstd 接在一起：按帧头切开一段段解。maxChars 够了就停（列对话时只要开头的标题）

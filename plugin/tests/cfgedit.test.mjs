@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { jsonFind, jsonAdd, jsonRemove, tomlFind, tomlAdd, tomlRemove } from '../scripts/lib/cfgedit.mjs';
+import { jsonFind, jsonAdd, jsonRemove, tomlFind, tomlAdd, tomlRemove, jsonSetString, tomlSetString, jsonFindHookCommands, jsonUpdateHookCommands } from '../scripts/lib/cfgedit.mjs';
 import { setLang } from '../scripts/lib/i18n.mjs';
 
 // 报错跟着界面语言走：这里按简体断言，不随跑测试的机器变
@@ -301,4 +301,97 @@ test('TOML 不在未结束的多行值后面追加表', () => {
 test('JSONC 多行文件里的空容器展开成多行，短数组写成一行', () => {
   const r = jsonAdd('{\n  "mcpServers": {}\n}\n', mcp, 'pigeon', { command: '/a/pigeon-mcp', args: ['--client', 'cursor', '--place', 'config'] });
   assert.equal(r.text, '{\n  "mcpServers": {\n    "pigeon": {\n      "command": "/a/pigeon-mcp",\n      "args": ["--client", "cursor", "--place", "config"]\n    }\n  }\n}\n');
+});
+
+test('只换一项里的一个字符串（默认目录迁走时改入口路径用）：JSON 里别的键、注释、缩进、别的项都不动', () => {
+  const text = `{
+  // 我的注释
+  "theme": "dark",
+  "mcpServers": {
+    "mine": { "command": "/old/pigeon-mcp" }, /* 别人的，写着一样的路径 */
+    "pigeon": {
+      "args": ["--client", "cursor"],   // 参数
+      "command"  :  "/old/pigeon-mcp",
+      "env": { "command": "/old/pigeon-mcp" }
+    },
+  }
+}
+`;
+  const r = jsonSetString(text, mcp, 'pigeon', 'command', '/new dir/"q"/pigeon-mcp');
+  assert.equal(r.changed, true);
+  assert.equal(r.text, text.replace('"command"  :  "/old/pigeon-mcp"', '"command"  :  "/new dir/\\"q\\"/pigeon-mcp"'));
+  assert.equal(jsonFind(r.text, mcp, 'pigeon').value.command, '/new dir/"q"/pigeon-mcp');
+  assert.equal(jsonFind(r.text, mcp, 'mine').value.command, '/old/pigeon-mcp');
+  assert.equal(jsonFind(r.text, mcp, 'pigeon').value.env.command, '/old/pigeon-mcp', '嵌在里面的同名键不动');
+  // 值本来就是它、没有这一项、这个键不是字符串、空文件：原样返回
+  assert.deepEqual(jsonSetString(text, mcp, 'pigeon', 'command', '/old/pigeon-mcp'), { text, changed: false });
+  assert.deepEqual(jsonSetString(text, mcp, 'nobody', 'command', '/x'), { text, changed: false });
+  assert.deepEqual(jsonSetString(text, mcp, 'pigeon', 'args', '/x'), { text, changed: false });
+  assert.deepEqual(jsonSetString(text, mcp, 'pigeon', 'missing', '/x'), { text, changed: false });
+  assert.deepEqual(jsonSetString('', mcp, 'pigeon', 'command', '/x'), { text: '', changed: false });
+  // 嵌套的容器（mcp.servers）一样
+  const n = '{"mcp":{"servers":{"pigeon":{"command":"a"}}}}';
+  assert.equal(jsonSetString(n, nested, 'pigeon', 'command', 'b').text, '{"mcp":{"servers":{"pigeon":{"command":"b"}}}}');
+});
+
+test('只换 TOML 表里的一个字符串：表里别的键、子表、行尾注释、别的表都不动', () => {
+  const text = `# 顶上的注释
+model = "x"
+
+[mcp_servers.pigeon]
+command   =   '/old/pigeon-mcp'   # 入口
+args = ["--client", "codex"]
+startup_timeout_sec = 20
+
+[mcp_servers.pigeon.env]
+command = "/old/pigeon-mcp"
+
+[mcp_servers.other]
+command = "/old/pigeon-mcp"
+`;
+  const keys = ['mcp_servers', 'pigeon'];
+  const r = tomlSetString(text, keys, 'command', '/new dir/pigeon-mcp');
+  assert.equal(r.changed, true);
+  assert.equal(r.text, text.replace("command   =   '/old/pigeon-mcp'   # 入口", 'command   =   "/new dir/pigeon-mcp"   # 入口'));
+  assert.equal(tomlFind(r.text, keys).values.command, '/new dir/pigeon-mcp');
+  assert.deepEqual(tomlFind(r.text, keys).values.args, ['--client', 'codex']);
+  assert.equal(tomlFind(r.text, ['mcp_servers', 'other']).values.command, '/old/pigeon-mcp');
+  assert.ok(r.text.includes('[mcp_servers.pigeon.env]\ncommand = "/old/pigeon-mcp"'), '子表留着，里面的同名键不动（tomlAdd 整张重写会把它弄丢）');
+  assert.deepEqual(tomlSetString(text, keys, 'command', '/old/pigeon-mcp'), { text, changed: false });
+  assert.deepEqual(tomlSetString(text, keys, 'args', '/x'), { text, changed: false });
+  assert.deepEqual(tomlSetString(text, keys, 'nope', '/x'), { text, changed: false });
+  assert.deepEqual(tomlSetString(text, ['mcp_servers', 'nobody'], 'command', '/x'), { text, changed: false });
+  // 最后一行没有换行、CRLF 换行也照原样
+  assert.equal(tomlSetString('[mcp_servers.pigeon]\ncommand = "a"', keys, 'command', 'b').text, '[mcp_servers.pigeon]\ncommand = "b"');
+  assert.equal(tomlSetString('[mcp_servers.pigeon]\r\ncommand = "a"\r\nargs = []\r\n', keys, 'command', 'b').text, '[mcp_servers.pigeon]\r\ncommand = "b"\r\nargs = []\r\n');
+  // 不是用这张表写的 pigeon：不碰
+  assert.throws(() => tomlSetString('[mcp_servers]\npigeon = { command = "a" }\n', keys, 'command', 'b'));
+});
+
+test('Codex 的 hooks.json：找出、只换指着某个脚本的那几条 command，别人的 hook 和格式不动', () => {
+  const text = `{
+  "note": "我自己的",
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "/usr/local/bin/mine --flag /old/codex-hook.sh.bak" } ] },
+      { "hooks": [ { "type": "command", "command": "\\"/old/codex-hook.sh\\"" } ] }
+    ],
+    "SessionStart": [ { "matcher": "*", "hooks": [ { "command": "\\"/old/codex-hook.sh\\"", "type": "command" } ] } ]
+  },
+  "other": { "command": "\\"/old/codex-hook.sh\\"" }
+}
+`;
+  assert.deepEqual(jsonFindHookCommands(text, '/old/codex-hook.sh"'), ['"/old/codex-hook.sh"', '"/old/codex-hook.sh"']);
+  assert.deepEqual(jsonFindHookCommands(text, '/nowhere/codex-hook.sh'), []);
+  assert.deepEqual(jsonFindHookCommands('', '/old/codex-hook.sh'), []);
+  assert.deepEqual(jsonFindHookCommands('{"hooks":[]}', '/old/codex-hook.sh'), []);
+  const r = jsonUpdateHookCommands(text, '/old/codex-hook.sh"', '/new dir/codex-hook.sh"');
+  assert.equal(r.changed, true);
+  assert.equal(r.count, 2);
+  assert.equal(r.text, text
+    .replace('{ "type": "command", "command": "\\"/old/codex-hook.sh\\"" }', '{ "type": "command", "command": "\\"/new dir/codex-hook.sh\\"" }')
+    .replace('{ "command": "\\"/old/codex-hook.sh\\"", "type": "command" }', '{ "command": "\\"/new dir/codex-hook.sh\\"", "type": "command" }'));
+  assert.equal(JSON.parse(r.text).other.command, '"/old/codex-hook.sh"', 'hooks 以外的地方不动');
+  assert.deepEqual(jsonUpdateHookCommands(text, '/nowhere.sh', '/x.sh'), { text, changed: false, count: 0 });
+  assert.deepEqual(jsonUpdateHookCommands(text, '/a.sh', '/a.sh'), { text, changed: false, count: 0 });
 });

@@ -5,7 +5,8 @@
 // 位置的 kind：
 //   json   往一个 JSON（可以带注释）文件的某个对象里加一项 "pigeon": {...}
 //   toml   往 TOML 文件里加一张 [mcp_servers.pigeon] 表（Codex）
-//   manual Pigeon 不替你改文件：给出命令或那几行，你自己加（Claude Code 的插件、DeepSeek Harness 的 MCP 设置）
+//   manual Pigeon 不替你改文件：给出命令或那几行，你自己加（Claude Code 的插件、DeepSeek Harness 桌面应用的 MCP 设置；
+//          Pigeon 自己起 DSH 时用 --patch 带上 Pigeon MCP，见 agents.mjs 的 ensureDshPatch，不算在这里）
 // 路径里的 ~ 是 HOME，$CODEX_HOME 没设时是 ~/.codex。配置位置拿不准的不写进来。
 //
 // receive：Pigeon 能不能把活交给它，以及怎么交（codex-app 经 Codex 应用、cli 经它自己的命令行、none 还不能）。
@@ -40,12 +41,12 @@ export const CATALOG = [
   },
   {
     id: 'deepseek', name: 'DeepSeek Harness', short: 'DSH', color: '#6f8dff', letter: 'D',
-    blurb: 'DeepSeek 的编程 agent。Pigeon 用它自带的命令行在后台跑活、取回回信，不用改它的配置。',
+    blurb: 'DeepSeek 的编程 agent。Pigeon 用它自带的命令行在后台跑活、取回回信，启动时自动带上 Pigeon MCP，不用改它的配置。',
     receive: 'cli', clientNames: ['deepseek', 'dsh'],
     detect: { apps: ['DeepSeek Harness.app'], bins: ['dsh'], dirs: ['~/.dsh'] },
     places: [
-      { id: 'mcp', label: 'DeepSeek Harness 的 MCP 设置（可选）', kind: 'manual', surface: 'desktop', optional: true,
-        how: '想让它也能往外派活：在它的 MCP 设置里加一个命令行服务，命令填下面这条。它的 MCP 配置存在按档案分的 YAML 补丁（~/.dsh/profiles/desktop/cordis.patch.yml，带 !!js 标签且整段覆盖 servers），Pigeon 不直接改写。',
+      { id: 'mcp', label: 'DeepSeek Harness 桌面应用的 MCP（可选）', kind: 'manual', surface: 'desktop', optional: true,
+        how: 'Pigeon 派给它的活会自动带上 Pigeon MCP，不用手动加。只有想让你自己在 DeepSeek Harness 桌面应用里开的对话也能往外派活，才需要在它的 MCP 设置里加一个命令行服务，命令填下面这条。',
         commands: ['<入口> --client deepseek --place mcp'] },
     ],
   },

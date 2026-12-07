@@ -1,5 +1,5 @@
 // Pigeon 的公共小工具：路径、参数解析、和应用通信、读设置、找 codex 命令。
-// 所有路径都可以用环境变量改，测试靠这个把读写引到临时目录，不碰真实的 ~/.codex 和 ~/.pigeon。
+// 所有路径都可以用环境变量改，测试靠这个把读写引到临时目录，不碰真实的 ~/.codex、~/.config/pigeon 和 ~/.pigeon。
 import { canonId } from './catalog.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,12 +8,81 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { normRelay } from './relays.mjs';
+import { t } from './i18n.mjs';
 
 export const HOME = os.homedir();
 export const homeDir = () => process.env.HOME || HOME;
 export const DATA_MARKER_FILE = '.pigeon-data';
 export const MOVED_MARKER_FILE = '.pigeon-moved';
 export const MOVING_MARKER_FILE = '.pigeon-moving.json';
+export const DSH_PATCH_FILE = 'dsh-mcp.patch.yml';
+export const FORWARD_STUB_TAG = '# pigeon-forward-stub';
+
+// 自动迁移没迁成时在标准错误里说一句：每个进程只说一次
+let migrateWarned = false;
+export function warnMigrateOnce(msg) {
+  if (migrateWarned || !msg) return false;
+  migrateWarned = true;
+  process.stderr.write(msg.endsWith('\n') ? msg : `${msg}\n`);
+  return true;
+}
+// 迁移自己改别人的配置、记台账时用：这时全局搬家标记是自己的，不能等它；台账直接记到迁完后的数据目录
+let selfMoveBypass = null;
+export function setSelfMoveBypass(val) { selfMoveBypass = val || null; }
+export function getSelfMoveBypass() { return selfMoveBypass; }
+
+// 旧的默认位置（0.5.x 及以前）：~/.pigeon
+export function legacyDefaultDir(home = homeDir()) {
+  return path.resolve(home, '.pigeon');
+}
+
+// 现在的默认位置：~/.config/pigeon；设了 XDG_CONFIG_HOME（绝对路径）就是 $XDG_CONFIG_HOME/pigeon
+export function defaultDataDir(home = homeDir()) {
+  const curHome = path.resolve(homeDir());
+  const targetHome = path.resolve(home);
+  if (targetHome === curHome) {
+    const xdg = String(process.env.XDG_CONFIG_HOME || '').trim();
+    if (xdg && path.isAbsolute(xdg)) return path.resolve(xdg, 'pigeon');
+  }
+  return path.resolve(targetHome, '.config', 'pigeon');
+}
+
+export function displayDefaultDir(home = homeDir()) {
+  const dir = defaultDataDir(home);
+  const h = path.resolve(home);
+  return dir === h ? '~' : dir.startsWith(h + path.sep) ? '~' + dir.slice(h.length) : dir;
+}
+
+// 给人看的路径：HOME 换成 ~
+const tildePath = p => { const h = path.resolve(homeDir()); return p === h ? '~' : String(p).startsWith(h + path.sep) ? '~' + String(p).slice(h.length) : p; };
+
+export function shSingleQuote(s) {
+  return `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
+// 入口脚本的名字（旧位置迁走后各留一个同名的转发脚本）
+export const ENTRY_SCRIPTS = ['pigeon-mcp', 'codex-hook.sh'];
+
+export function isForwardingStub(file) {
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > 1024) return false;
+    const text = fs.readFileSync(file, 'utf8');
+    return text.includes(FORWARD_STUB_TAG);
+  } catch {
+    return false;
+  }
+}
+
+// 转发脚本：只做一件事，exec 新位置的同名脚本
+export function writeForwardingStub(legacyFile, targetFile) {
+  const text = `#!/bin/sh\n${FORWARD_STUB_TAG}\nexec ${shSingleQuote(targetFile)} "$@"\n`;
+  fs.mkdirSync(path.dirname(legacyFile), { recursive: true, mode: 0o700 });
+  const tmp = `${legacyFile}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o755 });
+  fs.chmodSync(tmp, 0o755);
+  fs.renameSync(tmp, legacyFile);
+}
 
 export function localHostname() {
   return String(os.hostname() || '').trim();
@@ -44,7 +113,7 @@ export function procStartTimeMs(pid) {
   }
 }
 
-// 搬家清单：只搬 Pigeon 的数据和台账；入口脚本（pigeon-mcp、codex-hook.sh）固定留在 ~/.pigeon/ 不跟着搬
+// 搬家清单：只搬 Pigeon 的数据和台账；入口脚本（pigeon-mcp、codex-hook.sh、dsh-mcp.patch.yml）固定留在入口目录不跟着数据目录搬
 export const PIGEON_ENTRIES = [
   'journal.json', 'lofts.json', 'dispatch.json', 'mcp-seen.json', 'reads.jsonl',
   'bodies', 'answers', 'trails', 'runs', 'changes', 'tmp', 'models',
@@ -61,12 +130,65 @@ export function isIgnorableDataDirEntry(name, { isDefault = false } = {}) {
   if (/^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$/.test(s)) return true;
   if (/^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$/.test(s)) return true;
   if (isDefault) {
-    if (s === 'pigeon-mcp' || s === 'codex-hook.sh' || s === MOVING_MARKER_FILE) return true;
+    if (s === 'pigeon-mcp' || s === 'codex-hook.sh' || s === DSH_PATCH_FILE || s === MOVING_MARKER_FILE) return true;
     if (/^\.pigeon-moving\.json\./.test(s)) return true;
     if (/^\.pigeon-moving-[a-z0-9]+\.log$/.test(s)) return true;
   }
   return false;
 }
+
+/* ---------- 默认目录用哪个：新的 ~/.config/pigeon，还是没迁走的旧 ~/.pigeon ---------- */
+// 不记在进程里，每次看磁盘：这样后台常驻的进程（MCP 服务、应用）在别的进程迁完后自己就跟过去了。
+
+const sameDirPath = (a, b) => {
+  const ra = path.resolve(a), rb = path.resolve(b);
+  if (ra.toLowerCase() === rb.toLowerCase()) return true;
+  // 一个是指向另一个的链接：也算同一个目录
+  try { return fs.realpathSync(ra).toLowerCase() === fs.realpathSync(rb).toLowerCase(); } catch { return false; }
+};
+
+// 旧默认目录 ~/.pigeon 现在的样子：
+//   hasRealScripts 入口脚本还是真的（不是转发脚本）；hasStubs 已经换成转发脚本
+//   hasData        还有搬家清单里的数据（dataNames 是哪几样）
+//   moved          留过跳转标记（数据已经搬去别处）
+//   pending        还有没迁走的东西：入口脚本是真的，或者有数据而且没留过跳转标记
+export function legacyDirState(legacy = legacyDefaultDir()) {
+  const out = { exists: false, hasData: false, hasRealScripts: false, hasStubs: false, moved: false, pending: false, dataNames: [] };
+  let names;
+  try {
+    if (!fs.statSync(legacy).isDirectory()) return out;
+    names = fs.readdirSync(legacy);
+  } catch { return out; }
+  out.exists = true;
+  for (const name of names) {
+    if (ENTRY_SCRIPTS.includes(name)) {
+      if (isForwardingStub(path.join(legacy, name))) out.hasStubs = true; else out.hasRealScripts = true;
+    } else if (name === 'running' || PIGEON_ENTRIES.includes(name) || isPigeonBackupFile(name)) {
+      out.dataNames.push(name);
+    }
+  }
+  out.hasData = out.dataNames.length > 0;
+  out.moved = !!readMovedMarker(legacy);
+  out.pending = out.hasRealScripts || (out.hasData && !out.moved);
+  return out;
+}
+
+// 新默认目录里已经有东西了：数据，或者不是 Pigeon 的文件。只有入口脚本、标记文件、锁这些不算（它们不带用户数据）
+export function defaultDirOccupied(dir = defaultDataDir()) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return false; }
+  return names.some(n => n !== DATA_MARKER_FILE && !isIgnorableDataDirEntry(n, { isDefault: true }));
+}
+
+// 旧目录还有没迁走的东西、新目录又是空的：这会儿照旧用 ~/.pigeon（自动迁移没轮到或者没迁成）。设了 PIGEON_HOME 时不相干
+export function usesLegacyDefault() {
+  if (process.env.PIGEON_HOME) return false;
+  const legacy = legacyDefaultDir(), target = defaultDataDir();
+  if (sameDirPath(legacy, target)) return false;
+  return legacyDirState(legacy).pending && !defaultDirOccupied(target);
+}
+export const activeDefaultDir = () => (usesLegacyDefault() ? legacyDefaultDir() : defaultDataDir());
+export { sameDirPath };
 
 // 用户主目录下不能直接拿来当数据目录的顶层文件夹本身（不拦它们里面的子目录）
 const FORBIDDEN_HOME_DIRS = new Set([
@@ -140,7 +262,7 @@ export function checkVolumeMounted(resolved) {
 }
 
 export function volumeUnmountedMessage(volume, dir) {
-  return `数据目录在磁盘「${volume}」上（${dir}），这个盘现在没接着。请接上「${volume}」后再试，或运行 pigeon data use-default 改回默认目录 ~/.pigeon（只改设置，原来的数据仍留在「${volume}」上）。`;
+  return `数据目录在磁盘「${volume}」上（${dir}），这个盘现在没接着。请接上「${volume}」后再试，或运行 pigeon data use-default 改回默认目录 ${displayDefaultDir()}（只改设置，原来的数据仍留在「${volume}」上）。`;
 }
 
 // 把路径里已经存在的前缀解析成真实路径（跟着符号链接走），不存在的后半段原样接回
@@ -182,8 +304,10 @@ export function writeDataMarker(dir) {
 }
 
 export function isLegacyDefaultDataDir(resolved, home = homeDir()) {
-  const def = path.resolve(home, '.pigeon');
-  if (path.resolve(resolved).toLowerCase() !== def.toLowerCase()) return false;
+  const lower = path.resolve(resolved).toLowerCase();
+  const def = defaultDataDir(home).toLowerCase();
+  const leg = legacyDefaultDir(home).toLowerCase();
+  if (lower !== def && lower !== leg) return false;
   for (const name of ['journal.json', 'dispatch.json']) {
     try {
       if (fs.lstatSync(path.join(resolved, name)).isFile()) return true;
@@ -318,12 +442,13 @@ export function validateStorageDir(raw, { home = homeDir(), checkContents = fals
           return { ok: false, code: 'not_empty', error: `临时目录里已有其他文件（${resolved}），请换一个空目录或新目录。` };
         }
       } else {
-        const isDefault = resolved.toLowerCase() === path.resolve(resolvedHome, '.pigeon').toLowerCase();
+        const isDefault = resolved.toLowerCase() === defaultDataDir(resolvedHome).toLowerCase();
         const remaining = names.filter(n => !isIgnorableDataDirEntry(n, { isDefault }));
         if (remaining.length > 0) {
           const marked = hasDataMarker(resolved);
           if (!marked) {
-            if (isDefault && isLegacyDefaultDataDir(resolved, resolvedHome)) {
+            // 默认目录（新的 ~/.config/pigeon，或者以前的 ~/.pigeon）没有标记时凭 journal.json / dispatch.json 认一次，补上标记
+            if (isLegacyDefaultDataDir(resolved, resolvedHome)) {
               try { writeDataMarker(resolved); } catch {}
             } else if (isDefault && readMovedMarker(resolved)) {
               // 默认目录之前搬走留了跳转标记，搬回默认目录时允许
@@ -346,13 +471,14 @@ export const expandHome = p => {
   return path.resolve(s);
 };
 export const port = () => Number(process.env.PIGEON_PORT || 47321);
-// 入口脚本（pigeon-mcp、codex-hook.sh）与全局搬家状态（.pigeon-moving.json）固定留在 ~/.pigeon（测试里设了 PIGEON_HOME 时走 PIGEON_HOME），不跟着 storage.dataDir 搬走
-export const entryDir = () => (process.env.PIGEON_HOME ? process.env.PIGEON_HOME : path.join(homeDir(), '.pigeon'));
+// 入口脚本（pigeon-mcp、codex-hook.sh、dsh-mcp.patch.yml）与全局搬家状态（.pigeon-moving.json）固定留在默认目录（~/.config/pigeon 或 $XDG_CONFIG_HOME/pigeon；
+// 旧的 ~/.pigeon 还没迁走时仍是 ~/.pigeon；测试设了 PIGEON_HOME 时走 PIGEON_HOME），不跟着 storage.dataDir 搬走
+export const entryDir = () => (process.env.PIGEON_HOME ? path.resolve(expandHome(process.env.PIGEON_HOME)) : activeDefaultDir());
 export const movingMarkerFile = () => path.join(entryDir(), MOVING_MARKER_FILE);
 
 export function dataDirState(raw = readSettingsFile().raw) {
   if (process.env.PIGEON_HOME) {
-    const dir = path.resolve(process.env.PIGEON_HOME);
+    const dir = path.resolve(expandHome(process.env.PIGEON_HOME));
     const vol = checkVolumeMounted(dir);
     return {
       dir,
@@ -365,11 +491,12 @@ export function dataDirState(raw = readSettingsFile().raw) {
     };
   }
   const cfg = storageConfig(raw).dataDir;
-  let dir = path.resolve(homeDir(), '.pigeon');
+  let dir = '';
   if (cfg) {
     const v = validateStorageDir(cfg);
     if (v.ok && v.resolved) dir = v.resolved;
   }
+  if (!dir) dir = activeDefaultDir();
   const vol = checkVolumeMounted(dir);
   return {
     dir,
@@ -405,7 +532,8 @@ export function ensureDataDir(dir = pigeonDir()) {
     return target;
   }
   if (!hasDataMarker(target)) {
-    const isDefault = path.resolve(target).toLowerCase() === path.resolve(homeDir(), '.pigeon').toLowerCase();
+    const tLower = path.resolve(target).toLowerCase();
+    const isDefault = tLower === defaultDataDir().toLowerCase() || tLower === activeDefaultDir().toLowerCase();
     let empty = false;
     try { empty = fs.readdirSync(target).filter(n => !isIgnorableDataDirEntry(n, { isDefault })).length === 0; } catch {}
     if (empty || isDefault || isLegacyDefaultDataDir(target)) {
@@ -602,7 +730,7 @@ function checkStoragePatch(cur, next) {
 }
 function clearMovedMarkerForConfiguredDir(nextDataDir) {
   const s = String(nextDataDir || '').trim();
-  let target = path.resolve(homeDir(), '.pigeon');
+  let target = activeDefaultDir();
   if (s) {
     const v = validateStorageDir(s, { checkContents: false });
     if (v.ok && v.resolved) target = v.resolved;
@@ -692,8 +820,7 @@ export function readJson(file, fallback) {
 // 放在 entryDir()/.pigeon-moving.json（固定位置，不跟着数据目录搬走）。
 // 记着 { version, pid, host, token, startedAt, updatedAt, from, to, settingValue, phase, total, done, moved, current, createdTarget }。
 // 任何写数据目录的命令先看它：进程还活着就等（有上限）或拒绝；进程已经不在了就自动把半路搬的文件搬回旧目录（或补完已提交的收尾），并清掉留下的锁。
-export function readMovingMarker() {
-  const f = movingMarkerFile();
+function readMovingMarkerAt(f) {
   let st;
   try { st = fs.lstatSync(f); } catch (e) {
     if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return null;
@@ -742,6 +869,20 @@ export function readMovingMarker() {
     alive = (Date.now() - (Number(data.updatedAt) || st.mtimeMs)) < 300000;
   }
   return { ...data, alive, file: f, mtimeMs: st.mtimeMs };
+}
+
+// 标记在入口目录里；默认目录正从 ~/.pigeon 迁到 ~/.config/pigeon 的前后，新旧两个位置都看一眼
+export function readMovingMarker() {
+  const primary = movingMarkerFile();
+  const first = readMovingMarkerAt(primary);
+  if (first || process.env.PIGEON_HOME) return first;
+  for (const dir of [defaultDataDir(), legacyDefaultDir()]) {
+    const alt = path.join(dir, MOVING_MARKER_FILE);
+    if (path.resolve(alt).toLowerCase() === path.resolve(primary).toLowerCase()) continue;
+    const m = readMovingMarkerAt(alt);
+    if (m) return m;
+  }
+  return null;
 }
 
 export function safeMovingLogPath(entryRoot, logFile) {
@@ -914,6 +1055,11 @@ function cleanPartialMoveTemps(dstCur) {
   } catch {}
 }
 
+// 迁默认目录时“改别人配置里的路径”那一步在 storage.mjs（要用台账），由它登记到这里，免得互相引用；
+// 没登记（只引了 common.mjs 的小脚本）时恢复照样补完别的，旧路径上的转发脚本保证配置不断
+let defaultMigrateConfigHook = null;
+export function setDefaultMigrateConfigHook(fn) { defaultMigrateConfigHook = typeof fn === 'function' ? fn : null; }
+
 // 发现上次搬家进程中途死掉时的自动恢复：
 // - 互斥认领：先拿 .pigeon-moving.json.recover.lock，再重读标记确认仍需恢复；删标记前核对 token，绝不误删新搬家标记。
 // - 可达性前置检查：需要搬回文件时先确认新旧目录都已挂载且可读写，够不着则保留标记、报清楚错、什么都不动。
@@ -942,10 +1088,14 @@ export function recoverInterruptedMoveSync({ quiet = false, waitForLock = true }
       const from = m.from ? path.resolve(m.from) : '';
       const to = m.to ? path.resolve(m.to) : '';
       const deadPid = Number(m.pid) || 0;
+      // 默认目录从 ~/.pigeon 迁到 ~/.config/pigeon 的那一次（kind: 'default_migrate'）：
+      // 数据搬完、开始改别人的配置（updating_configs）以后就只往前补完，不再往回搬——新位置的入口脚本已经可能被别的应用的配置指着了
+      const isDefaultMigrate = m.kind === 'default_migrate';
       const curConfigured = storageConfig().dataDir;
-      const curResolved = curConfigured ? (validateStorageDir(curConfigured).resolved || '') : path.resolve(homeDir(), '.pigeon');
+      const curResolved = curConfigured ? (validateStorageDir(curConfigured).resolved || '') : defaultDataDir();
       const committed = m.phase === 'committed'
-        || (to && curResolved && path.resolve(curResolved) === to && (m.phase === 'saving_settings' || m.phase === 'verifying_settings'));
+        || (isDefaultMigrate && (m.phase === 'updating_configs' || m.phase === 'writing_stubs'))
+        || (!isDefaultMigrate && to && curResolved && path.resolve(curResolved) === to && (m.phase === 'saving_settings' || m.phase === 'verifying_settings'));
 
       if (committed && to) {
         const toCheck = checkDirAccessible(to, '新数据');
@@ -953,16 +1103,45 @@ export function recoverInterruptedMoveSync({ quiet = false, waitForLock = true }
           if (!quiet) process.stderr.write(`Pigeon 发现上次搬家已写完设置但新目录暂不可访问，保留恢复标记：${toCheck.error}\n`);
           return { recovered: false, blocked: true, action: 'blocked_commit', errors: [toCheck.error], conflicts: [], from, to };
         }
-        try { writeDataMarker(to); } catch {}
-        try { removeMovedMarker(to); } catch {}
+        if (!m.entriesOnly) {
+          try { writeDataMarker(to); } catch {}
+          try { removeMovedMarker(to); } catch {}
+        }
+        let configsUpdated = null;
+        if (isDefaultMigrate && m.phase === 'updating_configs' && defaultMigrateConfigHook) {
+          // 改别人的配置那一步没做完：补做一遍（已经改好的不会再动）
+          try { configsUpdated = defaultMigrateConfigHook({ from, to, dataDir: m.movedTarget || to }); } catch {}
+        }
         if (from && checkVolumeMounted(from).ok && fs.existsSync(from)) {
-          try { writeMovedMarker(from, to); } catch {}
+          if (isDefaultMigrate) {
+            for (const name of ENTRY_SCRIPTS) {
+              try { writeForwardingStub(path.join(from, name), path.join(to, name)); } catch {}
+            }
+            try { fs.rmSync(path.join(from, DSH_PATCH_FILE), { force: true }); } catch {}
+          }
+          try { writeMovedMarker(from, m.movedTarget || to); } catch {}
+          if (isDefaultMigrate && !m.entriesOnly) {
+            try { fs.rmSync(path.join(from, DATA_MARKER_FILE), { force: true }); } catch {}
+            for (const name of [...PIGEON_ENTRIES, 'running']) {
+              const sub = path.join(from, name);
+              if (pathExistsLstat(sub)) pruneEmptyDirsLocal(sub);
+            }
+          }
           cleanDeadLocksInDir(from, deadPid);
         }
         cleanDeadLocksInDir(to, deadPid);
         removeMovingMarkerIfToken(f, m.token, { logFile: m.logFile });
-        if (!quiet) process.stderr.write(`Pigeon 发现上次搬家已写完设置但未收尾，已自动补全收尾并清理残留锁。\n`);
-        return { recovered: true, action: 'completed_commit', rolledBack: 0, errors: [], conflicts: [], from, to };
+        if (!quiet) {
+          process.stderr.write(isDefaultMigrate
+            ? `${t('cli.storage.migrate.recovered', { dir: tildePath(to) })}\n`
+            : `Pigeon 发现上次搬家已写完设置但未收尾，已自动补全收尾并清理残留锁。\n`);
+        }
+        return {
+          recovered: true,
+          action: isDefaultMigrate ? 'completed_default_migrate' : 'completed_commit',
+          ...(isDefaultMigrate ? { entriesOnly: !!m.entriesOnly, configsUpdated } : {}),
+          rolledBack: 0, errors: [], conflicts: [], from, to,
+        };
       }
 
       // 汇总需要检查搬回的所有候选相对路径（兼容 inline moved/current + 追加写日志 plan/begin/done）
@@ -1070,6 +1249,13 @@ export function recoverInterruptedMoveSync({ quiet = false, waitForLock = true }
           for (const rel of candOrdered) {
             const top = String(rel || '').split(path.sep)[0];
             if (top) pruneEmptyDirsLocal(path.join(to, top));
+          }
+          // 迁默认目录时先写到新位置的入口脚本：没迁成就拿掉（这时还没有哪份配置指着它们）
+          if (isDefaultMigrate && Array.isArray(m.writtenEntries)) {
+            for (const name of m.writtenEntries) {
+              if (!ENTRY_SCRIPTS.includes(name)) continue;
+              try { fs.rmSync(path.join(to, name), { force: true }); } catch {}
+            }
           }
           if (m.createdTarget) {
             try {

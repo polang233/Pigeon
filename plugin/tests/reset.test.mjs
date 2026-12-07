@@ -20,22 +20,25 @@ model_reasoning_effort = "low"
 const USER_HOOKS = { hooks: { Stop: [{ hooks: [{ type: 'command', command: '/usr/local/bin/my-stop-hook' }] }] }, note: '我自己的' };
 const USER_CURSOR = { mcpServers: { github: { command: 'gh-mcp' } }, theme: 'dark' };
 
+// Pigeon 的默认目录（HOME 下面）。旧版本用的 ~/.pigeon 另有测试：见下面“旧位置”几条和 default-migrate.test.mjs
+const DIR = '.config/pigeon';
+
 function makeHome() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-'));
   const w = (rel, text) => { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
   // 用户自己的配置 + Pigeon 加上去的
-  w('.codex/config.toml', USER_TOML + '\n[mcp_servers.pigeon]\ncommand = "' + path.join(home, '.pigeon/pigeon-mcp') + '"\nargs = ["--client", "codex"]\n');
+  w('.codex/config.toml', USER_TOML + '\n[mcp_servers.pigeon]\ncommand = "' + path.join(home, DIR, 'pigeon-mcp') + '"\nargs = ["--client", "codex"]\n');
   w('.codex/config.toml.pigeon-bak', USER_TOML);
-  const ours = { type: 'command', command: `"${path.join(home, '.pigeon/codex-hook.sh')}"` };
+  const ours = { type: 'command', command: `"${path.join(home, DIR, 'codex-hook.sh')}"` };
   const hooks = structuredClone(USER_HOOKS);
   hooks.hooks.Stop.push({ hooks: [ours] });
   hooks.hooks.SessionStart = [{ hooks: [ours] }];
   w('.codex/hooks.json', JSON.stringify(hooks, null, 2));
   w('.cursor/mcp.json', JSON.stringify({ ...USER_CURSOR, mcpServers: { ...USER_CURSOR.mcpServers, pigeon: { command: 'x', args: [] } } }));
   // Pigeon 自己的
-  w('.pigeon/journal.json', JSON.stringify({ version: 1, notes: [{ band: 'b-0000000001', state: 'home', kind: 'new' }] }));
-  w('.pigeon/runs/pg-1.meta.json', JSON.stringify({ id: 'pg-1', files: [path.join(home, 'proj/assets/generated/a.png')] }));
-  w('.pigeon/codex-hook.sh', '#!/bin/sh\n');
+  w(DIR + '/journal.json', JSON.stringify({ version: 1, notes: [{ band: 'b-0000000001', state: 'home', kind: 'new' }] }));
+  w(DIR + '/runs/pg-1.meta.json', JSON.stringify({ id: 'pg-1', files: [path.join(home, 'proj/assets/generated/a.png')] }));
+  w(DIR + '/codex-hook.sh', '#!/bin/sh\n');
   w('Library/Application Support/Pigeon/settings.json', '{"dispatch":{"seeded":2}}');
   w('Library/Preferences/dev.polang.pigeon.plist', 'x');
   w('Library/WebKit/dev.polang.pigeon/data', 'x');
@@ -73,7 +76,10 @@ test('pigeon data 列出全部东西，不加 --yes 不动', () => {
     const dry = run(home, '--reset');
     assert.equal(dry.status, 1);
     assert.match(dry.stdout, /再加 --yes/);
-    assert.ok(fs.existsSync(path.join(home, '.pigeon/journal.json')), '没加 --yes 不该删');
+    assert.ok(fs.existsSync(path.join(home, DIR, 'journal.json')), '没加 --yes 不该删');
+    assert.deepEqual(by.data.paths, [path.join(home, DIR)]);
+    assert.equal(by['data-legacy'], undefined, '没有旧目录就不列');
+    assert.equal(by['legacy-entry'], undefined);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -82,7 +88,7 @@ test('pigeon data --reset --yes：删我们的，别人的配置只去掉我们�
   try {
     const r = run(home, '--reset', '--yes');
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    const gone = ['.pigeon', 'Library/Application Support/Pigeon', 'Library/Preferences/dev.polang.pigeon.plist',
+    const gone = [DIR, 'Library/Application Support/Pigeon', 'Library/Preferences/dev.polang.pigeon.plist',
       'Library/WebKit/dev.polang.pigeon', 'Library/Caches/dev.polang.pigeon', '.codex/config.toml.pigeon-bak'];
     for (const g of gone) assert.equal(fs.existsSync(path.join(home, g)), false, g + ' 应该删掉');
     // config.toml 回到用户原来的样子
@@ -133,11 +139,11 @@ test('没有 sh 路径拼接：HOME 带空格、引号也只删清单里的', ()
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-'));
   const home = path.join(base, "it's a home");
   try {
-    fs.mkdirSync(path.join(home, '.pigeon'), { recursive: true });
-    fs.writeFileSync(path.join(home, '.pigeon/x'), 'x');
+    fs.mkdirSync(path.join(home, DIR), { recursive: true });
+    fs.writeFileSync(path.join(home, DIR, 'x'), 'x');
     fs.writeFileSync(path.join(base, 'sibling'), 'keep');
     assert.equal(run(home, '--reset', '--yes').status, 0);
-    assert.equal(fs.existsSync(path.join(home, '.pigeon')), false);
+    assert.equal(fs.existsSync(path.join(home, DIR)), false);
     assert.ok(fs.existsSync(home));
     assert.ok(fs.existsSync(path.join(base, 'sibling')));
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
@@ -148,13 +154,13 @@ test('有一处配置去不掉就整个停下：什么都不删，免得那份�
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-'));
   try {
     fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
-    fs.mkdirSync(path.join(home, '.pigeon'), { recursive: true });
-    fs.writeFileSync(path.join(home, '.pigeon/pigeon-mcp'), '#!/bin/sh\n');
+    fs.mkdirSync(path.join(home, DIR), { recursive: true });
+    fs.writeFileSync(path.join(home, DIR, 'pigeon-mcp'), '#!/bin/sh\n');
     fs.writeFileSync(path.join(home, '.codex/config.toml'), '[mcp_servers]\npigeon = { command = "x" }\n');
     const r = run(home, '--reset', '--yes');
     assert.equal(r.status, 1);
     assert.match(r.stdout, /什么都没删/);
-    assert.ok(fs.existsSync(path.join(home, '.pigeon/pigeon-mcp')), '入口脚本要留着');
+    assert.ok(fs.existsSync(path.join(home, DIR, 'pigeon-mcp')), '入口脚本要留着');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 

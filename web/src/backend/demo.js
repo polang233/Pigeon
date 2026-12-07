@@ -33,7 +33,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   }
   function checkDemoDir(raw) {
     const s = String(raw ?? '').trim();
-    if (!s) return { ok: true, empty: true, display: '~/.pigeon', resolved: `${DEMO_HOME}/.pigeon` };
+    if (!s) return { ok: true, empty: true, display: '~/.config/pigeon', resolved: `${DEMO_HOME}/.config/pigeon` };
     if (/[\0\r\n]/.test(s)) return { ok: false, error: t('conn.storage.err.invalid') };
     if (s === '~') return { ok: false, error: t('conn.storage.err.forbidden') };
     if (!s.startsWith('/') && !s.startsWith('~/')) return { ok: false, error: t('conn.storage.err.notAbsolute') };
@@ -57,7 +57,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     const cfg = st.SRV?.storage || {};
     const keepDays = Math.max(1, Math.min(365, Math.round(Number(cfg.keepDays)) || 7));
     const configuredDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : '';
-    const dataDirDisplay = configuredDataDir || '~/.pigeon';
+    const dataDirDisplay = configuredDataDir || '~/.config/pigeon';
     const configuredTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : '';
     const tmpDirDisplay = configuredTmpDir || `${dataDirDisplay}/tmp`;
     const imageDir = (st.SRV?.codex?.imageDir && String(st.SRV.codex.imageDir).trim()) || 'assets/generated';
@@ -65,16 +65,17 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       ok: true,
       dataDir: dataDirDisplay,
       dataDirDisplay,
-      defaultDataDir: '~/.pigeon',
-      defaultDataDirDisplay: '~/.pigeon',
+      defaultDataDir: '~/.config/pigeon',
+      defaultDataDirDisplay: '~/.config/pigeon',
       configuredDataDir,
       envOverride: false,
       keepDays,
       tmpDir: tmpDirDisplay,
       tmpDirDisplay,
       configuredTmpDir,
-      wrapper: '~/.pigeon/pigeon-mcp',
-      hookScript: '~/.pigeon/codex-hook.sh',
+      wrapper: '~/.config/pigeon/pigeon-mcp',
+      hookScript: '~/.config/pigeon/codex-hook.sh',
+      dshPatch: '~/.config/pigeon/dsh-mcp.patch.yml',
       imageDir,
       items: [
         { id: 'journal', path: `${dataDirDisplay}/journal.json`, display: `${dataDirDisplay}/journal.json`, size: 48200, files: 1, keep: 'days', keepDays },
@@ -297,7 +298,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       const cur = checkDemoDir(st.SRV?.storage?.dataDir || '');
       if (cur.resolved === chk.resolved) return { ok: false, error: t('conn.storage.err.same') };
       st.SRV = st.SRV && typeof st.SRV === 'object' ? st.SRV : {};
-      const val = chk.display === '~/.pigeon' ? '' : String(to || '').trim();
+      const val = chk.display === '~/.config/pigeon' ? '' : String(to || '').trim();
       setAt(st.SRV, ['storage', 'dataDir'], val);
       st.STORAGE = buildDemoStorage();
       emit('SRV', 'STORAGE');
@@ -308,7 +309,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       setAt(st.SRV, ['storage', 'dataDir'], '');
       st.STORAGE = buildDemoStorage();
       emit('SRV', 'STORAGE');
-      return { ok: true, dataDir: '', defaultDataDirDisplay: '~/.pigeon', volume: '' };
+      return { ok: true, dataDir: '', defaultDataDirDisplay: '~/.config/pigeon', volume: '' };
     },
     recoverStorageMove() {
       st.STORAGE = buildDemoStorage();
@@ -318,7 +319,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     abandonStorageMove() {
       st.STORAGE = buildDemoStorage();
       emit('STORAGE');
-      return { ok: true, abandoned: true, fromDisplay: '~/.pigeon', toDisplay: '', inOldDir: [], inNewDir: [], fromAccessible: true, toAccessible: true };
+      return { ok: true, abandoned: true, fromDisplay: '~/.config/pigeon', toDisplay: '', inOldDir: [], inNewDir: [], fromAccessible: true, toAccessible: true };
     },
     setMcp(client, enable) {
       const M = st.MCP || (st.MCP = { clients: {} }); M.clients = { ...M.clients, [client]: { ...(M.clients?.[client] || {}), installed: !!enable } };

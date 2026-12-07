@@ -171,7 +171,7 @@ function chgRow(e) {
     if (!d) body = html`<p class="mut" role="status">${t('changes.loading')}</p>`;
     else if (legacy) body = diffHTML(d.beforeText, d.currentText, { title: t('changes.cmp.legacyNow') });
     else body = html`${e.now === 'changed' ? html`<span class="seg" role="group"><button type="button" data-action="chg-cmp" data-v="after" aria-pressed="${bool(cmp === 'after')}">${t('changes.cmp.after')}</button><button type="button" data-action="chg-cmp" data-v="now" aria-pressed="${bool(cmp === 'now')}">${t('changes.cmp.now')}</button></span>` : ''}
-      ${cmp === 'now' && e.now === 'changed' ? diffHTML(d.beforeText, d.currentText, { title: t('changes.cmp.now') }) : diffHTML(d.beforeText, d.afterText, { title: t(e.op === 'remove' ? 'changes.cmp.removed' : e.op === 'restore' ? 'changes.cmp.restored' : 'changes.cmp.added') })}`;
+      ${cmp === 'now' && e.now === 'changed' ? diffHTML(d.beforeText, d.currentText, { title: t('changes.cmp.now') }) : diffHTML(d.beforeText, d.afterText, { title: t(e.op === 'remove' ? 'changes.cmp.removed' : e.op === 'restore' ? 'changes.cmp.restored' : e.op === 'migrate' ? 'changes.cmp.migrated' : 'changes.cmp.added') })}`;
   }
   const askText = t(legacy ? 'changes.ask.legacy' : e.now === 'same' ? 'changes.ask.same' : e.now === 'gone' ? 'changes.ask.gone' : 'changes.ask.changed');
   return html`<div class="chg ${restored ? 'done' : ''}">
@@ -190,7 +190,7 @@ function changesInner() {
   const name = filt ? (famOf(fromWire(filt))?.name || filt) : '';
   return html`${filt ? html`<p class="chgfilt"><span class="chip2">${t('changes.filter', { name })}<button class="mx" type="button" data-action="chg-of" data-id="" aria-label="${t('changes.filterAll')}">${icon('x')}</button></span></p>` : ''}
     ${list.length ? html`<div class="panel chgs">${list.map(chgRow)}</div>` : html`<p class="note">${filt ? t('changes.emptyFor', { name }) : t('changes.empty')}</p>`}
-    <p class="note">${fill(t('changes.note'), { dir: html`<span class="mono">${st.STORAGE?.dataDirDisplay || '~/.pigeon'}/changes</span>`, list: html`<span class="mono">pigeon changes</span>`,
+    <p class="note">${fill(t('changes.note'), { dir: html`<span class="mono">${st.STORAGE?.dataDirDisplay || '~/.config/pigeon'}/changes</span>`, list: html`<span class="mono">pigeon changes</span>`,
       show: html`<span class="mono">pigeon changes show &lt;${t('changes.idArg')}&gt;</span>`, restore: html`<span class="mono">pigeon changes restore &lt;${t('changes.idArg')}&gt;</span>` })}</p>`;
 }
 

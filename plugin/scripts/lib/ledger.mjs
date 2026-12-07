@@ -1,6 +1,6 @@
 // 台账：Pigeon 每一次改别的应用的文件，都先存一份原文、再记一笔。
 //
-// 放在 ~/.pigeon/changes/ 里统一管，不在别人的目录里留东西：
+// 放在数据目录的 changes/ 里（默认 ~/.config/pigeon/changes/）统一管，不在别人的目录里留东西：
 //   <id>.json    这一笔：哪个文件、什么时候、为什么、Pigeon 加了还是去掉了哪一项、改之前和改之后的指纹
 //   <id>.before  改之前的原文（文件原来不存在就没有这个）
 //   <id>.after   改之后的原文（改完文件没了就没有这个）
@@ -14,15 +14,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { pigeonDir, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
-import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
+import { pigeonDir, waitIfStorageMovingSync, ensureDataDir, getSelfMoveBypass } from './common.mjs';
+import { jsonAdd, jsonRemove, jsonFind, jsonSetString, tomlAdd, tomlRemove, tomlFind, tomlSetString, jsonUpdateHookCommands } from './cfgedit.mjs';
 import { tilde } from './catalog.mjs';
 import { t } from './i18n.mjs';
 
-export const changesDir = () => path.join(pigeonDir(), 'changes');
+// 默认目录迁走的那一下（storage.mjs 的 migrateExternalConfigPaths）：全局搬家标记是迁移自己的，不能等它；
+// 这时台账直接记到迁完后的数据目录（bypass.dataDir），别的时候都按现在的数据目录来
+export const changesDir = () => path.join(getSelfMoveBypass()?.dataDir || pigeonDir(), 'changes');
 function ensureChangesDir() {
-  waitIfStorageMovingSync();
-  const root = ensureDataDir(pigeonDir());
+  const bypass = getSelfMoveBypass();
+  if (!bypass?.dataDir) waitIfStorageMovingSync();
+  const root = bypass?.dataDir || ensureDataDir(pigeonDir());
   const dir = path.join(root, 'changes');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
@@ -86,6 +89,7 @@ export function writeTracked(file, meta, mutate) {
     agent: meta.agent || '', place: meta.place || '', why: meta.why || '', op: meta.op || 'edit', effect: meta.effect || '',
     kind: meta.kind || '', ...(meta.container ? { container: meta.container } : {}), ...(meta.table ? { table: meta.table } : {}),
     ...(meta.name ? { name: meta.name } : {}), ...(meta.value !== undefined ? { value: meta.value } : {}),
+    ...(meta.prevValue !== undefined ? { prevValue: meta.prevValue } : {}),
     ...(meta.restores ? { restores: meta.restores } : {}), ...(meta.created ? { created: meta.created } : {}),
     before: { exists: before != null, sha: sha(before), size: before ? before.length : 0, mode },
     after: { exists: next != null, sha: sha(next), size: next ? next.length : 0 },
@@ -143,17 +147,33 @@ export function showChange(id) {
 }
 
 /* ---------- 还原 ---------- */
-// 只撤 Pigeon 那一项：effect 是 add 就去掉、remove 就加回来
+// 只撤 Pigeon 那一项：effect 是 add 就去掉、remove 就加回来；
+// edit（默认目录迁走时改的入口路径）只把那个路径换回去，而且得现在还是 Pigeon 改成的那个值，你后来又改过就不动
 function surgical(e, text) {
+  const edit = e.effect === 'edit' && e.value && e.prevValue;
   if (e.kind === 'json') {
     if (e.effect === 'add') return jsonFind(text, e.container, e.name).present ? jsonRemove(text, e.container, e.name).text : undefined;
     if (e.effect === 'remove') return jsonAdd(text, e.container, e.name, e.value).text;
+    if (edit) {
+      if (jsonFind(text, e.container, e.name).value?.command !== e.value.command) return undefined;
+      return jsonSetString(text, e.container, e.name, 'command', e.prevValue.command).text;
+    }
   }
   if (e.kind === 'toml') {
     if (e.effect === 'add') return tomlFind(text, e.table).present ? tomlRemove(text, e.table).text : undefined;
     if (e.effect === 'remove') return tomlAdd(text, e.table, e.value).text;
+    if (edit) {
+      if (tomlFind(text, e.table).values?.command !== e.value.command) return undefined;
+      return tomlSetString(text, e.table, 'command', e.prevValue.command).text;
+    }
   }
-  if (e.kind === 'hooks' && e.effect === 'add') return stripHooks(text, e.value?.script || 'codex-hook.sh');
+  if (e.kind === 'hooks') {
+    if (e.effect === 'add') return stripHooks(text, e.value?.script || 'codex-hook.sh');
+    if (edit && e.value.script && e.prevValue.script) {
+      const r = jsonUpdateHookCommands(text, e.value.script, e.prevValue.script);
+      return r.changed ? r.text : undefined;
+    }
+  }
   return null;
 }
 // Codex 的 hooks.json：去掉命令里带着 Pigeon 转发脚本的那几条，别人的照旧
@@ -176,7 +196,7 @@ export function stripHooks(text, script) {
   return JSON.stringify(root, null, 2) + '\n';
 }
 
-const inverse = eff => (eff === 'add' ? 'remove' : eff === 'remove' ? 'add' : '');
+const inverse = eff => (eff === 'add' ? 'remove' : eff === 'remove' ? 'add' : eff === 'edit' ? 'edit' : '');
 
 /**
  * 还原一笔。返回 { ok, how: 'whole'|'surgical'|'nothing', note, entry }，做不了时 { ok:false, error, needForce }
@@ -188,7 +208,8 @@ export function restoreChange(id, { force = false, onRestored } = {}) {
   const now = nowOf(e);
   const before = blob(id, 'before');
   const meta = { agent: e.agent, place: e.place, op: 'restore', effect: inverse(e.effect), kind: e.kind, container: e.container,
-    table: e.table, name: e.name, value: e.value, restores: id };
+    table: e.table, name: e.name, value: e.effect === 'edit' && e.prevValue !== undefined ? e.prevValue : e.value,
+    ...(e.effect === 'edit' && e.value !== undefined ? { prevValue: e.value } : {}), restores: id };
   let res, how, note;
   if (now === 'same') {
     if (e.before.exists && before == null) return { ok: false, error: t('cli.changes.err.noBackupWhole') };

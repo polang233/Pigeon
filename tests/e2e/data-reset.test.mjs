@@ -27,8 +27,8 @@ const USER_HOOKS = { hooks: { Stop: [{ hooks: [{ type: 'command', command: '/usr
 function setup() {
   const e = makeEnv();
   const env = { ...e.env, HOME: e.root, PIGEON_HEADLESS: '1', PIGEON_WEB_ROOT: path.join(ROOT, 'web'), PIGEON_PLUGIN_ROOT: path.join(ROOT, 'plugin') };
-  // 和真用户一样：数据在 HOME/.pigeon，设置在 HOME/Library/Application Support/Pigeon
-  for (const k of ['PIGEON_HOME', 'PIGEON_SETTINGS_FILE', 'PIGEON_APP_RUNNING', 'CLAUDE_CODE_SESSION_ID', 'MAGPIE_PORT', 'CLAUDE_CONFIG_DIR']) delete env[k];
+  // 和真用户一样：数据在 HOME/.config/pigeon（老用户在 HOME/.pigeon），设置在 HOME/Library/Application Support/Pigeon
+  for (const k of ['PIGEON_HOME', 'PIGEON_SETTINGS_FILE', 'PIGEON_APP_RUNNING', 'CLAUDE_CODE_SESSION_ID', 'MAGPIE_PORT', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME']) delete env[k];
   fs.writeFileSync(path.join(e.codexHome, 'config.toml'), USER_TOML);
   fs.writeFileSync(path.join(e.codexHome, 'hooks.json'), JSON.stringify(USER_HOOKS, null, 2));
   return { e, env };
@@ -69,7 +69,9 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
       assert.equal(r.status, 0, r.stdout + r.stderr);
     }
     assert.ok(fs.readFileSync(path.join(codex, 'config.toml'), 'utf8').includes('[mcp_servers.pigeon]'));
-    assert.ok(has(path.join(H, '.pigeon', 'pigeon-mcp')) && has(path.join(H, '.pigeon', 'codex-hook.sh')));
+    assert.ok(has(path.join(H, '.config', 'pigeon', 'pigeon-mcp')) && has(path.join(H, '.config', 'pigeon', 'codex-hook.sh')));
+    assert.equal(has(path.join(H, '.pigeon')), false, '新用户不该再有 ~/.pigeon');
+    assert.ok(fs.readFileSync(path.join(codex, 'config.toml'), 'utf8').includes(path.join(H, '.config', 'pigeon', 'pigeon-mcp')));
     assert.ok(has(path.join(H, 'Library/Application Support/Pigeon/settings.json')));
 
     // 列清单
@@ -86,7 +88,7 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
 
     // 没带确认的请求不做
     assert.equal((await app.call('POST', '/api/data/reset', {})).status, 400);
-    assert.ok(has(path.join(H, '.pigeon')));
+    assert.ok(has(path.join(H, '.config', 'pigeon')));
 
     // 清理并退出
     const r = await app.call('POST', '/api/data/reset', { confirm: 'reset' });
@@ -97,7 +99,8 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     assert.notEqual(code, 'timeout', '应用应该自己退出');
     assert.equal(code, 0, '应该正常退出（崩溃时退出码是 null）');
     // 退出后的小脚本再扫一遍
-    await until(() => !has(path.join(H, '.pigeon')) && !has(path.join(H, 'Library/Application Support/Pigeon')), 8000, 100);
+    await until(() => !has(path.join(H, '.config', 'pigeon')) && !has(path.join(H, 'Library/Application Support/Pigeon')), 8000, 100);
+    assert.equal(has(path.join(H, '.pigeon')), false);
 
     assert.equal(fs.readFileSync(path.join(codex, 'config.toml'), 'utf8'), USER_TOML, 'config.toml 回到用户原来的样子');
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(codex, 'hooks.json'), 'utf8')), USER_HOOKS, 'hooks.json 里用户的 hook 原样');
@@ -139,4 +142,62 @@ test('应用：有一处配置去不掉就整个停下，什么都不删、不�
     assert.equal((await app.call('GET', '/api/settings')).status, 200, '应用应该还开着');
     assert.ok(fs.existsSync(path.join(e.root, 'Library/Application Support/Pigeon/settings.json')), '设置不该被删');
   } finally { await app.stop(); e.cleanup(); }
+});
+
+// 老用户：数据和入口脚本都在 ~/.pigeon，Codex 的配置和 hook 都指着那儿。应用一启动就迁到 ~/.config/pigeon，
+// 旧位置只留两个转发脚本和跳转标记；清单里两处都列得出来，清理完两处都没了。
+test('老用户：应用启动时把 ~/.pigeon 迁到 ~/.config/pigeon，配置跟着改，清理时旧位置留下的也清掉', { skip, timeout: 90000 }, async () => {
+  const { e, env } = setup();
+  const H = e.root, codex = e.codexHome;
+  const L = path.join(H, '.pigeon'), N = path.join(H, '.config', 'pigeon');
+  const w = (f, text, mode) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text, mode ? { mode } : undefined); };
+  w(path.join(L, '.pigeon-data'), '{"version":1}\n');
+  w(path.join(L, 'journal.json'), JSON.stringify({ version: 1, notes: [{ band: 'b-0000000001', state: 'home', kind: 'new' }] }));
+  w(path.join(L, 'runs', 'pg-1.meta.json'), JSON.stringify({ id: 'pg-1', files: [] }));
+  w(path.join(L, 'pigeon-mcp'), '#!/bin/sh\necho mcp-ok "$@"\n', 0o755);
+  w(path.join(L, 'codex-hook.sh'), '#!/bin/sh\necho hook-ok\n', 0o755);
+  const toml = `${USER_TOML}\n[mcp_servers.pigeon]\ncommand = "${path.join(L, 'pigeon-mcp')}"   # Pigeon 的入口\nargs = ["--client", "codex", "--place", "config"]\n`;
+  fs.writeFileSync(path.join(codex, 'config.toml'), toml);
+  const hooks = { hooks: { Stop: [...USER_HOOKS.hooks.Stop, { hooks: [{ type: 'command', command: `"${path.join(L, 'codex-hook.sh')}"` }] }] } };
+  fs.writeFileSync(path.join(codex, 'hooks.json'), JSON.stringify(hooks, null, 2));
+
+  const app = await start(env);
+  try {
+    // 应用起来的时候已经迁完了：数据在新位置，旧位置只剩转发脚本和跳转标记
+    assert.ok(has(path.join(N, 'journal.json')) && has(path.join(N, 'runs', 'pg-1.meta.json')), '数据应该搬到 ~/.config/pigeon');
+    assert.deepEqual(fs.readdirSync(L).sort(), ['.pigeon-moved', 'codex-hook.sh', 'pigeon-mcp']);
+    for (const name of ['pigeon-mcp', 'codex-hook.sh']) {
+      assert.match(fs.readFileSync(path.join(L, name), 'utf8'), /pigeon-forward-stub/);
+      assert.ok(fs.readFileSync(path.join(L, name), 'utf8').includes(path.join(N, name)));
+    }
+    const out = spawnSync(path.join(L, 'pigeon-mcp'), ['x'], { encoding: 'utf8' });
+    assert.equal(out.stdout.trim(), 'mcp-ok x', '旧位置的入口还能用：转到新位置');
+    // 别的应用的配置：只改了 Pigeon 那一项里的路径，注释和别的内容原样
+    assert.equal(fs.readFileSync(path.join(codex, 'config.toml'), 'utf8'), toml.replace(path.join(L, 'pigeon-mcp'), path.join(N, 'pigeon-mcp')));
+    const after = JSON.parse(fs.readFileSync(path.join(codex, 'hooks.json'), 'utf8'));
+    assert.deepEqual(after.hooks.Stop, [...USER_HOOKS.hooks.Stop, { hooks: [{ type: 'command', command: `"${path.join(N, 'codex-hook.sh')}"` }] }]);
+    assert.equal((await app.call('GET', '/api/notes')).json.notes.length, 1, '应用读的是新位置的记录');
+    assert.equal((await app.call('GET', '/api/codex/hooks')).json.installed, true);
+
+    // 清单：新位置的数据、旧位置留下的转发脚本各一项
+    const inv = (await app.call('GET', '/api/data')).json;
+    const by = Object.fromEntries(inv.items.map(i => [i.id, i]));
+    assert.deepEqual(by.data.paths.map(p => fs.realpathSync(p)), [fs.realpathSync(N)]);
+    assert.equal(by['legacy-entry'].exists, true);
+    assert.deepEqual(by['legacy-entry'].paths.map(p => path.basename(p)).sort(), ['.pigeon-moved', 'codex-hook.sh', 'pigeon-mcp']);
+    assert.equal(by['data-legacy'], undefined);
+    assert.ok(by.changes.count >= 2, '改 config.toml、hooks.json 各记了一笔');
+
+    const r = await app.call('POST', '/api/data/reset', { confirm: 'reset' });
+    assert.equal(r.status, 200, r.text);
+    assert.ok(r.json.results.every(x => x.ok), JSON.stringify(r.json.results));
+    const code = await Promise.race([app.exited, new Promise(res => setTimeout(() => res('timeout'), 10000))]);
+    assert.equal(code, 0);
+    await until(() => !has(N) && !has(L) && !has(path.join(H, 'Library/Application Support/Pigeon')), 8000, 100);
+    assert.equal(fs.readFileSync(path.join(codex, 'config.toml'), 'utf8').trim(), USER_TOML.trim(), 'config.toml 里只剩用户自己的');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(codex, 'hooks.json'), 'utf8')), USER_HOOKS);
+  } finally {
+    try { app.child.kill(); } catch {}
+    e.cleanup();
+  }
 });

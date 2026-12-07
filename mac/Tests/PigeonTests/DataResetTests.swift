@@ -7,7 +7,10 @@ import Testing
 @Test func dataResetOnlyDeletesInsideHome() {
     let home = TestEnv.prepare()
     #expect(DataReset.deletable(home) == false)
+    #expect(DataReset.deletable(home.appendingPathComponent(".config/pigeon")))
     #expect(DataReset.deletable(home.appendingPathComponent(".pigeon")))
+    // 默认目录换到 ~/.config/pigeon；清单里的“数据目录”指的是它
+    #expect(DataReset.pigeonDir.path == home.appendingPathComponent(".config/pigeon").path)
     #expect(DataReset.deletable(home.appendingPathComponent("Library/Preferences/dev.polang.pigeon.plist")))
     #expect(DataReset.deletable(URL(fileURLWithPath: "/tmp/pigeon-x")) == false)
     #expect(DataReset.deletable(home.deletingLastPathComponent()) == false)

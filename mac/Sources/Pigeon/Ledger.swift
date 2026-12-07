@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// 台账：应用自己改别的应用的文件时（现在只有 Codex 的 hooks.json）也记一笔，和插件的 plugin/scripts/lib/ledger.mjs 同一个格式：
-/// `~/.pigeon/changes/<id>.json` 一笔，`<id>.before`、`<id>.after` 是改之前、改之后的原文。
+/// 数据目录的 `changes/<id>.json` 一笔，`<id>.before`、`<id>.after` 是改之前、改之后的原文。
 /// 一笔一个文件，所以应用和命令行同时写不会互相盖掉。列出来、看对比、还原都在插件里做（`pigeon changes …`）。
 enum Ledger {
     static var dir: URL { Paths.dataDir.appendingPathComponent("changes", isDirectory: true) }
