@@ -36,7 +36,7 @@
 
 细节见 [CONTRACT.md](CONTRACT.md) 的"第一版真的能做的"。
 
-- 指挥：本机的 Claude Code（或你自己），也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）。
+- 指挥：本机的 Claude Code，也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）；可以同时选好几个，一个都不选时由你在 Pigeon 里直接派。
 - 接活：本机和远程电脑上的 Codex，以及本机的 DeepSeek Harness 和 Antigravity。
 - 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
 - 添加设备只有"Codex 应用内"（经中继站重读远程电脑）；经 SSH、经 magpie 添加设备还处于预览置灰状态。
@@ -50,7 +50,7 @@
 
 <img src="images/stage.png" width="800" alt="指挥台演示：Claude Code 当指挥，本机的 Codex、Cursor、DeepSeek Harness 挂在它下面，信鸽在连线上送信">
 
-现在真的能做到：指挥是本机的 Claude Code（或你自己），接活的是本机和远程电脑上的 Codex，以及本机的 DeepSeek Harness 和 Antigravity；对话状态、子代理、来往记录是真数据。Cursor 还没接上，图里它干活的样子是示例。
+现在真的能做到：指挥是本机的 Claude Code、别的添加过的 agent（可以有多个），或者你自己在 Pigeon 里直接派，接活的是本机和远程电脑上的 Codex，以及本机的 DeepSeek Harness 和 Antigravity；对话状态、子代理、来往记录是真数据。Cursor 还没接上，图里它干活的样子是示例。
 
 **展开另一台电脑，以及那台自己的一页。** 远程设备默认收成一张卡片，展开后能看到那台上的几个 agent；那台的 Claude Code、Cursor 是经那台的 Codex 带起来的。翻到那台自己的一页，指挥那台收成卡片放在最左边，等你确认的跨设备消息停在那一段线上。
 
@@ -79,11 +79,11 @@
 
 <img src="images/connect.png" width="800" alt="接入页演示：顶上是“添加 agent”和选指挥，每个添加过的 agent 一张卡片，写着它怎么接进来，下面每台设备一行">
 
-现在真的能做到：规则按关键词匹配，写进 Claude Code 每一轮的提示与 `~/.pigeon/dispatch.json`（应用也会自动维护，不依赖主窗口开着；接入统一 MCP 的其他 agent 也能读到）；额度只读得到本机 magpie 的。
+现在真的能做到：规则按关键词匹配，写进 Claude Code 每一轮的提示与 `~/.config/pigeon/dispatch.json`（应用也会自动维护，不依赖主窗口开着；接入统一 MCP 的其他 agent 也能读到）；额度只读得到本机 magpie 的。
 
 **远程设备的设置。** 远程设备卡片右上角的设置按钮里：往这台发经过哪条中继对话、它用什么模型、上一轮读了多少上下文，太长了提醒你换；用过的中继对话能换回去、归档、删除。下面那台 Codex 的模型面板里能自己填那台上自定义的模型名。
 
-<img src="images/relay.png" width="800" alt="接入页演示：远程设备的设置，中继对话太长的提醒、用过的两条，下面是自己填的模型名">
+<img src="images/relay.png" width="800" alt="接入页演示：远程设备的设置，中继对话太长的提醒、用过的两条">
 
 现在真的能做到：上面这些都接上了真数据。中继对话的模型和思考强度只能在 Codex 里改，要换新的也得你在 Codex 里建（Pigeon 自己建的对话拿不到往别的电脑发消息的工具）。接入页填过的远程自定义模型名也已同步到刘海快速派活。
 
@@ -252,7 +252,8 @@ pigeon log -n 20
 - **防循环。** 每条消息属于一条"链"，并记着这是链上的第几次传递。回信时用 `--reply-to <编号>` 沿用同一条链；传递次数超过设置里的往返上限（`post.maxHops`，默认 10）就拒发，状态是"没发出"。
 - **不盲目重发。** 任何拿不准的情况都标成"没回音"，由你决定要不要再送一次。
 - **哪些情况会记一条消息。** 对方不存在、超过往返上限、对话已归档、排队失败，会记一条"没发出"。环境问题（Codex 应用没开、中继站没设置或审批策略是 `never`、找不到 `codex` 命令）只给出提示，命令以退出码 3 结束，不记任务记录。本机发送时 Codex 应用没开不会拒发：消息排着队，等到超时标成"没回音"。
-- **日志与正文存储。** `journal.json` 只记编号、双方、状态和最多 80 字的预览；为了在应用里看全文，发出去的正文（如选了打码则为打码后的文本）和回信会以仅本机可读权限（`0600`）存在 `~/.pigeon/bodies/` 与 `answers/` 下；DSH、Antigravity 命令行干活时的输出（频道里的“过程”）另存在 `trails/` 下，同样只有自己能读，7 天后自动清理。
+- **日志与正文存储。** `journal.json` 只记编号、双方、状态和最多 80 字的预览；为了在应用里看全文，发出去的正文（如选了打码则为打码后的文本）和回信会以仅本机可读权限（`0600`）存在 `~/.config/pigeon/bodies/` 与 `answers/` 下；DSH、Antigravity 命令行干活时的输出（频道里的“过程”）另存在 `trails/` 下，同样只有自己能读，7 天后自动清理。
+- **放在哪。** 默认在 `~/.config/pigeon`（设了 `XDG_CONFIG_HOME` 就在 `$XDG_CONFIG_HOME/pigeon`）。以前在 `~/.pigeon` 的，升级后第一次运行自动搬过来，别的应用配置里指着旧位置的路径一并改好。想放到别的盘：接入页“会在哪留下文件”里填目录一步搬过去，或者 `pigeon data move <目录>`；搬回默认是 `pigeon data use-default`。有活在路上时不搬。
 - **发件人。** 在 Claude Code 里运行时发件人记为 `claude`，否则是 `you`（应用里你自己派活也是 `you`）。
 - **记理由。** `pigeon send`、`new`、`run` 可以加 `--reason "<一句理由>"`，记下为什么交给它；消息的 `why.kind` 会标成按规则、额度改派、指挥改判或指挥判断。
 
@@ -380,7 +381,7 @@ pigeon doctor
 pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-file brief.md
 ```
 
-- 并发中的任务在 `~/.pigeon/running` 里各占一个槽位文件；每次运行的摘要与状态会写入 `~/.pigeon/runs/<taskId>.meta.json`（7 天后自动清理），应用重开后会经 `GET /api/runs` 恢复历史与中断状态。
+- 并发中的任务在 `~/.config/pigeon/running` 里各占一个槽位文件；每次运行的摘要与状态会写入 `~/.config/pigeon/runs/<taskId>.meta.json`（7 天后自动清理），应用重开后会经 `GET /api/runs` 恢复历史与中断状态。
 - 单次任务可以加 `--temp`（临时任务，不在 Codex 应用里留对话）或 `--keep`；默认按设置里的"对话记录"。
 - 超时默认按活的类型：写代码、审查 30 分钟，生图和其他 10 分钟；在接入页 Codex 的“设置”里填了超时，就所有类型都用你填的。
 - Codex 没登录时直接告诉你怎么登录，不派出去；生图的活做完却一张图都没产出时，会提醒你而不是报完成。
@@ -390,13 +391,13 @@ pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-f
 
 除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`），任何支持 MCP 的 agent 接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
 
-在 Pigeon 的**接入**页点“添加 agent”，挑一家：Codex、Antigravity、Cursor、Gemini CLI、Windsurf、VS Code 里的 GitHub Copilot、Cline、Claude 桌面应用（Claude Code 装插件；DeepSeek Harness 由 Pigeon 用它的命令行派活，想让它也能往外派就把给出的命令加进它的 MCP 设置）。Pigeon 先给你看会改哪个文件、加哪几行，确认了才写，只加这一项：
+在 Pigeon 的**接入**页点“添加 agent”，挑一家：Codex、Antigravity、Cursor、Gemini CLI、Windsurf、VS Code 里的 GitHub Copilot、Cline、Claude 桌面应用（Claude Code 装插件；DeepSeek Harness 由 Pigeon 用它的命令行派活，启动时自动带上 Pigeon MCP，它干活时也能往外派；只有想在它桌面应用里你自己开的对话里用，才要把给出的命令加进它的 MCP 设置）。Pigeon 先给你看会改哪个文件、加哪几行，确认了才写，只加这一项：
 
 ```json
-"pigeon": { "command": "~/.pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
+"pigeon": { "command": "~/.config/pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
 ```
 
-Codex 是 `config.toml` 里的一张 `[mcp_servers.pigeon]` 表。别的内容一个字不动，注释、格式、顺序、链接、权限都照原样；移除时只去掉这一项，文件和加之前一样。每次改动都先把原文存进 `~/.pigeon/changes`，接入页的“Pigeon 改过的文件”里能看对比、一键还原（你后来又改过那个文件的，只撤 Pigeon 那几行）。Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用只照它们的公开说明写了配置位置，还没在真机上添加、握手过。别的支持 MCP 的客户端也能接：选“别的支持 MCP 的客户端”，起个名字，把给出的几行放进它的配置。
+Codex 是 `config.toml` 里的一张 `[mcp_servers.pigeon]` 表。别的内容一个字不动，注释、格式、顺序、链接、权限都照原样；移除时只去掉这一项，文件和加之前一样。每次改动都先把原文存进 `~/.config/pigeon/changes`，接入页的“Pigeon 改过的文件”里能看对比、一键还原（你后来又改过那个文件的，只撤 Pigeon 那几行）。Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用只照它们的公开说明写了配置位置，还没在真机上添加、握手过。别的支持 MCP 的客户端也能接：选“别的支持 MCP 的客户端”，起个名字，把给出的几行放进它的配置。
 
 添加后在它的“设置”里定：不是指挥时能不能往外派活（先问我、直接派、不行），能不能读别家 agent 的对话（默认不行，打开了也打码、只给最近几条）。命令行也能做：
 
@@ -416,7 +417,7 @@ pigeon changes
 
 ## 接收 Codex 自己的事件
 
-设置 → Codex →"接收 Codex 自己的事件"打开后，应用会往 `~/.codex/hooks.json` 加几条转发 hook（转发脚本在 `~/.pigeon/codex-hook.sh`；你自己的 hook 原样保留，关掉就原样删掉）。下次打开 Codex 时它会弹出 hook 审查，选"全部信任"一次就行。之后你直接在 Codex 应用里聊天干活，Pigeon 也会演出来，Codex 等你批准时也会提醒。
+设置 → Codex →"接收 Codex 自己的事件"打开后，应用会往 `~/.codex/hooks.json` 加几条转发 hook（转发脚本在 `~/.config/pigeon/codex-hook.sh`；你自己的 hook 原样保留，关掉就原样删掉）。下次打开 Codex 时它会弹出 hook 审查，选"全部信任"一次就行。之后你直接在 Codex 应用里聊天干活，Pigeon 也会演出来，Codex 等你批准时也会提醒。
 
 hook 配置在会话打开时读取，所以改完后要**在那个项目里新开一个 Claude Code 会话**。
 

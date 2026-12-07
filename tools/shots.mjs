@@ -40,7 +40,8 @@ const fresh = async () => { await cdp('Page.navigate', { url }); await sleep(800
   for (let i = 0; i < 50 && !(await js("!!document.querySelector('[data-action=nav]')")); i++) await sleep(200);
   await sleep(2500); };
 const shot = async (name, clip) => {
-  if (clip === 'hud') clip = await hudBox();
+  // 刘海的图只要面板：把后面的窗口藏起来，圆角外面不漏出指挥台上的字
+  if (clip === 'hud') { await js("document.querySelector('.win').style.visibility = 'hidden'"); await sleep(150); clip = await hudBox(); }
   const r = await cdp('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
   const f = join(out, name + suffix + '.png'); writeFileSync(f, Buffer.from(r.result.data, 'base64'));
   if (!clip) execFileSync('sips', ['-Z', '1600', f], { stdio: 'ignore' }); // 整页截图缩到 1600 宽，省点体积
@@ -59,7 +60,7 @@ const steps = [
   ['rules', async () => { await click('[data-action=nav][data-v=route]'); await sleep(1500); }],
   ['connect', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
   ['changes', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1200); await click('[data-action=chg-open]'); await sleep(800); await js("(() => { const e = document.querySelector('.panel.chgs').parentElement; e.scrollIntoView({ block: 'start' }); document.querySelector('#main').scrollTop -= 44; })()"); await sleep(600); }],
-  ['relay', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(800); await click('[data-action=dev-panel][data-dev=win]'); await sleep(500); await click('[data-action=model-panel][data-dev=win][data-a=codex]'); await sleep(500); await js("document.querySelector('.devpanel').closest('.dcard').scrollIntoView({ block: 'start' })"); await sleep(600); }],
+  ['relay', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(800); await click('[data-action=dev-card-toggle][data-dev=win]'); await sleep(500); await click('[data-action=dev-panel][data-dev=win]'); await sleep(500); await js("document.querySelector('.devpanel').closest('.dcard').scrollIntoView({ block: 'start' })"); await sleep(600); }],
   ['notch-overview', async () => { await js("document.querySelector('.hud-top').dispatchEvent(new MouseEvent('mouseenter'))"); await sleep(1200); }, 'hud'],
   ['notch-approve', async () => { await click('#ear-r .need'); await sleep(1200); }, 'hud'],
   ['notch-compose', async () => { await notchDemo('compose'); }, 'hud'],

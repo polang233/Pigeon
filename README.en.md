@@ -76,16 +76,16 @@ Each rule can also name a fallback for when the first choice is running low. If 
 
 <img src="docs/images/connect.en.png" width="860" alt="Connections: Add agent and the lead picker at the top, then a card per added agent explaining how it's connected, with one row per device for model and on/off">
 
-Click Add agent on the Connections page and pick one; it appears on the page once you confirm. Claude Code connects through the plugin, everything else through Pigeon MCP. Any agent you've added can be the lead, and you can assign work yourself from the notch or a channel.
+Click Add agent on the Connections page and pick one; it appears on the page once you confirm. Claude Code connects through the plugin, everything else through Pigeon MCP. Any agent you've added can be a lead, and you can pick several at once. With none picked, you can still assign work yourself from Pigeon's notch or a channel.
 
 | | Leads and assigns work | Receives work |
 |---|---|---|
 | Claude Code | via the plugin | not yet |
 | Codex (app and CLI) | add it, uses Pigeon MCP | this Mac, and other computers connected in Codex |
-| DeepSeek Harness | paste the given command into its MCP settings | this Mac, optionally read-only |
+| DeepSeek Harness | nothing to set up: Pigeon attaches Pigeon MCP when it starts it | this Mac, optionally read-only |
 | Antigravity | add it, uses Pigeon MCP | this Mac |
 | Cursor | add it, uses Pigeon MCP | not yet |
-| You | from the notch or a channel | — |
+| Pigeon (you assign) | from the notch or a channel | — |
 
 Gemini CLI, Windsurf, GitHub Copilot, Cline and the Claude desktop app are also in the Add agent list, but their config locations come from public docs and are untested. For any other MCP client, paste the few lines the Connections page gives you into its config.
 
@@ -97,11 +97,11 @@ Messages to another computer travel over Codex's own remote connection, so the o
 
 Adding an agent means editing its config file. Pigeon shows you which file it will change and the exact lines it will add, and writes nothing until you confirm. It adds a single entry pointing at Pigeon and leaves everything else alone: comments, indentation and key order stay as they were, and removing the agent puts the file back byte for byte.
 
-Before every change, Pigeon saves the original to `~/.pigeon/changes`. Under Changed files you can see the diff and restore it in one click; if you've edited the file yourself since, restoring takes out only Pigeon's lines. And if you stop using Pigeon, **Settings → Data** lists every file and change it left on this Mac, then clears them and quits once you confirm.
+Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Under Changed files you can see the diff and restore it in one click; if you've edited the file yourself since, restoring takes out only Pigeon's lines. And if you stop using Pigeon, **Settings → Data** lists every file and change it left on this Mac, then clears them and quits once you confirm.
 
 ## Details
 
-- **Content stays on this Mac.** Messages, replies and steps are stored under `~/.pigeon/`, readable only by your user account, and deleted after 7 days.
+- **Content stays on this Mac.** Messages, replies and steps are stored under `~/.config/pigeon/`, readable only by your user account, and deleted after 7 days. To keep them on another disk, move the folder in one step under Where files are stored on the Connections page.
 - **Agents can't read each other's sessions by default.** Turned on, an agent gets only the last 20 messages between you and the other agent, without tool output, with anything that looks like a secret masked, and every read is logged.
 - **You choose the notch light.** Segments, Glow, Pixel glow, or off. You decide which agents appear in it, in what color and in what order. When every agent is idle it's a still image.
 - **Three languages.** English, Simplified Chinese and Traditional Chinese (Taiwan). The app follows your system language, and a change in Settings applies right away, no restart needed.
