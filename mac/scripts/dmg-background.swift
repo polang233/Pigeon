@@ -1,5 +1,5 @@
 // 画 dmg 安装窗口的背景图：左边放 Pigeon、右边放“应用程序”，中间一个箭头，上面一行中英双语的“拖过去”，
-// 下面一行指向说明文件。图标本身由访达画，这里只画底色、箭头和字。
+// 下面一行指向说明文件。图标本身由访达画，这里画底图（有插画用插画，没有用渐变）、箭头和字。
 // 用法：swift mac/scripts/dmg-background.swift <输出目录>
 // 产出 background.png（1x）和 background@2x.png；build-dmg.sh 再用 tiffutil 合成一张带两种分辨率的 background.tiff。
 // 位置和 dmg-layout.applescript 里摆图标的坐标是一套（窗口内容区 640×480，坐标原点在左上）。
@@ -10,6 +10,7 @@
 import AppKit
 
 let W: CGFloat = 640, H: CGFloat = 480
+let artURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Resources/dmg-background-art.png").standardized
 let pigeonAt = CGPoint(x: 170, y: 200), appsAt = CGPoint(x: 470, y: 200), readmeAt = CGPoint(x: 470, y: 340)
 
 func render(scale: CGFloat) -> Data {
@@ -25,10 +26,19 @@ func render(scale: CGFloat) -> Data {
     cg.translateBy(x: 0, y: H)
     cg.scaleBy(x: 1, y: -1)
 
-    // 底色：上浅下深的蓝灰
-    let top = NSColor(srgbRed: 0x8F / 255, green: 0x9B / 255, blue: 0xA9 / 255, alpha: 1)
-    let bottom = NSColor(srgbRed: 0x71 / 255, green: 0x7D / 255, blue: 0x8C / 255, alpha: 1)
-    NSGradient(starting: bottom, ending: top)!.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -90)
+    // 底图：mac/Resources/dmg-background-art.png（1280×960 的像素风插画，不带字）；没有就用上浅下深的蓝灰
+    if let art = NSImage(contentsOf: artURL) {
+        cg.saveGState()
+        cg.translateBy(x: 0, y: H)
+        cg.scaleBy(x: 1, y: -1)
+        ctx.imageInterpolation = .none
+        art.draw(in: NSRect(x: 0, y: 0, width: W, height: H))
+        cg.restoreGState()
+    } else {
+        let top = NSColor(srgbRed: 0x8F / 255, green: 0x9B / 255, blue: 0xA9 / 255, alpha: 1)
+        let bottom = NSColor(srgbRed: 0x71 / 255, green: 0x7D / 255, blue: 0x8C / 255, alpha: 1)
+        NSGradient(starting: bottom, ending: top)!.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -90)
+    }
 
     // 箭头：从 Pigeon 指向“应用程序”
     let y = pigeonAt.y - 8

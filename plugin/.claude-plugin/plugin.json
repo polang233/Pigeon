@@ -1,7 +1,7 @@
 {
   "name": "pigeon",
-  "version": "0.5.0",
-  "description": "Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。把 Claude Code 派给子代理和 Codex 的活、发出的消息实时显示在 Pigeon 应用里，并规范什么活交给 Codex、怎么交。",
+  "version": "0.6.0",
+  "description": "Pigeon（信鸽）：多 agent 协作工具。把你的分派规则带进 Claude Code，让它规划、拆活，再经 Pigeon 把任务交给 Codex 等其他 agent，跨工具也跨电脑；派活过程实时显示在 Pigeon 应用里。",
   "author": { "name": "polang233" },
   "license": "MIT",
   "keywords": ["pigeon", "codex", "delegation", "messaging", "subagent", "visualization"]

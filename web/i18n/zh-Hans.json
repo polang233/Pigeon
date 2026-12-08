@@ -36,7 +36,7 @@
   "about.report.tip": "复制应用版本、插件版本与系统信息",
   "about.source": "源代码",
   "about.source.tip": "GitHub 开源仓库",
-  "about.tagline": "跨工具、跨电脑协调你的编程助手",
+  "about.tagline": "多 agent 协作：主 agent 按你的规则规划，把活交给其他 agent",
   "about.version": "版本",
   "act.building": "在构建",
   "act.delegating": "在派活",

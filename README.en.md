@@ -5,8 +5,8 @@
 <h1 align="center">Pigeon</h1>
 
 <p align="center">
-  Let one AI agent lead and assign work to the others, on this Mac or another computer.<br>
-  You see every task as it moves, and nothing leaves for another computer until you allow it.
+  A multi-agent collaboration tool. Your main agent plans and splits the work by your routing rules,<br>
+  and Pigeon delivers each task to another agent, on this Mac or another computer, and brings the results back.
 </p>
 
 <p align="center">
@@ -33,36 +33,11 @@
 
 This is Overview. The lead sits on the left, the agents it assigns work to sit below it, and each task in flight is a pigeon on the line between them. You can tell at a glance whether a session is working, waiting on you, idle or stopped on an error. Select one and the side panel lists every task it sent and received.
 
-Run Claude Code, Codex and a couple of other agents side by side and each does its own thing. Let them assign work to each other and you soon lose track of who has what, whether it finished, and what just went to another machine. Pigeon is a Mac app plus a Claude Code plugin: the lead assigns tasks according to routing rules you set, and Pigeon follows each one until the other side finishes and brings the reply back.
+Run Claude Code, Codex and a couple of other agents side by side and each does its own thing. Let them assign work to each other and you soon lose track of who has what, whether it finished, and what just went to another machine.
+
+Pigeon makes them work together on your terms. You set routing rules (which kind of work goes to whom), Pigeon writes them into the main agent's prompt (Pigeon calls it the lead), and the Claude Code plugin or the Pigeon MCP server gives it a way to send work out. The lead plans and splits the work by those rules, then sends each task through Pigeon to another agent, whether that's a different tool or a session on another computer. Pigeon follows every task until the other side finishes and brings the reply back. You see where each task is, and nothing leaves for another computer until you allow it.
 
 > Screenshots use the demo page's sample data, which shows a few things that aren't built yet: Cursor receiving work, asking before a task is split, and starting other agents through a remote Codex. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's real today.
-
-## Notch panel: no window needed
-
-<p>
-  <img src="docs/images/notch-overview.en.png" width="49%" align="top" alt="Expanded notch panel: three items waiting on you and eight tasks in progress">
-  <img src="docs/images/notch-compose.en.png" width="49%" align="top" alt="Quick assign in the notch: pick a local or remote agent, a model and an effort level">
-</p>
-
-A native panel hangs from the notch and never takes keyboard focus. On screens without a notch it sits centered under the menu bar, and on the newer MacBook Pros with a camera hole, or on an external display, it can float as an Island instead. Collapsed, it shows how many tasks are running and how many are waiting on you. Hover to expand it; it also tells you when a reply comes in.
-
-Press `⌥ Space` (you can record a different shortcut in Settings) for Quick assign: pick an agent, a model and an effort level, type one line, send. If you'd rather not use the notch, turn it off and the same panel opens from the menu bar icon.
-
-## Allow or block
-
-<p align="center">
-  <img src="docs/images/notch-approve.en.png" width="440" alt="Needs you, in the notch: a forward request expanded, with Block and Allow buttons">
-</p>
-
-By default, before a message goes to another computer, Pigeon asks you in the notch: who is sending, to whom, and what. Hover the panel and press Return to allow or Delete to block. Anything that looks like a secret (npm tokens, GitHub tokens, API keys and so on) is flagged, and you can choose Allow masked instead. If you don't answer within 90 seconds, the message isn't sent. When an agent connected through Pigeon MCP, other than the lead, wants to forward a task, that request joins the same queue by default (each agent can be set to send directly, or not at all).
-
-Two more safeguards: a chain of messages between agents stops after a set number of hops (10 by default), so agents can't bounce work back and forth forever, and Pause all holds every outgoing message until you resume.
-
-## Channels: watch the work happen
-
-<img src="docs/images/channels.en.png" width="860" alt="Channels: one card per assigned task with a progress bar and the current step; the channel's members on the right">
-
-Each project gets one channel for everything that passes between tools and computers. Every assigned task is a card with a progress bar, and the full message and full reply are both there. Open Steps to see which files the receiving agent read, which commands it ran and what it changed; running tasks refresh every few seconds. Steps are available for Codex on this Mac, DeepSeek Harness and the Antigravity CLI; tasks sent through the Antigravity app or to another computer show progress only. Type @ and a name to assign a task to that agent, or leave the @ out and it goes to the lead.
 
 ## Routing rules: which work goes where
 
@@ -90,6 +65,33 @@ Click Add agent on the Connections page and pick one; it appears on the page onc
 Gemini CLI, Windsurf, GitHub Copilot, Cline and the Claude desktop app are also in the Add agent list, but their config locations come from public docs and are untested. For any other MCP client, paste the few lines the Connections page gives you into its config.
 
 Messages to another computer travel over Codex's own remote connection, so the other machine only needs to be connected in Codex. It doesn't need Pigeon, and you don't set up SSH. The cost: you create a relay session in Codex on this Mac, and each relayed message runs one model turn. Setup is covered in the [guide](docs/GUIDE.md#跨电脑设置中继站) (Chinese).
+
+## Channels: watch the work happen
+
+<img src="docs/images/channels.en.png" width="860" alt="Channels: one card per assigned task with a progress bar and the current step; the channel's members on the right">
+
+Each project gets one channel for everything that passes between tools and computers. Every assigned task is a card with a progress bar, and the full message and full reply are both there. Open Steps to see which files the receiving agent read, which commands it ran and what it changed; running tasks refresh every few seconds. Steps are available for Codex on this Mac, DeepSeek Harness and the Antigravity CLI; tasks sent through the Antigravity app or to another computer show progress only. Type @ and a name to assign a task to that agent, or leave the @ out and it goes to the lead.
+
+## Notch panel: no window needed
+
+<p>
+  <img src="docs/images/notch-overview.en.png" width="49%" align="top" alt="Expanded notch panel: three items waiting on you and eight tasks in progress">
+  <img src="docs/images/notch-compose.en.png" width="49%" align="top" alt="Quick assign in the notch: pick a local or remote agent, a model and an effort level">
+</p>
+
+A native panel hangs from the notch and never takes keyboard focus. On screens without a notch it sits centered under the menu bar, and on the newer MacBook Pros with a camera hole, or on an external display, it can float as an Island instead. Collapsed, it shows how many tasks are running and how many are waiting on you. Hover to expand it; it also tells you when a reply comes in.
+
+Press `⌥ Space` (you can record a different shortcut in Settings) for Quick assign: pick an agent, a model and an effort level, type one line, send. If you'd rather not use the notch, turn it off and the same panel opens from the menu bar icon.
+
+## Allow or block
+
+<p align="center">
+  <img src="docs/images/notch-approve.en.png" width="440" alt="Needs you, in the notch: a forward request expanded, with Block and Allow buttons">
+</p>
+
+By default, before a message goes to another computer, Pigeon asks you in the notch: who is sending, to whom, and what. Hover the panel and press Return to allow or Delete to block. Anything that looks like a secret (npm tokens, GitHub tokens, API keys and so on) is flagged, and you can choose Allow masked instead. If you don't answer within 90 seconds, the message isn't sent. When an agent connected through Pigeon MCP, other than the lead, wants to forward a task, that request joins the same queue by default (each agent can be set to send directly, or not at all).
+
+Two more safeguards: a chain of messages between agents stops after a set number of hops (10 by default), so agents can't bounce work back and forth forever, and Pause all holds every outgoing message until you resume.
 
 ## See every change before it's made
 

@@ -36,7 +36,7 @@
   "about.report.tip": "複製 App 版本、外掛版本與系統資訊",
   "about.source": "原始碼",
   "about.source.tip": "GitHub 開源倉庫",
-  "about.tagline": "跨工具、跨電腦協調你的程式設計助手",
+  "about.tagline": "多 agent 協作：主 agent 依你的規則規劃，把工作交給其他 agent",
   "about.version": "版本",
   "act.building": "建置中",
   "act.delegating": "派工中",

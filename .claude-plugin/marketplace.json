@@ -5,8 +5,8 @@
     {
       "name": "pigeon",
       "source": "./plugin",
-      "version": "0.5.0",
-      "description": "Pigeon（信鸽）：让 Claude Code 给 Codex 等 agent 发消息，跨工具也跨电脑；同时把派活过程转发给 Pigeon 应用，并规范交给 Codex 的活。"
+      "version": "0.6.0",
+      "description": "Pigeon（信鸽）：多 agent 协作工具。把你的分派规则带进 Claude Code，让它规划、拆活，再经 Pigeon 把任务交给 Codex 等其他 agent，跨工具也跨电脑；派活过程实时显示在 Pigeon 应用里。"
     }
   ]
 }

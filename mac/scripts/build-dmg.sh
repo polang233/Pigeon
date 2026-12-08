@@ -48,7 +48,7 @@ if [ ! -f "$PLIST" ]; then
   exit 1
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo '0.5.0')"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo '0.6.0')"
 DMG="$BUILD_DIR/Pigeon-$VERSION.dmg"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pigeon-dmg.XXXXXX")"
@@ -90,6 +90,9 @@ if [ "${PIGEON_DMG_PLAIN:-0}" != "1" ]; then
     fi
     if [ -n "$MOUNTED" ] && [ -d "$MOUNTED" ]; then
       VOL="$(basename "$MOUNTED")"
+      # 新版访达在卷里会显示点开头的文件夹，给背景图目录打上隐藏标记
+      chflags hidden "$MOUNTED/.background" 2>/dev/null || true
+      command -v SetFile >/dev/null 2>&1 && SetFile -a V "$MOUNTED/.background" 2>/dev/null || true
       # 最多等 90 秒（第一次要你在弹框里允许控制“访达”）
       OUT="$WORK/layout.txt"
       osascript "$MAC_DIR/scripts/dmg-layout.applescript" "$VOL" "$README_NAME" >"$OUT" 2>&1 &
