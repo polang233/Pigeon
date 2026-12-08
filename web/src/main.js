@@ -32,6 +32,7 @@ import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
 import { initRoute, mountRoute } from './views/route.js';
 import { initConn, mountConn } from './views/conn.js';
+import { initLivebar } from './views/livebar.js';
 
 /* ---------- 谁打开的页面 ---------- */
 const lofts = await probeLive();
@@ -51,7 +52,7 @@ if (chrome) {
 /* ---------- 浏览器里记住的东西：读不到（隐私模式等）就用默认值 ---------- */
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
 const P = live ? 'pigeon' : 'pigeon-demo';
-const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open` };
+const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };
 const looks = s => Object.fromEntries(Object.entries(s || {}).filter(([k]) => LOOKS.includes(k)));
@@ -84,7 +85,7 @@ function relabel(cur, old, fresh) {
   }
   return cur;
 }
-const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open), connOpen: load(KEY.connOpen) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead), connOpen: load(KEY.connOpen) };
+const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) };
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;
 if (live) st.MPQ.state = 'wait';
@@ -134,6 +135,7 @@ if (!live) {
 }
 store.on(['ui.open'], () => save(KEY.open, st.ui.open));
 store.on(['ui.conn.open'], () => save(KEY.connOpen, st.ui.conn.open));
+store.on(['ui.stage.insp'], () => save(KEY.stageInsp, st.ui.stage.insp));
 // 跟随系统时，系统明暗变了也要重画指挥台（场景、连线颜色）
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (st.settings.theme === 'system') store.emit('settings.theme'); });
 
@@ -152,7 +154,7 @@ onKey(e => {
 
 /* ---------- 各页 ---------- */
 const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, settings: mountSettings };
-[initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
+[initStage, initTasks, initChannels, initRoute, initConn, initSettings, initLivebar].forEach(f => f(store));
 mountTooltip();
 mountNav(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的

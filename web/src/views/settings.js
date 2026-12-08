@@ -52,8 +52,8 @@ const live = () => st.mode === 'live';
 
 /* ---------- 小零件 ---------- */
 // 一行：左边名字和一句说明，右边控件
-const row = (label, desc, control) => html`<div class="srow"><div class="sl"><b>${label}</b>${desc ? html`<small>${desc}</small>` : ''}</div><div class="sc">${control}</div></div>`;
-const sec = (title, body, hint) => html`<section class="setsec"><h2>${title}</h2>${hint ? html`<p class="hint">${hint}</p>` : ''}<div class="panel">${body}</div></section>`;
+const row = (label, desc, control) => html`<div class="srow"><div class="sl"><b>${label}</b>${desc ? html`<i class="htip" data-tip="${desc}">${icon('help')}</i>` : ''}</div><div class="sc">${control}</div></div>`;
+const sec = (title, body, hint) => html`<section class="setsec"><h2>${title}${hint ? html`<i class="htip" data-tip="${hint}">${icon('help')}</i>` : ''}</h2><div class="panel">${body}</div></section>`;
 // 页面上的设置（settings.*）的分段选择
 const seg = (key, opts, label) => html`<div class="seg" role="group" aria-label="${label || ''}">${opts.map(([v, l, tip]) => html`<button type="button" data-action="set" data-k="${key}" data-v="${v}" aria-pressed="${bool(st.settings[key] === v)}" ${tip ? html`data-tip="${tip}"` : ''}>${l}</button>`)}</div>`;
 // 应用设置里的开关
@@ -135,8 +135,7 @@ const barsSecHTML = () => {
       <button class="sw" type="button" role="switch" aria-checked="${bool(x.on)}" data-action="bar-on" data-a="${x.a}" aria-label="${t('set.bars.showOf', { name })}"></button>
     </li>`;
   };
-  return html`<section class="setsec" data-part="barsec"><h2>${t('set.bars')}</h2>
-    <p class="hint">${t('set.bars.hint')}</p>
+  return html`<section class="setsec" data-part="barsec"><h2>${t('set.bars')}<i class="htip" data-tip="${t('set.bars.hint')}">${icon('help')}</i></h2>
     <div class="panel"><ol class="barlist">${list.map(rowOf)}</ol>
       <div class="srow bfoot"><div class="sl"><small>${barsDefault(st.settings.bars) ? t('set.bars.isDefault') : t('set.bars.changed')}</small></div><div class="sc"><button type="button" class="ghost sm" data-action="bar-reset" ${barsDefault(st.settings.bars) ? 'disabled' : ''}>${t('common.restoreDefaults')}</button></div></div>
     </div></section>`;
@@ -145,7 +144,7 @@ const notchHTML = () => {
   const S = st.settings, off = S.notch === 'off', ringish = S.light === 'aurora' || S.light === 'pixel';
   const lightTip = LIGHTS.find(([k]) => k === S.light)?.[2] || '';
   return html`
-  <section class="setsec"><h2>${t('set.prev')}</h2><p class="hint">${t('set.prev.hint')}</p><div class="panel">${previewHTML()}</div></section>
+  <section class="setsec"><h2>${t('set.prev')}<i class="htip" data-tip="${t('set.prev.hint')}">${icon('help')}</i></h2><div class="panel">${previewHTML()}</div></section>
   ${sec(t('set.place'), html`
     ${row(t('set.notch'), t('set.notch.tip'), seg('notch', [['on', t('set.notch.on')], ['off', t('set.notch.off')]], t('set.notch')))}
     ${row(t('set.shape'), t('set.shape.tip'), seg('shape', SHAPES, t('set.shape')))}`)}
@@ -225,16 +224,16 @@ const verText = V => [
 const aboutHTML = () => {
   const V = live() ? st.VERSION || st.SETUP?.version || null : null;
   return html`
-  <div class="abhead"><img src="assets/mark.png" alt="" width="56" height="56"><div><h2>Pigeon${lang() === 'en' ? '' : html` <span>${t('about.cnName')}</span>`}</h2>
+  <div class="abhead"><div class="ablogo" aria-hidden="true"><i class="ablogo-g"></i></div><div><h2>Pigeon${lang() === 'en' ? '' : html` <span>${t('about.cnName')}</span>`}</h2>
     <p>${t('about.tagline')}</p></div></div>
   ${sec(t('about.version'), html`${verHTML(V)}
-    ${row(t('about.report'), t('about.report.tip'), html`<button type="button" class="ghost sm" data-action="copy-ver">${t('about.report.copy')}</button>`)}`)}
+    ${row(t('about.report'), t('about.report.tip'), html`<button type="button" class="ghost sm" data-action="copy-ver">${icon('copy')}${t('about.report.copy')}</button>`)}`)}
   ${sec(t('about.project'), html`
     ${row(t('about.source'), t('about.source.tip'), ext(REPO, 'polang233/pigeon'))}
     ${row(t('about.feedback'), t('about.feedback.tip'), ext(REPO + '/issues/new', t('about.feedback.link')))}
     ${row(t('about.changelog'), t('about.changelog.tip'), html`<span class="links">${ext(REPO + '/blob/main/CHANGELOG.md', t('about.changelog'))}${ext(REPO + '/releases', t('about.releases'))}</span>`)}
     ${row(t('about.license'), t('about.license.tip'), ext(REPO + '/blob/main/LICENSE', 'MIT'))}`)}
-  ${sec(t('about.data'), row(t('about.data.where'), t('about.data.where.tip'), html`<button type="button" class="ghost sm" data-action="set-cat" data-cat="data">${t('about.data.go')}</button>`))}
+  ${sec(t('about.data'), row(t('about.data.where'), t('about.data.where.tip'), html`<button type="button" class="ghost sm" data-action="set-cat" data-cat="data">${icon('storage')}${t('about.data.go')}</button>`))}
   ${sec(t('about.credits'), html`<div class="credit-p">${credit()}</div>`)}`;
 };
 

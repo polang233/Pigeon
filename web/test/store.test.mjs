@@ -325,26 +325,36 @@ test('演示里接入页的 agent 设置：改的是页面上的设置，统一 
   assert.equal(st.ui.conn.um, 'all');
 });
 
-test('接入页：agent 卡片、设备卡片和检查清单默认收起，展开状态可恢复且刷新数据不丢失', () => {
+test('接入页与指挥台：折叠状态默认收起，展开状态可恢复且刷新数据不丢失', () => {
   const s0 = fresh();
-  assert.deepEqual(s0.state.ui.conn.open, { ag: {}, dev: {}, setup: false });
+  assert.deepEqual(s0.state.ui.conn.open, { ag: {}, dev: {}, setup: false, storage: false, chg: false });
+  assert.equal(s0.state.ui.stage.insp, true);
   const got = [];
   s0.on(['ui.conn.open'], () => got.push(structuredClone(s0.state.ui.conn.open)));
   s0.toggleConnAg('codex');
   s0.toggleConnDev('mac');
   s0.toggleConnSetup();
+  s0.toggleConnStorage();
+  s0.toggleConnChg();
+  s0.toggleStageInsp();
   s0.flush();
-  assert.deepEqual(s0.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true });
+  assert.deepEqual(s0.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true, storage: true, chg: true });
+  assert.equal(s0.state.ui.stage.insp, false);
   assert.equal(got.length, 1);
   // 数据刷新（afterData）不把展开的卡片收回去
   s0.afterData();
-  assert.deepEqual(s0.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true });
+  assert.deepEqual(s0.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true, storage: true, chg: true });
   // 用存下来的状态重建 store，保持展开
-  const s1 = fresh({ connOpen: s0.state.ui.conn.open });
-  assert.deepEqual(s1.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true });
+  const s1 = fresh({ connOpen: s0.state.ui.conn.open, stageInsp: s0.state.ui.stage.insp });
+  assert.deepEqual(s1.state.ui.conn.open, { ag: { codex: true }, dev: { mac: true }, setup: true, storage: true, chg: true });
+  assert.equal(s1.state.ui.stage.insp, false);
   s1.toggleConnAg('codex');
   s1.toggleConnSetup(false);
-  assert.deepEqual(s1.state.ui.conn.open, { ag: {}, dev: { mac: true }, setup: false });
+  s1.toggleConnStorage(false);
+  s1.toggleConnChg(false);
+  s1.toggleStageInsp(true);
+  assert.deepEqual(s1.state.ui.conn.open, { ag: {}, dev: { mac: true }, setup: false, storage: false, chg: false });
+  assert.equal(s1.state.ui.stage.insp, true);
 });
 
 test('多个指挥：toggleLead 可同时勾选多个指挥，迁移旧的单个 lead 设置', () => {

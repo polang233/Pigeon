@@ -24,8 +24,13 @@ export function mountNav(store) {
   const draw = () => { patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${v === 'tasks' && st.Q.length ? t('nav.tasks.waiting', { name: l, n: st.Q.length }) : l}" ${st.ui.view === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}</button>`)}`); move(); };
   const foot = () => {
     const p = $('#side-note');
-    p.textContent = st.mode === 'live' ? (st.link === false ? t('nav.foot.lost') : t('nav.foot.live'))
+    const full = st.mode === 'live' ? (st.link === false ? t('nav.foot.lost') : t('nav.foot.live'))
       : st.MPQ.state === 'live' ? t('nav.foot.demoMagpie') : t('nav.foot.demo');
+    const short = st.mode === 'live' ? (st.link === false ? t('nav.foot.lostShort') : t('nav.foot.liveShort'))
+      : st.MPQ.state === 'live' ? t('nav.foot.demoMagpieShort') : t('nav.foot.demoShort');
+    p.dataset.tip = full;
+    p.dataset.tipSide = 'right';
+    patch(p, html`<i class="fdot" aria-hidden="true"></i><span>${short}</span>`);
     p.classList.toggle('warn', st.mode === 'live' && st.link === false);
   };
   store.on(['ui.view', 'Q', 'lang'], draw);

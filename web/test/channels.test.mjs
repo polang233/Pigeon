@@ -1,7 +1,7 @@
 // 项目频道：按目录名把对话和任务归成频道、消息流的先后、@ 的候选、没 @ 时交给谁
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { baseName, projectKey, channelsOf, streamOf, mentionsOf, mentionAt, targetsOf, taskChan, LOOSE, afterSend, draftSync, clearsSent } from '../src/core/channels.js';
+import { baseName, projectKey, channelsOf, streamOf, mentionsOf, mentionAt, targetsOf, taskChan, LOOSE, afterSend, draftSync, clearsSent, activeRelaysOf } from '../src/core/channels.js';
 import { freshState, rehome } from './helpers.mjs';
 import { by } from '../src/core/names.js';
 
@@ -223,4 +223,35 @@ test('发完清输入框：框里还是发出去的那段字才清，又改过�
   assert.ok(clearsSent('  跑一下\n', '跑一下'));
   assert.ok(!clearsSent('跑一下，再看看', '跑一下'));
   assert.ok(!clearsSent('', ''));
+});
+
+test('实时交接状态条（activeRelaysOf）：列出正在做的任务、优先取过程最新步骤、带回信去向和刚完成窗口', () => {
+  const st = freshState();
+  const chs = channelsOf(st);
+  const p = chs.find(c => c.key === 'pigeon');
+  const now = 1_700_000_000_000;
+  const boss = by(st, 's1');
+  const dsh = st.S.find(s => s.agent === 'dsh' && !s.parent);
+  const codex = st.S.find(s => s.agent === 'codex' && !s.parent);
+  const s = {
+    ...st,
+    S: st.S.map(x => (x.id === dsh.id ? { ...x, state: 'run', note: 'Bash' } : x)),
+    T: [
+      { id: 't-run', from: boss.id, to: dsh.id, title: '跑测试', state: 'delivered', created: now - 5000 },
+      { id: 't-ask', from: 'you', to: codex.id, title: '跨设备确认', state: 'asking', created: now - 2000 },
+      { id: 't-recent', from: boss.id, to: codex.id, title: '刚完成', state: 'home', created: now - 12000, ended: now - 2000 },
+      { id: 't-old', from: boss.id, to: codex.id, title: '很久前完成', state: 'home', created: now - 30000, ended: now - 20000 },
+      { id: 't-reply', kind: '回信', from: dsh.id, to: boss.id, title: '纯回信', state: 'home', created: now - 1000, ended: now - 500 },
+    ],
+  };
+  const ch = { ...p, tasks: ['t-run', 't-recent', 't-old', 't-reply'] };
+  const all = activeRelaysOf(s, { trail: { 't-run': { steps: [{ text: '正在执行 npm test' }] } }, now, recentMs: 8000 });
+  assert.deepEqual(all.map(r => r.t.id), ['t-ask', 't-run', 't-recent'], '正在做的按最新优先，刚完成的在后，过期和纯回信不列入');
+  assert.equal(all.find(r => r.t.id === 't-run').doing, '正在执行 npm test');
+  assert.equal(all.find(r => r.t.id === 't-run').boss, boss);
+  assert.equal(all.find(r => r.t.id === 't-ask').boss, null, '你发起的任务 boss 为 null');
+  // 没过程时回退到 worker 当前工具动作（doingOf）
+  const fallback = activeRelaysOf(s, { ch, now, recentMs: 8000 });
+  assert.deepEqual(fallback.map(r => r.t.id), ['t-run', 't-recent'], '传 ch 时只保留该频道任务');
+  assert.equal(fallback[0].doing, '在跑命令', '没有 trail 时回退到 worker 的工具状态');
 });

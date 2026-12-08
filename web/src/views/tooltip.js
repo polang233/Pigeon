@@ -28,4 +28,6 @@ export function mountTooltip() {
   // 键盘聚焦到带小说明的元素上时也出来
   document.addEventListener('focusin', e => { if (e.target.matches?.(SEL) && e.target.matches(':focus-visible')) showTip(e.target); });
   document.addEventListener('focusout', e => { if (e.target === cur) showTip(null); });
+  // 点了之后按钮的说明可能变了（展开 / 收起），重画完再读一遍
+  document.addEventListener('click', () => setTimeout(() => { if (cur) showTip(cur.isConnected ? cur : null); }, 60));
 }

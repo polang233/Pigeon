@@ -34,7 +34,7 @@ const mpKey = () => { const k = ui.conn.mp, i = k.lastIndexOf(':'); return { d: 
 const lb = (label, tip) => html`<span class="lb" ${tip ? html`data-tip="${tip}"` : ''}>${label}</span>`;
 // 开关：data 是要带的参数，比如 { dev, a } 写成 data-dev、data-a
 const sw = (on, action, label, data = {}, dis = false) => html`<button class="sw" type="button" role="switch" aria-checked="${bool(on)}" data-action="${action}" ${Object.entries(data).map(([k, v]) => html`data-${k}="${v}" `)}aria-label="${label}" ${dis ? raw('disabled') : ''}></button>`;
-const cmdBox = cmd => html`<span class="cmdbox"><code>${cmd}</code><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${cmd}">${t('common.copy')}</button></span>`;
+const cmdBox = cmd => html`<span class="cmdbox"><code>${cmd}</code><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${cmd}">${icon('copy')}${t('common.copy')}</button></span>`;
 
 /* ---------- 默认模型：点设备一行里的模型，在下面展开 ---------- */
 function mpanelHTML(c) {
@@ -42,11 +42,10 @@ function mpanelHTML(c) {
   const chip = (m, label, cls = '', tip = '') => html`<button class="mchip ${cls}" type="button" data-action="conn-model" data-m="${m}" aria-pressed="${bool(m === c.model)}" ${tip ? html`data-tip="${tip}"` : ''}>${label}</button>`;
   // 自己填的模型名：带一个去掉的小叉
   const own = m => html`<span class="mown">${chip(m, m, 'own', t('conn.model.ownTip'))}<button class="mx" type="button" data-action="conn-model-rm" data-m="${m}" aria-label="${t('conn.model.remove', { model: m })}">${icon('x')}</button></span>`;
-  return html`<div class="mpanel"><span class="lb">${t('common.model')}</span><span class="mpick">${live() ? chip('', t('conn.model.agentDefault', { name: AG[c.a].name }), '', t('conn.model.agentDefaultTip')) : ''}${list.map(([m, , label]) => chip(m, label || m))}${mine.map(own)}${live() && !list.length && !mine.length ? html`<span class="none">${t('conn.model.none')}</span>` : ''}</span>
+  return html`<div class="mpanel"><span class="lb">${t('common.model')}<i class="htip" data-tip="${t('conn.model.note')}">${icon('help')}</i></span><span class="mpick">${live() ? chip('', t('conn.model.agentDefault', { name: AG[c.a].name }), '', t('conn.model.agentDefaultTip')) : ''}${list.map(([m, , label]) => chip(m, label || m))}${mine.map(own)}${live() && !list.length && !mine.length ? html`<span class="none">${t('conn.model.none')}</span>` : ''}</span>
     <span class="lb" data-tip="${remote ? t('conn.model.customTipRemote') : t('conn.model.customTip')}">${t('conn.model.custom')}</span><span><input class="txtin" data-action="conn-model-add" placeholder="${remote ? t('conn.model.customPhRemote') : t('conn.model.customPh')}" maxlength="80" autocomplete="off" spellcheck="false" aria-label="${t('conn.model.customAria')}"></span>
     ${st.MAGPIE.on ? html`<span class="lb" data-tip="${t('conn.model.magpieTip')}">magpie</span><span class="mpick">${st.MAGPIE.groups.map(([m, tip]) => chip(m, m, 'mg', tip))}</span>` : ''}
-    <span class="lb">${t('compose.effort')}</span><span>${grp ? html`<span class="none">${t('conn.model.byMagpie')}</span>` : !c.model && live() ? html`<span class="none">${t('conn.model.byAgent', { name: AG[c.a].name })}</span>` : thinkPick(levelsOf(st, c.a, c.model), c.think, 'conn-think')}</span>
-    <span></span><small class="mut">${t('conn.model.note')}</small></div>`;
+    <span class="lb">${t('compose.effort')}</span><span>${grp ? html`<span class="none">${t('conn.model.byMagpie')}</span>` : !c.model && live() ? html`<span class="none">${t('conn.model.byAgent', { name: AG[c.a].name })}</span>` : thinkPick(levelsOf(st, c.a, c.model), c.think, 'conn-think')}</span></div>`;
 }
 
 /* ---------- 接入方式：每个 agent 自己的几种接法 ---------- */
@@ -302,52 +301,82 @@ function storageSectionHTML() {
   const movingText = prog && prog.total > 0 ? t('conn.storage.movingProgress', { done: prog.done, total: prog.total }) : t('conn.storage.moving');
   const moveLabel = moving ? movingText : backToDefault ? t('conn.storage.moveDefault') : t('conn.storage.moveHere');
   const canMove = !moving && !im && !S.envOverride && !S.volumeUnmounted && (draft.trim() !== cfgDataDir);
-  return html`<div data-part="storage"><div class="panel storage-sec">
-    <div class="cpanel howblock">
-      ${im ? html`<div class="stwarn" role="alert">
-        <p class="bad">${t('conn.storage.interrupted', { from: im.fromDisplay || im.from || '—', to: im.toDisplay || im.to || '—', reason: im.reason || '' })}</p>
-        <div class="stwarn-act">
-          <button class="btn sm" type="button" data-action="storage-recover" ${moving || recovering ? raw('disabled') : ''}>${recovering ? t('conn.storage.recovering') : t('conn.storage.retryRecoverBtn')}</button>
-          <button class="ghost sm" type="button" data-action="storage-abandon" ${moving || recovering ? raw('disabled') : ''}>${t('conn.storage.abandonMoveBtn')}</button>
-          <small class="mut">${t('conn.storage.abandonNote')}</small>
-        </div>
-      </div>` : ''}
-      ${storageAbandonResHTML(ui.conn.storageAbandonRes)}
-      ${S.volumeUnmounted ? html`<div class="stwarn" role="alert">
-        <p class="bad">${t('conn.storage.volumeUnmounted', { volume: S.volume || '', dir: S.dataDirDisplay })}</p>
-        <div class="stwarn-act">
-          <button class="btn sm" type="button" data-action="storage-reset-default" ${moving || !!im ? raw('disabled') : ''}>${t('conn.storage.resetDefaultBtn')}</button>
-          <small class="mut">${t('conn.storage.resetDefaultNote', { volume: S.volume || '' })}</small>
-        </div>
-      </div>` : ''}
-      ${S.legacyPending ? html`<div class="stwarn" role="status">
-        <p class="mut">${t('conn.storage.legacyPending', { oldDir: S.legacyPending.display, newDir: S.legacyPending.targetDisplay })}</p>
-      </div>` : ''}
-      ${S.legacyDirRemaining ? html`<div class="stwarn" role="alert">
-        <p class="bad">${t('conn.storage.legacyRemaining', { oldDir: S.legacyDirRemaining.display, newDir: S.legacyDirRemaining.targetDisplay })}</p>
-      </div>` : ''}
-      ${Array.isArray(S.legacyPathRefs) && S.legacyPathRefs.length && !S.legacyPending ? html`<div class="stwarn" role="alert">
-        <p class="bad">${t('conn.storage.legacyPathRefs', { files: [...new Set(S.legacyPathRefs.map(r => r.file))].join(t('common.listSep')), dir: S.entryDirDisplay || S.defaultDataDirDisplay || '~/.config/pigeon' })}</p>
-      </div>` : ''}
-      <h4>${t('conn.storage.files')}</h4>
-      <div class="stfiles">${items.map(storageRowHTML)}</div>
-      <small class="mut stentry">${t('conn.storage.entryNote', { mcp: S.wrapper || '~/.config/pigeon/pigeon-mcp', hook: S.hookScript || '~/.config/pigeon/codex-hook.sh', dshPatch: S.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml' })}</small>
-      <h4>${t('conn.storage.settings')}</h4>
-      ${lb(t('conn.storage.dataDir'), t('conn.storage.dataDirTip'))}
-      <span class="stcol">
-        <span class="stmove">
-          <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.config/pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving || !!im ? raw('disabled') : ''}>
-          <button class="btn sm" type="button" data-action="storage-move" ${canMove ? '' : raw('disabled')}>${moveLabel}</button>
-        </span>
-        ${moving ? html`<small class="mut" role="status">${movingText}</small>` : ''}
-        ${S.envOverride ? html`<small class="bad">${t('conn.storage.envOverride', { dir: S.dataDirDisplay })}</small>` : ''}
-        ${storageErrHTML(ui.conn.storageMoveErr)}
-        <small class="mut">${t('conn.storage.dataDirNote')}</small>
-      </span>
-      ${numOf('storage.keepDays', t('conn.storage.keepDays'), cfgKeep, 1, 365, t('conn.storage.unitDay'), t('conn.storage.keepDaysTip'))}
-      ${textOf('storage.tmpDir', t('conn.storage.tmpDir'), cfgTmpDir, '', `${S.dataDirDisplay || '~/.config/pigeon'}/tmp`, t('conn.storage.tmpDirTip'))}
+  const totalBytes = items.reduce((sum, it) => sum + (Number(it.size) || 0), 0);
+  const forceOpen = !!(moving || ui.conn.storageMoveErr || im || S.volumeUnmounted);
+  const open = !!ui.conn.open?.storage || forceOpen;
+  const entryTip = t('conn.storage.entryNote', { mcp: S.wrapper || '~/.config/pigeon/pigeon-mcp', hook: S.hookScript || '~/.config/pigeon/codex-hook.sh', dshPatch: S.dshPatch || '~/.config/pigeon/dsh-mcp.patch.yml' });
+  return html`<section class="foldsec ${open ? 'open' : 'fold'}" id="sec-storage" data-part="storage">
+    <div class="foldsec-h">
+      <button type="button" class="foldsec-main" data-action="storage-toggle" aria-expanded="${bool(open)}">
+        ${icon('storage')}<h2>${t('conn.storage.files')}</h2>
+        <span class="foldsec-meta mut mono">${S.dataDirDisplay || '~/.config/pigeon'}</span>
+        ${totalBytes > 0 ? html`<span class="chip2 num">${fmtBytes(totalBytes)}</span>` : ''}
+        ${im || S.volumeUnmounted ? html`<span class="sdot err"></span>` : ''}
+        <span class="sp"></span>
+        ${icon(open ? 'up' : 'down')}
+      </button>
+      <i class="htip" data-tip="${entryTip}">${icon('help')}</i>
     </div>
-  </div></div>`;
+    ${open ? html`<div class="foldsec-body"><div class="panel storage-sec">
+      <div class="cpanel howblock">
+        ${im ? html`<div class="stwarn" role="alert">
+          <p class="bad">${t('conn.storage.interrupted', { from: im.fromDisplay || im.from || '—', to: im.toDisplay || im.to || '—', reason: im.reason || '' })}</p>
+          <div class="stwarn-act">
+            <button class="btn sm" type="button" data-action="storage-recover" ${moving || recovering ? raw('disabled') : ''}>${recovering ? t('conn.storage.recovering') : t('conn.storage.retryRecoverBtn')}</button>
+            <button class="ghost sm" type="button" data-action="storage-abandon" ${moving || recovering ? raw('disabled') : ''}>${t('conn.storage.abandonMoveBtn')}</button>
+            <small class="mut">${t('conn.storage.abandonNote')}</small>
+          </div>
+        </div>` : ''}
+        ${storageAbandonResHTML(ui.conn.storageAbandonRes)}
+        ${S.volumeUnmounted ? html`<div class="stwarn" role="alert">
+          <p class="bad">${t('conn.storage.volumeUnmounted', { volume: S.volume || '', dir: S.dataDirDisplay })}</p>
+          <div class="stwarn-act">
+            <button class="btn sm" type="button" data-action="storage-reset-default" ${moving || !!im ? raw('disabled') : ''}>${t('conn.storage.resetDefaultBtn')}</button>
+            <small class="mut">${t('conn.storage.resetDefaultNote', { volume: S.volume || '' })}</small>
+          </div>
+        </div>` : ''}
+        ${S.legacyPending ? html`<div class="stwarn" role="status">
+          <p class="mut">${t('conn.storage.legacyPending', { oldDir: S.legacyPending.display, newDir: S.legacyPending.targetDisplay })}</p>
+        </div>` : ''}
+        ${S.legacyDirRemaining ? html`<div class="stwarn" role="alert">
+          <p class="bad">${t('conn.storage.legacyRemaining', { oldDir: S.legacyDirRemaining.display, newDir: S.legacyDirRemaining.targetDisplay })}</p>
+        </div>` : ''}
+        ${Array.isArray(S.legacyPathRefs) && S.legacyPathRefs.length && !S.legacyPending ? html`<div class="stwarn" role="alert">
+          <p class="bad">${t('conn.storage.legacyPathRefs', { files: [...new Set(S.legacyPathRefs.map(r => r.file))].join(t('common.listSep')), dir: S.entryDirDisplay || S.defaultDataDirDisplay || '~/.config/pigeon' })}</p>
+        </div>` : ''}
+        <div class="stfiles">${items.map(storageRowHTML)}</div>
+        <h4>${t('conn.storage.settings')}</h4>
+        ${lb(t('conn.storage.dataDir'), `${t('conn.storage.dataDirTip')} · ${t('conn.storage.dataDirNote')}`)}
+        <span class="stcol">
+          <span class="stmove">
+            <input class="txtin" data-action="storage-datadir-input" value="${draft}" placeholder="${S.defaultDataDirDisplay || '~/.config/pigeon'}" autocomplete="off" spellcheck="false" aria-label="${t('conn.storage.dataDir')}" ${S.envOverride || moving || !!im ? raw('disabled') : ''}>
+            <button class="btn sm" type="button" data-action="storage-move" ${canMove ? '' : raw('disabled')}>${moveLabel}</button>
+          </span>
+          ${moving ? html`<small class="mut" role="status">${movingText}</small>` : ''}
+          ${S.envOverride ? html`<small class="bad">${t('conn.storage.envOverride', { dir: S.dataDirDisplay })}</small>` : ''}
+          ${storageErrHTML(ui.conn.storageMoveErr)}
+        </span>
+        ${numOf('storage.keepDays', t('conn.storage.keepDays'), cfgKeep, 1, 365, t('conn.storage.unitDay'), t('conn.storage.keepDaysTip'))}
+        ${textOf('storage.tmpDir', t('conn.storage.tmpDir'), cfgTmpDir, '', `${S.dataDirDisplay || '~/.config/pigeon'}/tmp`, t('conn.storage.tmpDirTip'))}
+      </div>
+    </div></div>` : ''}
+  </section>`;
+}
+function chgSectionHTML() {
+  const C = st.CHG, list = C?.list || [], open = !!ui.conn.open?.chg;
+  const cliTip = t('changes.note', { dir: `${st.STORAGE?.dataDirDisplay || '~/.config/pigeon'}/changes`, list: 'pigeon changes', show: `pigeon changes show <${t('changes.idArg')}>`, restore: `pigeon changes restore <${t('changes.idArg')}>` });
+  return html`<section class="foldsec ${open ? 'open' : 'fold'}" id="sec-chg" data-part="chg">
+    <div class="foldsec-h">
+      <button type="button" class="foldsec-main" data-action="chg-toggle" aria-expanded="${bool(open)}">
+        ${icon('history')}<h2>${t('conn.chg.title')}</h2>
+        ${C?.list ? html`<span class="chip2 num">${t('conn.chg.count', { n: list.length })}</span>` : ''}
+        <span class="sp"></span>
+        ${icon(open ? 'up' : 'down')}
+      </button>
+      <i class="htip" data-tip="${cliTip}">${icon('help')}</i>
+    </div>
+    ${open ? html`<div class="foldsec-body">${changesHTML()}</div>` : ''}
+  </section>`;
 }
 
 /* ---------- 接入 agent ---------- */
@@ -397,7 +426,7 @@ function agentCardHTML(a) {
       ${home ? waysHTML(a, home) : ''}
       <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
       ${run && open ? runHTML(a) : ''}
-      ${howBlockHTML(a)}
+      <details class="howfold"><summary>${icon('plug')}<span>${t('conn.how.title')}</span><span class="sp"></span>${icon('down')}</summary>${howBlockHTML(a)}</details>
     </div>` : ''}
   </section>`;
 }
@@ -437,8 +466,7 @@ function leadChipsHTML() {
   </span>`;
 }
 function leadHTML() {
-  return html`<div class="panel leadrow"><div class="leadpick"><b>${t('stage.leader')}</b>${leadChipsHTML()}</div>
-    <small class="mut">${t('conn.lead.note')}</small></div>`;
+  return html`<div class="panel leadrow"><div class="leadpick"><b>${t('stage.leader')}<i class="htip" data-tip="${t('conn.lead.note')}">${icon('help')}</i></b>${leadChipsHTML()}</div></div>`;
 }
 // 添加了的才有卡片（顺序照描述里的，自己接的排最后）；有远程设备上的 agent（经 Codex 带起）也照旧列。
 // 还没有 agent 列表时（旧版应用、还没读到）照旧按检测到的列
@@ -467,9 +495,8 @@ const effortZh = e => (e ? t('conn.relay.effort', { effort: (TH[e] || [e])[0] })
 // 正在用的那条：模型、思考强度、上一轮读了多少；太大了提醒换
 function relayNow(r, warnAt) {
   const big = r.context != null && r.context > warnAt;
-  return html`<span class="lb">${t('conn.relay.now')}</span><span class="rnow"><b>${r.title || r.id.slice(0, 8)}</b><span class="mono mut">${[r.model || t('conn.modelUnknown'), effortZh(r.effort)].filter(Boolean).join(' · ')}</span><span class="${big ? 'bad' : 'mut'}" data-tip="${t('conn.relay.sizeTip')}">${r.context == null ? t('conn.relay.sizeUnknown') : r.window ? t('conn.relay.sizeWin', { tokens: kTok(r.context), window: kTok(r.window) }) : t('conn.relay.size', { tokens: kTok(r.context) })}</span><button class="ghost sm" type="button" data-action="relay-open" data-id="${r.id}">${icon('jump')}${t('conn.run.codex.open')}</button></span>
-    <span></span>${big ? html`<p class="rwarn">${t('conn.relay.tooBig')}</p>`
-      : html`<small class="mut">${t('conn.relay.modelNote')}</small>`}`;
+  return html`<span class="lb">${t('conn.relay.now')}<i class="htip" data-tip="${t('conn.relay.modelNote')}">${icon('help')}</i></span><span class="rnow"><b>${r.title || r.id.slice(0, 8)}</b><span class="mono mut">${[r.model || t('conn.modelUnknown'), effortZh(r.effort)].filter(Boolean).join(' · ')}</span><span class="${big ? 'bad' : 'mut'}" data-tip="${t('conn.relay.sizeTip')}">${r.context == null ? t('conn.relay.sizeUnknown') : r.window ? t('conn.relay.sizeWin', { tokens: kTok(r.context), window: kTok(r.window) }) : t('conn.relay.size', { tokens: kTok(r.context) })}</span><button class="ghost sm" type="button" data-action="relay-open" data-id="${r.id}">${icon('jump')}${t('conn.run.codex.open')}</button></span>
+    ${big ? html`<span></span><p class="rwarn">${t('conn.relay.tooBig')}</p>` : ''}`;
 }
 function relayOld(r) {
   const used = r.shared || (r.hosts || []).length, del = ui.conn.rdel === r.id;
@@ -620,9 +647,9 @@ function usageHTML() {
   const U = st.USAGE, per = ui.conn.up || 'week', met = ui.conn.um || 'all', R = usageShare(U, per, met);
   const seg = (k, map, cur) => html`<span class="seg" role="group" aria-label="${k === 'up' ? t('conn.usage.period') : t('conn.usage.metric')}">${Object.entries(map).map(([v, l]) => html`<button type="button" data-action="use-set" data-k="${k}" data-v="${v}" aria-pressed="${bool(cur === v)}">${l}</button>`)}</span>`;
   const src = live()
-    ? fill(t('conn.usage.srcLive'), { path: html`<code>~/Library/Application Support/Pigeon/usage.json</code>` })
+    ? t('conn.usage.srcLive', { path: '~/Library/Application Support/Pigeon/usage.json' })
     : t('conn.usage.srcDemo');
-  const head = html`<div class="sechead"><h2 id="sec-use">${t('conn.usage.title')}</h2><span class="sp"></span>${seg('up', PERIOD, per)}${seg('um', METRIC, met)}</div>`;
+  const head = html`<div class="sechead"><h2 id="sec-use">${t('conn.usage.title')}<i class="htip" data-tip="${src}">${icon('help')}</i></h2><span class="sp"></span>${seg('up', PERIOD, per)}${seg('um', METRIC, met)}</div>`;
   let body;
   if (!R) body = html`<p class="uempty">${t('conn.usage.none')}</p>`;
   else if (!R.total) body = html`<p class="uempty">${per === 'today' ? fill(t('conn.usage.emptyToday', { period: PERIOD[per] }), { btn: html`<button class="ghost sm" type="button" data-action="use-set" data-k="up" data-v="week">${t('conn.usage.seeWeek')}</button>` }) : t('conn.usage.empty', { period: PERIOD[per] })}</p>`;
@@ -634,7 +661,7 @@ function usageHTML() {
       <div class="urows">${R.rows.map(r => html`<div class="urow" data-tip="${tip(r)}"><span class="g">${r.a ? brand(r.a) : ''}</span><span class="uname"><b>${r.name}</b><small class="mono mut">${r.model || t('conn.modelUnknown')}</small></span>
         <span class="utrack"><i class="${r.k === 'subagent' ? 'sub' : ''}" style="width:${Math.max(1, (r.n / R.rows[0].n) * 100)}%;--c:${color(r)}"></i></span><span class="num utok">${fmtTokens(r.n)}</span><span class="num upct">${r.pct}%</span></div>`)}</div>`;
   }
-  return html`<div data-part="usage">${head}<div class="panel ushare">${body}<p class="usrc">${src}</p></div></div>`;
+  return html`<div data-part="usage">${head}<div class="panel ushare">${body}</div></div>`;
 }
 
 /* ---------- 移除设备：先在页内确认，写清会一起去掉多少；指挥在那台上时不让删 ---------- */
@@ -644,7 +671,7 @@ function rmHTML() {
   const imp = removalImpact(st, d);
   return html`<div data-part="rm"><div class="scrim" data-action="rm-cancel"></div>
     <div class="sheet confirm" role="alertdialog" aria-label="${t('conn.rm.aria', { name: D.name })}" aria-describedby="rm-desc">
-      <div class="sheet-head"><h2>${t('conn.rm.title', { name: D.name })}</h2><span class="sp"></span><button class="x" type="button" data-action="rm-cancel" aria-label="${t('menu.close')}">×</button></div>
+      <div class="sheet-head"><h2>${t('conn.rm.title', { name: D.name })}</h2><span class="sp"></span><button class="x" type="button" data-action="rm-cancel" aria-label="${t('menu.close')}">${icon('x')}</button></div>
       <div class="sheet-body"><p id="rm-desc">${imp.isLead
         ? t('conn.rm.isLead', { name: leadsOf(st).filter(l => l.dev === d).map(l => nameOf(st, `${l.agent}@${l.dev}`)).join(t('common.listSep')) })
         : fill(t(live() ? 'conn.rm.live' : 'conn.rm.demo'), { sessions: html`<b>${fmtNum(imp.sessions)}</b>`, tasks: html`<b>${fmtNum(imp.tasks)}</b>`, queue: html`<b>${fmtNum(imp.queue)}</b>` })}</p></div>
@@ -708,7 +735,7 @@ function sheetHTML() {
   const step = sh.step;
   return html`<div data-part="sheet"><div class="scrim" data-action="closesheet"></div>
     <div class="sheet" role="dialog" aria-label="${t('common.addDevice')}">
-      <div class="sheet-head"><h2>${t('common.addDevice')}</h2><span class="dots"><i class="${step === 1 ? 'on' : ''}"></i><i class="${step === 2 ? 'on' : ''}"></i></span><span class="sp"></span><button class="x" type="button" data-action="closesheet" aria-label="${t('menu.close')}">×</button></div>
+      <div class="sheet-head"><h2>${t('common.addDevice')}</h2><span class="dots"><i class="${step === 1 ? 'on' : ''}"></i><i class="${step === 2 ? 'on' : ''}"></i></span><span class="sp"></span><button class="x" type="button" data-action="closesheet" aria-label="${t('menu.close')}">${icon('x')}</button></div>
       <div class="sheet-body step-${step}">
         ${step === 1 ? html`<h3>${t('conn.sheet.how')}</h3><div class="opts">${opts}</div>` : step2}
       </div>
@@ -727,15 +754,13 @@ export function mountConn(main) {
       <div data-part="agents"></div>
       <div data-part="devs"></div>
       ${live() ? html`<div data-part="setup"></div>` : ''}
-      <h2 id="sec-storage">${t('conn.storage.files')}</h2>
       <div data-part="storage"></div>
-      <h2 id="sec-chg">${t('conn.chg.title')}</h2>
       <div data-part="chg"></div>
       <h2 id="sec-rules">${t('conn.rules2')}</h2>
       <div data-part="rules2"></div>
       <div data-part="usage"></div>
     </div><div data-part="sheet"></div><div data-part="rm"></div><div data-part="agsheet"></div>`);
-  const chg = () => part(main, 'chg', changesHTML());
+  const chg = () => part(main, 'chg', chgSectionHTML());
   const agsheet = () => part(main, 'agsheet', addSheetHTML());
   if (!st.AGS) store.reloadAgents?.();
   part(main, 'head', headHTML()); agents(); devs(); if (live()) setup(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
@@ -746,8 +771,8 @@ export function mountConn(main) {
     // 确认框打开时把焦点放到主按钮上
     store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], ch => { part(main, 'rm', rmHTML()); if (store.touched(ch, 'ui.conn.rm')) $('[data-focus="rm-ok"]', main)?.focus(); }),
     store.on(['DEV', 'paused', 'SUB', 'ui.conn.plan', 'ui.conn.mp', 'ui.conn.open', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP', 'STORAGE'], agents),
-    store.on(['STORAGE', 'SRV', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr', 'ui.conn.recoveringStorage', 'ui.conn.storageAbandonRes'], storage),
-    store.on(['CHG', 'ui.conn.chg', 'DEV', 'STORAGE'], chg),
+    store.on(['STORAGE', 'SRV', 'ui.conn.open', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr', 'ui.conn.recoveringStorage', 'ui.conn.storageAbandonRes'], storage),
+    store.on(['CHG', 'ui.conn.chg', 'ui.conn.open', 'DEV', 'STORAGE'], chg),
     store.on(['ui.conn.add', 'DEV'], agsheet),
     store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
     store.on(['SETUP', 'HOOKS', 'S', 'DEV', 'lead', 'ui.conn.open'], () => { if (live()) setup(); }),
@@ -772,11 +797,18 @@ export function initConn(s) {
     adddev: () => { store.openSheet(); if (ui.view !== 'conn') store.setView('conn'); },
     'refresh-local': () => after(store.refreshLocal().then(async msg => { if (ui.conn.dp || ui.conn.sheet) await store.loadRelay(); return msg; }), msg => { if (msg) toast(msg); }),
     'setup-toggle': () => store.toggleConnSetup(),
+    'storage-toggle': () => store.toggleConnStorage(),
+    'chg-toggle': () => store.toggleConnChg(),
     'ag-card-toggle': ({ d }) => store.toggleConnAg(d.a),
     'dev-card-toggle': ({ d }) => { const willOpen = !ui.conn.open?.dev?.[d.dev]; store.toggleConnDev(d.dev); if (willOpen && d.dev !== st.home) store.loadRelay?.(); },
     'setup-cx-hooks': () => after(store.setCodexHooks(true), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksFail'))),
     'copy-cmd': ({ d }) => { navigator.clipboard?.writeText(d.v || '').then(() => toast(t('conn.toast.copied')), () => toast(t('conn.toast.copyManual'))); },
-    'conn-jump': ({ d }) => { const el = document.getElementById(d.v); if (el) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); },
+    'conn-jump': ({ d }) => {
+      if (d.v === 'sec-storage') { store.toggleConnStorage(true); store.flush(); }
+      if (d.v === 'sec-chg') { store.toggleConnChg(true); store.flush(); }
+      const el = document.getElementById(d.v);
+      if (el) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    },
     'ag-jump': ({ d }) => { store.toggleConnAg(d.a, true); store.flush(); flash(document.getElementById(`ag-${d.a}`)); },
     'use-set': ({ d }) => store.set(`ui.conn.${d.k}`, d.v),
     closesheet: () => store.closeSheet(),

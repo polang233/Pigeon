@@ -14,11 +14,12 @@
 import { html, raw, bool, fill } from '../html.js';
 import { t, fmtNum } from '../i18n.js';
 import { svg, IC, icon, Brand, brand } from '../icons.js';
-import { $, $$, patch, part, reduce } from '../dom.js';
+import { $, $$, patch, part, mpart, reduce } from '../dom.js';
 import { whileVisible } from '../visible.js';
 import { AG, ST, TS, TH, ACT, LIVE, SHORT } from '../core/labels.js';
 import { by, cross, kids, worst, shortDev, jumpLabel, isPaused, isYou, isLead, canLead, canTake, online } from '../core/names.js';
 import { pagesOf, stateOf, parentOf, edgeOf, routesOf, routeOf, modelOf, poseOf, pageSessions, events, leadSessions, waitingOn } from '../core/pages.js';
+import { activeRelaysOf } from '../core/channels.js';
 import { zoomOf, gridOf, leavesOf, placeCells, cellXY, edgePath, routePath, cellsOf, freeCell, saveCell, loadCell, nearestCell } from '../core/layout.js';
 import { qc } from '../core/quota.js';
 import { rst } from '../core/time.js';
@@ -27,6 +28,7 @@ import { plainFace, preloadPets } from './faces.js';
 import { registerAll, onKey } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
+import { livebarHTML, tickLivebarTimes } from './livebar.js';
 
 let store, st, ui, root = null;
 let PAGES = [];
@@ -144,7 +146,7 @@ function pageHTML(p, i, sk) {
     <div class="page-title"><span class="g dev">${svg(IC[p.os])}</span><h2>${p.title}</h2></div>
     <button class="ghost relayout" type="button" data-action="reset-layout" data-dev="${p.key}" data-tip="${t('stage.layout.resetTip')}" ${hasPins(p.key) ? '' : raw('hidden')}>${icon('undo')}${t('stage.layout.reset')}</button>
     ${off ? html`<div class="offbar" role="status">${icon('x')}<span>${fill(t('stage.device.offlineNotice'), { heading: html`<b>${t('stage.device.offlineTitle', { name: p.title })}</b>`, reason: t('reason.offline') })}</span><button class="ghost" type="button" data-action="reconnect" data-dev="${p.key}" ${st.mode === 'live' ? html`data-tip="${t('common.reconnectTip')}"` : ''}>${t(st.mode === 'live' ? 'common.reconnect' : 'common.retry')}</button></div>` : ''}
-    ${only ? html`<div class="emptyhint"><span>${t('stage.device.only')}</span><button class="ghost" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button></div>` : ''}
+    ${only ? html`<div class="emptyhint"><button class="ghost" type="button" data-action="adddev" data-tip="${t('stage.device.only')}">${icon('plus')}${t('common.addDevice')}</button></div>` : ''}
     <div class="orbit"><svg class="wires" aria-hidden="true"></svg>
       ${p.nodes.map((n, k) => { const e = edgeOf(st, p, k); return e.st ? bird(e.a, e.st, k) : ''; })}
       ${routesOf(st, p).map((r, j) => bird(r.a, r.st, j, true))}
@@ -485,23 +487,22 @@ function drawInsp() {
       ${s.state === 'error' ? html`<div class="errbox" role="alert"><span>${s.error || t('stage.error.session')}</span>${st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="retry-session" data-id="${s.id}">${t('common.retry')}</button>`}</div>` : ''}
       <p class="note">${s.note}${s.via ? t('stage.insp.sessionVia', { name: AG[s.via].name }) : ''}${s.parent ? t('stage.insp.sessionParent', { title: by(st, s.parent).title }) : ''}</p>
       ${ks.length ? html`<h3>${t('stage.insp.children', { n: ks.length })}</h3><div class="list">${ks.map(k => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: k.id })}>${g(k.agent, 'sm')}<div><b>${k.title}</b><small>${k.note}</small></div>${stTag(k.state)}</button>`)}</div>` : ''}
-      <div class="acts">${takes(s.agent, s.dev) && !s.stub ? html`<button class="ghost" type="button" data-action="msg" data-s="${s.id}">${t('stage.insp.message')}</button>` : ''}${s.stub && st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${s.id}">${icon('jump')}${jumpLabel(st, s)}</button>`}${s.parent ? '' : leadBtn(s.agent, s.dev)}</div>
+      <div class="acts">${takes(s.agent, s.dev) && !s.stub ? html`<button class="ghost" type="button" data-action="msg" data-s="${s.id}">${icon('send')}${t('stage.insp.message')}</button>` : ''}${s.stub && st.mode === 'live' ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${s.id}">${icon('jump')}${jumpLabel(st, s)}</button>`}${s.parent ? '' : leadBtn(s.agent, s.dev)}</div>
       <h3>${t('stage.insp.history', { n: ts.length })}</h3><div class="list">${ts.length ? ts.map(taskRow) : html`<p class="note">${t('stage.insp.noHistory')}</p>`}</div>
       ${others.length ? html`<h3>${t('stage.insp.otherLeaderSessions', { n: others.length })}</h3><div class="list">${others.map(o => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: o.id })}>${g(o.agent, 'sm')}<div><b>${o.title}</b><small>${o.state === 'error' ? o.error : o.note}</small></div>${stTag(o.state)}</button>`)}</div>` : ''}`;
   } else if (sel.t === 'you') {
     const ts = st.T.filter(t => t.from === 'you');
-    h = html`<div class="who"><span class="g">${brand('you')}</span><div><b>${AG.you.name}</b><small>${t('stage.you.role')}</small></div></div>
-      <p class="note">${t('stage.you.replyTip', { replies: t('hud.state.reply') })}</p>
-      <div class="acts"><button class="btn" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button><button class="ghost" type="button" data-action="nav" data-v="conn">${t('common.changeLeader')}</button></div>
+    h = html`<div class="who"><span class="g">${brand('you')}</span><div><b>${AG.you.name}</b><small class="who-sub">${t('stage.you.role')}<i class="htip" data-tip="${t('stage.you.replyTip', { replies: t('hud.state.reply') })}">${icon('help')}</i></small></div></div>
+      <div class="acts"><button class="btn" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button><button class="ghost" type="button" data-action="nav" data-v="conn">${icon('via')}${t('common.changeLeader')}</button></div>
       <h3>${t('stage.you.history', { n: ts.length })}</h3><div class="list">${ts.length ? ts.map(taskRow) : html`<p class="note">${t('stage.you.noHistory', { compose: t('common.assign') })}</p>`}</div>`;
   } else {
     const a = sel.a, d = sel.d, ss = st.S.filter(s => s.agent === a && (!d || s.dev === d));
     h = html`<div class="who">${g(a, '', worst(ss))}<div><b>${AG[a].name}</b><small>${t('stage.insp.sessionCount', { device: d ? st.DEV[d].name : t('stage.insp.allDevices'), n: ss.length })}</small></div></div>
-      <div class="acts">${takes(a, d || st.home) ? html`<button class="ghost" type="button" data-action="new" data-a="${a}" data-dev="${d || st.home}">${t('stage.insp.newSession')}</button>` : ''}<button class="ghost" type="button" data-action="nav" data-v="conn">${t('stage.insp.connection')}</button>${d ? leadBtn(a, d) : ''}</div>
+      <div class="acts">${takes(a, d || st.home) ? html`<button class="ghost" type="button" data-action="new" data-a="${a}" data-dev="${d || st.home}">${icon('plus')}${t('stage.insp.newSession')}</button>` : ''}<button class="ghost" type="button" data-action="nav" data-v="conn">${icon('conn')}${t('stage.insp.connection')}</button>${d ? leadBtn(a, d) : ''}</div>
       <h3>${t('stage.insp.sessions')}</h3><div class="list">${ss.length ? ss.map(s => html`<button type="button" class="item" ${selAttrs({ t: 'session', id: s.id })}>${g(s.agent, 'sm')}<div><b>${s.title}</b><small>${s.state === 'error' ? s.error : s.note}</small></div>${d ? stTag(s.state) : devBadge(st, s.dev)}</button>`) : html`<p class="note">${t('stage.insp.noSessions', { action: t('stage.insp.newSession') })}</p>`}</div>`;
   }
   const live = st.T.filter(t => t.state === 'asking' || LIVE.includes(t.state));
-  patch($('#insp', root), html`<button class="close" type="button" data-action="close-insp" aria-label="${t('stage.insp.close')}">×</button>${h}<h3>${t('stage.insp.inProgress', { n: live.length })}</h3><div class="list">${live.map(taskRow)}</div>`);
+  patch($('#insp', root), html`<button class="close" type="button" data-action="close-insp" aria-label="${t('stage.insp.close')}" data-tip="${t('stage.insp.close')}">${icon('x')}</button>${h}<h3>${t('stage.insp.inProgress', { n: live.length })}</h3><div class="list">${live.map(taskRow)}</div>`);
 }
 // 节点上的选中框
 const mark = () => $$('.node[data-action="select"]', root).forEach(n => n.setAttribute('aria-pressed', sameSel(selOf(n.dataset), ui.stage.sel)));
@@ -509,15 +510,15 @@ const mark = () => $$('.node[data-action="select"]', root).forEach(n => n.setAtt
 /* ---------- 页面的几块 ---------- */
 const headHTML = () => html`<div class="head" data-part="head"><h1>${t('nav.stage')}</h1><span class="sp"></span>
     <button class="ghost pausebtn ${st.paused.all ? 'on' : ''}" type="button" data-action="pause" data-tip="${t(st.paused.all ? 'stage.pause.resumeTip' : 'stage.pause.allTip')}">${icon(st.paused.all ? 'play' : 'pause')}${t(st.paused.all ? 'common.resume' : 'common.pauseAll')}</button>
-    <button class="btn" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button></div>`;
+    <button class="btn" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button>
+    <button class="ghost icon-btn" type="button" data-action="toggle-insp" aria-expanded="${bool(ui.stage.insp)}" aria-label="${t(ui.stage.insp ? 'stage.insp.close' : 'stage.insp.open')}" data-tip="${t(ui.stage.insp ? 'stage.insp.close' : 'stage.insp.open')}">${icon('panelRight')}</button></div>`;
 const pausebarHTML = () => st.paused.all
   ? html`<div class="pausebar" data-part="pausebar">${icon('pause')}<span>${fill(t('stage.pause.notice'), { heading: html`<b>${t('ear.paused')}</b>` })}</span><button class="ghost" type="button" data-action="pause">${t('common.resume')}</button></div>`
   : html`<div data-part="pausebar" hidden></div>`;
-const pagerbarHTML = () => html`<div class="pagerbar" data-part="pagerbar"><button class="arrow" type="button" data-action="step" data-n="-1" aria-label="${t('stage.pager.previous')}">‹</button>
+const pagerbarHTML = () => html`<div class="pagerbar" data-part="pagerbar">
     ${PAGES.map((p, i) => { const w = pageSessions(st, p).filter(s => s.state === 'wait').length;
       return html`<button class="ptab" type="button" data-action="page" data-i="${i}" aria-pressed="${bool(i === ui.stage.page)}" data-tip="${t('stage.pager.rename')}"><span class="g sm dev">${svg(IC[p.os])}</span><span>${p.title}</span>${!st.paused.all && st.paused.dev[p.key] ? html`<i class="ppause" data-tip="${t('stage.pager.paused')}">${icon('pause')}</i>` : ''}${w ? html`<i class="flag wait">${fmtNum(w)}</i>` : ''}</button>`; })}
-    <button class="ptab add" type="button" data-action="adddev" data-tip="${t('common.addDevice')}">${icon('plus')}</button>
-    <button class="arrow" type="button" data-action="step" data-n="1" aria-label="${t('stage.pager.next')}">›</button></div>`;
+    <button class="ptab add" type="button" data-action="adddev" data-tip="${t('common.addDevice')}">${icon('plus')}</button></div>`;
 
 // 翻页：只挪轨道、换选中的标签，不重画
 function slide() {
@@ -565,8 +566,9 @@ const VIEW_TOPICS = ['DEV', 'lead', 'S', 'T', 'ui.open', 'art', 'settings.theme'
 export function mountStage(main) {
   root = main; redrawLater = false;
   patch(main, html`${headHTML()}
-    <div class="stage-wrap" id="stage-wrap"><div class="stage-col">
+    <div class="stage-wrap ${ui.stage.insp ? '' : 'insp-fold'}" id="stage-wrap"><div class="stage-col">
       ${pausebarHTML()}
+      ${livebarHTML()}
       <div class="pager-view" data-part="view"></div>
       <div class="ticker" id="ticker"><span class="tk-text" id="tk-text"></span><span class="tk-count num" id="tk-count"></span></div>
       <div data-part="pagerbar"></div>
@@ -584,7 +586,20 @@ export function mountStage(main) {
     store.on(['paused'], drawPause),
     store.on(['ui.stage.page'], slide),
     store.on(['ui.stage.sel', 'S', 'T', 'DEV', 'lead'], () => { mark(); drawInsp(); }),
+    store.on(['T', 'S', 'TRAIL', 'DEV', 'lead'], () => mpart(main, 'livebar', livebarHTML())),
+    store.on(['ui.stage.insp'], () => {
+      $('#stage-wrap', main)?.classList.toggle('insp-fold', !ui.stage.insp);
+      part(main, 'head', headHTML());
+    }),
   ];
+  // 右栏收起/展开会让 .pager-view 宽度变化，跟着重排节点与连线
+  let rRaf = 0;
+  const ro = new ResizeObserver(() => {
+    cancelAnimationFrame(rRaf);
+    rRaf = requestAnimationFrame(() => { if (root) relayout(); });
+  });
+  const pv = $('[data-part="view"]', main);
+  if (pv) ro.observe(pv);
   // 悬停节点出提示；悬停在带小说明的元素上时让给小说明
   const over = e => {
     const t = e.target.closest('[data-tip]'), n = t ? null : e.target.closest('.orbit .node');
@@ -606,6 +621,7 @@ export function mountStage(main) {
   main.addEventListener('click', noClick, true); addEventListener('keydown', esc, true);
   return () => {
     offs.forEach(f => f());
+    cancelAnimationFrame(rRaf); ro.disconnect();
     main.removeEventListener('mouseover', over); main.removeEventListener('focusin', fin); main.removeEventListener('focusout', fout);
     removeEventListener('resize', resize);
     main.removeEventListener('pointerdown', dragDown); removeEventListener('pointermove', dragMove); removeEventListener('pointerup', dragUp); removeEventListener('pointercancel', dragUp);
@@ -616,14 +632,32 @@ export function mountStage(main) {
   };
 }
 
-// 只做一次：注册动作、按键、预加载宠物
+// 只做一次：注册动作、按键、预加载宠物、计时与过程轮询
 export function initStage(s) {
   store = s; st = s.state; ui = st.ui;
   preloadPets(a => store.markPetBad(a));
+  whileVisible(() => { if (root) tickLivebarTimes(root); }, 1000);
+  whileVisible(() => {
+    if (!root || st.mode !== 'live' || !store.loadTrail) return;
+    for (const r of activeRelaysOf(st, { trail: st.TRAIL || {} }).slice(0, 4)) {
+      if (r.phase === 'run') store.loadTrail(r.t.id);
+    }
+  }, 3000);
   const pages = () => PAGES.length || 1;
   registerAll({
-    select: ({ d }) => { store.select(selOf(d)); $('#stage-wrap')?.classList.add('open'); showNodeTip(null); },
-    'close-insp': () => $('#stage-wrap')?.classList.remove('open'),
+    select: ({ d }) => {
+      store.select(selOf(d));
+      if (window.innerWidth > 1080 && !ui.stage.insp) store.toggleStageInsp(true);
+      $('#stage-wrap')?.classList.add('open'); showNodeTip(null);
+    },
+    'close-insp': () => {
+      if (window.innerWidth <= 1080) $('#stage-wrap')?.classList.remove('open');
+      else store.toggleStageInsp(false);
+    },
+    'toggle-insp': () => {
+      if (window.innerWidth <= 1080) $('#stage-wrap')?.classList.toggle('open');
+      else store.toggleStageInsp();
+    },
     // 底部的设备标签：点一下翻过去，双击改名
     page: [({ d, el, type }) => { if (type === 'dblclick') { if (PAGES[+d.i]) startRename(store, PAGES[+d.i].key, el); } else store.setPage(+d.i); }, 'click', 'dblclick'],
     step: ({ d }) => store.setPage((ui.stage.page + +d.n + pages()) % pages()),

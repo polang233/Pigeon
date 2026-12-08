@@ -71,7 +71,7 @@ export function ctxHTML(task) {
 
 const headHTML = () => {
   const n = Object.fromEntries(FILTERS.map(([k, , f]) => [k, st.T.filter(f).length]));
-  return html`<div class="head" data-part="head"><h1>${t('tasks.title')}</h1><p>${t('tasks.desc')}</p><span class="sp"></span>
+  return html`<div class="head" data-part="head"><h1>${t('tasks.title')}</h1><i class="htip" data-tip="${t('tasks.desc')}">${icon('help')}</i><span class="sp"></span>
     <div class="seg">${FILTERS.map(([k, l]) => html`<button type="button" data-action="task-filter" data-f="${k}" aria-pressed="${ui.tasks.filter === k ? 'true' : 'false'}">${l} <span class="num mut">${fmtNum(n[k])}</span></button>`)}</div></div>`;
 };
 function listHTML(list) {

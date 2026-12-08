@@ -28,7 +28,7 @@ const blurbOf = f => catText(`agents.${f.id}.blurb`, f.blurb);
 const placeText = (fid, pid, k, text) => catText(`agents.${fid}.place.${pid}${k ? '.' + k : ''}`, text);
 // 手动接法里的命令：只有还带着中文占位（catalog 的原样）的才取词，换成真路径的照原样
 const cmdText = (fid, pid, i, c) => (/[\u4e00-\u9fff]/.test(c) ? placeText(fid, pid, `cmd${i}`, c) : c);
-const copyBox = (text, label = t('common.copy')) => html`<span class="cmdbox"><code>${text}</code><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${text}">${label}</button></span>`;
+const copyBox = (text, label = t('common.copy')) => html`<span class="cmdbox"><code>${text}</code><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${text}">${icon('copy')}${label}</button></span>`;
 
 /* ---------- 对比 ---------- */
 export function diffHTML(before, after, { ctx = 3, title = '' } = {}) {
@@ -42,12 +42,11 @@ export function diffHTML(before, after, { ctx = 3, title = '' } = {}) {
 /* ---------- 添加的面板 ---------- */
 function pickHTML() {
   const fams = [...A().list].sort((x, y) => (!!x.added - !!y.added) || (!!y.detected - !!x.detected));
-  const card = f => html`<button type="button" class="agpick ${f.added ? 'done' : ''}" data-action="ag-pick" data-id="${f.id}" ${f.added ? raw('disabled') : ''}>
-      <span class="g">${brand(f.a)}</span><span class="agp-t"><b>${f.name}</b>${f.added ? html`<em class="ok">${t('agents.pick.added')}</em>` : f.detected ? html`<em data-tip="${f.detectedBy.join(t('common.listSep')) || t('agents.pick.foundTip')}">${t('agents.pick.detected')}</em>` : ''}</span>
-      <small>${blurbOf(f)}</small></button>`;
+  const card = f => html`<button type="button" class="agpick ${f.added ? 'done' : ''}" data-action="ag-pick" data-id="${f.id}" data-tip="${blurbOf(f)}" ${f.added ? raw('disabled') : ''}>
+      <span class="g">${brand(f.a)}</span><span class="agp-t"><b>${f.name}</b>${f.added ? html`<em class="ok">${t('agents.pick.added')}</em>` : f.detected ? html`<em data-tip="${f.detectedBy.join(t('common.listSep')) || t('agents.pick.foundTip')}">${t('agents.pick.detected')}</em>` : ''}</span></button>`;
   return html`<p class="mut agp-lead">${t('agents.pick.lead')}</p>
     <div class="agpicks">${fams.map(card)}
-      <button type="button" class="agpick other" data-action="ag-pick" data-id="other"><span class="g"><i class="agmono" style="--c:var(--mut)">+</i></span><span class="agp-t"><b>${catText('agents.other.name', '别的支持 MCP 的客户端')}</b></span><small>${t('agents.pick.otherBlurb')}</small></button>
+      <button type="button" class="agpick other" data-action="ag-pick" data-id="other" data-tip="${t('agents.pick.otherBlurb')}"><span class="g"><i class="agmono plug">${icon('plug')}</i></span><span class="agp-t"><b>${catText('agents.other.name', '别的支持 MCP 的客户端')}</b></span></button>
     </div>`;
 }
 
@@ -64,8 +63,8 @@ function manualHTML(m, fid) {
   return html`<div class="agfile manual"><div class="agf-head"><b>${label}</b><span class="chip2">${t('agents.manual.chip')}</span></div>
     ${m.how ? html`<p class="mut">${fid ? placeText(fid, m.id, 'how', m.how) : m.how}</p>` : ''}
     ${cmds.map((c, i) => copyBox(fid ? cmdText(fid, m.id, i, c) : c))}
-    ${m.json ? html`<p class="mut">${t('agents.manual.json')}</p><div class="snip"><pre class="mono">${m.json}</pre><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${m.json}">${t('common.copy')}</button></div>
-      <p class="mut">${t('agents.manual.toml')}</p><div class="snip"><pre class="mono">${m.toml}</pre><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${m.toml}">${t('common.copy')}</button></div>
+    ${m.json ? html`<p class="mut">${t('agents.manual.json')}</p><div class="snip"><pre class="mono">${m.json}</pre><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${m.json}">${icon('copy')}${t('common.copy')}</button></div>
+      <p class="mut">${t('agents.manual.toml')}</p><div class="snip"><pre class="mono">${m.toml}</pre><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${m.toml}">${icon('copy')}${t('common.copy')}</button></div>
       <p class="mut">${t('agents.manual.command')}</p>${copyBox(m.command)}` : ''}</div>`;
 }
 
@@ -100,7 +99,7 @@ export function addSheetHTML() {
   const label = ad.agent === 'other' ? t('agents.add.save') : n ? t('agents.add.confirmFiles', { n }) : t('agents.add.confirm');
   return html`<div data-part="agsheet"><div class="scrim" data-action="ag-close"></div>
     <div class="sheet agsheet" role="dialog" aria-label="${t('agents.add.title')}">
-      <div class="sheet-head"><h2>${t('agents.add.title')}</h2><span class="dots"><i class="${ad.step === 'pick' ? 'on' : ''}"></i><i class="${ad.step === 'confirm' ? 'on' : ''}"></i></span><span class="sp"></span><button class="x" type="button" data-action="ag-close" aria-label="${t('agents.add.close')}">×</button></div>
+      <div class="sheet-head"><h2>${t('agents.add.title')}</h2><span class="dots"><i class="${ad.step === 'pick' ? 'on' : ''}"></i><i class="${ad.step === 'confirm' ? 'on' : ''}"></i></span><span class="sp"></span><button class="x" type="button" data-action="ag-close" aria-label="${t('agents.add.close')}">${icon('x')}</button></div>
       <div class="sheet-body">${ad.step === 'pick' ? pickHTML() : confirmHTML(ad)}${ad.err ? html`<p class="bad" role="alert">${ad.err}</p>` : ''}</div>
       <div class="sheet-foot">${ad.step === 'confirm' ? html`<button class="ghost" type="button" data-action="ag-back">${t('agents.add.back')}</button>` : ''}<span class="sp"></span>
         ${ad.step === 'confirm' ? html`<button class="btn" type="button" data-action="ag-go" ${ready ? '' : raw('disabled')}>${ad.busy && p ? t('agents.add.busy') : label}</button>` : ''}</div>
@@ -136,7 +135,7 @@ export function cardActionsHTML(f) {
   const canTest = mcpPresent(f) || f.custom;
   return html`${canTest ? html`<button type="button" class="chip2" data-action="ag-test" data-id="${f.id}" data-tip="${t('agents.test.tip')}">${icon('plug')}<span>${t('agents.test.label')}</span></button>` : ''}
     ${f.custom ? '' : html`<button type="button" class="chip2" data-action="chg-of" data-id="${f.id}" data-tip="${t('agents.changes.tip')}">${icon('undo')}<span>${t('agents.changes.btn')}</span></button>`}
-    <button type="button" class="ghost icon" data-action="ag-rm" data-id="${f.id}" data-tip="${t('agents.remove.tip')}">${icon('x')}</button>`;
+    <button type="button" class="ghost icon" data-action="ag-rm" data-id="${f.id}" data-tip="${t('agents.remove.tip')}">${icon('trash')}</button>`;
 }
 export function removeAskHTML(f) {
   if (!f || ui.conn.rmag !== f.id) return '';
@@ -189,9 +188,7 @@ function changesInner() {
   const list = (C.list || []).filter(e => !filt || e.agent === filt);
   const name = filt ? (famOf(fromWire(filt))?.name || filt) : '';
   return html`${filt ? html`<p class="chgfilt"><span class="chip2">${t('changes.filter', { name })}<button class="mx" type="button" data-action="chg-of" data-id="" aria-label="${t('changes.filterAll')}">${icon('x')}</button></span></p>` : ''}
-    ${list.length ? html`<div class="panel chgs">${list.map(chgRow)}</div>` : html`<p class="note">${filt ? t('changes.emptyFor', { name }) : t('changes.empty')}</p>`}
-    <p class="note">${fill(t('changes.note'), { dir: html`<span class="mono">${st.STORAGE?.dataDirDisplay || '~/.config/pigeon'}/changes</span>`, list: html`<span class="mono">pigeon changes</span>`,
-      show: html`<span class="mono">pigeon changes show &lt;${t('changes.idArg')}&gt;</span>`, restore: html`<span class="mono">pigeon changes restore &lt;${t('changes.idArg')}&gt;</span>` })}</p>`;
+    ${list.length ? html`<div class="panel chgs">${list.map(chgRow)}</div>` : html`<p class="note">${filt ? t('changes.emptyFor', { name }) : t('changes.empty')}</p>`}`;
 }
 
 /* ---------- 动作 ---------- */
@@ -255,7 +252,7 @@ export function initAgents(s) {
     'chg-reload': () => { st.CHG = null; store.loadChanges(); },
     'chg-of': ({ d }) => {
       ui.conn.chg = { ...(ui.conn.chg || {}), ag: d.id ? toWire(d.id) : '' }; store.emit('ui.conn.chg');
-      if (d.id) setTimeout(() => document.getElementById('sec-chg')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+      if (d.id) { store.toggleConnChg?.(true); store.flush?.(); setTimeout(() => document.getElementById('sec-chg')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }
     },
     'chg-open': ({ d }) => {
       const C = (ui.conn.chg = { ...(ui.conn.chg || {}) });
@@ -270,6 +267,6 @@ export function initAgents(s) {
       ui.conn.chg.ask = ''; store.emit('ui.conn.chg');
       after(store.restoreChange(d.id, d.force === '1'), r => toast(r?.ok === false ? t('changes.restoreFailed', { error: r.error }) : r?.note || t('changes.restoredToast')));
     },
-    'goto-changes': () => { store.setView('conn'); setTimeout(() => document.getElementById('sec-chg')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); },
+    'goto-changes': () => { store.setView('conn'); store.toggleConnChg?.(true); store.flush?.(); setTimeout(() => document.getElementById('sec-chg')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); },
   });
 }

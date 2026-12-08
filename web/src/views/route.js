@@ -3,7 +3,7 @@
 // 左边是当前指挥（设置里的 lead）。交给的正好是指挥时，这条的意思是“指挥自己做”：右边那一家标成“指挥自己做”，提示里写成“你自己做”。
 import { html, raw, bool, fill } from '../html.js';
 import { t, fmtNum } from '../i18n.js';
-import { icon } from '../icons.js';
+import { icon, brand } from '../icons.js';
 import { $, $$, part, patch } from '../dom.js';
 import { AG } from '../core/labels.js';
 import { agOf, dvOf, leadSessionFor, leadsOf, leadKeys, isYou, shortDev, nameOf } from '../core/names.js';
@@ -34,13 +34,14 @@ function goneWhy(k) {
 const optName = k => t(isSelf(st, k) ? 'route.option.self' : 'route.option.agent', { name: AG[agOf(k)].name, device: shortDev(st, dvOf(k)) });
 
 function flowHTML() {
-  const LS = leadsOf(st), you = LS.length === 0, dst = [...new Set(st.RULES.flatMap(r => [r.to, r.fb]).filter(k => alive(st, k)))];
-  const srcBoxes = you
-    ? html`<div class="box" data-src>${g('you')}<div><b>${AG.you.name}</b><small>${t('route.flow.you')}</small></div></div>`
-    : LS.map(l => {
-      const s = leadSessionFor(st, l);
-      return html`<div class="box" data-src>${g(l.agent)}<div><b>${AG[l.agent].name}</b><small>${t('route.flow.lead', { detail: s ? s.title : shortDev(st, l.dev, true) })}</small></div></div>`;
-    });
+  const LS = leadsOf(st), dst = [...new Set(st.RULES.flatMap(r => [r.to, r.fb]).filter(k => alive(st, k)))];
+  const srcBoxes = [
+    html`<div class="box f-pigeon" data-src>${g('you')}<div><b>${AG.you.name}</b><small>${t(LS.length ? 'route.flow.pigeonRole' : 'route.flow.you')}</small></div></div>`,
+    ...LS.map(l => {
+      const s = leadSessionFor(st, l), detail = s ? s.title : shortDev(st, l.dev, true);
+      return html`<div class="box" data-src data-tip="${t('route.flow.lead', { detail })}">${g(l.agent)}<div><b>${AG[l.agent].name}</b><small>${detail}</small></div></div>`;
+    }),
+  ];
   return html`<div class="flow2" data-part="flow">
     <div class="f-col f-src">${srcBoxes}</div>
     <div class="f-col f-rules">${st.RULES.map((r, i) => {
@@ -72,15 +73,14 @@ function ruleRow(r, i) {
     <span class="num stat" data-tip="${hitsTip}">${t('route.stats.count', { n: r.n })}${r.over ? html`<small>${t('route.stats.overrides', { n: r.over })}</small>` : ''}</span>
     <button class="rdel" type="button" data-action="del-rule" data-id="${r.id}" aria-label="${t('route.delete')}" data-tip="${t('route.delete')}">${icon('x')}</button></div>`;
 }
-const rulesHTML = () => html`<div class="panel t-rules" data-part="rules"><div class="trow head-row"><span></span><span></span><span>${t('route.col.when')}</span><span></span><span>${t('common.assignTo')}</span><span data-tip="${t('route.col.lowTip', { pct: st.LOW })}">${t('route.col.low')}</span><span data-tip="${t('route.col.leadTip')}">${t('stage.leader')}</span><span>${t('route.col.beforeSending')}</span><span>${t('route.col.week')}</span><span></span></div>
+const rulesHTML = () => html`<div class="panel t-rules" data-part="rules"><div class="trow head-row"><span></span><span></span><span>${t('route.col.when')}</span><span></span><span>${t('common.assignTo')}</span><span data-tip="${t('route.col.lowTip', { pct: st.LOW })}">${t('route.col.low')}</span><span data-tip="${t('route.col.leadTip')}">${t('route.col.mode')}</span><span>${t('route.col.beforeSending')}</span><span>${t('route.col.week')}</span><span></span></div>
     ${st.RULES.length ? st.RULES.map(ruleRow) : html`<div class="empty pad"><p>${t('route.empty')}</p><button class="ghost" type="button" data-action="addrule">${icon('plus')}${t('route.add')}</button></div>`}
     <div class="trow other"><span></span><span></span><span class="mut">${t('route.other')}</span><span class="arrowto">→</span><span class="mut">${t('route.otherDetail')}</span></div></div>`;
 const colsHTML = () => html`<div class="cols" data-part="cols">
-    <div><h2>${t('common.quota')}</h2><div class="panel pad"><p>${fill(t('route.quota.rule'), { select: html`<select class="pick" data-action="low" aria-label="${t('route.quota.threshold')}">${[10, 20, 30, 50].map(v => html`<option value="${v}" ${v === st.LOW ? raw('selected') : ''}>${fmtNum(v)}</option>`)}</select>` })}</p>
-      <p class="note">${t('route.quota.note')}</p></div></div>
-    <div><h2>${t('route.prompt.title')}</h2><div class="panel pad">${isYou(st)
-      ? html`<p class="note" style="margin-top:0">${t('route.prompt.you')}</p><button class="ghost" type="button" data-action="nav" data-v="conn">${t('common.changeLeader')}</button>`
-      : html`<pre class="prompt" id="prompt">${promptText(st) || t('route.prompt.empty')}</pre><p class="note">${t('route.prompt.note', { name: leadKeys(st).map(k => nameOf(st, k)).join(t('common.listSep')) })}</p>`}</div></div>
+    <div><h2>${t('common.quota')}<i class="htip" data-tip="${t('route.quota.note')}">${icon('help')}</i></h2><div class="panel pad"><p>${fill(t('route.quota.rule'), { select: html`<select class="pick" data-action="low" aria-label="${t('route.quota.threshold')}">${[10, 20, 30, 50].map(v => html`<option value="${v}" ${v === st.LOW ? raw('selected') : ''}>${fmtNum(v)}</option>`)}</select>` })}</p></div></div>
+    <div><h2>${t('route.prompt.title')}${!isYou(st) ? html`<i class="htip" data-tip="${t('route.prompt.note', { name: leadKeys(st).map(k => nameOf(st, k)).join(t('common.listSep')) })}">${icon('help')}</i><span class="sp"></span><span class="lead-minis">${leadsOf(st).map(l => html`<span class="g xs" data-tip="${AG[l.agent].name}">${brand(l.agent)}</span>`)}</span>` : ''}</h2><div class="panel pad">${isYou(st)
+      ? html`<p class="note" style="margin-top:0">${t('route.prompt.you')}</p><button class="ghost" type="button" data-action="nav" data-v="conn">${icon('via')}${t('common.changeLeader')}</button>`
+      : html`<pre class="prompt" id="prompt">${promptText(st) || t('route.prompt.empty')}</pre>`}</div></div>
   </div>`;
 
 // 流向图的线：量好三列方框的位置再画
@@ -117,7 +117,7 @@ function tryRoute(root) {
   const v = ui.route.try.trim();
   if (!v) { patch(out, html`<span class="mut">${t('route.try.empty')}</span>`); store.setHit(-1); return; }
   const res = routeOf(st, v), lab = { off: t('route.trace.off'), gone: t('route.trace.gone'), miss: t('route.trace.miss'), hit: t('route.trace.hit'), fb: t('route.trace.fallback') };
-  const steps = res.steps.map(x => html`<li class="s-${x.st}" ${x.st === 'gone' ? html`data-tip="${goneWhy(x.r.to)}"` : ''}><span class="rn">${fmtNum(st.RULES.indexOf(x.r) + 1)}</span><span class="ell">${x.whenOf(r) || t('route.unwritten')}</span><em>${x.st === 'hit' && isSelf(st, x.r.to) ? t('route.trace.self') : lab[x.st]}</em></li>`);
+  const steps = res.steps.map(x => html`<li class="s-${x.st}" ${x.st === 'gone' ? html`data-tip="${goneWhy(x.r.to)}"` : ''}><span class="rn">${fmtNum(st.RULES.indexOf(x.r) + 1)}</span><span class="ell">${whenOf(x.r) || t('route.unwritten')}</span><em>${x.st === 'hit' && isSelf(st, x.r.to) ? t('route.trace.self') : lab[x.st]}</em></li>`);
   let end;
   if (res.r) {
     const k = res.to, self = isSelf(st, k), ask = asks(st, res.r, k);
@@ -136,7 +136,7 @@ function tryRoute(root) {
 }
 
 export function mountRoute(main) {
-  patch(main, html`<div class="head"><h1>${t('nav.route')}</h1><p>${t('route.desc')}</p><span class="sp"></span><button class="btn" type="button" data-action="addrule">${icon('plus')}${t('route.add')}</button></div>
+  patch(main, html`<div class="head"><h1>${t('nav.route')}</h1><i class="htip" data-tip="${t('route.desc')}">${icon('help')}</i><span class="sp"></span><button class="btn" type="button" data-action="addrule">${icon('plus')}${t('route.add')}</button></div>
     <div class="body"><div class="panel">
       ${flowHTML()}
       <div class="try"><label for="try">${t('route.try.label')}</label><input id="try" data-action="try" placeholder="${t('route.try.placeholder')}" autocomplete="off" value="${ui.route.try}"><div class="try-out" id="try-out"></div></div>

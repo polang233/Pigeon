@@ -151,9 +151,12 @@ function chlistHTML() {
 /* ---------- 中间：频道头 ---------- */
 function chheadHTML(c) {
   const n = c.members.length + (c.lead ? 1 : 0);
-  return html`<div class="head chhead" data-part="chhead"><span class="chic big">${icon('folder')}</span><div class="chtitle"><h1>${c.name}</h1>
+  const hint = live()
+    ? (c.key ? t('chan.intro.liveProject', { name: c.name }) : t('chan.intro.liveNoProject'))
+    : (c.key ? t('chan.intro.demoProject', { name: c.name }) : t('chan.intro.demoNoProject'));
+  return html`<div class="head chhead" data-part="chhead"><span class="chic big" data-tip="${hint}">${icon('folder')}</span><div class="chtitle"><h1>${c.name}</h1>
       <p>${c.paths.length ? c.paths.map(p => html`<span class="chpath" data-tip="${t('common.labelTip', { label: st.DEV[p.dev]?.name || p.dev, tip: p.path })}">${devIc(st, p.dev)}<span class="mono">${shortPath(p.path)}</span></span>`) : html`<span class="mut">${t('chan.noProjectSessions')}</span>`}</p></div>
-    <span class="sp"></span>${nowHTML(c)}<button class="ghost num" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}">${icon('users')}${t('chan.people.count', { n })}</button></div>`;
+    <span class="sp"></span>${nowHTML(c)}<button class="ghost num" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}" data-tip="${t('chan.people.count', { n })}">${icon('users')}<span>${fmtNum(n)}</span></button></div>`;
 }
 
 /* ---------- 频道头右上的“现在”：一个小按钮，悬停（或点一下钉住）展开成一张卡 ---------- */
@@ -301,13 +304,9 @@ function streamHTML(c) {
   // 派活的回信放进派活那张卡片里
   const replies = new Map(all.filter(m => m.thread).map(m => [m.thread, m]));
   const msgs = all.filter(m => !m.thread).map(m => m.kind === 'task' && replies.has(m.id) ? { ...m, reply: replies.get(m.id) } : m);
-  const hint = live()
-    ? (c.key ? t('chan.intro.liveProject', { name: c.name }) : t('chan.intro.liveNoProject'))
-    : (c.key ? t('chan.intro.demoProject', { name: c.name }) : t('chan.intro.demoNoProject'));
-  const intro = html`<div class="sysline" id="intro">${icon('folder')}<span>${hint}</span></div>`;
   const body = msgs.length ? msgs.map(m => m.kind === 'task' ? taskMsg(m) : m.kind === 'reply' ? replyMsg(m) : noteMsg(m))
     : html`<div class="empty pad" id="empty"><p>${t('chan.empty')}</p></div>`;
-  return html`<div class="stream" data-part="stream" role="log" aria-label="${t('chan.stream.aria', { name: c.name })}">${intro}<div class="dayline" id="day"><span>${t('common.today')}</span></div>${body}</div>`;
+  return html`<div class="stream" data-part="stream" role="log" aria-label="${t('chan.stream.aria', { name: c.name })}">${body.length ? html`<div class="dayline" id="day"><span>${t('common.today')}</span></div>` : ''}${body}</div>`;
 }
 
 /* ---------- 中间：输入框 ---------- */

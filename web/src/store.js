@@ -55,14 +55,14 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     ui: {
       view: 'stage',
       open: { ...(saved.open || {}) },
-      stage: { page: 0, sel: null },
+      stage: { page: 0, sel: null, insp: saved.stageInsp !== false },
       tasks: { open: data.DEMO.openTask, filter: 'all' },
       // 频道：id 选中的频道（空串是还没选，'all' 是全部任务），focus 要滚到并亮一下的那件任务，
       // picks 每个频道输入框里 @ 了谁，mode task 派活 / note 留言，drafts 每个频道输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
       chan: { id: '', focus: '', picks: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
       conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false,
-        open: { ag: { ...(saved.connOpen?.ag || {}) }, dev: { ...(saved.connOpen?.dev || {}) }, setup: !!saved.connOpen?.setup } },
+        open: { ag: { ...(saved.connOpen?.ag || {}) }, dev: { ...(saved.connOpen?.dev || {}) }, setup: !!saved.connOpen?.setup, storage: !!saved.connOpen?.storage, chg: !!saved.connOpen?.chg } },
       // 刘海：state 五种样子，pinned 鼠标移开也不收，target 派活对象，mode new 新开对话 / msg 发给 session 那个对话，
       // auto 打字时按规则自动选对象（手动点过对象就不自动了），suggest 规则建议的对象，pick 每个对象选过的模型，q 等你的一队选中第几件
       hud: { state: 'idle', pinned: false, target: data.DEMO.target, mode: 'new', session: '', auto: true, suggest: '', draft: '', pick: {}, q: 0 },
@@ -146,6 +146,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   const stage = {
     setPage(i) { ui.stage.page = i; emit('ui.stage.page'); },
     select(sel) { ui.stage.sel = sel; emit('ui.stage.sel'); },
+    toggleStageInsp(open) { ui.stage.insp = open === undefined ? !ui.stage.insp : !!open; emit('ui.stage.insp'); },
     // 远程设备在指挥那页上展开或收起
     setOpen(d, open) { ui.open[d] = open; emit('ui.open'); },
     markPetBad(a) { ui.petBad[a] = true; emit('art'); },
@@ -159,6 +160,8 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     toggleConnAg(a, open) { const next = open === undefined ? !ui.conn.open.ag[a] : !!open; if (next) ui.conn.open.ag[a] = true; else delete ui.conn.open.ag[a]; emit('ui.conn.open'); },
     toggleConnDev(d, open) { const next = open === undefined ? !ui.conn.open.dev[d] : !!open; if (next) ui.conn.open.dev[d] = true; else delete ui.conn.open.dev[d]; emit('ui.conn.open'); },
     toggleConnSetup(open) { ui.conn.open.setup = open === undefined ? !ui.conn.open.setup : !!open; emit('ui.conn.open'); },
+    toggleConnStorage(open) { ui.conn.open.storage = open === undefined ? !ui.conn.open.storage : !!open; emit('ui.conn.open'); },
+    toggleConnChg(open) { ui.conn.open.chg = open === undefined ? !ui.conn.open.chg : !!open; emit('ui.conn.open'); },
     // 接入页 agent 卡片上的“设置”（交给它的活怎么跑），同时只开一个
     toggleAgentPanel(a) { ui.conn.ap = ui.conn.ap === a ? '' : a; emit('ui.conn.mp'); },
     // 远程设备卡片上的“设置”（中继站）；同时只开一台的。rdel 是点了一次“删除”、等再点一次确认的那条

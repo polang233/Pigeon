@@ -198,6 +198,42 @@ export function bossLine(st, g) {
   return t('chan.boss.roundDone');
 }
 
+// 实时交接状态条：列出当前还在做（排队、发送中、已送达、待放行）的任务，以及刚交回（recentMs 内）的任务。
+// 明确指出“谁在做、在做什么、做完后发回给谁”。ch 为 null 时汇总全部频道。
+export function activeRelaysOf(st, { ch = null, trail = {}, now = Date.now(), recentMs = 8000 } = {}) {
+  const ids = ch ? new Set(ch.tasks) : null;
+  const rows = [];
+  st.T.forEach((task, i) => {
+    if (ids && !ids.has(task.id)) return;
+    if (task.kind === '回信' && !task.why) return;
+    const isLive = task.state === 'asking' || LIVE.includes(task.state);
+    const isRecentBack = task.state === 'home' && !!task.ended && now - task.ended < recentMs;
+    if (!isLive && !isRecentBack) return;
+    const worker = by(st, task.to);
+    const from = by(st, task.from);
+    const boss = from && from.id !== 'you' ? (topOf(st, from) || from) : null;
+    const phase = PHASE[task.state] || 'run';
+    const steps = trail[task.id]?.steps || [];
+    const last = steps[steps.length - 1];
+    const doing = phase === 'run'
+      ? (last ? last.text : task.doing || (worker && worker.state === 'run' ? doingOf(worker) : '') || '')
+      : phase === 'queue'
+        ? t('task.queued')
+        : phase === 'ask'
+          ? t('task.asking')
+          : '';
+    rows.push({
+      t: task,
+      worker,
+      boss,
+      phase,
+      doing: String(doing).replace(/\s+/g, ' ').trim(),
+      at: task.created || i,
+    });
+  });
+  return rows.sort((a, b) => ((a.phase === 'back') - (b.phase === 'back')) || (b.at - a.at));
+}
+
 export const chanById = (st, id, extra) => channelsOf(st, extra).find(c => c.id === id) || null;
 
 // 一个频道里的消息，从旧到新。kind：task 派活、reply 回信、note 留言。
