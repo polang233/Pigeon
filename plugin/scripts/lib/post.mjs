@@ -16,7 +16,7 @@ import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, re
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
 import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
-import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject } from './lofts.mjs';
+import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject, pigeonTitleOf } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
 import { detectSecrets, maskSecrets } from './secrets.mjs';
 import { t as tr } from './i18n.mjs';
@@ -114,8 +114,14 @@ export function chainFor(replyTo, lookup = getNote) {
   return { chain: replyTo, count: 2, parent: null, warn: `任务记录里没有 ${replyTo}（可能是别的电脑发的），按第 2 程计。` };
 }
 export const overHops = (count, maxHops) => count > maxHops;
-// 看护进程最多跟多久。经中继站的要多留几分钟：中继站自己也要等 waitTimeoutMin，再加上它排队和跑模型的时间
-export const deadlineOf = (note, post, from = note.created) => from + (post.waitTimeoutMin + (note.via === 'relay' ? 3 : 0)) * 60000;
+// 看护进程最多跟多久。
+// - 本机新开的 Codex 对话（codex exec，Pigeon 自己起的进程）：到点就是把它停掉、活也停了，所以和 DSH、agy 一样不按“等回信”算，只留 OPEN_MAX_MIN 的上限；
+// - 发给已有对话的：到点只是记成“没回音”，对方照样在做，回信后来到了还会改成“已回信”；
+// - 经中继站的要多留几分钟：中继站自己也要等 waitTimeoutMin，再加上它排队和跑模型的时间。
+export const OPEN_MAX_MIN = 240;
+export const deadlineOf = (note, post, from = note.created) => note.track && note.track.method === 'exec'
+  ? from + OPEN_MAX_MIN * 60000
+  : from + (post.waitTimeoutMin + (note.via === 'relay' ? 3 : 0)) * 60000;
 
 // model、effort：pigeon new 指定的模型和思考强度，没指定是空串；extra：retry_of、why、ctx 这些新增的字段
 export function makeNote({ band, kind, replyTo, chain, count, from, to, via, text, now = Date.now(), track = {}, model = '', effort = '', extra = {} }) {
@@ -332,6 +338,8 @@ export async function sendCmd(args) {
     return 64;
   }
   const to = res.ok ? res.target : { loft: LOCAL, loft_name: LOCAL_NAME, session: '', title: String(args.to || '') };
+  // 标题：--title 写了就用；这条对话是 Pigeon 开的就沿用开的时候给的（Codex 那边的标题是说明的第一行，几条都一样）
+  if (res.ok) to.title = (typeof args.title === 'string' && args.title.trim()) || pigeonTitleOf(to.session) || to.title;
   const via = to.loft === LOCAL ? 'queue' : 'relay';
   const extra = extrasOf(args, text);
   const note = makeNote({ band, kind: 'send', replyTo: args['reply-to'], chain, count, from, to, via, text, extra, track: { asker: process.pid } });
@@ -447,9 +455,9 @@ export async function newCmd(args) {
   }
 
   note.why = await whyOf(args.reason, text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
-  note.track.deadline = deadlineOf(note, post);
   if (via === 'queue') Object.assign(note.track, { method: 'exec', cwd, offset: 0 });
   else Object.assign(note.track, { host: loft.id, project: pr.project.id });
+  note.track.deadline = deadlineOf(note, post);
   const askKind = askKindOf(via, from, raw, post);
   const needAsk = !!askKind;
   note.state = needAsk ? 'asking' : 'queued';
@@ -745,7 +753,6 @@ async function finishOther(band, answer) {
   await move(band, { state: 'home' }, { answer_preview: clip(answer, 160) });
   try { const { post } = await loadSettings(); saveLofts({ relays: relayIds(post) }); } catch {}
 }
-const OPEN_MAX_MIN = 240;
 const timedOutMsg = note => note.track && note.track.limit
   ? `到了设置里的 ${note.track.limit} 分钟还没完成，已经停下，没有自动重发。要它做更久，在接入页把这一家的超时调大或改成 0（不限）。`
   : `等了 ${fmtDur(Date.now() - note.created)} 还没完成，已经停下，没有自动重发。`;
@@ -969,13 +976,16 @@ export async function readCmd(args) {
   note = (await applyProgress(note, progress)) || note;
   // --json：应用的任务详情、频道要看全文（发出去的正文和完整回信），都是原样的 Markdown
   if (args.json) {
-    console.log(JSON.stringify({ ok: true, band, state: note.state, body: readBody(band), answer: answer || '', error: note.error || '', progress: note.progress || '' }));
+    console.log(JSON.stringify({ ok: true, band, state: note.state, body: readBody(band), answer: answer || '', error: note.error || '', progress: note.progress || '',
+      session: note.to.session || '', agent: note.to.agent || 'codex', title: note.to.title || '', loft: note.to.loft || LOCAL }));
     return 0;
   }
   const lines = [`${band}　${STATE_ZH[note.state] || note.state}${note.paused ? '（暂停中，继续后自动送出）' : ''}　${who(note.from)} → ${where(note.to)}　用时 ${elapsed(note)}${modelLabel(note) ? `　${note.model ? '模型 ' : ''}${modelLabel(note)}` : ''}`];
   if (note.reason) lines.push(`原因：${note.reason}`);
   if (note.error) lines.push(`说明：${note.error}`);
   if (codexLink(note)) lines.push(`对话：${codexLink(note)}`);
+  else if (note.to.session) lines.push(`对话 id：${note.to.session}${note.to.loft && note.to.loft !== LOCAL ? '@' + (note.to.loft_name || note.to.loft) : ''}`);
+  if (note.to.session) lines.push(`接着说：pigeon send --to ${band} "<话>"`);
   if (answer) lines.push('回信：', answer);
   else if (!TERMINAL.has(note.state)) lines.push('还没有回信。等它：pigeon wait ' + band);
   else if (note.state === 'lost' && note.via === 'relay' && note.to.session) lines.push(`没有回信。对方可能还在忙，等它做完可以补取：pigeon fetch ${band}`);
@@ -988,7 +998,9 @@ export async function waitCmd(args) {
   const band = args._[0];
   if (!isBand(band)) { console.error('用法：pigeon wait <编号> [--timeout 分钟]'); return 64; }
   const { post } = await loadSettings();
-  const limit = Math.max(0.05, Number(args.timeout) || post.waitTimeoutMin) * 60000;
+  // --timeout 分钟：这次最多等多久，不写用设置里的“等回信多久”；0 表示等到有结果为止（最多 OPEN_MAX_MIN 分钟）
+  const tm = args.timeout === undefined || args.timeout === true ? post.waitTimeoutMin : Number(args.timeout);
+  const limit = (tm === 0 ? OPEN_MAX_MIN : Math.max(0.05, tm || post.waitTimeoutMin)) * 60000;
   const t0 = Date.now();
   let told = false;
   for (;;) {
@@ -996,7 +1008,9 @@ export async function waitCmd(args) {
     if (!note) { console.error(`任务记录里没有 ${band}。`); return 1; }
     note = await reapOrphan(note) || note;
     if (!(note.track && note.track.method === 'exec')) note = (await step(band)) || note;
-    if (TERMINAL.has(note.state)) return readCmd({ _: [band] });
+    // 发给本机已有 Codex 对话的“没回音”只是到点记了一笔，对方可能还在做，回信到了会改成“已回信”：限时内接着等
+    const late = note.state === 'lost' && note.via === 'queue' && note.to.session && (note.to.agent || 'codex') === 'codex' && !(note.track && note.track.method === 'exec');
+    if (TERMINAL.has(note.state) && !(late && Date.now() - t0 <= limit)) return readCmd({ _: [band] });
     const dl = (note.track && note.track.deadline) || 0;
     if (dl && Date.now() > dl + 5000 && !pidAlive(note.track.watcher)) {
       await move(band, { state: 'lost', error: `等了 ${fmtDur(Date.now() - note.created)} 还没有结果，没有自动重发。` });

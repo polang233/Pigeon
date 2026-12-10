@@ -1179,7 +1179,7 @@
   "live.rules.split": "指揮一次拆成 3 件以上時問我",
   "live.rules.split.tip": "指揮想同時派出好幾件時，會先排進瀏海等你看一眼。第一版還不會這樣問，這條先記著",
   "live.rules.wait": "等回信多久算沒回音",
-  "live.rules.wait.tip": "送出後過了這麼久還沒有結果，就記成「沒回音」，不會自動重送",
+  "live.rules.wait.tip": "傳給現有對話的，過了這麼久還沒有結果就記成「沒回音」，不會自動重送；對方照樣在做，回信後來到了會補上。本機新開的對話不受它限制",
   "live.run.finished": "跑完了",
   "live.run.leadSession": "Claude Code 的對話",
   "live.run.running": "透過 pigeon run 執行中",

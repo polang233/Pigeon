@@ -1179,7 +1179,7 @@
   "live.rules.split": "指挥一次拆给 3 件以上时问我",
   "live.rules.split.tip": "指挥想同时派出好几件时，先排进刘海里等你看一眼。第一版里还不会这样问，这条先记着",
   "live.rules.wait": "等回信多久算没回音",
-  "live.rules.wait.tip": "发出去这么久还没有结果，就记成“没回音”，不会自动重发",
+  "live.rules.wait.tip": "发给已有对话的，过了这么久还没结果就记成“没回音”，不会自动重发；对方照样在做，回信后来到了会补上。本机新开的对话不受它限制",
   "live.run.finished": "跑完了",
   "live.run.leadSession": "Claude Code 的对话",
   "live.run.running": "经 pigeon run 在跑",

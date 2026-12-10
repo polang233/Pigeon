@@ -8,7 +8,7 @@ import { parseArgs, clip, fingerprint, newBand, isBand } from '../scripts/lib/co
 import { parseLines, readFrom, digest, localProgress, findRollout, toolResult } from '../scripts/lib/rollout.mjs';
 import { parseRelayReply, relayProgress, loftsProgress, remoteLofts, sendInstruction, newInstruction, fetchInstruction, toolFacts } from '../scripts/lib/relay.mjs';
 import { canMove, readJournal, addNote, patchNote, getNote, prune, recent, updateJournal, pruneArtifacts, KEEP_MS } from '../scripts/lib/journal.mjs';
-import { chainFor, overHops, makeNote, eventOf, footer } from '../scripts/lib/post.mjs';
+import { chainFor, overHops, makeNote, eventOf, footer, deadlineOf, OPEN_MAX_MIN } from '../scripts/lib/post.mjs';
 import { fixture, T } from './helpers.mjs';
 
 const BAND = 'b-0123456789';
@@ -925,4 +925,12 @@ test('长驻 MCP 服务：搬家后自动改盯新目录的 dispatch.json 并推
   const parsed = JSON.parse(res.out.trim());
   assert.ok(parsed.totalEvents > parsed.countAfterMove, '搬完后改新目录的 dispatch.json 必须触发更新通知');
   assert.equal(parsed.text, '新规则已更新');
+});
+
+test('看护期限：本机新开的 Codex 对话不按“等回信多久”停，发给已有对话和经中继站的照旧', () => {
+  const post = { waitTimeoutMin: 10 };
+  assert.equal(deadlineOf({ created: 0, via: 'queue', track: { method: 'exec' } }, post), OPEN_MAX_MIN * 60000);
+  assert.equal(deadlineOf({ created: 0, via: 'queue', track: {} }, post), 10 * 60000);
+  assert.equal(deadlineOf({ created: 0, via: 'relay', track: {} }, post), 13 * 60000);
+  assert.equal(deadlineOf({ created: 0, via: 'queue', track: { method: 'exec' } }, post, 5000), 5000 + OPEN_MAX_MIN * 60000, '暂停后继续从继续时算');
 });

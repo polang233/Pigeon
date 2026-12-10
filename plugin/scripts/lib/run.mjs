@@ -430,7 +430,7 @@ export async function settingsCmd() {
     `- 超时：${Number(s.timeoutMin) > 0 ? `${s.timeoutMin} 分钟（自己设的，所有类型都用它）` : `按任务类型，写代码、审查 ${TIMEOUT_BY_KIND.code} 分钟，生图和其他 ${TIMEOUT_BY_KIND.image} 分钟`}；同时最多 ${s.maxConcurrent} 个；摘要最长 ${s.summaryChars} 字`,
     '送信（send / new）：',
     `- 中继站对话：${post.relayThread || '还没设置（远程发送要先 pigeon relay use <对话id|latest>）'}`,
-    `- 往返上限：${post.maxHops} 程；等待超时：${post.waitTimeoutMin} 分钟`,
+    `- 往返上限：${post.maxHops} 程；等回信：${post.waitTimeoutMin} 分钟（发给已有对话的到点记成没回音；本机新开的 Codex 对话不受它限制，最多 4 小时）`,
     `- 跨电脑发送前让你确认：${post.confirmRemote ? `是（在 Pigeon 面板里点“放行”才发，${post.crossTimeoutSec} 秒没人点就不发；应用没开时弹系统框）` : '否（直接发）'}`,
     `- 暂停：全部暂停或某台暂停时，消息先排着，继续后自己送出（最多排 ${post.pauseMaxMin} 分钟）`,
   ];

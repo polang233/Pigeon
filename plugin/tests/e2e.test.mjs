@@ -82,6 +82,51 @@ test('对方一直不接手：超时标没回音，不重发', async () => {
   } finally { await done(); }
 });
 
+test('--to 写任务编号：接着那件活所在的对话说；read --json 带上对话 id', async () => {
+  const { e, done } = await setup({ mode: 'reply' });
+  try {
+    const a = bandOf((await pigeon(['send', '--to', '跑测试', '--wait', '第一句'], e.env)).stdout);
+    const rj = JSON.parse((await pigeon(['read', a, '--json'], e.env)).stdout);
+    assert.equal(rj.session, T.local);
+    assert.equal(rj.agent, 'codex');
+    const rd = await pigeon(['read', a], e.env);
+    assert.match(rd.stdout, new RegExp(`接着说：pigeon send --to ${a}`));
+    const r = await pigeon(['send', '--to', a, '第二句'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const qs = e.calls().filter(c => c.argv[0] === 'queue');
+    assert.equal(qs.length, 2);
+    assert.equal(qs[1].argv[2], T.local);
+    // 没拿到对话 id 的那条（收件人不存在、没发出）：报错，不发
+    const bad = bandOf((await pigeon(['send', '--to', '不存在的对话', '你好'], e.env)).stdout);
+    const r2 = await pigeon(['send', '--to', bad, '你好'], e.env);
+    assert.equal(r2.code, 64);
+    assert.match(r2.stderr, /还没拿到对话 id/);
+    const r3 = await pigeon(['send', '--to', 'b-0000000000', '你好'], e.env);
+    assert.equal(r3.code, 1);
+    assert.match(r3.stdout, /任务记录里没有 b-0000000000/);
+  } finally { await done(); }
+});
+
+test('--to 写 Pigeon 新开对话时给的标题也能找到；之后 send 沿用这个标题', async () => {
+  const { e, done } = await setup({ mode: 'reply' });
+  try {
+    const now = Date.now();
+    fs.mkdirSync(e.pigeonHome, { recursive: true });
+    fs.writeFileSync(path.join(e.pigeonHome, 'journal.json'), JSON.stringify({ version: 1, notes: [{
+      band: 'b-00000000aa', kind: 'new', state: 'home', created: now, updated: now, chain: 'b-00000000aa', count: 1,
+      from: { loft: 'local', agent: 'claude', session: 's', title: '' },
+      to: { loft: 'local', loft_name: '这台 Mac', agent: 'codex', session: T.local, title: '地图方案' }, via: 'queue', track: { method: 'exec' },
+    }] }));
+    const r = await pigeon(['send', '--to', '地图方案', '接着改'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.equal(e.calls().find(c => c.argv[0] === 'queue').argv[2], T.local);
+    const n = e.journal().notes.find(x => x.band === bandOf(r.stdout));
+    assert.equal(n.to.title, '地图方案', '标题用 Pigeon 开的时候给的，不用 Codex 那边的');
+    const r2 = await pigeon(['send', '--to', T.local, '--title', '地图方案·第二轮', '再改'], e.env);
+    assert.equal(e.journal().notes.find(x => x.band === bandOf(r2.stdout)).to.title, '地图方案·第二轮');
+  } finally { await done(); }
+});
+
 test('codex queue 失败：没发出，看护进程不启动', async () => {
   const { e, done } = await setup({ mode: 'fail' });
   try {

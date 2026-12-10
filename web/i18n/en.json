@@ -1293,7 +1293,7 @@
   "live.rules.split": "Ask when the lead splits work into 3 or more tasks",
   "live.rules.split.tip": "When the lead wants to send several tasks at once, they wait in the notch for you to review. This version doesn't ask yet; the setting is kept for later.",
   "live.rules.wait": "How long to wait for a reply",
-  "live.rules.wait.tip": "If nothing comes back in this time, it's marked “No reply”. It isn't resent automatically.",
+  "live.rules.wait.tip": "For messages to existing sessions: if nothing comes back in this time, it's marked “No reply” and isn't resent. The other side keeps working, and a late reply still shows up. New sessions on this Mac aren't limited by this.",
   "live.run.finished": "Finished",
   "live.run.leadSession": "Claude Code session",
   "live.run.running": "Running with pigeon run",

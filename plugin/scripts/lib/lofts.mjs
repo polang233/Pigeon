@@ -2,11 +2,11 @@
 import path from 'node:path';
 import {
   loftsFile, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLockSync, LockBusy,
-  LOCAL, LOCAL_NAME, waitIfStorageMovingSync, followMovedDir, readMovedMarker, ensureDataDir,
+  LOCAL, LOCAL_NAME, waitIfStorageMovingSync, followMovedDir, readMovedMarker, ensureDataDir, isBand,
 } from './common.mjs';
 import { listThreads, listProjects, searchThreads, getThread } from './codex-state.mjs';
 import { DSH, AGY, dshSessions, agySessions, agyHub, agyCliSessions } from './agents.mjs';
-import { recent } from './journal.mjs';
+import { recent, getNote } from './journal.mjs';
 
 // 本机 DSH、Antigravity 的对话。正有消息在等它回的标成在干活（它们没有 hook 告诉 Pigeon）
 export function otherSessions({ limit = 15 } = {}) {
@@ -112,12 +112,48 @@ const pick = (cands, term, key = 'title') => {
   return cands.filter(c => (c[key] || '').includes(term));
 };
 
-// 解析 --to：<对话id|标题>[@<设备名或id>]
+// 任务记录里的那条对话：to 里有对话 id 才算，标题用 Pigeon 记下的（new 时给的 --title）
+const targetOfNote = n => ({
+  loft: n.to.loft, loft_name: n.to.loft_name || '', session: n.to.session, title: n.to.title || '',
+  cwd: n.to.cwd || (n.track && n.track.cwd) || '',
+  ...(n.to.agent && n.to.agent !== 'codex' ? { agent: n.to.agent } : {}),
+  ...(n.track && (n.track.method === 'agycli' || n.track.method === 'agy') ? { via: n.track.method === 'agycli' ? 'cli' : 'app' } : {}),
+});
+// 用任务记录里的对话 id 再走一遍正常的解析（拿到归档、权限这些）；对方的列表里找不到时就照记录发
+function resolveFromNote(n, lofts) {
+  const spec = n.to.loft && n.to.loft !== LOCAL ? `${n.to.session}@${n.to.loft}` : n.to.session;
+  const r = resolveTarget(spec, lofts, { noJournal: true });
+  if (r.ok) return { ok: true, target: { ...r.target, title: n.to.title || r.target.title } };
+  return { ok: true, target: targetOfNote(n) };
+}
+// 这条对话是 Pigeon 开的：开的时候给的标题（--title）
+export function pigeonTitleOf(session) {
+  if (!session) return '';
+  const n = recent(500).find(x => x.kind === 'new' && x.to && x.to.session === session && x.to.title);
+  return n ? n.to.title : '';
+}
+// Pigeon 新开对话时给的标题（--title）：对方那边的标题可能是它自己起的，按这个找
+function findByPigeonTitle(who) {
+  const ns = recent(500).filter(n => n.kind === 'new' && n.to && n.to.session && n.to.title);
+  const exact = ns.filter(n => n.to.title === who);
+  const hit = exact.length ? exact : who.length >= 2 ? ns.filter(n => n.to.title.includes(who)) : [];
+  const bySession = new Map(hit.map(n => [n.to.session, n]));
+  return [...bySession.values()];
+}
+
+// 解析 --to：<对话id|标题|任务编号>[@<设备名或id>]
 // 返回 { ok, target? , error?, candidates? }
 // target = { loft, loft_name, session, title, cwd, approval?, rollout? }
-export function resolveTarget(spec, lofts = readLofts().lofts) {
+export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = false } = {}) {
   const s = String(spec || '').trim();
-  if (!s) return { ok: false, error: '缺少收件人：用 --to <对话id或标题>，远程写成 <对话>@<设备>' };
+  if (!s) return { ok: false, error: '缺少收件人：用 --to <对话id、标题或任务编号>，远程写成 <对话>@<设备>' };
+  // 任务编号（b-…）：接着那件活所在的对话说
+  if (!noJournal && isBand(s)) {
+    const n = getNote(s);
+    if (!n) return { ok: false, notFound: true, error: `任务记录里没有 ${s}。` };
+    if (!n.to || !n.to.session) return { ok: false, error: `${s} 还没拿到对话 id（可能还在开对话，或者没发出去）。稍等再发，或者先 pigeon read ${s} 看看。` };
+    return resolveFromNote(n, lofts);
+  }
   const at = s.lastIndexOf('@');
   const who = at > 0 ? s.slice(0, at).trim() : s;
   const where = at > 0 ? s.slice(at + 1).trim() : '';
@@ -149,8 +185,14 @@ export function resolveTarget(spec, lofts = readLofts().lofts) {
       const r = (l.sessions || []).filter(x => x.id === who);
       if (r.length === 1) return { ok: true, target: { loft: l.id, loft_name: l.name, session: r[0].id, title: r[0].title || '', cwd: r[0].cwd || '' } };
     }
+    // 对方那边的标题和 new 时给的不一样（DSH、agy 自己起标题，Codex 用第一行）：按 Pigeon 记下的标题找
+    if (!noJournal) {
+      const hit = findByPigeonTitle(who);
+      if (hit.length === 1) return resolveFromNote(hit[0], lofts);
+      if (hit.length > 1) return { ok: false, error: `「${who}」对上了 ${hit.length} 条 Pigeon 开过的对话，请用任务编号或对话 id`, candidates: hit.map(n => ({ id: n.to.session, title: `${n.to.title}（${n.band}）` })) };
+    }
   }
-  return { ok: false, notFound: true, error: `本机没找到对话「${who}」。用 pigeon lofts 看看有哪些；远程对话写成 <对话>@<设备>` };
+  return { ok: false, notFound: true, error: `本机没找到对话「${who}」。用 pigeon lofts 看看有哪些，也可以写任务编号（b-…）；远程对话写成 <对话>@<设备>` };
 }
 
 // 解析 new 的 --project
