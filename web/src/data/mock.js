@@ -2,11 +2,13 @@
 // 应用模式不用这个文件：backend/adapt.js 把应用接口的数据换成同样形状的对象。字段名照 docs/CONTRACT.md 的“新界面要的数据”。
 // 本机的设备 id 是 home（这里叫 mac，应用里是 local），别处一律读 st.home，不写死。契约里的 loft 在界面里叫 dev，deepseek 叫 dsh。
 // now 是“现在”，等你处理的一队按它算倒计时；测试里传一个固定的值。
+// fresh 为真时是“全新安装、还有几步没做”（演示页加 ?fresh=1）：只有这台 Mac，只装了 Claude Code 和 Codex，还没有对话和任务，
+// 连接检查里 Node 没装、插件没装、Codex 没登录。
 
 import { t } from '../i18n.js';
 
 // 示例里的字（对话标题、任务内容、回信……）也跟着界面语言走，取自词表的 sample.*；换语言时 main.js 用新语言再建一份，把没动过的字换掉
-export function createMock(now = Date.now()) {
+export function createMock(now = Date.now(), { fresh = false } = {}) {
   const home = 'mac';
 
   // 设备。link：别的电脑是怎么连上的。codex = 用 Codex 应用自带的远程，ssh = 经 SSH，magpie = 经 magpie（两台都装 magpie，经它的 MCP 路由交给那台的 Pigeon 小助手）
@@ -189,5 +191,36 @@ export function createMock(now = Date.now()) {
   // 自己填的模型名：那台电脑上自定义的模型
   const CUSTOMM = { 'codex@win': ['local/qwen3-coder'] };
 
-  return { mode: 'demo', home, DEV, CONN, lead, SUB, DEF_MODEL, MODELS, S, T, RULES, LOW: 20, RULES2, Q, NOTES, FOUND, MP_FOUND, MAGPIE, PLAN, DEMO, RELAY, CUSTOMM, USAGE, HOOKS, MCP, CODEXM };
+  // 连接检查（契约里的 GET /api/setup）：示例里都好了
+  const SETUP = {
+    node: { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.11.1', zstd: true, manager: 'brew', hint: '' },
+    claudePlugin: { installed: true, hookReceived: true },
+    codex: { found: true, bin: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', loggedIn: true, via: 'authFile' },
+    codexHooks: HOOKS, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', marketplaceTransient: false, localSessions: 9,
+  };
+
+  const all = { mode: 'demo', home, DEV, CONN, lead, SUB, DEF_MODEL, MODELS, S, T, RULES, LOW: 20, RULES2, Q, NOTES, FOUND, MP_FOUND, MAGPIE, PLAN, DEMO, RELAY, CUSTOMM, USAGE, HOOKS, MCP, CODEXM, SETUP };
+  return fresh ? freshOf(all) : all;
+}
+
+// 全新安装：只留这台 Mac 上的 Claude Code（指挥）和 Codex，规则只留交给它俩的，别的都是空的
+function freshOf(all) {
+  const home = all.home, here = a => all.CONN[home].find(c => c.a === a);
+  const CONN = { [home]: [{ ...here('claude'), how: ['plugin'] }, { ...here('codex'), how: ['codexapp'], out: 'nope' }] };
+  const keep = k => !k || CONN[home].some(c => `${c.a}@${home}` === k);
+  const HOOKS = { installed: false, working: false, detail: '' };
+  return {
+    ...all, DEV: { [home]: all.DEV[home] }, CONN, SUB: {}, S: [], T: [], Q: [], NOTES: {},
+    RULES: all.RULES.filter(r => keep(r.to)).map(r => ({ ...r, fb: keep(r.fb) ? r.fb : '', n: 0, over: 0 })),
+    MAGPIE: { on: false, groups: [] }, PLAN: [], RELAY: { shared: '', byHost: {}, warnAt: 150000, relays: [] }, CUSTOMM: {},
+    USAGE: { day: all.USAGE.day, agents: {} }, HOOKS,
+    MCP: { nodeOk: false, wrapper: all.MCP.wrapper, clients: { codex: { installed: false }, antigravity: { installed: false }, cursor: { installed: false } } },
+    DEMO: { ...all.DEMO, fresh: true, openTask: '', reply: '', target: `codex@${home}` },
+    SETUP: {
+      node: { ok: false, path: '', version: '', zstd: false, manager: '', hint: '' },
+      claudePlugin: { installed: false, hookReceived: false },
+      codex: { found: true, bin: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', loggedIn: false, via: 'cli' },
+      codexHooks: HOOKS, marketplacePath: all.SETUP.marketplacePath, marketplaceTransient: false, localSessions: 0,
+    },
+  };
 }

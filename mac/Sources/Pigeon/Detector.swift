@@ -219,8 +219,12 @@ enum Detector {
 
     static func nodeInfo(at path: String?) -> (ok: Bool, path: String, version: String, zstd: Bool) {
         guard let path, !path.isEmpty else { return (false, "", "", false) }
+        // 按真实文件和它的修改时间记：升级 node（brew upgrade、装新的安装包）后路径常常不变，点“重新检查”要读到新版本
+        let real = (path as NSString).resolvingSymlinksInPath
+        let mtime = ((try? FileManager.default.attributesOfItem(atPath: real))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let key = "\(real)|\(mtime)"
         nodeCacheLock.lock()
-        if let cached = nodeCache[path] {
+        if let cached = nodeCache[key] {
             nodeCacheLock.unlock()
             return (true, path, cached.version, cached.zstd)
         }
@@ -230,10 +234,21 @@ enum Detector {
         let zstd = !ver.isEmpty && parseNodeZstdSupport(ver)
         if !ver.isEmpty {
             nodeCacheLock.lock()
-            nodeCache[path] = (ver, zstd)
+            nodeCache[key] = (ver, zstd)
             nodeCacheLock.unlock()
         }
         return (true, path, ver, zstd)
+    }
+
+    /// node 是谁装的（页面按它给升级命令）：brew、nvm、fnm、volta；看不出来是空串
+    static func nodeManager(path: String) -> String {
+        guard !path.isEmpty else { return "" }
+        let p = [path, (path as NSString).resolvingSymlinksInPath].joined(separator: "\n")
+        if p.contains("/.nvm/") { return "nvm" }
+        if p.contains("/fnm/") || p.contains("/.fnm/") { return "fnm" }
+        if p.contains("/.volta/") { return "volta" }
+        if p.contains("/homebrew/") || p.contains("/Cellar/") { return "brew" }
+        return ""
     }
 
     static func processRunning(named target: String) -> Bool {

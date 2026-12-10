@@ -939,9 +939,18 @@ Antigravity、Cursor 的配置去掉 pigeon 后只剩空的 `mcpServers` 时删�
 
 ### 新装检查（`GET /api/setup`）补充的字段
 
-接入页的连接检查清单读它。原有的 `version`、`node`、`claudePlugin`、`codexHooks`、`marketplacePath`、`pigeonScript`、`localSessions` 不变，新加：
+接入页最上面的连接检查清单读它。原有的 `version`、`node`、`claudePlugin`、`codexHooks`、`marketplacePath`、`pigeonScript`、`localSessions` 不变，新加：
 
 - `node.hint`：没找到 node 时给人看的一句“去哪装”，找到时是空串。
 - `marketplaceTransient`：应用是从 dmg 里直接打开、或没拖进“应用程序”被系统挪到临时位置（AppTranslocation）打开的。这时 `marketplacePath` 是空串（那个路径推出 dmg 就没了，装进 Claude Code 的插件会失效），页面应提示先把应用拖进“应用程序”。
 - `appPath`：应用所在路径；没打包（`swift run`、测试）时是空串。
 - `hotkey`：`{ enabled, registered, spec, error }`，全局快捷键注册上没有。`registered` 为假、`error` 不是 0（比如 `-9878`）是注册失败。注意：别的应用用普通方式占着同一组合键时注册照样成功（实测），这种撞键发现不了。
+- `node.manager`：node 是谁装的，页面按它给升级命令：`brew`、`nvm`、`fnm`、`volta`，看不出来是空串（按路径和它指向的真实文件判断）。`node -v` 的结果按真实文件和修改时间缓存，升级以后再读就是新版本。
+- `codex`：`{ found, bin, loggedIn, via }`，Codex 能不能用、登没登录。`found` 是找到了 `codex` 命令（找法和插件的 `codexBin` 一样：`PIGEON_CODEX_BIN`、ChatGPT 应用里自带的、`Codex.app` 里的、Homebrew 和 `~/.local/bin`，最后是 PATH），`bin` 是它的路径。`loggedIn` 照插件的 `codexLoggedIn`：有 `OPENAI_API_KEY` 或 `CODEX_HOME`（默认 `~/.codex`）下有 `auth.json` 就是 `true`；都没有时跑一次 `codex login status`（最多等 8 秒），说 “Not logged in” 是 `false`，正常退出是 `true`，跑不起来或超时是 `null`（说不准）。`via` 是怎么知道的：`apiKey`、`authFile`、`cli`，说不准时是空串。和 `node -v` 一样在本机服务的队列外跑，不卡别的请求。
+
+接入页最上面的连接检查（`web/src/core/setup.js`）把这些分成两类：
+
+- **必须的**（算进“还差几步”）：Node 够新（`node.ok` 且 `node.zstd`，即 v22.15 起）；本机有 Claude Code 时，插件装好并收到过 hook（`claudePlugin.hookReceived`）；Codex 已添加到本机时，`codex.found` 且 `codex.loggedIn` 不是 `false`（`null` 不拦，派活时插件自己会说）；选好了指挥（没设过时默认本机的 Claude Code，也算）。
+- **可选的**（不算）：Codex 事件回调（`codexHooks`）、别的 agent 经 MCP 接进来、本机已有对话（`localSessions`）。
+
+还差几步时，网页打开先到接入页（读不到 `/api/setup` 时照旧到指挥台；用户自己换过页以后不再跳），侧栏“接入”旁边挂一个小红点；指挥台在没装 Node 或太旧时顶上有一条提示。“重新检查”重读 `/api/setup` 和 `/api/detect`；第一次收到 Claude Code 的 hook、或者还差几步时窗口重新拿到焦点，页面也会自己重读一次。

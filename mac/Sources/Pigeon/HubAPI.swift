@@ -279,9 +279,10 @@ extension Hub {
 
     // MARK: 新装检查与自动维护 dispatch.json
 
-    /// 返回新装检查清单需要的状态（Node 版本、Claude 插件、Codex hook、插件市场路径、本机对话数）。
-    /// node 由调用方在 hub 队列外读好（`Detector.nodeInfo` 会起子进程）
-    func setupStatus(node: (ok: Bool, path: String, version: String, zstd: Bool)) -> Data {
+    /// 返回新装检查清单需要的状态（Node 版本、Claude 插件、Codex 登录和 hook、插件市场路径、本机对话数）。
+    /// node、codex 由调用方在 hub 队列外读好（`Detector.nodeInfo`、`CodexLogin.check` 会起子进程）
+    func setupStatus(node: (ok: Bool, path: String, version: String, zstd: Bool),
+                     codex login: CodexLogin.Status = CodexLogin.Status(found: false, bin: "", loggedIn: nil, via: "")) -> Data {
         let claudeDir = Paths.home.appendingPathComponent(".claude", isDirectory: true)
         let installedPlugins = (try? String(contentsOf: claudeDir.appendingPathComponent("plugins/installed_plugins.json"), encoding: .utf8)) ?? ""
         let claudeSettings = (try? String(contentsOf: claudeDir.appendingPathComponent("settings.json"), encoding: .utf8)) ?? ""
@@ -318,8 +319,10 @@ extension Hub {
         let payload: [String: Any] = [
             "version": versionInfo(installedPlugins: installedPlugins),
             "node": ["ok": node.ok, "path": node.path, "version": node.version, "zstd": node.zstd,
+                     "manager": Detector.nodeManager(path: node.path),
                      "hint": node.ok ? "" : tr("setup.node.hint")],
             "claudePlugin": ["installed": pluginInstalled, "hookReceived": lastHookAt != nil],
+            "codex": login.json,
             "codexHooks": ["installed": codex.installed, "working": codex.working, "detail": codex.detail],
             "marketplacePath": marketplacePath,
             "marketplaceTransient": marketplaceTransient,

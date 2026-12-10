@@ -387,6 +387,13 @@ import Testing
         let hub = try await Client.startHub(port: 47415)
         defer { hub.stop() }
         hub.pluginScriptsOverride = try fakePlugin(script: Self.recorder)
+        // 假的 codex：说没登录（不去跑本机真的 codex）
+        let fakeCodex = TestEnv.root.appendingPathComponent("fake-codex-\(UUID().uuidString)")
+        try "#!/bin/sh\necho 'Not logged in'\nexit 1\n".write(to: fakeCodex, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeCodex.path)
+        defer { try? FileManager.default.removeItem(at: fakeCodex) }
+        let fakeCodexPath = fakeCodex.path
+        hub.codexBinFinder = { fakeCodexPath }
         let c = Client(port: 47415)
 
         let meta = hub.pluginScriptsOverride!.deletingLastPathComponent().appendingPathComponent(".claude-plugin")
@@ -403,7 +410,21 @@ import Testing
         #expect(hub.versionInfo(installedPlugins: #"{"pigeon":{"version":"0.2.0"}}"#)["claudePlugin"] as? String == "0.2.0")
         #expect(hub.versionInfo(installedPlugins: "")["claudePlugin"] as? String == "")
         #expect((setup["node"] as? [String: Any])?["ok"] as? Bool == true)
+        #expect((setup["node"] as? [String: Any])?["manager"] is String)
         #expect(setup["claudePlugin"] != nil && setup["codexHooks"] != nil)
+        // Codex 登录：找到了命令、没登录；临时 CODEX_HOME 里放一份 auth.json 就算登录了
+        let cx = setup["codex"] as? [String: Any] ?? [:]
+        #expect(cx["found"] as? Bool == true && cx["bin"] as? String == fakeCodexPath)
+        #expect(cx["loggedIn"] as? Bool == false && cx["via"] as? String == "cli")
+        let auth = Paths.codexHome.appendingPathComponent("auth.json")
+        try FileManager.default.createDirectory(at: Paths.codexHome, withIntermediateDirectories: true)
+        try "{}".write(to: auth, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: auth) }
+        let cx2 = json(try await c.get("/api/setup").1)["codex"] as? [String: Any] ?? [:]
+        #expect(cx2["loggedIn"] as? Bool == true && cx2["via"] as? String == "authFile")
+        hub.codexBinFinder = { nil }
+        let cx3 = json(try await c.get("/api/setup").1)["codex"] as? [String: Any] ?? [:]
+        #expect(cx3["found"] as? Bool == false)
 
         let (st2, localData) = try await c.post("/api/lofts/local", [String: Any]())
         #expect(st2 == 200 && json(localData)["ok"] as? Bool == true)

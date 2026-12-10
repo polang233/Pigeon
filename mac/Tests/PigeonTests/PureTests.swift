@@ -378,6 +378,42 @@ import Testing
         #expect(Detector.parseNodeZstdSupport("v24.1.0"))
         #expect(!Detector.parseNodeZstdSupport("v22.14.9"))
         #expect(!Detector.parseNodeZstdSupport("v20.18.0"))
+
+        // 谁装的 node：页面按它给升级命令
+        #expect(Detector.nodeManager(path: "/opt/homebrew/bin/node") == "brew")
+        #expect(Detector.nodeManager(path: "\(root.path)/.nvm/versions/node/v20.11.0/bin/node") == "nvm")
+        #expect(Detector.nodeManager(path: "/Users/x/.volta/bin/node") == "volta")
+        #expect(Detector.nodeManager(path: "") == "")
+    }
+
+    // Codex 登没登录：照插件的 codexLoggedIn。有 key 或 auth.json 不跑命令；都没有时看 codex login status 说什么
+    @Test func codexLoginStatus() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cx-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent(".codex")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        func fake(_ name: String, _ body: String) throws -> String {
+            let f = root.appendingPathComponent(name)
+            try "#!/bin/sh\n\(body)\n".write(to: f, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path)
+            return f.path
+        }
+        let out = try fake("codex-out", "echo 'Not logged in' >&2; exit 1")
+        let inn = try fake("codex-in", "[ \"$1 $2\" = 'login status' ] && echo 'Logged in using ChatGPT'")
+        let odd = try fake("codex-odd", "exit 3")
+        let env = ["PATH": "/usr/bin:/bin"]
+
+        #expect(CodexLogin.check(bin: out, env: env, codexHome: home, home: root.path) == .init(found: true, bin: out, loggedIn: false, via: "cli"))
+        #expect(CodexLogin.check(bin: inn, env: env, codexHome: home, home: root.path) == .init(found: true, bin: inn, loggedIn: true, via: "cli"))
+        #expect(CodexLogin.check(bin: odd, env: env, codexHome: home, home: root.path).loggedIn == nil)
+        #expect(CodexLogin.check(bin: nil, env: env, codexHome: home, home: root.path) == .init(found: false, bin: "", loggedIn: nil, via: ""))
+        #expect(CodexLogin.check(bin: out, env: env.merging(["OPENAI_API_KEY": "sk-test"]) { $1 }, codexHome: home, home: root.path).via == "apiKey")
+        try "{}".write(to: home.appendingPathComponent("auth.json"), atomically: true, encoding: .utf8)
+        #expect(CodexLogin.check(bin: out, env: env, codexHome: home, home: root.path) == .init(found: true, bin: out, loggedIn: true, via: "authFile"))
+        // 没找到命令、但登录过：found 为假，页面照样说“没找到 Codex”
+        #expect(CodexLogin.check(bin: nil, env: env, codexHome: home, home: root.path) == .init(found: false, bin: "", loggedIn: true, via: "authFile"))
+        // 找命令：PIGEON_CODEX_BIN 优先
+        #expect(CodexLogin.findBin(env: ["PIGEON_CODEX_BIN": inn], home: root.path) == inn)
     }
 
     @Test func watchPartyAgentNames() {

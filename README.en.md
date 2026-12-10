@@ -110,11 +110,11 @@ Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Un
 
 ## Install
 
-**You'll need:** macOS 14 or later (universal build for Apple silicon and Intel; not yet tested on Intel), [Node.js](https://nodejs.org) (22.15 or later recommended), one agent to lead and at least one to receive work. The example below uses Claude Code as the lead and Codex (the ChatGPT desktop app or the `codex` CLI, signed in) to receive. If DeepSeek Harness or Antigravity is installed, Pigeon adds it to Connections the first time it opens.
+**You'll need:** macOS 14 or later (universal build for Apple silicon and Intel; not yet tested on Intel), [Node.js](https://nodejs.org) 22.15 or later (if it's missing, Connections tells you how to install it), one agent to lead and at least one to receive work. The example below uses Claude Code as the lead and Codex (the ChatGPT desktop app or the `codex` CLI, signed in) to receive. If DeepSeek Harness or Antigravity is installed, Pigeon adds it to Connections the first time it opens.
 
 1. Download `Pigeon-<version>.dmg` from the [releases page](https://github.com/polang233/pigeon/releases/latest) and drag Pigeon into Applications.
 2. Pigeon isn't notarized by Apple, so macOS blocks the first launch. Click **Done** in the alert (not Move to Trash), then go to **System Settings → Privacy & Security**, scroll to Security, click **Open Anyway** next to Pigeon, and enter your password. You only do this once. The dmg includes a *Read Me First* file with each step. If you're comfortable with Terminal, running `xattr -dr com.apple.quarantine /Applications/Pigeon.app` before the first launch works too.
-3. Open the Connections page in Pigeon and follow the checklist at the top. To install the Claude Code plugin, paste these two commands into Claude Code, one at a time:
+3. The first time you open Pigeon, it goes straight to Connections. The setup checklist at the top shows what's left: install Node.js, install the Claude Code plugin, sign in to Codex, and choose a lead (Claude Code by default, so nothing to do). Each step comes with a command you can copy; when it's done, click Check again. To install the Claude Code plugin, paste these two commands into Claude Code, one at a time:
 
    ```
    /plugin marketplace add /Applications/Pigeon.app/Contents/Resources
@@ -124,7 +124,7 @@ Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Un
    /plugin install pigeon@pigeon
    ```
 
-4. Start a new Claude Code session and ask it to draw a header image for your project's README. Following the routing rules, Claude assigns that to Codex. You'll see the task in Overview and in the notch, and the image is copied into the project's `.local/generated/` (Pigeon adds a `.gitignore` there when it creates the folder, so drafts don't get committed by accident). Pigeon also keeps its own copy for 30 days by default.
+4. The last step of the checklist gives you a sentence to copy. Start a new Claude Code session and paste it: “Draw a 64×64 pixel-art pigeon icon and save it in this project”. Following the routing rules, Claude hands the drawing to Codex. Channels shows the progress and the finished image. The image is copied into the project's `.local/generated/` (Pigeon adds a `.gitignore` there when it creates the folder, so drafts don't get committed by accident), and Pigeon keeps its own copy for 30 days by default.
 
 If something didn't connect, run the self-check in Terminal. It tells you which item failed and what to do:
 

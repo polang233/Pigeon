@@ -1,9 +1,10 @@
-// 侧栏：四个页面的导航（频道旁边挂等你的数量），底下一行说数据从哪来：应用模式写连没连上，演示模式写明是示例。
+// 侧栏：四个页面的导航（频道旁边挂等你的数量，接入旁边在连接检查还差几步时挂一个小红点），底下一行说数据从哪来：应用模式写连没连上，演示模式写明是示例。
 // 选中的那一项底下是一块会滑的底（.nav-pill），换页时从上一项滑过去；按钮本身不画选中底色
 import { html } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
 import { icon } from '../icons.js';
 import { $, patch } from '../dom.js';
+import { setupStatus } from '../core/setup.js';
 
 // 频道页的 id 沿用 tasks（刘海、应用菜单都按这个名字翻页），图标换成聊天气泡
 export const NAV = lazy([['stage', tk('nav.stage')], ['tasks', tk('nav.tasks')], ['route', tk('nav.route')], ['conn', tk('nav.conn')]]);
@@ -21,7 +22,12 @@ export function mountNav(store) {
     pill.style.cssText += `;opacity:1;width:${b.offsetWidth}px;height:${b.offsetHeight}px;transform:translate(${b.offsetLeft}px,${b.offsetTop}px)`;
     if (!placed) { void pill.offsetWidth; pill.style.transition = ''; placed = true; }
   };
-  const draw = () => { patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${v === 'tasks' && st.Q.length ? t('nav.tasks.waiting', { name: l, n: st.Q.length }) : l}" ${st.ui.view === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}</button>`)}`); move(); };
+  const draw = () => {
+    const left = setupStatus(st).pending;
+    const aria = (v, l) => (v === 'tasks' && st.Q.length ? t('nav.tasks.waiting', { name: l, n: st.Q.length }) : v === 'conn' && left ? t('nav.conn.pending', { name: l, n: left }) : l);
+    patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${aria(v, l)}" ${st.ui.view === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}${v === 'conn' && left ? html`<i class="ndot" aria-hidden="true"></i>` : ''}</button>`)}`);
+    move();
+  };
   const foot = () => {
     const p = $('#side-note');
     const full = st.mode === 'live' ? (st.link === false ? t('nav.foot.lost') : t('nav.foot.live'))
@@ -33,7 +39,7 @@ export function mountNav(store) {
     patch(p, html`<i class="fdot" aria-hidden="true"></i><span>${short}</span>`);
     p.classList.toggle('warn', st.mode === 'live' && st.link === false);
   };
-  store.on(['ui.view', 'Q', 'lang'], draw);
+  store.on(['ui.view', 'Q', 'lang', 'SETUP', 'DEV', 'lead'], draw);
   // 窗口变窄时侧栏只剩图标，按钮大小变了，滑块跟着重新量
   addEventListener('resize', move);
   store.on(['SUB', 'link', 'lang'], foot);

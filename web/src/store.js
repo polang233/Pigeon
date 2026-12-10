@@ -28,7 +28,8 @@
 //   TRAIL      任务的过程：接活的 agent 一步步做了什么（频道里读），state.TRAIL[编号]
 //   link       和应用的连接断了或者连上了（只有应用模式）
 //   NOTES      频道里的留言
-//   ui.*       界面状态：ui.view 当前页、ui.open 远程设备展开、ui.stage.page/sel、ui.tasks、ui.chan、ui.route.try/hit、
+//   SETUP      连接检查（应用的 GET /api/setup；演示里是示例）
+//   ui.*       界面状态：ui.view 当前页（打开时按连接检查定，见 core/setup.js 的 landingView）、ui.open 远程设备展开、ui.stage.page/sel、ui.tasks、ui.chan、ui.route.try/hit、
 //              ui.conn.plan/mp/ap/dp/rdel/sheet/rm/up/um（up、um 是用量看哪段时间、按什么算）、ui.hud、ui.set（设置页：cat 哪一类，tab 外观里看界面还是刘海，dev、scene 刘海预览的机型和场面）；
 //              sheetText、draft 是输入框打字（不重画输入框本身），hudTarget 是打字时按规则自动换了派活对象；
 //              ui.chan.picks 是每个频道输入框里 @ 了谁（picksOf），打字本身不发话题；ui.chan.draft 是草稿被清掉了（发完），输入框跟着清
@@ -37,6 +38,7 @@ import { SETTINGS0 } from './core/labels.js';
 import { by, keyOf, agOf, levelsOf, midLevel, leadSession, leadsOf, isYou, validLead, validLeads } from './core/names.js';
 import { routeOf, takes } from './core/route.js';
 import { taskChan, seqNow } from './core/channels.js';
+import { landingView } from './core/setup.js';
 import { createDemo } from './backend/demo.js';
 import { fmtTime } from './i18n.js';
 
@@ -61,7 +63,8 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       // picks 每个频道输入框里 @ 了谁，mode task 派活 / note 留言，drafts 每个频道输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
       chan: { id: '', focus: '', picks: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
-      conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false,
+      // setupFold：还差几步时检查清单默认展开，用户点了收起（只记这一次打开）；checking：正在重新检查
+      conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false, setupFold: false, checking: false,
         open: { ag: { ...(saved.connOpen?.ag || {}) }, dev: { ...(saved.connOpen?.dev || {}) }, setup: !!saved.connOpen?.setup, storage: !!saved.connOpen?.storage, chg: !!saved.connOpen?.chg } },
       // 刘海：state 五种样子，pinned 鼠标移开也不收，target 派活对象，mode new 新开对话 / msg 发给 session 那个对话，
       // auto 打字时按规则自动选对象（手动点过对象就不自动了），suggest 规则建议的对象，pick 每个对象选过的模型，q 等你的一队选中第几件
@@ -85,6 +88,12 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   } else if (!Array.isArray(state.leads)) {
     state.leads = leadsOf(state);
   }
+
+  // 打开时先到哪一页：连接检查里必须的几步没做完就到接入页（读不到检查结果时照旧指挥台）。
+  // landed 是已经按检查结果定过一次了；moved 是用户自己换过页，之后数据再变也不强行跳
+  state.ui.view = landingView(state);
+  state.ui.landed = !!state.SETUP;
+  state.ui.moved = false;
 
   /* ---------- 订阅和通知 ---------- */
   const subs = new Set();
@@ -125,7 +134,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
 
   /* ---------- 设置、页面 ---------- */
   const views = {
-    setView(v) { ui.view = v; emit('ui.view'); },
+    setView(v) { ui.view = v; ui.moved = true; emit('ui.view'); },
     // 改一项设置：界面马上换；应用模式下非外观的那几项（刘海、额度显示、查密钥）由后端存进应用的设置，返回它的 Promise
     setSetting(k, v) {
       st.settings[k] = v; emit('settings.' + k);
@@ -137,6 +146,11 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       const sel = ui.stage.sel;
       if ((sel.t === 'session' && !by(st, sel.id)) || (sel.t === 'agent' && !st.DEV[sel.d]) || (sel.t === 'you' && !isYou(st))) { ui.stage.sel = defaultSel(); emit('ui.stage.sel'); }
       methods.clampQueue();
+      // 一打开时检查结果没读到、后来读到了：用户还没换过页、还差几步，就到接入页（只跳这一次）
+      if (!ui.landed && st.SETUP) {
+        ui.landed = true;
+        if (!ui.moved && ui.view === 'stage' && landingView(st) === 'conn') { ui.view = 'conn'; emit('ui.view'); }
+      }
     },
     // 等你的一队变短了：选中的那件别越界；刘海停在“等你处理”而队空了就收起
     clampQueue() { ui.hud.q = Math.max(0, Math.min(ui.hud.q, st.Q.length - 1)); if (ui.hud.state === 'confirm' && !st.Q.length) methods.hud('idle'); },

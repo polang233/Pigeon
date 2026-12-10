@@ -110,11 +110,11 @@ Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用也在“添
 
 ## 安装和第一次派活
 
-**要先有：** macOS 14 或更新（Apple 芯片和 Intel 通用，Intel 上还没实测）；[Node.js](https://nodejs.org)（建议 22.15 或更新）；一个当指挥的 agent 和至少一个接活的 agent。下面的例子用 Claude Code 当指挥、Codex（ChatGPT 桌面应用或 `codex` 命令行，登录过）接活；装了 DeepSeek Harness、Antigravity 的话，第一次打开时会自动加进接入页。
+**要先有：** macOS 14 或更新（Apple 芯片和 Intel 通用，Intel 上还没实测）；[Node.js](https://nodejs.org) 22.15 或更新（没装的话，接入页会告诉你怎么装）；一个当指挥的 agent 和至少一个接活的 agent。下面的例子用 Claude Code 当指挥、Codex（ChatGPT 桌面应用或 `codex` 命令行，登录过）接活；装了 DeepSeek Harness、Antigravity 的话，第一次打开时会自动加进接入页。
 
 1. 从[发布页](https://github.com/polang233/pigeon/releases/latest)下载 `Pigeon-<版本>.dmg`，把 Pigeon 拖进“应用程序”。
 2. 第一次打开会被拦，因为安装包没有经过 Apple 公证。弹框里点“完成”（不要移到废纸篓），再到 **系统设置 → 隐私与安全性**，在“安全性”下面 Pigeon 那一行点 **仍要打开**，输入开机密码。只要一次。dmg 里的《打不开时看这里 Read Me First》写了每一步；会用终端的，第一次打开前运行 `xattr -dr com.apple.quarantine /Applications/Pigeon.app` 也行。
-3. 打开 Pigeon 的“接入”页，照最上面的检查清单做。装 Claude Code 插件是在 Claude Code 里贴两条命令，一次一条：
+3. 第一次打开会直接到“接入”页。最上面的连接检查列着还差哪几步：装 Node.js、装 Claude Code 插件、登录 Codex、选指挥（默认 Claude Code，不用动）。每一步都给了能复制的命令，做完点“重新检查”。装 Claude Code 插件是在 Claude Code 里贴两条命令，一次一条：
 
    ```
    /plugin marketplace add /Applications/Pigeon.app/Contents/Resources
@@ -124,7 +124,7 @@ Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用也在“添
    /plugin install pigeon@pigeon
    ```
 
-4. 新开一个 Claude Code 对话，说：“帮我给这个项目画一张 README 头图”。Claude 会按分派规则交给 Codex，指挥台和刘海上能看到这件活，图复制进项目的 `.local/generated/`（Pigeon 新建这个目录时顺手放一个 `.gitignore`，草稿不会被误提交），Pigeon 自己也留一份，默认 30 天。
+4. 清单的最后一步给了一句能直接复制的话。新开一个 Claude Code 对话贴进去：“帮我画一个 64×64 的像素风小鸽子图标，存到这个项目里”。Claude 会按分派规则把画图交给 Codex，频道里能看到进度和画好的图。图复制进项目的 `.local/generated/`（Pigeon 新建这个目录时顺手放一个 `.gitignore`，草稿不会被误提交），Pigeon 自己也留一份，默认 30 天。
 
 哪里没接上，在终端里跑一次自检，它会说是哪一项、该怎么办：
 

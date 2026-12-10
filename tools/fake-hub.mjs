@@ -9,7 +9,10 @@
 //   GET /__fake/fail?path=/api/pause&status=500&error=…&n=1   接下来 n 次请求这个路径都回错（看页面的错误提示）
 //   GET /__fake/magpie?on=0                                   magpie 的三个接口回 502（on=1 恢复）
 //   GET /__fake/usage?on=0                                    用量回空（看接入页用量的空状态，on=1 恢复）
-//   GET /__fake/setup?plugin=none|installed|ok                新装检查清单里 Claude Code 插件的状态（刷新页面后看）
+//   GET /__fake/setup?plugin=none|installed|ok&node=ok|missing|old&codex=ok|login|missing
+//                                                             连接检查里各步的状态，不写的那项不变（页面点“重新检查”或刷新后看）；
+//                                                             ?fresh=1 是全新安装：三项都没好
+//   GET /__fake/hook                                          推一条 Claude Code 的 hook（插件装好后第一次连上，检查清单那一步自己变好）
 //   GET /__fake/drop                                          断开所有 SSE 连接（看页面的重连）
 //   GET /__fake/state                                         看现在的设置、最近一次 PUT /api/dispatch、刘海收到的请求
 //   GET /__fake/ask                                           来一件跨设备的事排进等你的一队
@@ -116,7 +119,19 @@ let hooks = { installed: true, working: true, detail: '已收到 Codex 的事件
 let usageOn = true;
 // 新装检查清单（GET /api/setup）和统一 MCP（GET/POST /api/mcp）
 let plugin = { installed: true, hookReceived: true };
-const setupOf = () => ({ version: { app: '0.6.0', build: '6', plugin: '0.6.0', claudePlugin: '0.2.0' }, node: { ok: true, path: '/usr/local/bin/node', version: 'v22.15.0', zstd: true }, claudePlugin: plugin, codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', pigeonScript: '', localSessions: 3 });
+const NODE = {
+  ok: { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.11.1', zstd: true, manager: 'brew', hint: '' },
+  old: { ok: true, path: '/opt/homebrew/bin/node', version: 'v20.18.0', zstd: false, manager: 'brew', hint: '' },
+  missing: { ok: false, path: '', version: '', zstd: false, manager: '', hint: '到 https://nodejs.org 下载 LTS 安装包装上（22.15 或更新），或者用 Homebrew：brew install node。装好后在接入页点“重新检查”' },
+};
+const CODEX_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
+const CODEX = {
+  ok: { found: true, bin: CODEX_BIN, loggedIn: true, via: 'authFile' },
+  login: { found: true, bin: CODEX_BIN, loggedIn: false, via: 'cli' },
+  missing: { found: false, bin: '', loggedIn: null, via: '' },
+};
+let nodeNow = 'ok', codexNow = 'ok';
+const setupOf = () => ({ version: { app: '0.6.0', build: '6', plugin: '0.6.0', claudePlugin: '0.2.0' }, node: NODE[nodeNow], claudePlugin: plugin, codex: CODEX[codexNow], codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', marketplaceTransient: false, appPath: '/Applications/Pigeon.app', pigeonScript: '', localSessions: 3 });
 const mcp = { wrapper: '~/.config/pigeon/pigeon-mcp', script: '', nodeOk: true, clients: {
   codex: { installed: true, configPath: '~/.codex/config.toml', detail: '' },
   antigravity: { installed: false, configPath: '~/.gemini/config/mcp_config.json', detail: '' },
@@ -281,7 +296,19 @@ const server = http.createServer(async (req, res) => {
   if (path.startsWith('/__fake/')) {
     if (path === '/__fake/fail') { fails.set(url.searchParams.get('path'), { status: Number(url.searchParams.get('status') || 500), error: url.searchParams.get('error') || '假服务故意回错', n: Number(url.searchParams.get('n') || 1) }); return json(res, 200, { ok: true, fails: [...fails] }); }
     if (path === '/__fake/usage') { usageOn = url.searchParams.get('on') !== '0'; send({ type: 'usage', usage: usageOn ? usage : { day: usage.day, agents: {} } }); return json(res, 200, { ok: true, usageOn }); }
-    if (path === '/__fake/setup') { const v = url.searchParams.get('plugin'); plugin = { installed: v !== 'none', hookReceived: v === 'ok' || !v }; return json(res, 200, { ok: true, plugin }); }
+    if (path === '/__fake/setup') {
+      const q = k => url.searchParams.get(k), fresh = q('fresh') === '1';
+      const v = fresh ? 'none' : q('plugin');
+      if (v) plugin = { installed: v !== 'none', hookReceived: v === 'ok' };
+      if (fresh || NODE[q('node')]) nodeNow = fresh ? 'missing' : q('node');
+      if (fresh || CODEX[q('codex')]) codexNow = fresh ? 'login' : q('codex');
+      return json(res, 200, { ok: true, plugin, node: nodeNow, codex: codexNow });
+    }
+    if (path === '/__fake/hook') {
+      if (plugin.installed) plugin = { installed: true, hookReceived: true };
+      send({ type: 'hook', ts: Date.now(), payload: { hook_event_name: 'UserPromptSubmit', session_id: 'cl-main-0001', cwd: '/Users/demo/Code/pigeon' } });
+      return json(res, 200, { ok: true, plugin });
+    }
     if (path === '/__fake/magpie') { magpieOn = url.searchParams.get('on') !== '0'; return json(res, 200, { ok: true, magpieOn }); }
     if (path === '/__fake/drop') { for (const c of clients) c.end(); clients.clear(); return json(res, 200, { ok: true }); }
     if (path === '/__fake/run') { if (url.searchParams.get('kind') === 'image') imageRunDemo(); else runDemo(); return json(res, 200, { ok: true }); }

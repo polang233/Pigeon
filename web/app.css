@@ -1490,20 +1490,53 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .msg .mdl { flex: none; max-width: 150px; }
 .pmain .mdl { margin: 2px 0 0; justify-self: start; max-width: 100%; }
 
-/* 接入页：全新安装检查清单 */
-.setup-bar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; margin-top: 20px; font-size: 12.5px; }
+/* 接入页：连接检查（放在最上面；必须的几步带编号，可选的几项带小圆点） */
+.setup-bar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 12.5px; }
+.setup-bar.todo { border-color: color-mix(in srgb, var(--run) 45%, var(--line)); }
 .setup-bar .sp, .setup-card header .sp, .setup-row .sp { flex: 1; }
-.setup-card { margin-top: 20px; overflow: hidden; }
-.setup-card header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.setup-card { overflow: hidden; }
+.setup-card.todo { border-color: color-mix(in srgb, var(--run) 45%, var(--line)); }
+.setup-card header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .setup-card header b { display: block; font-size: 13.5px; }
-.setup-card header small { font-size: 11.5px; }
+.setup-card header small { font-size: 12px; }
+.setup-h { margin: 0; padding: 10px 14px 2px; font-size: 11.5px; font-weight: 600; color: var(--faint); letter-spacing: .02em; }
+.setup-h + .setup-row { border-top: 0; }
+.setup-h:not(:first-of-type) { border-top: 1px solid var(--line); margin-top: 2px; }
 .setup-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 12.5px; }
+.setup-row:has(.cmdlist, .leadin) { align-items: flex-start; }
 .setup-row:first-of-type { border-top: 0; }
+.setup-row .smeta { flex: 1 1 320px; }
+.setup-row .smeta > small { line-height: 1.5; }
+.setup-row .smeta .cmdlist { padding-left: 0; max-width: 560px; }
+.setup-row > .ghost { flex: none; }
+.setup-row.dim { opacity: .55; }
+.snum { width: 20px; height: 20px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: 700; border: 1.5px solid var(--line2); color: var(--mut); }
+.snum svg { width: 12px; height: 12px; }
+.setup-row.todo .snum { border-color: var(--run); color: var(--run); }
+.setup-row.ok .snum { border-color: transparent; background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); }
+.setup-row.warn .snum { border-color: var(--run); color: var(--run); }
+.setup-row.next .snum { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
+.setup-row.optrow .sdot { margin: 0 6px; }
+.leadin { margin-top: 6px; }
 .smeta { display: grid; gap: 2px; min-width: 0; }
 .sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--idle); }
 .sdot.ok { background: var(--ok); } .sdot.warn { background: #f0b44a; } .sdot.err { background: #e5534b; }
 .mcp-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .cmdlist { width: 100%; display: grid; gap: 6px; margin-top: 6px; padding-left: 18px; }
+.conn [data-part="setup"] + [data-part="agents"] .sechead { margin-top: 20px; }
+/* 侧栏“接入”旁边：连接检查还差几步 */
+nav button .ndot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--wait); flex: none; }
+nav button .count + .ndot { margin-left: 6px; }
+@media (max-width: 860px) { nav button { position: relative; } nav button .ndot { position: absolute; top: 5px; right: 5px; margin: 0; } }
+/* 指挥台：没装 Node 时顶上的提示条；只有本机时左下角的下一步 */
+.nodebar { background: color-mix(in srgb, var(--wait) 12%, var(--card)); border-color: color-mix(in srgb, var(--wait) 40%, transparent); }
+.nodebar svg { color: var(--wait); }
+.emptyhint.onboard { display: grid; gap: 6px; width: min(380px, calc(100% - 32px)); padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(10px); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.12); font-size: 12.5px; }
+.emptyhint.onboard b { font-size: 13.5px; }
+.emptyhint.onboard small { line-height: 1.5; }
+.emptyhint.onboard .cmdlist { padding-left: 0; margin-top: 0; }
+.emptyhint.onboard .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.emptyhint.onboard .btn svg { width: 13px; height: 13px; }
 .cmdbox { display: flex; align-items: center; gap: 8px; background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
 .cmdbox code { flex: 1; min-width: 0; font: 11.5px/1.4 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); overflow-wrap: anywhere; color: var(--text); }
 

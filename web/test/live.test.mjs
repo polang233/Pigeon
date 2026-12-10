@@ -4,6 +4,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { connectLive, waitOf } from '../src/backend/live.js';
 import { createStore } from '../src/store.js';
+import { setupStatus } from '../src/core/setup.js';
 
 const NOW = Date.now();
 const ME = { loft: 'local', agent: 'you', session: '' };
@@ -422,4 +423,27 @@ test('R5-必须修 #3：recoverStorageMove 与 abandonStorageMove 分别调 POST
   assert.deepEqual(abRes.inOldDir, ['journal.json']);
   assert.ok(sent.some(x => x.path === '/api/storage/abandon' && x.method === 'POST'));
   assert.equal(s.state.STORAGE?.interruptedMove, undefined, '放弃后刷新 STORAGE 应清除 interruptedMove');
+});
+
+// 连接检查：GET /api/setup 的 codex（登录）、node.manager；还差几步时打开先到接入页；重新检查重读一遍；第一次收到 Claude Code 的 hook 自己重读
+const SETUP0 = () => ({
+  node: { ok: false, path: '', version: '', zstd: false, manager: '', hint: '' },
+  claudePlugin: { installed: true, hookReceived: false },
+  codex: { found: true, bin: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', loggedIn: false, via: 'cli' },
+  codexHooks: { installed: false, working: false, detail: '' }, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', marketplaceTransient: false, localSessions: 0,
+});
+const setupIds = st => setupStatus(st).steps.filter(x => !x.ok).map(x => x.id);
+test('连接检查：还差几步时先到接入页；重新检查读新的；第一次收到 Claude Code 的 hook 自己重读', async () => {
+  const r = { ...BASE(), '/api/settings': { dispatch: { seeded: 99 } }, '/api/setup': SETUP0() };
+  const { s, st, push, sent } = await boot(r);
+  assert.equal(st.ui.view, 'conn');
+  assert.deepEqual(setupIds(st), ['node', 'claude', 'codex']);
+  r['/api/setup'] = { ...SETUP0(), node: { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.1.0', zstd: true, manager: 'brew', hint: '' } };
+  const res = await s.recheckSetup('node');
+  assert.equal(res.pending, 2);
+  assert.ok(sent.some(x => x.path === '/api/detect'), '重新检查顺带重读本机装了哪些 agent');
+  r['/api/setup'] = { ...r['/api/setup'], claudePlugin: { installed: true, hookReceived: true } };
+  push({ type: 'hook', ts: Date.now(), payload: { hook_event_name: 'UserPromptSubmit', session_id: 'cl-1' } });
+  await new Promise(ok => setTimeout(ok, 900));
+  assert.deepEqual(setupIds(st), ['codex']);
 });

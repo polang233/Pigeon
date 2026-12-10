@@ -108,11 +108,13 @@ function previewHTML() {
     </div>
   </div>`;
 }
-// 演示模式才有的：来一件要问你的事、那台断开
+// 演示模式才有的：来一件要问你的事、那台断开；换成全新安装的样子（?fresh=1，这时没有示例对话，前两样不给）
 const demoMoreHTML = () => {
-  const remote = Object.keys(st.DEV).find(d => d !== st.home);
-  return row(t('set.demo.in'), t('set.demo.in.tip'), html`<span class="demo"><button class="ghost" type="button" data-action="demo-in" data-kind="relay">${t('set.demo.relay')}</button><button class="ghost" type="button" data-action="demo-in" data-kind="split">${t('set.demo.split')}</button>
-    ${remote ? html`<button class="ghost" type="button" role="switch" aria-checked="${bool(!online(st, remote))}" data-action="demo-offline" data-dev="${remote}">${t('set.demo.offline', { dev: shortDev(st, remote) })}</button>` : ''}</span>`);
+  const remote = Object.keys(st.DEV).find(d => d !== st.home), fresh = !!st.DEMO?.fresh;
+  const freshRow = row(t('set.demo.fresh'), t('set.demo.fresh.tip'), html`<span class="demo"><button class="ghost" type="button" data-action="demo-fresh" data-v="${fresh ? '' : '1'}">${t(fresh ? 'set.demo.fresh.off' : 'set.demo.fresh.on')}</button></span>`);
+  if (fresh) return freshRow;
+  return html`${row(t('set.demo.in'), t('set.demo.in.tip'), html`<span class="demo"><button class="ghost" type="button" data-action="demo-in" data-kind="relay">${t('set.demo.relay')}</button><button class="ghost" type="button" data-action="demo-in" data-kind="split">${t('set.demo.split')}</button>
+    ${remote ? html`<button class="ghost" type="button" role="switch" aria-checked="${bool(!online(st, remote))}" data-action="demo-offline" data-dev="${remote}">${t('set.demo.offline', { dev: shortDev(st, remote) })}</button>` : ''}</span>`)}${freshRow}`;
 };
 // 横条：每个 agent 一行，开关、颜色、上下挪。颜色先列几种，选“自选”用系统的取色器
 const PRESETS = ['#e07d58', '#f5c451', '#3ec79a', '#5ad1e6', '#6f8bff', '#c08cff', '#ff7eb6', '#d9d5cc'];
@@ -316,6 +318,8 @@ export function initSettings(s) {
     },
     // 演示：那台断开 / 连上
     'demo-offline': ({ d }) => store.setOnline(d.dev, !online(st, d.dev)),
+    // 演示：换成全新安装的样子，或者换回示例数据（整页重新打开）
+    'demo-fresh': ({ d }) => { const u = new URL(location.href); if (d.v) u.searchParams.set('fresh', '1'); else u.searchParams.delete('fresh'); location.assign(u.href); },
     // 应用设置里的开关、数字、下拉（通知、交给 Codex 的活、中继对话……）：data-path 是“notify.done”这样的路径
     'srv-sw': ({ d, el }) => after(store.setServer(d.path.split('.'), el.getAttribute('aria-checked') !== 'true')),
     'srv-num': [({ d, el }) => {

@@ -10,6 +10,7 @@ import { by, tById, isPaused, validLead, validLeads, canLead, leadsOf, leadKeys,
 import { APP } from '../core/labels.js';
 import { promptText, promptTexts, targets } from '../core/route.js';
 import { createDemo } from './demo.js';
+import { setupStatus, nodeState } from '../core/setup.js';
 import { lazy, t, tk } from '../i18n.js';
 
 /* ---------- 发请求 ---------- */
@@ -269,6 +270,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       case 'hook': {
         const p = msg.payload || {}, ev = p.hook_event_name, ts = Number(msg.ts) || Date.now();
         if (p.source === 'codex') break; // Codex 自己的事件：对话的状态由应用算好放进 lofts 里
+        // 装好插件后第一次收到 Claude Code 的 hook：连接检查里那一步自己变好，不用再点重新检查
+        if (raw.setup && !raw.setup.claudePlugin?.hookReceived) recheckSoon();
         if (ev === 'PigeonNote' && p.band) { notes.set(p.band, mergeNote(notes.get(p.band) || null, p, ts)); trim(); rebuildSoon(); }
         else if (ev === 'PigeonRun' && p.task_id) { const r = mergeRun(runs.get(p.task_id) || null, p, ts); if (r) { runs.set(r.id, r); trim(); rebuildSoon(); } }
         break;
@@ -276,6 +279,26 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     }
   }
   connect();
+  /* ---------- 连接检查：GET /api/setup。重新检查时连本机装了哪些 agent 一起重读；node 装好了顺带重读 agent 列表（它要 node） ---------- */
+  let checking = null, lastCheck = Date.now(), checkT = 0;
+  function recheck() {
+    if (checking) return checking;
+    const node0 = nodeState(raw.setup), g0 = gen.detect;
+    lastCheck = Date.now();
+    checking = Promise.allSettled([get('/api/setup'), get('/api/detect')]).then(([s, d]) => {
+      checking = null;
+      if (d.status === 'fulfilled' && d.value && typeof d.value === 'object' && gen.detect === g0) { raw.detect = d.value; gen.detect++; }
+      if (s.status !== 'fulfilled') { rebuild(); throw s.reason; }
+      if (s.value && typeof s.value === 'object') raw.setup = s.value;
+      rebuild();
+      if (node0 !== 'ok' && nodeState(raw.setup) === 'ok') reloadAgents();
+      return setupStatus(st);
+    });
+    return checking;
+  }
+  function recheckSoon() { clearTimeout(checkT); checkT = setTimeout(() => recheck().catch(() => {}), 800); }
+  // 还差几步时：从终端装完 node、登录完 Codex 切回窗口，自己重新检查一遍（隔几秒才查一次）
+  globalThis.addEventListener?.('focus', () => { if (setupStatus(st).pending && Date.now() - lastCheck > 4000) recheck().catch(() => {}); });
   // 第一次用这一版：加上默认的几条分派规则（生图给 Codex，音频、创作给 Antigravity，复审和简单的活给 DeepSeek Harness，规划给 Claude Code）。
   // 加过旧版的只补新加的那几条
   if ((Number(obj0(raw.settings.dispatch).seeded) || 0) < SEED_VERSION) bg(patch(s => { seedRules(s); }));
@@ -315,6 +338,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   const be = {
     // 换了界面语言：界面数据里有些字是这里按语言算出来的，整份重算一遍
     relang() { rebuild(); },
+    // 连接检查：重读 GET /api/setup，回 core/setup.js 的 setupStatus（还差几步）
+    recheckSetup() { return recheck(); },
     /* ---------- 接入 agent：添加、移除、试一下（都经应用调插件的 pigeon agents，见 CONTRACT「接入 agent」） ---------- */
     reloadAgents,
     planAgent(body) { return api('/api/agents/plan', { method: 'POST', body }); },

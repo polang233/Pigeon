@@ -6,6 +6,7 @@
 // 这一页分几块，各自按话题重画：
 //   head      页头（全部暂停、派活）                 paused
 //   pausebar  暂停时舞台顶上的横幅                   paused
+//   nodebar   没装 Node 或太旧时舞台顶上的提示条     SETUP
 //   view      舞台：场景、每页的节点和连线、悬停提示  设备、指挥、对话、任务、展开收起、外观类设置、图片加载失败；额度只在“一直显示”时
 //   pagerbar  底部的设备标签                         设备、对话、暂停
 //   ticker    底部轮播                               任务、对话、暂停、翻页
@@ -24,6 +25,8 @@ import { zoomOf, gridOf, leavesOf, placeCells, cellXY, edgePath, routePath, cell
 import { qc } from '../core/quota.js';
 import { rst } from '../core/time.js';
 import { g, stTag, taskSt, devIc, devBadge, quotaDisc, modelTag, LINK, icOf } from './parts.js';
+import { setupStatus, nodeState } from '../core/setup.js';
+import { tryHTML, leadName } from './conn.js';
 import { plainFace, preloadPets } from './faces.js';
 import { registerAll, onKey } from '../actions.js';
 import { startRename } from './rename.js';
@@ -146,12 +149,27 @@ function pageHTML(p, i, sk) {
     <div class="page-title"><span class="g dev">${svg(IC[p.os])}</span><h2>${p.title}</h2></div>
     <button class="ghost relayout" type="button" data-action="reset-layout" data-dev="${p.key}" data-tip="${t('stage.layout.resetTip')}" ${hasPins(p.key) ? '' : raw('hidden')}>${icon('undo')}${t('stage.layout.reset')}</button>
     ${off ? html`<div class="offbar" role="status">${icon('x')}<span>${fill(t('stage.device.offlineNotice'), { heading: html`<b>${t('stage.device.offlineTitle', { name: p.title })}</b>`, reason: t('reason.offline') })}</span><button class="ghost" type="button" data-action="reconnect" data-dev="${p.key}" ${st.mode === 'live' ? html`data-tip="${t('common.reconnectTip')}"` : ''}>${t(st.mode === 'live' ? 'common.reconnect' : 'common.retry')}</button></div>` : ''}
-    ${only ? html`<div class="emptyhint"><button class="ghost" type="button" data-action="adddev" data-tip="${t('stage.device.only')}">${icon('plus')}${t('common.addDevice')}</button></div>` : ''}
+    ${only ? onboardHTML() : ''}
     <div class="orbit"><svg class="wires" aria-hidden="true"></svg>
       ${p.nodes.map((n, k) => { const e = edgeOf(st, p, k); return e.st ? bird(e.a, e.st, k) : ''; })}
       ${routesOf(st, p).map((r, j) => bird(r.a, r.st, j, true))}
       ${nodeHTML(p.center, null, sk, multiLead)}${p.nodes.map((n, k) => nodeHTML(n, k, sk, multiLead))}
     </div></section>`;
+}
+
+// 只有本机一台时舞台左下角：必须的几步没做完，叫人去接入页做完；做完了、还没派过活，叫人去指挥那里说一句试试；
+// 都有了只留“添加设备”。“添加设备”是加另一台电脑，一直只当次要按钮
+function onboardHTML() {
+  const S = setupStatus(st), add = cls => html`<button class="ghost ${cls}" type="button" data-action="adddev" data-tip="${t('stage.device.only')}">${icon('plus')}${t('common.addDevice')}</button>`;
+  if (S.known && S.pending) {
+    return html`<div class="emptyhint onboard" role="status"><b>${t('stage.setup.pendingTitle', { n: S.pending })}</b><small class="mut">${t('stage.setup.pendingDesc')}</small>
+      <div class="acts"><button class="btn sm" type="button" data-action="nav" data-v="conn">${icon('conn')}${t('stage.setup.goConn')}</button>${add('sm')}</div></div>`;
+  }
+  if (S.known && !S.tried) {
+    return html`<div class="emptyhint onboard"><b>${t('stage.setup.tryTitle', { name: leadName(st) })}</b>${tryHTML(false)}
+      <div class="acts">${add('sm')}</div></div>`;
+  }
+  return html`<div class="emptyhint">${add('')}</div>`;
 }
 
 // 场景：浅色是白天（太阳、云、偶尔路过的一小群鸽子），深色是夜晚（星星、月亮、偶尔一颗流星）。只在简洁样式里有
@@ -512,6 +530,12 @@ const headHTML = () => html`<div class="head" data-part="head"><h1>${t('nav.stag
     <button class="ghost pausebtn ${st.paused.all ? 'on' : ''}" type="button" data-action="pause" data-tip="${t(st.paused.all ? 'stage.pause.resumeTip' : 'stage.pause.allTip')}">${icon(st.paused.all ? 'play' : 'pause')}${t(st.paused.all ? 'common.resume' : 'common.pauseAll')}</button>
     <button class="btn" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button>
     <button class="ghost icon-btn" type="button" data-action="toggle-insp" aria-expanded="${bool(ui.stage.insp)}" aria-label="${t(ui.stage.insp ? 'stage.insp.close' : 'stage.insp.open')}" data-tip="${t(ui.stage.insp ? 'stage.insp.close' : 'stage.insp.open')}">${icon('panelRight')}</button></div>`;
+// 没装 Node 或太旧：派活全靠它，没有它派出去的活不会动，在舞台顶上一直提醒，点了去接入页
+const nodebarHTML = () => {
+  const n = st.SETUP ? nodeState(st.SETUP) : 'ok';
+  return n === 'ok' ? html`<div data-part="nodebar" hidden></div>`
+    : html`<div class="pausebar nodebar" data-part="nodebar" role="alert">${icon('x')}<span>${fill(t('stage.setup.nodeBar'), { heading: html`<b>${t(n === 'old' ? 'stage.setup.nodeOld' : 'stage.setup.nodeMissing')}</b>` })}</span><button class="btn sm" type="button" data-action="nav" data-v="conn">${t('stage.setup.fixNode')}</button></div>`;
+};
 const pausebarHTML = () => st.paused.all
   ? html`<div class="pausebar" data-part="pausebar">${icon('pause')}<span>${fill(t('stage.pause.notice'), { heading: html`<b>${t('ear.paused')}</b>` })}</span><button class="ghost" type="button" data-action="pause">${t('common.resume')}</button></div>`
   : html`<div data-part="pausebar" hidden></div>`;
@@ -561,12 +585,13 @@ function drawPause() {
 }
 
 // 舞台要不要整个重画
-const VIEW_TOPICS = ['DEV', 'lead', 'S', 'T', 'ui.open', 'art', 'settings.theme', 'settings.palette', 'settings.scene', 'settings.lines', 'settings.skin', 'settings.quota'];
+const VIEW_TOPICS = ['DEV', 'lead', 'S', 'T', 'SETUP', 'ui.open', 'art', 'settings.theme', 'settings.palette', 'settings.scene', 'settings.lines', 'settings.skin', 'settings.quota'];
 
 export function mountStage(main) {
   root = main; redrawLater = false;
   patch(main, html`${headHTML()}
     <div class="stage-wrap ${ui.stage.insp ? '' : 'insp-fold'}" id="stage-wrap"><div class="stage-col">
+      ${nodebarHTML()}
       ${pausebarHTML()}
       ${livebarHTML()}
       <div class="pager-view" data-part="view"></div>
@@ -584,6 +609,7 @@ export function mountStage(main) {
       if (store.touched(changed, ...VIEW_TOPICS) || st.settings.quota === 'always') drawView();
     }),
     store.on(['paused'], drawPause),
+    store.on(['SETUP'], () => { part(main, 'nodebar', nodebarHTML()); relayout(); }),
     store.on(['ui.stage.page'], slide),
     store.on(['ui.stage.sel', 'S', 'T', 'DEV', 'lead'], () => { mark(); drawInsp(); }),
     store.on(['T', 'S', 'TRAIL', 'DEV', 'lead'], () => mpart(main, 'livebar', livebarHTML())),

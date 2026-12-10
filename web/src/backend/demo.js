@@ -13,6 +13,7 @@ import { outputsKeep, baseOf } from '../core/outputs.js';
 const DEMO_IMG = { 'empty-state-1.png': 'art/manor/hall-day.jpg', 'empty-state-2.png': 'art/manor/hall-night.jpg',
   'pigeon-mark.png': 'assets/mark.png', 'codex-done.png': 'art/manor/codex/done.png', 'claude-work.png': 'art/manor/claude/work.png',
   'cursor-idle.png': 'art/manor/cursor/idle.png', 'codex-think.png': 'art/manor/codex/think.png' };
+import { setupStatus } from '../core/setup.js';
 
 // 界面重画时按当前语言取词，保留状态里原有的字符串接口。
 function setText(row, field, key, vars) {
@@ -21,7 +22,8 @@ function setText(row, field, key, vars) {
 
 export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m }) {
   let seq = 0;
-  const ag = { wire: null, chg: demoChanges(clock()) }; // 演示里的 agent 列表和改过的文件
+  const fresh = !!st.DEMO?.fresh; // ?fresh=1：全新安装，只有 Claude Code 和 Codex，还没改过别的应用的文件
+  const ag = { wire: null, chg: fresh ? [] : demoChanges(clock()) }; // 演示里的 agent 列表和改过的文件
   const DEMO_HOME = '/Users/you';
   const FORBIDDEN_HOME_DIRS = new Set(['desktop', 'documents', 'downloads', 'pictures', 'movies', 'music', 'library', 'applications', 'public', 'sites']);
   const FORBIDDEN_HOME_TREES = ['.codex', '.claude', '.cursor', '.gemini', 'library/application support/pigeon'];
@@ -334,7 +336,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     /* ---------- 接入 agent（演示）：在页面上模拟添加、移除、试一下和改过的文件，不碰任何文件 ---------- */
     reloadAgents() {
-      ag.wire ??= demoAgents(clock());
+      ag.wire ??= demoAgents(clock(), { fresh });
       st.AGS = agentsFromWire(ag.wire);
       // 本机一行行的接入跟着“已添加”走：加了的出现，移除的去掉（原来就有的几家用 mock 里写好的那一行）
       const home = st.CONN[st.home] || (st.CONN[st.home] = []);
@@ -364,7 +366,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     addAgent(body) {
       const p = be.planAgent(body); if (!p.ok) return p;
-      ag.wire ??= demoAgents(clock());
+      ag.wire ??= demoAgents(clock(), { fresh });
       const now = clock(), places = [...p.files.map(x => x.place), ...p.manual.map(x => x.id)];
       if (p.custom) ag.wire.custom.push({ id: p.agent, name: p.name, custom: true, color: '#9aa0a6', letter: String(p.name).slice(0, 2), receive: 'none', added: { at: now, places: [], by: 'app' }, prefs: { send: body.send || 'ask', read: 'off' }, seen: null, places: [], status: {}, snippets: p.manual[0] });
       else {
@@ -376,7 +378,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       return { ok: true, agent: p.agent, results: p.files.map(x => ({ place: x.place, file: x.file, ok: true, changed: true })), manual: p.manual };
     },
     removeAgent({ agent }) {
-      ag.wire ??= demoAgents(clock());
+      ag.wire ??= demoAgents(clock(), { fresh });
       const c = ag.wire.custom.findIndex(x => x.id === agent);
       if (c >= 0) ag.wire.custom.splice(c, 1);
       const w = ag.wire.agents.find(x => x.id === agent);
@@ -403,7 +405,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       return { ok: true, agent, tools: ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models'], seen: w?.seen || null };
     },
     setAgentPref(id, k, v) {
-      ag.wire ??= demoAgents(clock());
+      ag.wire ??= demoAgents(clock(), { fresh });
       const w = [...ag.wire.agents, ...ag.wire.custom].find(x => x.id === id); if (w) w.prefs = { ...w.prefs, [k]: v };
       be.reloadAgents(); return null;
     },
@@ -421,6 +423,16 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       return { ok: true, how, note: t(how === 'whole' ? 'demo.chg.restoredWhole' : 'demo.chg.restoredSurgical') };
     },
     loadCodexHooks() { emit('HOOKS'); },
+    // 连接检查（演示）：点哪一步的“重新检查”就当那一步做好了（插件先“装好了还没连上”，再点一次连上）；回还差几步
+    recheckSetup(id) {
+      const S0 = st.SETUP;
+      if (!S0) return setupStatus(st);
+      if (id === 'node') S0.node = { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.11.1', zstd: true, manager: 'brew', hint: '' };
+      if (id === 'claude') S0.claudePlugin = { installed: true, hookReceived: !!S0.claudePlugin?.installed };
+      if (id === 'codex') S0.codex = { ...S0.codex, found: true, loggedIn: true, via: 'authFile' };
+      emit('SETUP');
+      return setupStatus(st);
+    },
     setCodexHooks(enable) { st.HOOKS = lazy({ ...(st.HOOKS || {}), installed: !!enable, working: !!enable, detail: tk(enable ? 'demo.hooks.received' : 'demo.hooks.notInstalled') }); emit('HOOKS'); return st.HOOKS; },
     // 中继站（演示）：示例数据在 mock 里，换、归档、删除只改页面上的
     loadRelay() { emit('RELAY'); },

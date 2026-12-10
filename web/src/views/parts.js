@@ -8,6 +8,9 @@ import { shortDev, secsLeft, isCut, cutNote } from '../core/names.js';
 import { qc, qTip } from '../core/quota.js';
 import { splitSecrets, secretsIn, secretKind } from '../core/secrets.js';
 
+// 一行能复制的命令（复制的动作 copy-cmd 在 conn.js 注册，哪一页都能用）
+export const cmdBox = cmd => html`<span class="cmdbox"><code>${cmd}</code><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${cmd}">${icon('copy')}${t('common.copy')}</button></span>`;
+
 // 怎么接的：插件、Hook、MCP、应用操作；远程的是应用内、经 Codex、SSH、经 magpie
 export const HOW = lazy({
   plugin: { label: tk('parts.how.plugin'), ic: icon('puzzle'), tip: tk('parts.how.plugin.tip') },

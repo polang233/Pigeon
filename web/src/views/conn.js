@@ -3,8 +3,8 @@
 //   它在哪几台设备上（每台一行：能不能发能不能收、默认模型、订阅剩多少、开关），“设置”里是交给它的活怎么跑。
 // - 设备：一张卡片一台设备，标题旁写怎么连的，卡片里列它上面的 agent；远程设备的设置里换中继对话。添加设备先选怎么连。
 // - 协作的规矩，最后是用量：各 agent、各家用了多少、占多少。
-// 应用模式多一张新装检查清单（/api/setup），移除的设备能恢复；演示模式里设置改的是页面上的示例。
-// 几块：head 页头、setup 检查清单、agents 接入 agent、devs 设备、rules2 协作的规矩、usage 用量、sheet 添加设备、rm 移除确认。
+// 最上面是连接检查（应用的 /api/setup；演示里是示例，?fresh=1 是全新安装），应用模式里移除的设备能恢复；演示模式里设置改的是页面上的示例。
+// 几块：head 页头、setup 连接检查、agents 接入 agent、devs 设备、rules2 协作的规矩、usage 用量、sheet 添加设备、rm 移除确认。
 import { html, raw, bool, fill } from '../html.js';
 import { t, tk, lazy, has, fmtNum, locale } from '../i18n.js';
 import { svg, IC, icon, brand } from '../icons.js';
@@ -12,7 +12,8 @@ import { $, part, patch, reduce } from '../dom.js';
 import { AGENTS, AG, TH, CAP } from '../core/labels.js';
 import { named, shortDev, isPaused, levelsOf, online, leadKey, leadKeys, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
 import { usageShare, FAM, METRIC, PERIOD, fmtTokens } from '../core/usage.js';
-import { devIc, quotaDisc, modelTag, thinkPick, howChip, LINK, icOf } from './parts.js';
+import { devIc, quotaDisc, modelTag, thinkPick, howChip, LINK, icOf, cmdBox } from './parts.js';
+import { setupStatus, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
 import { registerAll } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
@@ -35,7 +36,6 @@ const mpKey = () => { const k = ui.conn.mp, i = k.lastIndexOf(':'); return { d: 
 const lb = (label, tip) => html`<span class="lb" ${tip ? html`data-tip="${tip}"` : ''}>${label}</span>`;
 // 开关：data 是要带的参数，比如 { dev, a } 写成 data-dev、data-a
 const sw = (on, action, label, data = {}, dis = false) => html`<button class="sw" type="button" role="switch" aria-checked="${bool(on)}" data-action="${action}" ${Object.entries(data).map(([k, v]) => html`data-${k}="${v}" `)}aria-label="${label}" ${dis ? raw('disabled') : ''}></button>`;
-const cmdBox = cmd => html`<span class="cmdbox"><code>${cmd}</code><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${cmd}">${icon('copy')}${t('common.copy')}</button></span>`;
 
 /* ---------- 默认模型：点设备一行里的模型，在下面展开 ---------- */
 function mpanelHTML(c) {
@@ -596,64 +596,91 @@ const rules2HTML = () => {
     : html`<span class="lock" data-tip="${t('conn.rules2.locked')}">${icon('check')}</span>`}</div>`)}</div>`;
 };
 
-/* ---------- 全新安装检查清单（仅应用模式，默认折叠，放在 agent 和设备之后） ---------- */
-export function setupStatus(state = st) {
-  const S0 = state.SETUP, H = state.HOOKS || {}, cx = (state.CONN?.[state.home] || []).find(c => c.a === 'codex');
-  const sessN = Math.max(Number(S0?.localSessions) || 0, (state.S || []).filter(s => s.dev === state.home && !s.relay && !s.stub).length);
-  let pending = 0;
-  if (!S0?.node?.ok || !S0?.node?.zstd) pending++;
-  if (!S0?.claudePlugin?.hookReceived) pending++;
-  if (cx && !H.installed) pending++;
-  if (sessN <= 0) pending++;
-  return { sessN, pending, ok: pending === 0 };
+/* ---------- 连接检查：放在接入页最上面。必须的几步没做完时默认展开，做完了收成一行“都好了” ---------- */
+// 判断哪步好了、还差几步在 core/setup.js。每一步没好时给能照做的下一步：命令能复制，按钮能重新检查。
+// 应用是从安装包里（或被系统挪到临时位置）打开的：装插件用的路径推出安装包后就没了，不给命令，改说 conn.transient 那句（GET /api/setup 的 marketplaceTransient）
+const extLink = (href, text) => html`<a class="extl" href="${href}" target="_blank" rel="noopener">${text}${icon('ext')}</a>`;
+const nodeOrg = () => extLink('https://nodejs.org', 'nodejs.org');
+// id 是哪一步（演示里点了就当那一步做好了；应用里都是重读一遍）
+const recheckBtn = (id = '') => html`<button class="ghost sm" type="button" data-action="setup-recheck" data-id="${id}" ${ui.conn.checking ? raw('disabled') : ''}>${icon('undo')}${t(ui.conn.checking ? 'conn.setup.checking' : 'conn.setup.recheck')}</button>`;
+// 指挥里第一个的名字：“去 Claude Code 说一句试试”
+export const leadName = (state = st) => { const L = leadsOf(state)[0]; return AG[L?.agent]?.name || AG.claude.name; };
+// 试一下那一步：一句能直接复制的话，说明派出去以后在哪看。说交给 Codex 只在本机有 Codex、指挥又不是 Codex 时
+export function tryHTML(withChan = true) {
+  const viaCodex = (st.CONN[st.home] || []).some(c => c.a === 'codex') && leadsOf(st)[0]?.agent !== 'codex';
+  return html`<small class="mut">${t('conn.setup.tryDesc', { name: leadName() })}</small>
+    <div class="cmdlist">${cmdBox(t('conn.setup.tryExample'))}</div>
+    <small class="mut">${t(viaCodex ? 'conn.setup.tryAfter' : 'conn.setup.tryAfterAny')}${withChan ? html` <button class="ghost sm" type="button" data-action="nav" data-v="tasks">${t('conn.setup.goChan')}</button>` : ''}</small>`;
 }
-// 应用是从安装包里（或被系统挪到临时位置）打开的：装插件用的路径推出安装包后就没了，不给命令，改说 conn.transient 那句（应用的 GET /api/setup 的 marketplaceTransient）
-function setupHTML() {
-  if (!live() || !st.SETUP) return html`<div data-part="setup" hidden></div>`;
-  const S0 = st.SETUP, H = st.HOOKS || {}, cx = (st.CONN[st.home] || []).find(c => c.a === 'codex');
-  const nodeOk = !!S0.node?.ok, zstdOk = !!S0.node?.zstd;
-  const claudeOk = !!S0.claudePlugin?.hookReceived, claudeInst = !!S0.claudePlugin?.installed;
-  const codexOk = !cx || !!H.installed;
-  const { sessN, pending, ok: allOk } = setupStatus(st);
-  const folded = !ui.conn.open?.setup;
-  if (folded) {
-    return html`<div data-part="setup"><div class="panel setup-bar ${allOk ? 'ok' : ''}">
-      <span class="sdot ${allOk ? 'ok' : 'warn'}"></span>
-      <span><b>${t('conn.setup.title')}</b> · ${allOk ? t('conn.setup.allOk') : t('conn.setup.pending', { n: pending })}</span>
-      <span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle">${allOk ? t('conn.setup.details') : t('conn.setup.expand')}</button></div></div>`;
-  }
+function nodeRow(S0, s) {
+  const cmd = nodeCmd(S0), n = S0.node || {};
+  if (s === 'ok') return { desc: `${n.version} · ${n.path}` };
+  const desc = s === 'old' ? t(cmd ? 'conn.setup.nodeOldCmd' : 'conn.setup.nodeOld', { ver: n.version, min: NODE_MIN }) : s === 'broken' ? t('conn.setup.nodeBroken', { path: n.path }) : t('conn.setup.nodeMissing');
+  return { desc, act: recheckBtn('node'), body: cmd
+    ? html`<div class="cmdlist">${cmdBox(cmd)}</div><small class="mut">${fill(t('conn.setup.nodeOr'), { link: nodeOrg() })}</small>`
+    : html`<small class="mut">${fill(t('conn.setup.nodeGet'), { link: nodeOrg() })}</small>` };
+}
+function claudeRow(S0, s) {
+  if (s === 'ok') return { desc: t('conn.setup.claudeOk') };
+  if (s === 'noHook') return { desc: t('conn.setup.claudeInst'), act: recheckBtn('claude') };
+  if (s === 'transient') return { desc: t('conn.transient'), act: recheckBtn('claude') };
   const cmd1 = S0.marketplacePath ? `/plugin marketplace add ${S0.marketplacePath}` : '';
-  const cmd2 = '/plugin install pigeon@pigeon';
-  // 经 MCP 互联：已添加的里面，配置里有 Pigeon 那一项的有几家；本机还有没添加的（检测到的）就提一句
-  const ags = st.AGS?.list || [], mcpable = ags.filter(f => f.added && f.places.some(p => p.kind !== 'manual'));
-  const mcpOn = mcpable.filter(f => f.places.some(p => p.st?.present)), notYet = ags.filter(f => !f.added && f.detected);
-  const leadPick = leadChipsHTML();
-  const row = (kind, title, desc, act = '') => html`<div class="setup-row"><span class="sdot ${kind}"></span><div class="smeta"><b>${title}</b><small class="mut">${desc}</small></div><span class="sp"></span>${act}</div>`;
-  return html`<div data-part="setup"><section class="panel setup-card">
-    <header><div><b>${t('conn.setup.title')}</b><small class="mut">${t('conn.setup.sub')}</small></div><span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle">${t('common.collapse')}</button></header>
-    ${row(nodeOk ? (zstdOk ? 'ok' : 'warn') : 'err', t('conn.setup.node'),
-      !nodeOk ? (S0.node?.hint || t('conn.setup.nodeMissing'))
-        : zstdOk ? `${S0.node.version} · ${S0.node.path}`
-        : t('conn.setup.nodeOld', { ver: S0.node.version, path: S0.node.path }))}
-    ${row(claudeOk ? 'ok' : claudeInst ? 'warn' : 'err', t('conn.setup.claude'),
-      claudeOk ? t('conn.setup.claudeOk')
-        : claudeInst ? t('conn.setup.claudeInst')
-        : S0.marketplaceTransient ? t('conn.transient')
-        : t('conn.setup.claudeInstall'),
-      !claudeOk && !claudeInst && cmd1 && !S0.marketplaceTransient ? html`<div class="cmdlist">${cmdBox(cmd1)}${cmdBox(cmd2)}</div>` : '')}
-    ${cx ? row(codexOk ? 'ok' : 'warn', t('conn.setup.codex'),
-      H.installed ? (H.working ? t('conn.setup.codexWorking') : t('conn.setup.codexInstalled')) : t('conn.setup.codexOff'),
-      H.installed ? '' : html`<button class="btn sm" type="button" data-action="setup-cx-hooks" ${H.busy ? raw('disabled') : ''}>${t('conn.setup.codexOn')}</button>`) : ''}
-    ${st.AGS ? row(mcpOn.length ? 'ok' : 'warn', t('conn.setup.mcp'),
-      mcpOn.length ? (notYet.length ? t('conn.setup.mcpOnMore', { names: mcpOn.map(agName).join(t('common.listSep')), more: notYet.map(agName).join(t('common.listSep')) }) : t('conn.setup.mcpOn', { names: mcpOn.map(agName).join(t('common.listSep')) }))
-        : t('conn.setup.mcpOff', { names: (notYet.length ? notYet : ags.slice(1, 4)).map(agName).join(' / ') }),
-      html`<button class="ghost sm" type="button" data-action="ag-open">${t('conn.agents.add')}</button>`) : ''}
-    ${row('ok', t('conn.setup.lead'),
-      t('conn.setup.leadDesc'),
-      leadPick)}
-    ${row(sessN > 0 ? 'ok' : 'warn', t('conn.setup.sessions'),
-      sessN > 0 ? t('conn.setup.sessionsN', { n: sessN }) : t('conn.setup.sessionsNone'),
-      html`<button class="ghost sm" type="button" data-action="refresh-local">${icon('undo')}${t('conn.refreshLocal')}</button>`)}
+  return { desc: t('conn.setup.claudeInstall'), act: recheckBtn('claude'),
+    body: html`<div class="cmdlist">${cmd1 ? cmdBox(cmd1) : ''}${cmdBox('/plugin install pigeon@pigeon')}</div><small class="mut">${t('conn.setup.claudeThen')}</small>` };
+}
+function codexRow(S0, s) {
+  if (s === 'ok') return { desc: t('conn.setup.codexOk') };
+  if (s === 'unsure') return { desc: t('conn.setup.codexUnsure') };
+  const missing = s === 'missing';
+  return { desc: t(missing ? 'conn.setup.codexMissing' : 'conn.setup.codexLogin'), act: recheckBtn('codex'),
+    body: html`<div class="cmdlist">${cmdBox(missing ? 'npm i -g @openai/codex' : codexLoginCmd(S0))}</div><small class="mut">${t(missing ? 'conn.setup.codexMissingThen' : 'conn.setup.codexThen')}</small>` };
+}
+function leadRow(s) {
+  const names = leadsOf(st).map(l => nameOf(st, `${l.agent}@${l.dev}`)).join(t('common.listSep'));
+  return { desc: s === 'ok' ? t('conn.setup.leadOk', { names }) : t('conn.setup.leadNone'), body: html`<div class="leadin">${leadChipsHTML()}</div>` };
+}
+const setupAuto = S => !!S.pending || !S.tried;
+function setupHTML() {
+  const S = setupStatus(st);
+  if (!S.known) return html`<div data-part="setup" hidden></div>`;
+  // 还差几步、或者都好了还没派过活（最后一步“说一句试试”）时默认展开；都好了也派过活，收成一行
+  const S0 = st.SETUP, H = st.HOOKS || {}, open = setupAuto(S) ? !ui.conn.setupFold : !!ui.conn.open?.setup;
+  if (!open) {
+    return html`<div data-part="setup"><div class="panel setup-bar ${S.ok ? 'ok' : 'todo'}">
+      <span class="sdot ${S.ok ? 'ok' : 'warn'}"></span>
+      <span><b>${t('conn.setup.title')}</b> · ${S.ok ? t('conn.setup.allOk') : t('conn.setup.pending', { n: S.pending })}</span>
+      <span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle">${S.ok ? t('conn.setup.details') : t('conn.setup.expand')}</button></div></div>`;
+  }
+  const TITLE = { node: t('conn.setup.node'), claude: t('conn.setup.claude'), codex: t('conn.setup.codexLoginTitle'), lead: t('conn.setup.lead') };
+  const rowOf = s => s.id === 'node' ? nodeRow(S0, s.state) : s.id === 'claude' ? claudeRow(S0, s.state) : s.id === 'codex' ? codexRow(S0, s.state) : leadRow(s.state);
+  // 一步：编号（好了是勾，说不准是问号），标题、一句话、照做的命令，右边重新检查
+  const step = (cls, mark, title, r) => html`<div class="setup-row ${cls}"><span class="snum">${mark}</span><div class="smeta"><b>${title}</b>${r.desc ? html`<small class="mut">${r.desc}</small>` : ''}${r.body || ''}</div>${r.act ? html`<span class="sp"></span>${r.act}` : ''}</div>`;
+  const must = S.steps.map((s, i) => step(s.state === 'unsure' ? 'warn' : s.ok ? 'ok' : 'todo', s.state === 'unsure' ? '?' : s.ok ? icon('check') : String(i + 1), TITLE[s.id], rowOf(s)));
+  // 最后一步：去指挥那里说一句试试。前面没做完时先灰着；派过活了打勾
+  const n = S.steps.length + 1, tryTitle = t('conn.setup.try', { name: leadName() });
+  const tryRow = S.pending ? step('dim', String(n), tryTitle, { desc: t('conn.setup.tryWait') })
+    : S.tried ? step('ok', icon('check'), tryTitle, { desc: t('conn.setup.tryDone'), act: html`<button class="ghost sm" type="button" data-action="nav" data-v="tasks">${t('conn.setup.goChan')}</button>` })
+    : step('next', String(n), tryTitle, { body: tryHTML() });
+  // 可选的几项：不算进“还差几步”
+  const ags = st.AGS?.list || [], mcpOn = ags.filter(f => f.added && f.places.some(p => p.kind !== 'manual' && p.st?.present)), notYet = ags.filter(f => !f.added && f.detected);
+  const opt = (ok, title, desc, act = '') => html`<div class="setup-row optrow"><span class="sdot ${ok ? 'ok' : ''}"></span><div class="smeta"><b>${title}</b><small class="mut">${desc}</small></div><span class="sp"></span>${act}</div>`;
+  const opts = S.opt.map(o => o.id === 'hooks'
+    ? opt(o.ok, t('conn.setup.codex'), H.installed ? (H.working ? t('conn.setup.codexWorking') : t('conn.setup.codexInstalled')) : t('conn.setup.codexOff'),
+      H.installed ? '' : html`<button class="ghost sm" type="button" data-action="setup-cx-hooks" ${H.busy ? raw('disabled') : ''}>${t('conn.setup.codexOn')}</button>`)
+    : o.id === 'mcp'
+      ? opt(o.ok, t('conn.setup.mcp'),
+        mcpOn.length ? (notYet.length ? t('conn.setup.mcpOnMore', { names: mcpOn.map(agName).join(t('common.listSep')), more: notYet.map(agName).join(t('common.listSep')) }) : t('conn.setup.mcpOn', { names: mcpOn.map(agName).join(t('common.listSep')) }))
+          : t('conn.setup.mcpOff', { names: (notYet.length ? notYet : ags.slice(1, 4)).map(agName).join(' / ') }),
+        html`<button class="ghost sm" type="button" data-action="ag-open">${t('conn.agents.add')}</button>`)
+      : opt(o.ok, t('conn.setup.sessions'), o.ok ? t('conn.setup.sessionsN', { n: S.sessN }) : t('conn.setup.sessionsNone'),
+        html`<button class="ghost sm" type="button" data-action="refresh-local">${icon('undo')}${t('conn.refreshLocal')}</button>`));
+  return html`<div data-part="setup"><section class="panel setup-card ${S.ok ? 'ok' : 'todo'}" aria-labelledby="setup-h">
+    <header><div><b id="setup-h">${t('conn.setup.title')}</b><small class="mut">${S.ok ? t('conn.setup.subDone') : t('conn.setup.subPending', { n: S.pending })}</small></div><span class="sp"></span>
+      ${recheckBtn()}<button class="ghost sm" type="button" data-action="setup-toggle">${t('common.collapse')}</button></header>
+    <h4 class="setup-h">${t('conn.setup.must')}</h4>
+    ${must}${tryRow}
+    <h4 class="setup-h">${t('conn.setup.optional')}</h4>
+    ${opts}
   </section></div>`;
 }
 
@@ -767,9 +794,9 @@ export function mountConn(main) {
   const storage = () => part(main, 'storage', storageSectionHTML());
   patch(main, html`<div data-part="head"></div>
     <div class="body conn">
+      <div data-part="setup"></div>
       <div data-part="agents"></div>
       <div data-part="devs"></div>
-      ${live() ? html`<div data-part="setup"></div>` : ''}
       <div data-part="storage"></div>
       <div data-part="chg"></div>
       <h2 id="sec-rules">${t('conn.rules2')}</h2>
@@ -779,7 +806,7 @@ export function mountConn(main) {
   const chg = () => part(main, 'chg', chgSectionHTML());
   const agsheet = () => part(main, 'agsheet', addSheetHTML());
   if (!st.AGS) store.reloadAgents?.();
-  part(main, 'head', headHTML()); agents(); devs(); if (live()) setup(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
+  part(main, 'head', headHTML()); setup(); agents(); devs(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
   store.loadCodexHooks?.();
   if (ui.conn.dp) store.loadRelay();
   const offs = [
@@ -791,7 +818,7 @@ export function mountConn(main) {
     store.on(['CHG', 'ui.conn.chg', 'ui.conn.open', 'DEV', 'STORAGE'], chg),
     store.on(['ui.conn.add', 'DEV'], agsheet),
     store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
-    store.on(['SETUP', 'HOOKS', 'S', 'DEV', 'lead', 'ui.conn.open'], () => { if (live()) setup(); }),
+    store.on(['SETUP', 'HOOKS', 'S', 'T', 'DEV', 'lead', 'ui.conn.open', 'ui.conn.setupFold', 'ui.conn.checking'], setup),
     store.on(['RULES2'], () => part(main, 'rules2', rules2HTML())),
     store.on(['ui.conn.sheet', 'SUB', 'DEV', 'SRV', 'RELAY'], () => part(main, 'sheet', sheetHTML())),
     store.on(['USAGE', 'ui.conn.up', 'ui.conn.um'], () => part(main, 'usage', usageHTML())),
@@ -812,7 +839,16 @@ export function initConn(s) {
   registerAll({
     adddev: () => { store.openSheet(); if (ui.view !== 'conn') store.setView('conn'); },
     'refresh-local': () => after(store.refreshLocal().then(async msg => { if (ui.conn.dp || ui.conn.sheet) await store.loadRelay(); return msg; }), msg => { if (msg) toast(msg); }),
-    'setup-toggle': () => store.toggleConnSetup(),
+    // 默认展开的时候（还差几步、还没派过活）收起只记这一次打开；都好了时展开、收起记在这台电脑上
+    'setup-toggle': () => { if (setupAuto(setupStatus(st))) store.set('ui.conn.setupFold', !ui.conn.setupFold); else store.toggleConnSetup(); },
+    // 重新检查：应用模式重读 GET /api/setup；演示里把这一步当成做好了
+    'setup-recheck': ({ d }) => {
+      if (ui.conn.checking || !store.recheckSetup) return;
+      store.set('ui.conn.checking', true);
+      const done = () => store.set('ui.conn.checking', false);
+      after(Promise.resolve(store.recheckSetup(d.id || '')).then(r => { done(); return r; }, e => { done(); throw e; }),
+        r => toast(r?.pending ? t('conn.setup.recheckLeft', { n: r.pending }) : t('conn.setup.recheckDone')));
+    },
     'storage-toggle': () => store.toggleConnStorage(),
     'chg-toggle': () => store.toggleConnChg(),
     'ag-card-toggle': ({ d }) => store.toggleConnAg(d.a),

@@ -106,7 +106,7 @@
 ### 要先有的
 
 - **macOS 14 或更新。** 安装包里是通用二进制（Apple 芯片和 Intel），Intel 的 Mac 上还没实测过。
-- **Node.js**（建议 22.15 或更新，读 DeepSeek Harness 的对话要这么新）：到 [nodejs.org](https://nodejs.org) 下 LTS 安装包，或者 `brew install node`。插件的命令和 hook 都靠它跑；没装时 hook 不会报错，只是不起作用。
+- **Node.js 22.15 或更新**（读压缩过的对话记录要这么新）：到 [nodejs.org](https://nodejs.org) 下 LTS 安装包，或者 `brew install node`。插件的命令和 hook 都靠它跑；没装时 hook 不会报错，只是不起作用，所以没装或太旧时，接入页的检查清单和指挥台顶上都会提醒。
 - **Claude Code**：命令行版和 Claude 桌面应用里的 Code 都行。
 - **Codex，二选一**：ChatGPT 桌面应用（自带 Codex），或者独立的 `codex` 命令行（`npm i -g @openai/codex`）。都要先登录一次（打开 ChatGPT 应用登录，或者在终端跑 `codex login`）。没登录时 `pigeon run` 会直接说，不会跑到一半失败。
 - 可选：DeepSeek Harness、Antigravity。装了就会出现在规则页和接入页里。
@@ -136,9 +136,9 @@ xattr -dr com.apple.quarantine /Applications/Pigeon.app
 
 ### 接上 Claude Code
 
-打开 Pigeon 的“接入”页，照最上面的**连接检查清单**一项项做，它是准的（会按你机器上实际装了什么给出命令和路径）：
+第一次打开 Pigeon 会直接到“接入”页（要做的几步都做完以后，再打开就照常到指挥台）。最上面是**连接检查清单**，分“要先做的”和“可选”两块，它是准的（会按你机器上实际装了什么给出命令和路径）。“要先做的”每一步没好时都写了怎么做，命令能一键复制，做完点那一步的“重新检查”；从终端装完东西切回 Pigeon 时，它也会自己再查一遍。全做完之前，侧栏“接入”旁边有个小红点。
 
-1. Node.js 那一项是绿的。
+1. Node.js：没装时给 `brew install node`，太旧时按你是怎么装的给升级命令（Homebrew、nvm 这些），没有 Homebrew 就到 nodejs.org 下载安装包。
 2. Claude Code 插件：把清单给的两条命令贴进 Claude Code。应用装在“应用程序”里时是：
 
    ```
@@ -149,12 +149,15 @@ xattr -dr com.apple.quarantine /Applications/Pigeon.app
    /plugin install pigeon@pigeon
    ```
 
-   用命令行的也可以在终端跑 `claude plugin marketplace add /Applications/Pigeon.app/Contents/Resources` 和 `claude plugin install pigeon@pigeon`。装好后新开一个 Claude Code 对话，说一句话，清单里这一项会变绿。
-3. 可选：清单里的“Codex 事件回调”一键开启，会往 `~/.codex/hooks.json` 加 Pigeon 自己的几条；想在 Codex、Cursor 这些 agent 里聊天时也能派活，点“添加 agent”（见下面[接入别的 agent](#接入别的-agentmcp)）。Pigeon 改别的应用的文件之前都先存一份原文，接入页的“Pigeon 改过的文件”里能看对比、一键还原；关掉开关、移除 agent 或在“设置 → 数据”里清理时只去掉 Pigeon 加的那一段。
+   用命令行的也可以在终端跑 `claude plugin marketplace add /Applications/Pigeon.app/Contents/Resources` 和 `claude plugin install pigeon@pigeon`。装好后新开一个 Claude Code 对话，说一句话，清单里这一项会自己变成勾。
+3. Codex 登录（Codex 在接入页里时才有这一步）：没登录时打开 ChatGPT 桌面应用登录一次，或者在终端跑清单给的 `codex login`（Codex 是 ChatGPT 应用自带的时候，清单给的是带完整路径的那一行）。没找到 Codex 时，装 ChatGPT 桌面应用，或者 `npm i -g @openai/codex`。
+4. 选指挥：默认是本机的 Claude Code，不用动；想换、想加一个，在这一行勾。
+5. 去 Claude Code 说一句试试：见下面“第一次试什么”。
+6. 可选的几项不算进“还差几步”：清单里的“Codex 事件回调”一键开启，会往 `~/.codex/hooks.json` 加 Pigeon 自己的几条；想在 Codex、Cursor 这些 agent 里聊天时也能派活，点“添加 agent”（见下面[接入别的 agent](#接入别的-agentmcp)）。Pigeon 改别的应用的文件之前都先存一份原文，接入页的“Pigeon 改过的文件”里能看对比、一键还原；关掉开关、移除 agent 或在“设置 → 数据”里清理时只去掉 Pigeon 加的那一段。
 
 ### 第一次试什么
 
-在 Claude Code 里说：“帮我给这个项目画一张 README 头图”。Claude 会按分派规则用 `pigeon run` 交给 Codex，Pigeon 的指挥台和刘海上能看到这件活，图复制进项目的 `.local/generated/`（Pigeon 新建这个目录时顺手放一个 `.gitignore`，草稿不会被误提交），Pigeon 自己也留一份。拿不准哪里没接上时，在终端跑：
+清单的最后一步（只有本机一台时，指挥台左下角也有）给了一句能直接复制的话。新开一个 Claude Code 对话贴进去：“帮我画一个 64×64 的像素风小鸽子图标，存到这个项目里”。Claude 会按分派规则用 `pigeon run` 把画图交给 Codex，频道里能看到进度和画好的图，指挥台和刘海上也能看到这件活。图复制进项目的 `.local/generated/`（Pigeon 新建这个目录时顺手放一个 `.gitignore`，草稿不会被误提交），Pigeon 自己也留一份。派过一件以后，清单收成一行“都好了”。拿不准哪里没接上时，在终端跑：
 
 ```bash
 node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs doctor

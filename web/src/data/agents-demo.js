@@ -82,9 +82,10 @@ export function demoAfter(f, p, before) {
 
 const H = 3600e3;
 // 演示里本来就添加了的几家（和 mock.js 的接入一致）、几笔改动
-export function demoAgents(now = Date.now()) {
-  const added = { claude: ['plugin'], codex: ['config'], deepseek: [], antigravity: ['config'], cursor: ['config'] };
-  const seen = {
+// fresh：全新安装（演示的 ?fresh=1），只装了 Claude Code 和 Codex，两家是刚自动加上的，还没往别的应用的配置里写过东西
+export function demoAgents(now = Date.now(), { fresh = false } = {}) {
+  const added = fresh ? { claude: [], codex: [] } : { claude: ['plugin'], codex: ['config'], deepseek: [], antigravity: ['config'], cursor: ['config'] };
+  const seen = fresh ? {} : {
     codex: { at: now - 0.3 * H, clientName: 'codex-mcp-client', clientVersion: '0.98.0', place: 'config' },
     antigravity: { at: now - 4 * H, clientName: 'antigravity-mcp', clientVersion: '1.4.0', place: 'config' },
     cursor: { at: now - 26 * H, clientName: 'cursor-vscode', clientVersion: '2.1.4', place: 'config' },
@@ -92,8 +93,8 @@ export function demoAgents(now = Date.now()) {
   return {
     wrapper: WRAPPER,
     agents: CATALOG.map(f => ({
-      ...f, detected: ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini'].includes(f.id),
-      added: added[f.id] ? { at: now - 72 * H, places: added[f.id], by: 'migrated' } : null,
+      ...f, detected: (fresh ? ['claude', 'codex'] : ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini']).includes(f.id),
+      added: added[f.id] ? { at: now - (fresh ? 0.1 : 72) * H, places: added[f.id], by: 'migrated' } : null,
       prefs: { send: f.id === 'cursor' ? 'yes' : 'ask', read: f.id === 'codex' ? 'masked' : 'off' },
       seen: seen[f.id] || null,
       status: Object.fromEntries(f.places.map(p => [p.id, p.kind === 'manual' ? { kind: 'manual' } : { kind: p.kind, file: p.file, present: (added[f.id] || []).includes(p.id) }])),

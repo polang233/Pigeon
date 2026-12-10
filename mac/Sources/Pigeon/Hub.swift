@@ -31,6 +31,8 @@ final class Hub: @unchecked Sendable {
     private var lastUsage: Usage.Summary?
     private var usagePending = false
     var lastCodexHookAt: Date?
+    /// 去哪找 codex 命令（检查清单查登录用）。测试里换成假的，不去跑本机真的 codex
+    var codexBinFinder: @Sendable () -> String? = { CodexLogin.findBin() }
 
     // 新界面要的状态（都只在 queue 上访问）
     var sessions = SessionTracker()
@@ -363,13 +365,14 @@ final class Hub: @unchecked Sendable {
         case (_, "/api/lofts/local"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/setup"):
-            // node -v 是子进程，最多等几秒：放到后台跑，不卡住本机服务的队列，读完再回到队列上拼结果
-            let nodePath = Detector.which("node"), q = queue
+            // node -v、codex login status 是子进程，最多等几秒：放到后台跑，不卡住本机服务的队列，读完再回到队列上拼结果
+            let nodePath = Detector.which("node"), codexBin = codexBinFinder(), q = queue
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let node = Detector.nodeInfo(at: nodePath)
+                let codex = CodexLogin.check(bin: codexBin)
                 q.async { [weak self] in
                     guard let self else { return }
-                    self.respondJSON(conn, self.setupStatus(node: node), keepAlive: keepAlive)
+                    self.respondJSON(conn, self.setupStatus(node: node, codex: codex), keepAlive: keepAlive)
                 }
             }
         case ("GET", "/api/version"):

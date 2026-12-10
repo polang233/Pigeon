@@ -50,8 +50,10 @@ if (chrome) {
 }
 
 /* ---------- 浏览器里记住的东西：读不到（隐私模式等）就用默认值 ---------- */
+// 演示页加 ?fresh=1：看全新安装、还有几步没做时的样子（示例数据换成 data/mock.js 的 fresh），记的东西和平常的演示分开放
+const fresh = !live && new URLSearchParams(location.search).get('fresh') === '1';
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
-const P = live ? 'pigeon' : 'pigeon-demo';
+const P = live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
 const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };
@@ -64,10 +66,10 @@ if (live) {
 } else {
   // 示例数据里的字跟着界面语言：先按存下的设置和浏览器的语言定好语言再建
   setLang(pickLang(load(KEY.settings)?.lang, navigator.languages));
-  data = createMock();
+  data = createMock(Date.now(), { fresh });
 }
 // 演示：和 data 同一种语言的一份原样，换语言时拿来比哪些示例字没被动过（动过的照留）
-let sample = live ? null : createMock();
+let sample = live ? null : createMock(Date.now(), { fresh });
 // 把 cur 里还和 old 一样的字换成 fresh 里的：对象按键、有 id 的数组按 id、别的数组按位置
 function relabel(cur, old, fresh) {
   if (typeof old === 'string') return cur === old && typeof fresh === 'string' ? fresh : cur;
@@ -108,7 +110,7 @@ function applyLang() {
   if (!setLang(pickLang(st.settings.lang, sysLangs))) return;
   applyStatic();
   if (sample) {
-    try { const fresh = createMock(); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], fresh[k]); sample = fresh; }
+    try { const next = createMock(Date.now(), { fresh }); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], next[k]); sample = next; }
     catch (e) { console.error('示例数据没换成新语言', e); }
   }
   store.relang?.();
