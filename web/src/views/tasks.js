@@ -13,6 +13,7 @@ import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
 import { mdToHtml, looksMd } from '../core/md.js';
+import { outputsHTML } from './outputs.js';
 
 let store, st, ui, shown = '';
 
@@ -133,6 +134,7 @@ function drawerHTML(task) {
     ${task.error && ['refused', 'lost', 'failed'].includes(task.state) ? html`<p class="note">${task.error}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
     ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: task.doing })}</p>` : ''}
     ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdBlock(task.reply)}` : '') : fullHTML(task)}
+    ${(o => (o ? html`<h4>${t('outputs.title')}</h4>${o}` : ''))(outputsHTML(task))}
     ${whyHTML(task)}${ctxHTML(task)}
     <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
@@ -151,7 +153,7 @@ export function mountTasks(main) {
   };
   patch(main, html`<div data-part="head"></div><div class="body"><div data-part="list"></div><div data-part="drawer"></div></div>`);
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'RULES', 'SUB', 'lead', 'settings.secrets', 'ui.tasks', 'FULL'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'RULES', 'SUB', 'lead', 'settings.secrets', 'ui.tasks', 'FULL', 'OUTS'], draw);
   return () => off();
 }
 

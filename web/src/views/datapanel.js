@@ -52,7 +52,7 @@ const DEMO = lazy({
     { id: 'prefs', group: 'system', title: tk('data.item.prefs'), what: tk('data.item.prefs.what'), paths: ['/Users/you/Library/Preferences/dev.polang.pigeon.plist'], action: 'delete', exists: true, size: 4000 },
     { id: 'webdata', group: 'system', title: tk('data.item.webdata'), what: tk('data.item.webdata.what'), paths: ['/Users/you/Library/WebKit/dev.polang.pigeon', '/Users/you/Library/Caches/dev.polang.pigeon'], action: 'delete', exists: true, size: 1210000 },
     { id: 'hotkey', group: 'system', title: tk('data.item.hotkey'), what: tk('data.item.hotkey.what'), paths: [], action: 'auto', exists: true },
-    { id: 'images', group: 'keep', title: tk('data.item.images'), what: tk('data.item.images.what'), paths: ['/Users/you/Code/site/assets/generated'], action: 'keep', exists: true, count: 6 },
+    { id: 'images', group: 'keep', title: tk('data.item.images'), what: tk('data.item.images.what'), paths: ['/Users/you/Code/site/.local/generated'], action: 'keep', exists: true, count: 6 },
     { id: 'claude-plugin', group: 'manual', title: tk('data.item.claude'), get what() { return t('data.item.claude.what', { dir: '~/.claude' }); }, paths: ['/Users/you/.claude/plugins'], action: 'manual', exists: true, optional: true, on: false, commands: ['claude plugin uninstall pigeon@pigeon', 'claude plugin marketplace remove pigeon'], detail: tk('data.item.claude.cli') },
     { id: 'notify', group: 'manual', title: tk('data.item.notify'), what: tk('data.item.notify.what'), paths: [], action: 'manual', exists: true },
     { id: 'threads', group: 'manual', title: tk('data.item.threads'), what: tk('data.demo.threadsWhat'), paths: [], action: 'manual', exists: true,

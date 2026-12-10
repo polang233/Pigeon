@@ -17,7 +17,7 @@ import { placeStatus, placeLabel, remove } from './connect.mjs';
 import { changesDir } from './ledger.mjs';
 import {
   storageSnapshot, moveStorageData, resetStorageDataDir, abandonInterruptedMove,
-  listCustomResetTargets, autoMigrateDefaultDir, fixLegacyEntryPaths, legacyNotices,
+  listCustomResetTargets, autoMigrateDefaultDir, fixLegacyEntryPaths, legacyNotices, projectCopiesOf,
 } from './storage.mjs';
 
 const BUNDLE = 'dev.polang.pigeon';
@@ -188,10 +188,10 @@ export function inventory() {
   items.push({ id: 'webdata', group: 'system', title: t('data.item.webdata'), paths: web, action: 'delete', exists: web.length > 0, size: web.reduce((n, p) => n + measure(p).size, 0) });
   const dev = P.dev.filter(exists);
   if (dev.length) items.push({ id: 'devleftover', group: 'system', title: t('cli.data.devleftover'), paths: dev, action: 'delete', exists: true, optional: true, on: false });
-  // 派活生成的图：不动
+  // 派活生成、复制进项目的图：不动（Pigeon 自己留的那份在数据目录的 outputs 里，随数据目录清）
   const dirsOfImages = new Map();
   for (const n of (() => { try { return fs.readdirSync(runsDir()); } catch { return []; } })().filter(n => n.endsWith('.meta.json'))) {
-    for (const f of readJson(path.join(runsDir(), n))?.files || []) { const d = path.dirname(f); dirsOfImages.set(d, (dirsOfImages.get(d) || 0) + 1); }
+    for (const f of projectCopiesOf(readJson(path.join(runsDir(), n)))) { if (typeof f !== 'string' || !f) continue; const d = path.dirname(f); dirsOfImages.set(d, (dirsOfImages.get(d) || 0) + 1); }
   }
   items.push({ id: 'images', group: 'keep', title: t('cli.data.images'), paths: [...dirsOfImages.keys()].sort(), action: 'keep', exists: true, count: [...dirsOfImages.values()].reduce((a, b) => a + b, 0) });
   const cli = claudeCLI(), inst = claudeInstalled(P);
@@ -328,7 +328,10 @@ function print(inv) {
   console.log(lines.join('\n'));
 }
 
-const keepText = it => (it.keep === 'days' ? t('conn.storage.keep.days', { n: it.keepDays })
+// 派活产出的天数可以是 -1（永久）或 0（复制进项目后就删）
+const keepText = it => (it.keep === 'days' && it.keepDays < 0 ? t('conn.storage.keep.forever')
+  : it.keep === 'days' && it.keepDays === 0 ? t('cli.outputs.keepNone')
+  : it.keep === 'days' ? t('conn.storage.keep.days', { n: it.keepDays })
   : it.keep === 'entries' ? t('conn.storage.keep.entries', { n: it.maxEntries })
   : it.keep === 'forever' ? t('conn.storage.keep.forever') : t('conn.storage.keep.tmp'));
 

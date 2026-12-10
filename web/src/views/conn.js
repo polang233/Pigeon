@@ -17,6 +17,7 @@ import { registerAll } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
+import { outputsKeep, KEEP_CHOICES } from '../core/outputs.js';
 import { famOf, addSheetHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, changesHTML, initAgents } from './agents.js';
 
 export { fmtTokens };
@@ -105,7 +106,7 @@ function waysHTML(a, c) {
 }
 
 /* ---------- 交给它的活怎么跑（卡片右上角的“设置”） ---------- */
-const CODEX0 = { preferForImages: true, imageMode: 'builtin', imageModel: 'gpt-image-2', imageQuality: 'medium', imageAspect: 'square', imageTransparent: false, imageDir: 'assets/generated',
+const CODEX0 = { preferForImages: true, imageMode: 'builtin', imageModel: 'gpt-image-2', imageQuality: 'medium', imageAspect: 'square', imageTransparent: false, imageDir: '.local/generated', imageCopy: true,
   sessionMode: 'keep', openWhen: 'end', routeAll: true, model: '', effort: '', sandbox: 'auto', timeoutMin: 0, maxConcurrent: 2, summaryChars: 300 };
 const EFFORT = lazy({ none: tk('conn.effort.none'), minimal: tk('conn.effort.minimal'), low: tk('effort.low'), medium: tk('effort.medium'), high: tk('effort.high'), xhigh: tk('effort.xhigh'), max: tk('effort.max'), ultra: tk('effort.ultra') });
 const AG_WIRE = { dsh: 'deepseek', antigravity: 'antigravity' };
@@ -139,6 +140,7 @@ function codexRunHTML() {
     ${api ? segOf(p('imageQuality'), t('conn.run.image.quality'), [['low', t('effort.low')], ['medium', t('effort.medium')], ['high', t('effort.high')]], cx('imageQuality')) : ''}
     ${segOf(p('imageAspect'), t('conn.run.image.aspect'), [['square', t('conn.run.image.square')], ['landscape', t('conn.run.image.landscape')], ['portrait', t('conn.run.image.portrait')]], cx('imageAspect'))}
     ${swOf(p('imageTransparent'), t('conn.run.image.transparent'), cx('imageTransparent'))}
+    ${swOf(p('imageCopy'), t('conn.run.image.copy'), cx('imageCopy') !== false, t('conn.run.image.copyTip'))}
     ${textOf(p('imageDir'), t('conn.run.image.dir'), cx('imageDir'), CODEX0.imageDir, CODEX0.imageDir, t('conn.run.image.dirTip'))}
   </div>`;
 }
@@ -177,6 +179,9 @@ function fmtBytes(n) {
   return `${mb.format(n / 1048576)} MB`;
 }
 function keepText(it) {
+  // 派活产出的天数可以是 0（不留）、-1（永久）
+  if (it.keep === 'days' && Number(it.keepDays) === 0) return t('conn.outputs.keep.noneChip');
+  if (it.keep === 'days' && Number(it.keepDays) < 0) return t('conn.storage.keep.forever');
   if (it.keep === 'days') return t('conn.storage.keep.days', { n: it.keepDays });
   if (it.keep === 'entries') return t('conn.storage.keep.entries', { n: it.maxEntries });
   if (it.keep === 'forever') return t('conn.storage.keep.forever');
@@ -208,7 +213,7 @@ function fallbackStorage() {
   const dataDirDisplay = configuredDataDir || '~/.config/pigeon';
   const configuredTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : '';
   const tmpDirDisplay = configuredTmpDir || `${dataDirDisplay}/tmp`;
-  const imageDir = srv(st, ['codex', 'imageDir'], 'assets/generated') || 'assets/generated';
+  const imageDir = srv(st, ['codex', 'imageDir'], '.local/generated') || '.local/generated';
   return {
     dataDir: dataDirDisplay, dataDirDisplay, defaultDataDir: '~/.config/pigeon', defaultDataDirDisplay: '~/.config/pigeon', configuredDataDir, envOverride: false,
     keepDays, tmpDir: tmpDirDisplay, tmpDirDisplay, configuredTmpDir, wrapper: '~/.config/pigeon/pigeon-mcp', hookScript: '~/.config/pigeon/codex-hook.sh', dshPatch: '~/.config/pigeon/dsh-mcp.patch.yml', imageDir,
@@ -218,6 +223,7 @@ function fallbackStorage() {
       { id: 'answers', display: `${dataDirDisplay}/answers`, size: 0, files: 0, keep: 'days', keepDays },
       { id: 'trails', display: `${dataDirDisplay}/trails`, size: 0, files: 0, keep: 'days', keepDays },
       { id: 'runs', display: `${dataDirDisplay}/runs`, size: 0, files: 0, keep: 'days', keepDays },
+      { id: 'outputs', display: `${dataDirDisplay}/outputs`, size: 0, files: 0, keep: 'days', keepDays: outputsKeep(st.SRV) },
       { id: 'tmp', display: tmpDirDisplay, size: 0, files: 0, keep: 'tmp' },
       { id: 'changes', display: `${dataDirDisplay}/changes`, size: 0, files: 0, keep: 'entries', maxEntries: 300 },
       { id: 'images', display: imageDir, size: 0, files: 0, keep: 'forever' },
@@ -284,6 +290,15 @@ function storageAbandonResHTML(res) {
     ${res.fromDisplay ? listHTML(t('conn.storage.abandonOldDir', { dir: res.fromDisplay }), res.fromAccessible !== false, res.inOldDir, res.fromError) : ''}
     ${res.toDisplay ? listHTML(t('conn.storage.abandonNewDir', { dir: res.toDisplay }), res.toAccessible !== false, res.inNewDir, res.toError) : ''}
   </div>`;
+}
+// 派活产出留几天（outputs.keepDays）、原图草稿也留（outputs.keepRaw）。没开“跑完复制到项目”时不能选“不留”，不然图就没了
+const KEEP_LABEL = lazy({ 0: tk('conn.outputs.keep.none'), 7: tk('conn.outputs.keep.d7'), 30: tk('conn.outputs.keep.d30'), 90: tk('conn.outputs.keep.d90'), '-1': tk('conn.outputs.keep.forever') });
+function outputsKeepHTML() {
+  const cur = outputsKeep(st.SRV), copy = srv(st, ['codex', 'imageCopy'], true) !== false, label = t('conn.outputs.keepDays');
+  const btn = v => { const off = v === 0 && !copy;
+    return html`<button type="button" data-action="srv-set" data-path="outputs.keepDays" data-v="${v}" data-num="1" aria-pressed="${bool(cur === v)}" ${off ? raw('disabled') : ''} data-tip="${off ? t('conn.outputs.keep.noneOff') : ''}">${KEEP_LABEL[v]}</button>`; };
+  return html`${lb(label, t('conn.outputs.keepDaysTip'))}<span><span class="seg" role="group" aria-label="${label}">${KEEP_CHOICES.map(btn)}</span></span>
+    ${swOf('outputs.keepRaw', t('conn.outputs.keepRaw'), srv(st, ['outputs', 'keepRaw'], false) === true, t('conn.outputs.keepRawTip'))}`;
 }
 function storageSectionHTML() {
   const S = st.STORAGE || fallbackStorage();
@@ -357,6 +372,7 @@ function storageSectionHTML() {
           ${storageErrHTML(ui.conn.storageMoveErr)}
         </span>
         ${numOf('storage.keepDays', t('conn.storage.keepDays'), cfgKeep, 1, 365, t('conn.storage.unitDay'), t('conn.storage.keepDaysTip'))}
+        ${outputsKeepHTML()}
         ${textOf('storage.tmpDir', t('conn.storage.tmpDir'), cfgTmpDir, '', `${S.dataDirDisplay || '~/.config/pigeon'}/tmp`, t('conn.storage.tmpDirTip'))}
       </div>
     </div></div>` : ''}
@@ -855,7 +871,7 @@ export function initConn(s) {
     'conn-model-add': [({ el }) => { const v = el.value.trim(); if (!v) return; const { d: dv, a } = mpKey(); el.value = ''; say(store.addCustomModel(dv, a, v)); }, 'change'],
     'conn-model-rm': ({ d }) => { const { d: dv, a } = mpKey(); say(store.removeCustomModel(dv, a, d.m)); },
     'cx-hooks': ({ el }) => after(store.setCodexHooks(el.getAttribute('aria-checked') !== 'true'), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksOff'))),
-    'srv-set': ({ d }) => after(store.setServer(d.path.split('.'), d.v)),
+    'srv-set': ({ d }) => after(store.setServer(d.path.split('.'), d.num ? Number(d.v) : d.v)),
     'storage-datadir-input': [({ el }) => {
       ui.conn.storageDraft = el.value;
       const btn = el.closest('.stmove')?.querySelector('[data-action="storage-move"]');

@@ -113,7 +113,7 @@ test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 don
   const r = await pigeon(['run', ...args], e.env);
   assert.equal(r.code, 4, r.stdout + r.stderr);
   assert.match(r.stdout, /^Codex 结束了，但没有产出图片/);
-  assert.ok(r.stdout.includes('没在 ' + path.join(e.root, '测试图片') + ' 里找到这次新生成的图'));
+  assert.ok(r.stdout.includes('收件箱 ' + path.join(e.pigeonHome, 'outputs', e.calls().find(c => c.argv[0] === 'exec').env.PIGEON_TASK_ID) + ' 里没有成品'), r.stdout);
   assert.match(r.stdout, /完整记录：/);
 
   const j = await pigeon(['run', '--json', ...args], e.env);
@@ -122,6 +122,11 @@ test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 don
   assert.equal(result.warning, 'no_images');
   assert.equal(result.status, 'done');
   assert.deepEqual(result.files, []);
+  assert.deepEqual([result.outputs, result.copied, result.raw], [[], [], []]);
+  // 什么都没产出：空的收件箱不留，项目里也没建图片目录
+  assert.equal(result.out_dir, path.join(e.pigeonHome, 'outputs', result.id));
+  assert.equal(fs.existsSync(result.out_dir), false);
+  assert.equal(fs.existsSync(path.join(e.root, '测试图片')), false);
   const runs = path.join(e.pigeonHome, 'runs');
   const metas = fs.readdirSync(runs).filter(f => f.endsWith('.meta.json'));
   assert.equal(metas.length, 2);
@@ -132,26 +137,18 @@ test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 don
 test('run：产图时正常完成，新记录仅自己可读写', async t => {
   const e = makeEnv();
   t.after(e.cleanup);
-  const dir = path.join(e.root, 'assets/generated');
-  fs.mkdirSync(dir, { recursive: true });
-  const image = path.join(dir, 'test.png');
-  const bin = path.join(e.root, 'image-codex.mjs');
-  fs.writeFileSync(bin, [
-    '#!/usr/bin/env node',
-    "import fs from 'node:fs';",
-    'fs.writeFileSync(' + JSON.stringify(image) + ', "假图片");',
-    'await import(' + JSON.stringify(pathToFileURL(e.env.PIGEON_CODEX_BIN).href) + ');',
-  ].join('\n'), { mode: 0o700 });
-  e.env.PIGEON_CODEX_BIN = bin;
-  const r = await pigeon(['run', '--kind', 'image', '--cwd', e.root, '--', '画一张图'], e.env);
+  // Codex 只往收件箱（--add-dir）里放成品，Pigeon 再复制进项目的 .local/generated
+  const r = await pigeon(['run', '--kind', 'image', '--cwd', e.root, '--', '画一张图'], { ...e.env, FAKE_CODEX_OUT: 'test.png' });
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^Codex 完成/);
-  assert.ok(r.stdout.includes(image));
+  const image = path.join(e.root, '.local/generated/test.png');
+  assert.ok(r.stdout.includes(image), r.stdout);
 
   const id = e.calls()[0].env.PIGEON_TASK_ID;
   const runs = path.join(e.pigeonHome, 'runs');
   assert.equal(fs.statSync(runs).mode & 0o777, 0o700);
-  for (const suffix of ['.meta.json', '.last.md', '.jsonl']) {
+  assert.equal(fs.statSync(path.join(e.pigeonHome, 'outputs', id)).mode & 0o777, 0o700);
+  for (const suffix of ['.meta.json', '.last.md', '.jsonl', '.brief.md']) {
     assert.equal(fs.statSync(path.join(runs, id + suffix)).mode & 0o777, 0o600, suffix);
   }
 });

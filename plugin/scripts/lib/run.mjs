@@ -1,6 +1,7 @@
 // pigeon run：Claude 把活交给 Codex 时统一走这里。
-// 读设置拼 codex exec 参数，处理 Codex 的老毛病（stdin 卡死、超时、噪音输出、图片不在项目里），
+// 读设置拼 codex exec 参数，处理 Codex 的老毛病（stdin 卡死、超时、噪音输出、图片存哪不可靠），
 // 把执行过程实时报给 Pigeon 应用（PigeonRun 事件），最后只把精简结果交还给 Claude。
+// 生图活给 Codex 开一个收件箱（lib/outputs.mjs），它只往那里放成品，跑完由 Pigeon 复制进项目。
 import { t } from './i18n.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,11 +12,12 @@ import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
 import { findLegacyPathRefs, findLegacyDirRemaining, findLegacyPending, legacyNotices } from './storage.mjs';
 import { tilde } from './catalog.mjs';
+import { openOutbox, finishOutputs, imageDirOf } from './outputs.mjs';
 import {
   HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome,
-  pigeonDir, entryDir, runsDir, runningDir, codexAppRunning, withLockSync, LockBusy,
+  pigeonDir, entryDir, runsDir, runningDir, outputsDir, codexAppRunning, withLockSync, LockBusy,
   TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir,
-  readMovingMarker, pidAlive,
+  readMovingMarker, pidAlive, OUTPUTS_DEFAULTS,
 } from './common.mjs';
 
 const ASPECT = { square: '正方形（1:1）', landscape: '横版（3:2）', portrait: '竖版（2:3）' };
@@ -155,10 +157,10 @@ export function releaseSlot(taskId) {
 }
 
 /* ---------- 拼任务说明 ---------- */
-export function buildPrompt(kind, brief, s, cwd) {
+// 生图：outDir 是这件活的收件箱，成品只放那里，不往项目里写（复制进项目由 Pigeon 做）
+export function buildPrompt(kind, brief, s, outDir) {
   const parts = [brief.trim()];
   if (kind === 'image') {
-    const dir = path.resolve(cwd, s.imageDir);
     const req = [`画面比例：${ASPECT[s.imageAspect] || ASPECT.square}`];
     if (s.imageTransparent) req.push('背景要真正透明（保留 alpha 通道）');
     let how = '用内置的图片生成能力（image_gen）生成。';
@@ -167,7 +169,7 @@ export function buildPrompt(kind, brief, s, cwd) {
         ? `用 imagegen 技能的 CLI 模式生成（用户已确认走 API），模型 ${s.imageModel}，质量 ${s.imageQuality}。`
         : '用内置的图片生成能力（image_gen）生成。';
     }
-    parts.push(`\n生图要求：${how}${req.join('；')}。生成后把图片复制到 ${dir}（目录不存在就创建），文件名用简短的英文小写加连字符。`);
+    parts.push(`\n生图要求：${how}${req.join('；')}。最终成品（包括你用脚本处理过的）放到 ${outDir}，不要写进项目目录；处理过的不用再另放一份处理前的原图；文件名用简短的英文小写加连字符。`);
   }
   parts.push('\n完成后用简短中文回复：做了什么；产出了哪些文件（写绝对路径）；还有哪些地方没把握。不要提交 git，不要改任务没提到的文件。');
   return parts.join('\n');
@@ -207,7 +209,7 @@ export async function run(args) {
   if (args['brief-file']) brief = fs.readFileSync(args['brief-file'], 'utf8');
   if (!brief.trim()) { console.error('缺少任务说明：用 --brief-file <文件> 或在 -- 后面写。'); return 64; }
 
-  const { codex: s, appOnline } = await loadSettings();
+  const { codex: s, outputs: outputsConf, appOnline } = await loadSettings();
   const bin = codexBin();
   if (!bin) { console.log('Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。请改用子代理或自己完成。'); return 3; }
   if (codexLoggedIn(bin) === false) {
@@ -236,10 +238,16 @@ export async function run(args) {
   const keep = args.temp ? false : args.keep ? true : keepOf(s);
   const openWhen = openWhenOf(s);
   const model = s.model || defaultModel();
-  const prompt = buildPrompt(kind, brief, s, cwd);
+  // 生图活的收件箱：Codex 沙箱经 --add-dir 能写。开不了就放掉占的位再报错
+  let outDir = '';
+  if (kind === 'image') { try { outDir = openOutbox(taskId); } catch (e) { releaseSlot(taskId); throw e; } }
+  const prompt = buildPrompt(kind, brief, s, outDir);
   const metaFile = path.join(runsDir(), `${taskId}.meta.json`);
   const lastFile = path.join(runsDir(), `${taskId}.last.md`);
   const logFile = path.join(runsDir(), `${taskId}.jsonl`);
+  // 派活时的完整任务说明（发给 Codex 的原文），和 .last.md 一样只有自己能读、跟着 keepDays 清
+  try { fs.writeFileSync(path.join(runsDir(), `${taskId}.brief.md`), prompt, { mode: 0o600 }); }
+  catch (e) { process.stderr.write(`Pigeon 保存任务说明失败（${taskId}）：${e?.message || e}\n`); }
   const meta = {
     id: taskId,
     title,
@@ -255,6 +263,10 @@ export async function run(args) {
     detail: '',
     summary: '',
     files: [],
+    outputs: [],
+    copied: [],
+    raw: [],
+    out_dir: outDir,
   };
   const saveMeta = (patch = {}) => {
     Object.assign(meta, patch, { updated: Date.now() });
@@ -275,6 +287,7 @@ export async function run(args) {
   if (s.model) cliArgs.push('-m', s.model);
   if (s.effort) cliArgs.push('-c', `model_reasoning_effort="${s.effort}"`);
   if (!keep) cliArgs.push('--ephemeral');
+  if (outDir) cliArgs.push('--add-dir', outDir);
   cliArgs.push(prompt);
 
   let threadId = null, lastMsg = '', usage = null, timedOut = false, failed = false, buf = '';
@@ -339,27 +352,36 @@ export async function run(args) {
     const m = fs.readFileSync(lastFile, 'utf8').trim();
     if (m) lastMsg = m;
   } catch {}
-  const files = kind === 'image' ? collectImages(threadId, cwd, s, t0) : [];
+  // 生图：收件箱 → 成品、原图草稿、项目里的副本（lib/outputs.mjs）
+  const none = { files: [], outputs: [], copied: [], raw: [], out_dir: outDir, errors: [] };
+  let out = none;
+  if (kind === 'image') {
+    try { out = finishOutputs({ outDir, threadId, cwd, codex: s, outputs: outputsConf }); }
+    catch (e) { out = { ...none, errors: [`整理产出失败：${e?.message || e}`] }; }
+  }
+  const { files, outputs, copied, raw, out_dir } = out;
+  const result = { files, outputs, copied, raw, out_dir };
   // Codex 有时这一轮失败了还是退出码 0：看到 turn.failed / error 就算出错
   const ok = code === 0 && !timedOut && !failed;
   const status = ok ? 'done' : 'failed';
   const noImages = ok && kind === 'image' && files.length === 0;
   const summary = oneLine(timedOut ? `超时：${timeoutMin} 分钟内没完成` : ok ? lastMsg : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
 
-  saveMeta({ status, summary, files, thread: threadId || meta.thread, ended: Date.now(), ...(usage ? { usage } : {}), ...(model ? { model } : {}) });
-  await queueReport({ phase: 'end', task_id: taskId, status, summary, files, thread_id: threadId, usage, model });
+  saveMeta({ status, summary, ...result, thread: threadId || meta.thread, ended: Date.now(), ...(usage ? { usage } : {}), ...(model ? { model } : {}) });
+  await queueReport({ phase: 'end', task_id: taskId, status, summary, ...result, thread_id: threadId, usage, model });
   if (ok && threadId && keep && openWhen === 'end') { try { execFileSync('open', [`codex://threads/${threadId}`]); } catch {} }
 
   if (args.json) {
-    console.log(JSON.stringify({ id: taskId, status, summary, files, thread_id: threadId, usage, log_file: logFile, ...(noImages ? { warning: 'no_images' } : {}) }));
+    console.log(JSON.stringify({ id: taskId, status, summary, ...result, thread_id: threadId, usage, log_file: logFile,
+      ...(out.errors.length ? { copy_errors: out.errors } : {}), ...(noImages ? { warning: 'no_images' } : {}) }));
   } else {
     const outcome = noImages ? 'Codex 结束了，但没有产出图片' : ok ? 'Codex 完成' : timedOut ? 'Codex 超时' : 'Codex 出错';
     const lines = [
       `${outcome}（用时 ${fmtDur(Date.now() - t0)}）`,
       `摘要：${summary || '（没有回复）'}`,
     ];
-    if (noImages) lines.push(`没在 ${path.resolve(cwd, s.imageDir)} 里找到这次新生成的图。可以看摘要和完整记录，确认 Codex 有没有调用生图，需要的话换个说法重派。`);
-    if (files.length) lines.push(`产出文件：\n${files.map(f => '  ' + f).join('\n')}`);
+    if (noImages) lines.push(`收件箱 ${out_dir} 里没有成品，Codex 的缓存里也没有这次的原图。可以看摘要和完整记录，确认 Codex 有没有调用生图，需要的话换个说法重派。`);
+    if (kind === 'image' && (files.length || out.errors.length)) lines.push(...outputLines(out, s, outputsConf, taskId));
     if (threadId) lines.push(keep ? `Codex 会话：codex://threads/${threadId}（保留在 Codex 应用里，可以接着聊）` : 'Codex 会话：临时任务，没有保留');
     if (usage) lines.push(`用量：输入 ${usage.input_tokens}（缓存 ${usage.cached_input_tokens || 0}），输出 ${usage.output_tokens}`);
     lines.push(`完整记录：${logFile}`);
@@ -370,30 +392,24 @@ export async function run(args) {
   return ok ? 0 : timedOut ? 2 : 1;
 }
 
-// 生图产物：确认图片进了项目；Codex 没复制的，从 ~/.codex/generated_images/<会话id>/ 补复制过来。
-function collectImages(threadId, cwd, s, t0) {
-  const dir = path.resolve(cwd, s.imageDir);
-  const isImg = f => /\.(png|jpe?g|webp|gif)$/i.test(f);
-  const fresh = () => { try { return fs.readdirSync(dir).filter(isImg).map(f => path.join(dir, f)).filter(f => fs.statSync(f).mtimeMs >= t0 - 1000); } catch { return []; } };
-  let out = fresh();
-  if (!out.length && threadId) {
-    const src = path.join(codexHome(), 'generated_images', threadId);
-    try {
-      const imgs = fs.readdirSync(src).filter(isImg);
-      if (imgs.length) fs.mkdirSync(dir, { recursive: true });
-      imgs.forEach((f, i) => {
-        const dst = path.join(dir, `codex-${threadId.slice(0, 8)}${imgs.length > 1 ? '-' + (i + 1) : ''}${path.extname(f)}`);
-        fs.copyFileSync(path.join(src, f), dst);
-      });
-      out = fresh();
-    } catch {}
-  }
-  return out;
+// 生图结果给 Claude 看的几行：项目里的副本、Pigeon 留的那份、原图草稿
+const keepDaysText = d => (d < 0 ? '一直留着' : d === 0 ? `先留 ${OUTPUTS_DEFAULTS.keepDays} 天（还没都复制进项目）` : `留 ${d} 天`);
+function outputLines(out, s, oc, taskId) {
+  const list = fs => fs.map(f => '  ' + f).join('\n');
+  const lines = [];
+  if (out.copied.length) lines.push(`产出文件（已复制进项目的 ${imageDirOf(s)}/）：\n${list(out.copied)}`);
+  else if (out.outputs.length) lines.push(`产出文件（在 Pigeon 的收件箱里，${keepDaysText(oc.keepDays)}；没复制进项目${s.imageCopy === false ? '（设置关了复制）' : ''}，要的话跑 pigeon outputs copy ${taskId}）：\n${list(out.outputs)}`);
+  if (out.removed) lines.push('Pigeon 没留副本（设置为复制进项目后就删）。');
+  else if (out.copied.length) lines.push(`Pigeon 留的一份（${keepDaysText(oc.keepDays)}）：${out.out_dir}`);
+  if (out.fromRaw) lines.push('Codex 没往收件箱放成品，用的是它生成的原图（没经过后期处理）。');
+  if (out.raw.length) lines.push(`原图草稿 ${out.raw.length} 张：${path.join(out.out_dir, 'raw')}`);
+  for (const e of out.errors) lines.push(`! ${e}`);
+  return lines;
 }
 
 /* ---------- settings / doctor ---------- */
 export async function settingsCmd() {
-  const { codex: s, post, source, raw } = await loadSettings();
+  const { codex: s, post, outputs, source, raw } = await loadSettings();
   const d = (raw && raw.dispatch) || {}, rules = Array.isArray(d.rules) ? d.rules : [];
   // 生图交给谁：加过默认规则后看“生图、改图”那条（seed-image），之前看旧的开关
   const img = rules.find(r => r && r.id === 'seed-image');
@@ -405,7 +421,9 @@ export async function settingsCmd() {
     'Codex 派活（run）：',
     imageLine,
     `- 生图方式：${s.imageMode === 'api' ? `API（模型 ${s.imageModel}，质量 ${s.imageQuality}${process.env.OPENAI_API_KEY ? '' : '；但没检测到 OPENAI_API_KEY，会退回内置方式'}）` : '内置 image_gen（不需要 key，模型和质量不可选）'}`,
-    `- 图片比例：${ASPECT[s.imageAspect] || s.imageAspect}${s.imageTransparent ? '，透明背景' : ''}；保存到项目的 ${s.imageDir}/`,
+    `- 图片比例：${ASPECT[s.imageAspect] || s.imageAspect}${s.imageTransparent ? '，透明背景' : ''}`,
+    `- 生图存放：Codex 把成品放进 Pigeon 的收件箱（${tilde(outputsDir())}/<任务编号>/），${s.imageCopy !== false ? `跑完复制到项目的 ${imageDirOf(s)}/` : '不复制进项目（要时用 pigeon outputs copy <任务编号>）'}`,
+    `- Pigeon 留的一份：${outputs.keepDays < 0 ? '一直留着' : outputs.keepDays === 0 ? '不留（复制进项目后就删）' : `留 ${outputs.keepDays} 天`}；原图草稿：${outputs.keepRaw ? '也留一份' : '不留'}`,
     `- 对话记录：${keepOf(s) ? '保留到 Codex 应用' : '临时任务，不保留'}${keepOf(s) ? OPEN_WHEN[openWhenOf(s)] : ''}；单次可用 --temp / --keep 改`,
     `- 统一走包装层：${s.routeAll !== false ? '是（直接跑 codex exec 会被拦下）' : '否'}`,
     `- 模型：${s.model || 'Codex 默认'}；推理档位：${s.effort || 'Codex 默认'}；沙箱：${s.sandbox === 'auto' ? '按任务类型自动' : s.sandbox}`,

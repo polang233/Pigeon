@@ -124,7 +124,7 @@ Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用也在“添
    /plugin install pigeon@pigeon
    ```
 
-4. 新开一个 Claude Code 对话，说：“帮我给这个项目画一张 README 头图”。Claude 会按分派规则交给 Codex，指挥台和刘海上能看到这件活，图存在项目的 `assets/generated/`。
+4. 新开一个 Claude Code 对话，说：“帮我给这个项目画一张 README 头图”。Claude 会按分派规则交给 Codex，指挥台和刘海上能看到这件活，图复制进项目的 `.local/generated/`（Pigeon 新建这个目录时顺手放一个 `.gitignore`，草稿不会被误提交），Pigeon 自己也留一份，默认 30 天。
 
 哪里没接上，在终端里跑一次自检，它会说是哪一项、该怎么办：
 

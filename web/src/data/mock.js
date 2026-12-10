@@ -69,6 +69,9 @@ export function createMock(now = Date.now()) {
     { id: 's6a', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6a.title'), state: 'run', activity: 'testing', model: 'GPT-5.5 mini', think: 'low', note: t('sample.s.s6a.note') },
     { id: 's6b', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6b.title'), state: 'done', model: 'GPT-5.5 mini', think: 'low', note: t('sample.s.s6b.note') },
   ];
+  // 生图产出的示例路径：复制进项目的放在项目的 .local/generated，Pigeon 自己留的在数据目录的 outputs/<任务编号>
+  const PROJ = '/Users/demo/Code/pigeon/.local/generated', BOX = '/Users/demo/.config/pigeon/outputs';
+  const SPRITES = ['codex-done.png', 'claude-work.png', 'cursor-idle.png', 'codex-think.png', 'pigeon-mark.png', 'sprites.json'];
   // 任务（契约里的纸条），从新到旧。state 取 asking 等你确认、queued 排队、flying 进行中、delivered 已送达、home 已回信、refused 没发出、lost 没回音；
   // refused 带 reason（blocked 你拦下、timeout 没人理、no_target 对方不在了、max_hops 来回超过上限、offline 那台连不上）；
   // 重发的带 retry_of；暂停中的带 paused: true（叠在 queued 或 asking 上）。from、to 是对话 id，你派的活 from 是 'you'
@@ -77,8 +80,14 @@ export function createMock(now = Date.now()) {
     { id: 't-c0d5', time: '10:40', from: 's2', to: 's5', kind: t('sample.t.tc0d5.kind'), title: t('sample.t.tc0d5.title'), state: 'flying', dur: '0:40' },
     { id: 't-5a2e', time: '10:40', from: 's1', to: 's4', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t5a2e.title'), state: 'queued', dur: '' },
     { id: 't-71ab', time: '10:39', from: 's1', to: 's6', kind: t('sample.t.t71ab.kind'), title: t('sample.t.t71ab.title'), state: 'delivered', dur: '4:02' },
+    // 交给 Codex 的生图活（经 pigeon run）：out 是产出，见 core/outputs.js。一件已经复制进项目；一件只留在 Pigeon 里（还没复制）
+    { id: 't-7e3a', time: '10:38', from: 's1', to: 's3', kind: t('sample.t.t7e3a.kind'), title: t('sample.t.t7e3a.title'), state: 'home', dur: '1:46', reply: t('sample.t.t7e3a.reply'), via: 'run',
+      out: { files: [`${PROJ}/empty-state-1.png`, `${PROJ}/empty-state-2.png`], outputs: [`${BOX}/pg-mx7e3a01/empty-state-1.png`, `${BOX}/pg-mx7e3a01/empty-state-2.png`],
+        copied: [`${PROJ}/empty-state-1.png`, `${PROJ}/empty-state-2.png`], raw: [], dir: `${BOX}/pg-mx7e3a01` } },
     { id: 't-66d0', time: '10:36', from: 's1', to: 's4', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t66d0.title'), state: 'flying', dur: '6:48' },
     { id: 't-3a07', time: '10:35', from: 's1', to: 's8', kind: t('sample.t.t3a07.kind'), title: t('sample.t.t3a07.title'), state: 'asking', dur: '' },
+    { id: 't-2c9f', time: '10:33', from: 's1', to: 's3', kind: t('sample.t.t7e3a.kind'), title: t('sample.t.t2c9f.title'), state: 'home', dur: '3:12', reply: t('sample.t.t2c9f.reply'), via: 'run',
+      out: (d => ({ files: SPRITES.map(f => `${d}/${f}`), outputs: SPRITES.map(f => `${d}/${f}`), copied: [], raw: [], dir: d }))(`${BOX}/pg-mx2c9f02`) },
     { id: 't-5c11', time: '10:30', from: 's1', to: 's3', kind: t('sample.t.t5c11.kind'), title: t('sample.t.t5c11.title'), state: 'home', dur: '0:52', reply: t('sample.t.t5c11.reply') },
     { id: 't-4b90', time: '10:22', from: 's2', to: 's1', kind: '回信', title: t('sample.t.t4b90.title'), state: 'home', dur: '0:04', reply: t('sample.t.t4b90.reply') },
     { id: 't-29e4', time: '09:58', from: 's1', to: 's5', kind: t('sample.t.t29e4.kind'), title: t('sample.t.t29e4.title'), state: 'refused', reason: 'blocked', dur: '' },
@@ -94,6 +103,8 @@ export function createMock(now = Date.now()) {
     't-71ab': { why: { kind: 'override', rule: 'r3', suggested: { agent: 'claude', dev: 'win' }, reason: t('sample.more.t71ab.reason') }, ctx: { tokens: 3800, window: 400000, files: ['Cargo.toml', 'build.rs'] } },
     't-66d0': { why: { kind: 'lead', reason: t('sample.more.t66d0.reason') }, ctx: { tokens: 61000, window: 200000, files: ['web/settings.js', 'web/settings.css', 'docs/archive/PRD.md', 'docs/CONTRACT.md', t('sample.more.t66d0')] } },
     't-3a07': { why: { kind: 'quota', rule: 'r3', suggested: { agent: 'codex', dev: 'win' } }, ctx: { tokens: 2400, window: 200000, files: ['tests/README.md'] }, body: t('sample.more.t3a07.body') },
+    't-7e3a': { why: { kind: 'rule', rule: 'r1' }, ctx: { tokens: 700, window: 400000, files: [] } },
+    't-2c9f': { why: { kind: 'rule', rule: 'r1' }, ctx: { tokens: 1500, window: 400000, files: ['web/art/manor.js'] } },
     't-5c11': { why: { kind: 'rule', rule: 'r2' }, ctx: { tokens: 18000, window: 400000, files: ['src/confirm.rs', 'src/timeout.rs'] } },
     't-29e4': { why: { kind: 'rule', rule: 'r5' }, ctx: { tokens: 900, window: 128000, files: [] } },
     't-0e12': { why: { kind: 'lead', reason: t('sample.more.t0e12.reason') }, ctx: { tokens: 300, window: 400000, files: [] } },

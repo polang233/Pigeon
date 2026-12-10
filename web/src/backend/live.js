@@ -4,7 +4,7 @@
 // 不假装成功：接口回错就把它的错误交给页面去提示（返回被拒绝的 Promise，或者调 notify）。
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
-import { mapLive, mergeNote, mergeRun, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
+import { mapLive, mergeNote, mergeRun, runOut, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
 import { settingsWriter } from './settings.js';
 import { by, tById, isPaused, validLead, validLeads, canLead, leadsOf, leadKeys, isLead, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
 import { APP } from '../core/labels.js';
@@ -16,7 +16,7 @@ import { lazy, t, tk } from '../i18n.js';
 // 等多久没回就算失败（毫秒，0 是不限）。派活、经中继站读远程电脑要等对方，不限；应用要跑命令的（全文、过程、模型列表、中继站、接入）给 70 秒；别的 10 秒。
 // SSE（/events）不走这里
 const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/, /^\/api\/storage\/move$/];
-const SLOW = [/^\/api\/(notes|trail)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
+const SLOW = [/^\/api\/(notes|trail|runs)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
 export const waitOf = path => (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
@@ -87,7 +87,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
           thread: String(r.thread || ''),
           detail: String(r.detail || ''),
           summary: String(r.summary || ''),
-          files: Array.isArray(r.files) ? r.files : [],
+          ...runOut({}, r),
         });
       }
     }
@@ -504,16 +504,17 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         e => { st.VERSION_ERR = t('live.version.readError', { error: e.message }); emit('VERSION'); });
     },
     // 一件任务的全文：GET /api/notes/<编号>，发出去的正文和完整回信（原样的 Markdown）。
+    // pigeon run 的活（pg- 开头）走 GET /api/runs/<编号>/full：完整的任务说明（brief）和 Codex 的完整回复（answer）。
     // 记下读的时候任务是什么状态；状态变了（比如回信到了）页面会再读一次
     loadFull(band) {
       st.FULL ??= {};
-      const f = st.FULL[band], task = st.T.find(x => x.id === band);
+      const f = st.FULL[band], task = st.T.find(x => x.id === band), run = /^pg-/.test(band);
       if (f && f.busy) return Promise.resolve(f);
       st.FULL[band] = { ...(f || {}), busy: true, err: '', state: task ? task.state : '' }; emit('FULL');
-      return get(`/api/notes/${encodeURIComponent(band)}`).then(r => {
+      return get(run ? `/api/runs/${encodeURIComponent(band)}/full` : `/api/notes/${encodeURIComponent(band)}`).then(r => {
         if (!r || typeof r !== 'object') throw new Error(t('live.api.empty'));
         if (!st.FULL[band]) return; // 读的时候这件已经不在任务列表里了
-        st.FULL[band] = { body: String(r.body || ''), answer: String(r.answer || ''), busy: false, err: '', state: task ? task.state : '' };
+        st.FULL[band] = { body: String((run ? r.brief : r.body) || ''), answer: String(r.answer || ''), busy: false, err: '', state: task ? task.state : '' };
       }).catch(e => { if (st.FULL[band]) st.FULL[band] = { ...st.FULL[band], err: t('live.full.readError', { error: e.message }) }; })
         .finally(() => { if (st.FULL[band]) st.FULL[band].busy = false; emit('FULL'); });
     },
@@ -529,6 +530,17 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         st.TRAIL[id] = { steps: Array.isArray(r.steps) ? r.steps : [], total: Number(r.total) || 0, note: String(r.note || ''), source: String(r.source || ''), busy: false, err: '', state: task ? task.state : '', at: Date.now() };
       }).catch(e => { if (st.TRAIL[id]) st.TRAIL[id] = { ...st.TRAIL[id], err: t('live.trail.readError', { error: e.message }), state: task ? task.state : '', at: Date.now() }; })
         .finally(() => { if (st.TRAIL[id]) st.TRAIL[id].busy = false; emit('TRAIL'); });
+    },
+    /* ---------- pigeon run 的产出：缩略图、大图、在访达中显示、复制到项目（应用只认这件 meta 里列着的路径） ---------- */
+    outputUrl: (id, p) => `/api/runs/${encodeURIComponent(id)}/file?p=${encodeURIComponent(p)}`,
+    revealOutput(id, p) { return api(`/api/runs/${encodeURIComponent(id)}/reveal`, { method: 'POST', body: { path: p } }).then(() => null); },
+    // 回 { ok, copied, files }。插件还会补报一条 PigeonRun files 事件；这里先照回的改上，事件丢了也对
+    copyOutputs(id) {
+      return api(`/api/runs/${encodeURIComponent(id)}/copy`, { method: 'POST', body: {} }).then(r => {
+        const cur = runs.get(id);
+        if (cur && r && typeof r === 'object') { runs.set(id, runOut(cur, { copied: r.copied, files: r.files })); rebuild(); }
+        return r;
+      });
     },
     // 中继站：GET /api/relay 读在用的和用过的；POST /api/relay 换、归档、恢复、删除。改完再读一次
     loadRelay() {
@@ -575,7 +587,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // 别的设置（通知 notify.*、交给 Codex 的活 codex.*、中继对话 post.relayThread、存储 storage.*）：path 是一串键
     setServer(path, v) {
       const p = patch(s => setAt(s, path, v));
-      if (path[0] === 'storage' || (path[0] === 'codex' && path[1] === 'imageDir')) {
+      if (path[0] === 'storage' || path[0] === 'outputs' || (path[0] === 'codex' && ['imageDir', 'imageCopy'].includes(path[1]))) {
         return p.then(saved => be.reloadStorage().then(() => saved, () => saved));
       }
       return p;

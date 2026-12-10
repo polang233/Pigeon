@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { parseArgs, recoverInterruptedMoveSync, dataDirState } from './lib/common.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
 import { run, settingsCmd, doctor } from './lib/run.mjs';
+import { outputsCmd } from './lib/outputs.mjs';
 import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
 import { dataCmd } from './lib/reset.mjs';
@@ -41,6 +42,7 @@ export async function main(argv) {
   }
   switch (cmd) {
     case 'run': return run(args);
+    case 'outputs': return outputsCmd(args);
     case 'settings': return settingsCmd();
     case 'doctor': return doctor();
     case 'data': return dataCmd(args);

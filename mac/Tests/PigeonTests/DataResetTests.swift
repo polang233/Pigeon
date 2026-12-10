@@ -91,6 +91,7 @@ import Testing
     let home = TestEnv.prepare()
     let custom = home.appendingPathComponent("custom-reset-\(UUID().uuidString)")
     try fm.createDirectory(at: custom.appendingPathComponent("bodies"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: custom.appendingPathComponent("outputs/pg-x"), withIntermediateDirectories: true)
     try fm.createDirectory(at: custom.appendingPathComponent("lofts.json.lock"), withIntermediateDirectories: true)
     try fm.createDirectory(at: custom.appendingPathComponent("running.lock"), withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: custom) }
@@ -112,6 +113,7 @@ import Testing
     #expect(names.contains("running.lock"))
     #expect(names.contains(".pigeon-data"))
     #expect(names.contains("bodies"))
+    #expect(names.contains("outputs"), "Pigeon 自己留的派活产出也算 Pigeon 的数据，可以清")
     #expect(!names.contains("my-notes.txt"))
     #expect(!targets.contains { $0.standardizedFileURL == custom.standardizedFileURL })
 }

@@ -127,7 +127,7 @@ enum DataReset {
     static let customDataEntries: Set<String> = [
         "journal.json", "journal.json.lock", "lofts.json", "lofts.json.lock", "running.lock",
         "dispatch.json", "mcp-seen.json", "reads.jsonl",
-        "bodies", "answers", "trails", "runs", "running", "changes", "tmp", "models",
+        "bodies", "answers", "trails", "runs", "outputs", "running", "changes", "tmp", "models",
         Paths.dataMarkerFile, Paths.movedMarkerFile, Paths.dshPatchFile,
     ]
 
@@ -323,12 +323,13 @@ enum DataReset {
                 "items": items.map(\.json)]
     }
 
-    /// 派活生成的图：用户的成果，不动。从派活记录里找出放在哪些目录
+    /// 派活生成的图：复制进项目的那份是用户的成果，不动。从派活记录的 copied 找出放在哪些目录
+    /// （旧记录没有 copied，照旧按 files 算；Pigeon 自己留的那份在数据目录的 outputs/ 里，跟着数据目录删）
     static func imagesItem() -> Item {
         var dirs: [String: Int] = [:]
         let runs = Paths.runsDir
         for name in (try? FileManager.default.contentsOfDirectory(atPath: runs.path)) ?? [] where name.hasSuffix(".meta.json") {
-            guard let m = readJSON(runs.appendingPathComponent(name)), let files = m["files"] as? [String] else { continue }
+            guard let m = readJSON(runs.appendingPathComponent(name)), let files = (m["copied"] as? [String]) ?? (m["files"] as? [String]) else { continue }
             for f in files { dirs[URL(fileURLWithPath: f).deletingLastPathComponent().path, default: 0] += 1 }
         }
         let n = dirs.values.reduce(0, +)

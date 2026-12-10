@@ -488,6 +488,92 @@ import Testing
         #expect(auto["supported"] as? Bool == false && auto["enabled"] as? Bool == false)
     }
 
+    /// 派活产出：全文读 runs 目录里的三个文件；文件、在访达里显示只认 meta 里列着的路径；复制交给插件的 pigeon outputs copy
+    @Test func runOutputsEndpoints() async throws {
+        TestEnv.prepare()
+        let fm = FileManager.default
+        let id = "pg-mx00out1abcd"
+        let box = Paths.dataDir.appendingPathComponent("outputs/\(id)"), proj = TestEnv.root.appendingPathComponent("proj/.local/generated")
+        try fm.createDirectory(at: box, withIntermediateDirectories: true)
+        try fm.createDirectory(at: proj, withIntermediateDirectories: true)
+        try fm.createDirectory(at: Paths.runsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: Paths.runsDir); try? fm.removeItem(at: box.deletingLastPathComponent()); try? fm.removeItem(at: TestEnv.root.appendingPathComponent("proj")) }
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        let inbox = box.appendingPathComponent("icon.png"), copied = proj.appendingPathComponent("icon.png")
+        let secret = TestEnv.root.appendingPathComponent("proj/secret.txt"), page = box.appendingPathComponent("x.html")
+        try png.write(to: inbox); try png.write(to: copied)
+        try Data("别给看".utf8).write(to: secret); try Data("<script>1</script>".utf8).write(to: page)
+        try jsonBytes(["id": id, "title": "画图标", "kind": "image", "status": "done", "cwd": TestEnv.root.appendingPathComponent("proj").path, "thread": "th-1", "summary": "画好了",
+                       "files": [copied.path], "outputs": [inbox.path, page.path], "copied": [copied.path], "raw": [String](), "out_dir": box.path])
+            .write(to: Paths.runsDir.appendingPathComponent("\(id).meta.json"))
+        try Data("# 任务\n画一个图标，不要文字".utf8).write(to: Paths.runsDir.appendingPathComponent("\(id).brief.md"))
+        try Data("画好了，放在 .local/generated/icon.png".utf8).write(to: Paths.runsDir.appendingPathComponent("\(id).last.md"))
+
+        // 设置 → 数据里“派活生成的图”只数复制进项目的那份，收件箱里的不算
+        #expect(DataReset.imagesItem().json["paths"] as? [String] == [proj.path])
+
+        let port: UInt16 = 47497
+        let hub = try await Client.startHub(port: port)
+        defer { hub.stop() }
+        let calls = Box<[[String]]>([])
+        hub.opener = { args in calls.mutate { $0.append(args) }; return (true, "") }
+        let c = Client(port: port)
+        let q = { (p: String) in p.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+
+        // 全文
+        let (st1, d1) = try await c.get("/api/runs/\(id)/full")
+        let full = json(d1)
+        #expect(st1 == 200 && full["ok"] as? Bool == true && full["kind"] as? String == "image")
+        #expect(full["brief"] as? String == "# 任务\n画一个图标，不要文字" && full["answer"] as? String == "画好了，放在 .local/generated/icon.png")
+        #expect(full["copied"] as? [String] == [copied.path] && full["raw"] as? [String] == [] && full["summary"] as? String == "画好了")
+        #expect(try await c.post("/api/runs/\(id)/full", [String: Any]()).0 == 405)
+        #expect(try await c.get("/api/runs/pg-nosuchrun00/full").0 == 404)
+        #expect(try await c.get("/api/runs/b-12345678/full").0 == 400)
+        #expect(try await c.get("/api/runs/..%2F..%2Fx/full").0 == 400)
+        #expect(try await c.get("/api/runs/\(id)/nope").0 == 404)
+
+        // 文件：列着的给，按扩展名给类型、不缓存；没列着的、绕路的都 404；html 不当页面给
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/runs/\(id)/file?p=\(q(inbox.path))")!)
+        let (img, resp) = try await c.session.data(for: r)
+        let http = resp as! HTTPURLResponse
+        #expect(http.statusCode == 200 && img == png)
+        #expect(http.value(forHTTPHeaderField: "Content-Type") == "image/png" && http.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        #expect(http.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("sandbox") == true)
+        #expect(try await c.get("/api/runs/\(id)/file?p=\(q(copied.path))").0 == 200)
+        #expect(try await c.get("/api/runs/\(id)/file?p=\(q(secret.path))").0 == 404)
+        #expect(try await c.get("/api/runs/\(id)/file?p=\(q(box.path + "/../../../proj/secret.txt"))").0 == 404)
+        #expect(try await c.get("/api/runs/\(id)/file").0 == 404)
+        r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/runs/\(id)/file?p=\(q(page.path))")!)
+        let (_, pageResp) = try await c.session.data(for: r)
+        #expect((pageResp as! HTTPURLResponse).value(forHTTPHeaderField: "Content-Type") == "application/octet-stream")
+        try fm.removeItem(at: copied)
+        #expect(try await c.get("/api/runs/\(id)/file?p=\(q(copied.path))").0 == 404, "列着但已经删了")
+
+        // 在访达里显示：列着的文件、收件箱目录可以；别的不行
+        let rv = try await c.post("/api/runs/\(id)/reveal", ["path": inbox.path])
+        #expect(rv.0 == 200 && json(rv.1)["ok"] as? Bool == true)
+        #expect(try await c.post("/api/runs/\(id)/reveal", ["path": box.path]).0 == 200)
+        #expect(try await c.post("/api/runs/\(id)/reveal", ["path": secret.path]).0 == 404)
+        #expect(try await c.post("/api/runs/\(id)/reveal", ["path": copied.path]).0 == 404, "文件不在了")
+        #expect(try await c.get("/api/runs/\(id)/reveal").0 == 405)
+        #expect(calls.value == [["-R", inbox.path], ["-R", box.path]])
+
+        // 复制到项目：跑 pigeon outputs copy <编号> --json，原样回它的 JSON
+        guard Detector.which("node") != nil else { return }
+        hub.pluginScriptsOverride = try fakePlugin(script: """
+        import fs from 'node:fs';
+        fs.mkdirSync(process.env.PIGEON_HOME, { recursive: true });
+        fs.writeFileSync(process.env.PIGEON_HOME + '/fake-call.json', JSON.stringify({ args: process.argv.slice(2) }));
+        if (process.argv[4] === 'pg-mx00out1abcd') console.log(JSON.stringify({ ok: true, copied: ['/p/a.png'], files: ['/p/a.png'] }));
+        else { console.log(JSON.stringify({ ok: false, error: '没有收件箱' })); process.exit(1); }
+        """)
+        let (st2, d2) = try await c.post("/api/runs/\(id)/copy", [String: Any]())
+        #expect(st2 == 200 && json(d2)["copied"] as? [String] == ["/p/a.png"])
+        #expect(json(try Data(contentsOf: Paths.dataDir.appendingPathComponent("fake-call.json")))["args"] as? [String] == ["outputs", "copy", id, "--json"])
+        #expect(try await c.get("/api/runs/\(id)/copy").0 == 405)
+        #expect(try await c.post("/api/runs/pg-nosuchrun00/copy", [String: Any]()).0 == 404, "没有 meta 不去跑命令")
+    }
+
     @Test func mcpInstallAndHTTPEndpoints() async throws {
         TestEnv.prepare()
         let fm = FileManager.default

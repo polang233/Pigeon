@@ -154,7 +154,7 @@ xattr -dr com.apple.quarantine /Applications/Pigeon.app
 
 ### 第一次试什么
 
-在 Claude Code 里说：“帮我给这个项目画一张 README 头图”。Claude 会按分派规则用 `pigeon run` 交给 Codex，Pigeon 的指挥台和刘海上能看到这件活，图存在项目的 `assets/generated/` 里。拿不准哪里没接上时，在终端跑：
+在 Claude Code 里说：“帮我给这个项目画一张 README 头图”。Claude 会按分派规则用 `pigeon run` 交给 Codex，Pigeon 的指挥台和刘海上能看到这件活，图复制进项目的 `.local/generated/`（Pigeon 新建这个目录时顺手放一个 `.gitignore`，草稿不会被误提交），Pigeon 自己也留一份。拿不准哪里没接上时，在终端跑：
 
 ```bash
 node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs doctor
@@ -168,7 +168,7 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs docto
 node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 ```
 
-派活生成的图、Claude Code 里装着的插件不会被动；插件要卸的话，在 Claude Code 里用 `/plugin`，或者跑 `claude plugin uninstall pigeon@pigeon` 和 `claude plugin marketplace remove pigeon`。
+复制进项目的生图、Claude Code 里装着的插件不会被动（Pigeon 自己留的那份产出在数据目录里，会一起清掉）；插件要卸的话，在 Claude Code 里用 `/plugin`，或者跑 `claude plugin uninstall pigeon@pigeon` 和 `claude plugin marketplace remove pigeon`。
 
 ## 接入 Claude Code
 
@@ -367,7 +367,7 @@ pigeon lofts --refresh
 
 ## 派活：`pigeon run`
 
-用 `pigeon run` 把一次性的活交给 Codex。它会用 ChatGPT 应用自带的 Codex 命令行，关闭 stdin（避免卡死）、按设置计时和限制并发，把每一步实时报给应用，生图结果复制到项目的 `assets/generated/`，最后只输出精简结果和 `codex://threads/<id>` 链接。
+用 `pigeon run` 把一次性的活交给 Codex。它会用 ChatGPT 应用自带的 Codex 命令行，关闭 stdin（避免卡死）、按设置计时和限制并发，把每一步实时报给应用，最后只输出精简结果和 `codex://threads/<id>` 链接。
 
 先检查环境：
 
@@ -381,9 +381,10 @@ pigeon doctor
 pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-file brief.md
 ```
 
-- 并发中的任务在 `~/.config/pigeon/running` 里各占一个槽位文件；每次运行的摘要与状态会写入 `~/.config/pigeon/runs/<taskId>.meta.json`（7 天后自动清理），应用重开后会经 `GET /api/runs` 恢复历史与中断状态。
+- 并发中的任务在 `~/.config/pigeon/running` 里各占一个槽位文件；每次运行的摘要与状态会写入 `~/.config/pigeon/runs/<taskId>.meta.json`，派活时的完整说明和 Codex 的完整回复在旁边的 `.brief.md`、`.last.md`（都是 7 天后自动清理），应用重开后会经 `GET /api/runs` 恢复历史与中断状态。
 - 单次任务可以加 `--temp`（临时任务，不在 Codex 应用里留对话）或 `--keep`；默认按设置里的"对话记录"。
 - 超时默认按活的类型：写代码、审查 30 分钟，生图和其他 10 分钟；在接入页 Codex 的“设置”里填了超时，就所有类型都用你填的。
+- 生图的图存在哪：Pigeon 给每件生图活开一个收件箱 `~/.config/pigeon/outputs/<任务编号>/`，让 Codex 只把成品（包括它用脚本缩小、裁切、抠图后的）放进去，不往项目里写；Codex 没放的，就从它的缓存 `~/.codex/generated_images/<会话id>/` 拿原图。跑完 Pigeon 把成品复制进项目的 `.local/generated/`（接入页 Codex 的“设置”里能改目录，或者关掉复制；重名时加 `-2`、`-3`），收件箱里的那份按设置留 30 天（也可以选不留、一直留，以及连原图草稿一起留）。没复制的之后可以补：`pigeon outputs copy <任务编号>`；`pigeon outputs` 列出 Pigeon 留着的产出。
 - Codex 没登录时直接告诉你怎么登录，不派出去；生图的活做完却一张图都没产出时，会提醒你而不是报完成。
 - 设置里开着"统一走包装层"时，Claude 直接跑 `codex exec`、`codex queue` 或调用 Codex 的 MCP 派活工具会被插件拦下，提示它改用 `pigeon run` 或 `pigeon send`（关掉这个设置就不拦），这样所有派给 Codex 的活都能看到进度、按设置执行。
 

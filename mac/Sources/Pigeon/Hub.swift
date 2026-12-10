@@ -298,6 +298,8 @@ final class Hub: @unchecked Sendable {
             respondJSON(conn, Self.runsBody(), keepAlive: keepAlive)
         case (_, "/api/runs"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case (_, _) where path.hasPrefix("/api/runs/"):
+            handleRunOutputs(req, path: path, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/autostart"):
             respondJSON(conn, LoginItem.body(), keepAlive: keepAlive)
         case ("POST", "/api/autostart"):

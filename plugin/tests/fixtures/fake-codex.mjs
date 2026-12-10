@@ -94,6 +94,17 @@ if (cmd === 'queue') {
     fs.mkdirSync(dayDir(), { recursive: true });
     fs.writeFileSync(path.join(dayDir(), `rollout-2026-11-11T00-00-00-${id}.jsonl`), turn(id, 't-exec', prompt, [], answer).replace(/"turn_trigger":"queue"/, '"turn_trigger":"exec"'));
   }
+  // 生图：FAKE_CODEX_OUT=a.png,b.png 往 --add-dir 的收件箱里放成品；FAKE_CODEX_RAW=2 往 $CODEX_HOME/generated_images/<会话id>/ 里放原图
+  const addDir = opt('--add-dir');
+  for (const name of (process.env.FAKE_CODEX_OUT || '').split(',').filter(Boolean)) {
+    if (addDir) { fs.mkdirSync(path.dirname(path.join(addDir, name)), { recursive: true }); fs.writeFileSync(path.join(addDir, name), '假成品：' + name); }
+  }
+  const rawN = Number(process.env.FAKE_CODEX_RAW || 0);
+  if (rawN > 0) {
+    const rawDir = path.join(home, 'generated_images', id);
+    fs.mkdirSync(rawDir, { recursive: true });
+    for (let i = 1; i <= rawN; i++) fs.writeFileSync(path.join(rawDir, `ig_${i}.png`), '假原图 ' + i);
+  }
   const out = [{ type: 'thread.started', thread_id: id }, { type: 'item.started', item: { type: 'command_execution', command: '/bin/zsh -lc "npm test"' } }];
   if (mode === 'fail') out.push({ type: 'turn.failed', error: { message: 'model exploded' } });
   else out.push({ type: 'item.completed', item: { type: 'agent_message', text: answer } }, { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 5 } });

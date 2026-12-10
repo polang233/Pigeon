@@ -50,6 +50,8 @@ test('请求等多久：派活和经中继站读远程不限，要跑命令的 7
   assert.equal(waitOf('/api/notes/b-1'), 70000);
   assert.equal(waitOf('/api/trail/b-1'), 70000);
   assert.equal(waitOf('/api/relay'), 70000);
+  assert.equal(waitOf('/api/runs/pg-1/copy'), 70000);
+  assert.equal(waitOf('/api/runs'), 10000);
   assert.equal(waitOf('/api/lofts'), 10000);
   assert.equal(waitOf('/api/notes'), 10000);
 });
@@ -210,6 +212,27 @@ test('读全文、过程：应用回了空的 200，也不会一直“在读”'
   r['/api/notes/b-1'] = { body: '正文', answer: '回信' };
   await s.loadFull('b-1');
   assert.equal(st.FULL['b-1'].answer, '回信');
+});
+
+test('pigeon run 的全文走 /api/runs/<编号>/full；复制到项目照回的改上产出；缩略图地址带编号和路径', async () => {
+  const r = BASE(), box = '/d/outputs/pg-mx1', proj = '/Users/demo/Code/pigeon/.local/generated';
+  r['/api/runs'] = { runs: [{ id: 'pg-mx1', title: '画图标', kind: 'image', status: 'done', cwd: '/Users/demo/Code/pigeon', started: NOW - 9000, ended: NOW - 5000, updated: NOW - 5000, summary: '好了',
+    files: [`${box}/a b.png`], outputs: [`${box}/a b.png`], copied: [], raw: [], out_dir: box }] };
+  r['/api/runs/pg-mx1/full'] = { ok: true, id: 'pg-mx1', brief: '# 完整的任务说明', answer: 'Codex 的完整回复', summary: '好了' };
+  r['/api/runs/pg-mx1/copy'] = { ok: true, copied: [`${proj}/a b.png`], files: [`${proj}/a b.png`] };
+  const { s, st, sent } = await boot(r);
+  const task = () => st.T.find(x => x.id === 'pg-mx1');
+  assert.deepEqual(task().out.outputs, [`${box}/a b.png`]);
+  await s.loadFull('pg-mx1');
+  assert.deepEqual([st.FULL['pg-mx1'].body, st.FULL['pg-mx1'].answer], ['# 完整的任务说明', 'Codex 的完整回复']);
+  assert.ok(!sent.some(x => x.path.startsWith('/api/notes/')), '不再误走 /api/notes/<编号>');
+  assert.equal(s.outputUrl('pg-mx1', `${box}/a b.png`), `/api/runs/pg-mx1/file?p=${encodeURIComponent(`${box}/a b.png`)}`);
+  const res = await s.copyOutputs('pg-mx1');
+  assert.deepEqual(res.copied, [`${proj}/a b.png`]);
+  assert.deepEqual([task().out.copied, task().out.files, task().out.outputs], [[`${proj}/a b.png`], [`${proj}/a b.png`], [`${box}/a b.png`]]);
+  r['/api/runs/pg-mx1/reveal'] = body => (body.path === `${proj}/a b.png` ? { ok: true } : [404, { ok: false, error: '没有这个文件' }]);
+  assert.equal(await s.revealOutput('pg-mx1', `${proj}/a b.png`), null);
+  await assert.rejects(s.revealOutput('pg-mx1', '/etc/passwd'), /没有这个文件/);
 });
 
 test('改横条：PATCH 里 perch.bars 是完整的一份，DeepSeek 写成 deepseek；恢复默认时删掉这一项', async () => {

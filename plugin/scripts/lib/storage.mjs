@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import {
   homeDir, entryDir, pigeonDir, tmpDir, storageConfig, validateStorageDir, dataDirState,
   defaultDataDir, activeDefaultDir, legacyDefaultDir, legacyDirState, defaultDirOccupied, usesLegacyDefault, sameDirPath, codexHome,
-  readSettingsFile, readJson, patchSettings, withLock, withLockSync, LockBusy, pidAlive, CODEX_DEFAULTS,
+  readSettingsFile, readJson, patchSettings, withLock, withLockSync, LockBusy, pidAlive, CODEX_DEFAULTS, outputsConfig,
   DATA_MARKER_FILE, MOVED_MARKER_FILE, MOVING_MARKER_FILE, DSH_PATCH_FILE, ENTRY_SCRIPTS,
   movingMarkerFile, readMovingMarker,
   recoverInterruptedMoveSync, writeDataMarker, writeMovedMarker, removeMovedMarker,
@@ -78,7 +78,10 @@ export function fmtSize(n) {
   return `${(n / 1048576).toFixed(1)} MB`;
 }
 
-// 从 runs/*.meta.json 统计生图目录和总大小
+// 一件活复制进项目的图：meta 里的 copied；旧记录没有 copied 字段，按 files 算
+export const projectCopiesOf = m => (Array.isArray(m?.copied) ? m.copied : Array.isArray(m?.files) ? m.files : []);
+
+// 从 runs/*.meta.json 统计复制进项目的图在哪些目录、总大小
 function imageStats(dataDir, imageDir) {
   const runs = path.join(dataDir, 'runs');
   const dirs = new Set();
@@ -88,7 +91,7 @@ function imageStats(dataDir, imageDir) {
   try { names = fs.readdirSync(runs).filter(n => n.endsWith('.meta.json')); } catch {}
   for (const n of names) {
     const m = readJson(path.join(runs, n), null);
-    for (const f of m?.files || []) {
+    for (const f of projectCopiesOf(m)) {
       if (typeof f !== 'string' || !f || seenFiles.has(f)) continue;
       seenFiles.add(f);
       dirs.add(path.dirname(f));
@@ -139,6 +142,7 @@ export function storageSnapshot(raw = readSettingsFile().raw) {
     item('answers', path.join(dataDir, 'answers'), 'days', { keepDays: cfg.keepDays }),
     item('trails', path.join(dataDir, 'trails'), 'days', { keepDays: cfg.keepDays }),
     item('runs', path.join(dataDir, 'runs'), 'days', { keepDays: cfg.keepDays }),
+    item('outputs', path.join(dataDir, 'outputs'), 'days', { keepDays: outputsConfig(raw).keepDays }),
     item('tmp', effectiveTmp, 'tmp'),
     item('changes', path.join(dataDir, 'changes'), 'entries', { maxEntries: 300 }),
     { id: 'images', path: img.dirs[0] || img.display, display: img.display, dirs: img.dirs, size: img.size, files: img.files, keep: 'forever' },

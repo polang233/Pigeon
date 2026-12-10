@@ -7,7 +7,7 @@ import {
   readJson, readJsonStrict, backupBad, writeJsonAtomic, withLock,
   hasDataMarker, isLegacyDefaultDataDir, writeDataMarker, checkVolumeMounted,
   waitIfStorageMoving, followMovedDir, readMovedMarker, ensureDataDir,
-  readMovingMarker,
+  readMovingMarker, outputsConfig, OUTPUTS_DEFAULTS,
 } from './common.mjs';
 
 // 原来的六个状态不变，前面加一个 asking（等用户确认）。asking 只能走到 queued、flying、refused。
@@ -17,6 +17,7 @@ export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline'
 export const TERMINAL = new Set(['home', 'refused', 'lost']);
 const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3 };
 export const KEEP_MS = 7 * 24 * 3600 * 1000;
+const DAY_MS = 24 * 3600 * 1000;
 export const keepDays = () => storageConfig().keepDays;
 export const keepMs = () => keepDays() * 24 * 3600 * 1000;
 export const STATE_ZH = { asking: '等你确认', queued: '排队', flying: '进行中', delivered: '已送达', home: '已回信', refused: '没发出', lost: '没回音' };
@@ -42,9 +43,10 @@ export function prune(notes, now = Date.now(), ms = keepMs()) {
 }
 
 let lastPruned = 0;
-// 清理超过保留天数的临时正文、回信、过程和 run 日志（<dataDir>/{bodies,answers,trails,runs}）
+// 清理超过保留天数的临时正文、回信、过程和 run 日志（<dataDir>/{bodies,answers,trails,runs}），以及过期的派活产出（outputs，天数另算）
 // 自定义目录下必须带 .pigeon-data 标记文件才动手，没有标记就什么都不删并向标准错误报告；不跟随符号链接。
-export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = false, ms = keepMs(), report = null } = {}) {
+// outputsKeepDays 不给就读设置里的 outputs.keepDays
+export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = false, ms = keepMs(), report = null, outputsKeepDays = null } = {}) {
   if (!force && now - lastPruned < 10 * 60 * 1000) return 0;
   if (readMovingMarker()) return 0;
   const resolved = path.resolve(dir);
@@ -82,6 +84,38 @@ export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = fa
         if (st.isFile() && !st.isSymbolicLink() && now - st.mtimeMs >= ms) { fs.rmSync(f, { force: true }); removed++; }
       } catch {}
     }
+  }
+  removed += pruneOutputs(resolved, now, outputsKeepDays);
+  return removed;
+}
+
+// 派活产出的收件箱 outputs/<任务编号>/：按 outputs.keepDays 整个删，-1 不清。
+// 0（不留）：已经复制进项目的马上删；没复制成的（那是唯一一份）按默认天数留。看收件箱目录自己的修改时间。
+function pruneOutputs(dataDir, now, keepDays) {
+  const days = keepDays ?? outputsConfig().keepDays;
+  if (days < 0) return 0;
+  const full = path.join(dataDir, 'outputs');
+  let subSt;
+  try { subSt = fs.lstatSync(full); } catch { return 0; }
+  if (!subSt.isDirectory() || subSt.isSymbolicLink()) return 0;
+  let names;
+  try { names = fs.readdirSync(full); } catch { return 0; }
+  let removed = 0;
+  for (const name of names) {
+    if (!/^pg-[a-z0-9]+$/.test(name)) continue;
+    const d = path.join(full, name);
+    try {
+      const st = fs.lstatSync(d);
+      if (!st.isDirectory() || st.isSymbolicLink()) continue;
+      let ms = days * DAY_MS;
+      if (days === 0) {
+        const meta = readJson(path.join(dataDir, 'runs', `${name}.meta.json`), null);
+        const copied = Array.isArray(meta?.copied) ? meta.copied.length : 0;
+        const outputs = Array.isArray(meta?.outputs) ? meta.outputs.length : 0;
+        if (!copied || copied < outputs) ms = OUTPUTS_DEFAULTS.keepDays * DAY_MS;
+      }
+      if (now - st.mtimeMs >= ms) { fs.rmSync(d, { recursive: true, force: true }); removed++; }
+    } catch {}
   }
   return removed;
 }

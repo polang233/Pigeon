@@ -124,7 +124,7 @@ Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Un
    /plugin install pigeon@pigeon
    ```
 
-4. Start a new Claude Code session and ask it to draw a header image for your project's README. Following the routing rules, Claude assigns that to Codex. You'll see the task in Overview and in the notch, and the image lands in the project's `assets/generated/`.
+4. Start a new Claude Code session and ask it to draw a header image for your project's README. Following the routing rules, Claude assigns that to Codex. You'll see the task in Overview and in the notch, and the image is copied into the project's `.local/generated/` (Pigeon adds a `.gitignore` there when it creates the folder, so drafts don't get committed by accident). Pigeon also keeps its own copy for 30 days by default.
 
 If something didn't connect, run the self-check in Terminal. It tells you which item failed and what to do:
 

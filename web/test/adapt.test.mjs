@@ -249,6 +249,22 @@ test('pigeon run 的活也记成任务：在跑、做完、出错', () => {
   assert.equal(t2.state, 'failed'); assert.equal(t2.reply, '测试没过');
 });
 
+test('pigeon run 的产出：end 带 files/outputs/copied/raw/out_dir，复制到项目后补报的 files 只换产出', () => {
+  const box = '/d/outputs/pg-2', proj = '/p/.local/generated';
+  let r = mergeRun(null, { phase: 'start', task_id: 'pg-2', title: '画图标', kind: 'image', ts: NOW - 9000 }, NOW - 9000);
+  assert.deepEqual([r.files, r.outputs, r.copied, r.raw, r.out_dir], [[], [], [], [], '']);
+  r = mergeRun(r, { phase: 'end', task_id: 'pg-2', status: 'done', summary: '好了', files: [`${box}/a.png`], outputs: [`${box}/a.png`], copied: [], raw: [`${box}/raw/x.png`, 3], out_dir: box }, NOW - 5000);
+  assert.deepEqual(r.raw, [`${box}/raw/x.png`], '不是字符串的丢掉');
+  let t = mapLive({ ...raw(), runs: [r] }, NOW).T.find(x => x.id === 'pg-2');
+  assert.deepEqual(t.out, { files: [`${box}/a.png`], outputs: [`${box}/a.png`], copied: [], raw: [`${box}/raw/x.png`], dir: box });
+  assert.deepEqual(t.files, [`${box}/a.png`], '旧的 files 照旧带着');
+  r = mergeRun(r, { phase: 'files', task_id: 'pg-2', files: [`${proj}/a.png`], copied: [`${proj}/a.png`] }, NOW - 1000);
+  t = mapLive({ ...raw(), runs: [r] }, NOW).T.find(x => x.id === 'pg-2');
+  assert.deepEqual([t.out.files, t.out.copied, t.out.outputs, t.out.dir], [[`${proj}/a.png`], [`${proj}/a.png`], [`${box}/a.png`], box]);
+  assert.equal(t.state, 'home', 'files 不改状态');
+  assert.equal(mergeRun(null, { phase: 'files', task_id: 'pg-x', files: [] }), null, '没见过的那件不凭空建');
+});
+
 test('协作的规矩：没写的用默认（都开、90 秒、10 次、10 分钟）', () => {
   assert.deepEqual(rules2Of({}).map(r => [r.id, r.kind === 'sw' ? r.on : r.v]), [['cross', true], ['xto', 90], ['relay', true], ['split', true], ['hops', 10], ['wait', 10]]);
 });

@@ -62,7 +62,7 @@ enum Paths {
     /// 搬家清单：数据目录里属于 Pigeon 的那几样（和 plugin/scripts/lib/common.mjs 的 PIGEON_ENTRIES 一致）
     static let dataEntryNames: Set<String> = [
         "journal.json", "lofts.json", "dispatch.json", "mcp-seen.json", "reads.jsonl",
-        "bodies", "answers", "trails", "runs", "changes", "tmp", "models",
+        "bodies", "answers", "trails", "runs", "outputs", "changes", "tmp", "models",
     ]
 
     /// 以前的默认目录 ~/.pigeon（0.5.x 及更早）

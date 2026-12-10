@@ -106,13 +106,25 @@ export function mergeNote(prev, p, ts = Date.now()) {
 }
 
 /* ---------- pigeon run：Claude Code 经包装层交给 Codex 的活（SSE 的 PigeonRun） ---------- */
+// 产出（docs/CONTRACT.md「派活产出」）：files 给人用的那份，outputs 收件箱里的，copied 复制进项目的，raw 原图草稿，out_dir 收件箱。
+// 给了的才换，没给的留着原来的
+const OUT_KEYS = ['files', 'outputs', 'copied', 'raw'];
+const paths = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x).map(String) : null);
+export function runOut(r, p) {
+  const o = { ...r };
+  for (const k of OUT_KEYS) { const v = paths(p?.[k]); if (v) o[k] = v; else o[k] ??= []; }
+  if (typeof p?.out_dir === 'string') o.out_dir = p.out_dir; else o.out_dir ??= '';
+  return o;
+}
 export function mergeRun(prev, p, ts = Date.now()) {
-  if (p.phase === 'start') return { id: p.task_id, title: oneLine(p.title, 40), kind: p.kind || '', model: p.model || '', cwd: p.cwd || '', session: p.session_id || '', status: 'running', started: Number(p.ts) || ts, updated: ts, thread: '', detail: '', summary: '', files: [] };
+  if (p.phase === 'start') return runOut({ id: p.task_id, title: oneLine(p.title, 40), kind: p.kind || '', model: p.model || '', cwd: p.cwd || '', session: p.session_id || '', status: 'running', started: Number(p.ts) || ts, updated: ts, thread: '', detail: '', summary: '' }, {});
   if (!prev) return null;
   const r = { ...prev, updated: ts };
   if (p.phase === 'thread') r.thread = p.thread_id || r.thread;
   if (p.phase === 'activity') r.detail = oneLine(p.detail, 80);
-  if (p.phase === 'end') { r.status = p.status === 'done' ? 'done' : 'failed'; r.summary = oneLine(p.summary, 160); r.files = Array.isArray(p.files) ? p.files : []; r.thread = p.thread_id || r.thread; r.ended = ts; }
+  if (p.phase === 'end') { r.status = p.status === 'done' ? 'done' : 'failed'; r.summary = oneLine(p.summary, 160); r.files = []; r.thread = p.thread_id || r.thread; r.ended = ts; return runOut(r, p); }
+  // 跑完以后复制到项目（pigeon outputs copy）补报的：只换产出
+  if (p.phase === 'files') return runOut(r, p);
   return r;
 }
 const RUN_KIND = { image: '生图', review: '审查', code: '写代码' };
@@ -371,7 +383,8 @@ export function mapLive(raw, now = Date.now()) {
     if (!from || !to) continue;
     const ss = S.find(s => s.id === to); if (ss?.stub) { ss.state = sstate; ss.note = r.status === 'running' ? (r.detail || t('live.run.running')) : r.summary || t('live.run.finished'); if (r.model) ss.model = r.model; if (r.cwd && !ss.cwd) ss.cwd = r.cwd; }
     T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
-      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : 'failed', ...(r.summary ? { reply: r.summary } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}) });
+      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : 'failed', ...(r.summary ? { reply: r.summary } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
+      out: { files: r.files || [], outputs: r.outputs || [], copied: r.copied || [], raw: r.raw || [], dir: r.out_dir || '' } });
   }
   T.sort((a, b) => b.created - a.created);
 

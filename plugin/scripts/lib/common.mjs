@@ -116,7 +116,7 @@ export function procStartTimeMs(pid) {
 // 搬家清单：只搬 Pigeon 的数据和台账；入口脚本（pigeon-mcp、codex-hook.sh、dsh-mcp.patch.yml）固定留在入口目录不跟着数据目录搬
 export const PIGEON_ENTRIES = [
   'journal.json', 'lofts.json', 'dispatch.json', 'mcp-seen.json', 'reads.jsonl',
-  'bodies', 'answers', 'trails', 'runs', 'changes', 'tmp', 'models',
+  'bodies', 'answers', 'trails', 'runs', 'changes', 'tmp', 'models', 'outputs',
 ];
 
 // 随数据一起搬走的坏文件留底（journal.json.bad-*、lofts.json.bad-*）
@@ -555,6 +555,8 @@ export const codexHome = () => process.env.CODEX_HOME || path.join(homeDir(), '.
 export const journalFile = () => path.join(pigeonDir(), 'journal.json');
 export const loftsFile = () => path.join(pigeonDir(), 'lofts.json');
 export const runsDir = () => path.join(pigeonDir(), 'runs');
+// 派活产出的收件箱：<数据目录>/outputs/<任务编号>/
+export const outputsDir = () => path.join(pigeonDir(), 'outputs');
 export const runningDir = () => path.join(pigeonDir(), 'running');
 export const settingsFiles = () => process.env.PIGEON_SETTINGS_FILE
   ? [process.env.PIGEON_SETTINGS_FILE]
@@ -629,7 +631,8 @@ export const CODEX_DEFAULTS = {
   imageQuality: 'medium',
   imageAspect: 'square',
   imageTransparent: false,
-  imageDir: 'assets/generated',
+  imageDir: '.local/generated', // 相对项目根；复制进项目时放这里
+  imageCopy: true, // 跑完把收件箱里的成品复制到项目的 imageDir
   showInCodex: true,
   sessionMode: '', // 'keep' 保留到 Codex 应用 / 'temp' 临时任务；空着时按旧的 showInCodex
   autoOpen: false, // 旧字段：true 等于 openWhen 'end'
@@ -651,6 +654,8 @@ export const timeoutMinFor = (kind, codex = {}) => {
 // crossTimeoutSec：跨设备发送等用户确认多少秒；pauseMaxMin：暂停时一条消息最多排多久（插件自己的约定，见 post.mjs）
 export const POST_DEFAULTS = { relayThread: '', relayByHost: {}, relayUsed: [], maxHops: 10, waitTimeoutMin: 10, confirmRemote: true, askRelay: true, crossTimeoutSec: 90, pauseMaxMin: 120 };
 export const STORAGE_DEFAULTS = { dataDir: '', keepDays: 7, tmpDir: '' };
+// 派活产出（收件箱）：keepDays 留几天，0 不留（复制进项目后就删），-1 永久；keepRaw 连 Codex 缓存里的原图草稿也留一份
+export const OUTPUTS_DEFAULTS = { keepDays: 30, keepRaw: false };
 export const SECRETS_MODES = ['warn', 'mask', 'off'];
 
 export const clampKeepDays = v => {
@@ -664,6 +669,16 @@ export function storageConfig(raw = readSettingsFile().raw) {
     keepDays: clampKeepDays(s.keepDays),
     tmpDir: typeof s.tmpDir === 'string' ? s.tmpDir.trim() : '',
   };
+}
+
+// imageCopy 关着时 0 视同默认天数：不然图就没了
+export function outputsConfig(raw = readSettingsFile().raw) {
+  const o = raw && typeof raw === 'object' && raw.outputs && typeof raw.outputs === 'object' ? raw.outputs : {};
+  const n = Math.round(Number(o.keepDays));
+  let keepDays = o.keepDays == null || o.keepDays === '' || !Number.isFinite(n) ? OUTPUTS_DEFAULTS.keepDays : n < 0 ? -1 : n;
+  const imageCopy = !(raw && raw.codex && raw.codex.imageCopy === false);
+  if (keepDays === 0 && !imageCopy) keepDays = OUTPUTS_DEFAULTS.keepDays;
+  return { keepDays, keepRaw: o.keepRaw === true };
 }
 
 export function readSettingsFile() {
@@ -698,7 +713,10 @@ export async function loadSettings() {
   const mode = raw && raw.secrets && raw.secrets.mode;
   const secrets = { mode: SECRETS_MODES.includes(mode) ? mode : 'warn' };
   const storage = storageConfig(raw);
-  return { codex: { ...CODEX_DEFAULTS, ...((raw && raw.codex) || {}) }, post, secrets, storage, raw: raw || {}, source, appOnline: !!r };
+  const outputs = outputsConfig(raw);
+  const codex = { ...CODEX_DEFAULTS, ...((raw && raw.codex) || {}) };
+  codex.imageCopy = codex.imageCopy !== false; // 只有明确写 false 才不复制
+  return { codex, post, secrets, storage, outputs, raw: raw || {}, source, appOnline: !!r };
 }
 
 const isPlainObj = v => !!v && typeof v === 'object' && !Array.isArray(v);

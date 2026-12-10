@@ -8,6 +8,11 @@ import { kindsIn } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
 import { setAt, agentsFromWire, fromWire, toWire } from './adapt.js';
 import { CATALOG, FILES, WRAPPER, demoAfter, demoAgents, demoChanges } from '../data/agents-demo.js';
+import { outputsKeep, baseOf } from '../core/outputs.js';
+
+const DEMO_IMG = { 'empty-state-1.png': 'art/manor/hall-day.jpg', 'empty-state-2.png': 'art/manor/hall-night.jpg',
+  'pigeon-mark.png': 'assets/mark.png', 'codex-done.png': 'art/manor/codex/done.png', 'claude-work.png': 'art/manor/claude/work.png',
+  'cursor-idle.png': 'art/manor/cursor/idle.png', 'codex-think.png': 'art/manor/codex/think.png' };
 
 // 界面重画时按当前语言取词，保留状态里原有的字符串接口。
 function setText(row, field, key, vars) {
@@ -60,7 +65,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     const dataDirDisplay = configuredDataDir || '~/.config/pigeon';
     const configuredTmpDir = typeof cfg.tmpDir === 'string' ? cfg.tmpDir.trim() : '';
     const tmpDirDisplay = configuredTmpDir || `${dataDirDisplay}/tmp`;
-    const imageDir = (st.SRV?.codex?.imageDir && String(st.SRV.codex.imageDir).trim()) || 'assets/generated';
+    const imageDir = (st.SRV?.codex?.imageDir && String(st.SRV.codex.imageDir).trim()) || '.local/generated';
+    const outKeep = outputsKeep(st.SRV);
     return {
       ok: true,
       dataDir: dataDirDisplay,
@@ -83,6 +89,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         { id: 'answers', path: `${dataDirDisplay}/answers`, display: `${dataDirDisplay}/answers`, size: 312000, files: 30, keep: 'days', keepDays },
         { id: 'trails', path: `${dataDirDisplay}/trails`, display: `${dataDirDisplay}/trails`, size: 1240000, files: 24, keep: 'days', keepDays },
         { id: 'runs', path: `${dataDirDisplay}/runs`, display: `${dataDirDisplay}/runs`, size: 520000, files: 17, keep: 'days', keepDays },
+        { id: 'outputs', path: `${dataDirDisplay}/outputs`, display: `${dataDirDisplay}/outputs`, size: 6830000, files: 9, keep: 'days', keepDays: outKeep },
         { id: 'tmp', path: tmpDirDisplay, display: tmpDirDisplay, size: 180, files: 1, keep: 'tmp' },
         { id: 'changes', path: `${dataDirDisplay}/changes`, display: `${dataDirDisplay}/changes`, size: 14800, files: 4, keep: 'entries', maxEntries: 300 },
         { id: 'images', path: imageDir, display: imageDir, dirs: [`~/Code/site/${imageDir}`], size: 4120000, files: 6, keep: 'forever' },
@@ -283,7 +290,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       }
       st.SRV = st.SRV && typeof st.SRV === 'object' ? st.SRV : {};
       setAt(st.SRV, path, v);
-      if (path[0] === 'storage' || (path[0] === 'codex' && path[1] === 'imageDir')) {
+      if (path[0] === 'storage' || path[0] === 'outputs' || (path[0] === 'codex' && ['imageDir', 'imageCopy'].includes(path[1]))) {
         st.STORAGE = buildDemoStorage();
         emit('SRV', 'STORAGE');
       } else {
@@ -431,6 +438,18 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       const t = st.T.find(x => x.id === band);
       if (t) st.FULL[band] = { body: t.body || t.title, answer: t.reply || '', busy: false, err: '', state: t.state };
       emit('FULL');
+    },
+    // 派活产出（演示）：图换成仓库里的；访达打不开；复制到项目只改页面上的
+    outputUrl: (id, p) => DEMO_IMG[baseOf(p)] || '',
+    revealOutput(id, p) { return t('demo.outputs.reveal', { name: baseOf(p) }); },
+    copyOutputs(id) {
+      const task = st.T.find(x => x.id === id), o = task?.out;
+      if (!o || !o.outputs.length) return Promise.reject(new Error(t('outputs.copy.none')));
+      const cwd = by(st, task.to)?.cwd || by(st, task.from)?.cwd || '/Users/demo/Code/pigeon';
+      const dir = `${cwd}/${String(st.SRV?.codex?.imageDir || '.local/generated').replace(/^\/+|\/+$/g, '')}`;
+      o.copied = o.outputs.map(p => `${dir}/${baseOf(p)}`); o.files = [...o.copied];
+      emit('T');
+      return { ok: true, copied: o.copied, files: o.files };
     },
     relayDo(action, id, host = '') {
       const R = st.RELAY, row = R.relays.find(r => r.id === id);

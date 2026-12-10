@@ -20,6 +20,9 @@ function showDiff(before, after) {
 }
 
 function keepLabel(it) {
+  // 派活产出的天数可以是 -1（永久）或 0（复制进项目后就删）
+  if (it.keep === 'days' && it.keepDays < 0) return t('conn.storage.keep.forever');
+  if (it.keep === 'days' && it.keepDays === 0) return t('cli.outputs.keepNone');
   if (it.keep === 'days') return t('conn.storage.keep.days', { n: it.keepDays });
   if (it.keep === 'entries') return t('conn.storage.keep.entries', { n: it.maxEntries });
   if (it.keep === 'forever') return t('conn.storage.keep.forever');

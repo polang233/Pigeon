@@ -14,6 +14,7 @@
 //   GET /__fake/state                                         看现在的设置、最近一次 PUT /api/dispatch、刘海收到的请求
 //   GET /__fake/ask                                           来一件跨设备的事排进等你的一队
 //   GET /__fake/run                                           来一件 Claude Code 经 pigeon run 交给 Codex 的活（推 PigeonRun）
+//   GET /__fake/run?kind=image                                来一件生图的活，跑完带产出（缩略图用 web/art 里的图）
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,9 +36,10 @@ let settings = {
   version: 1,
   notify: { done: true, failed: true, waiting: true, turnEnd: true, turnMinSec: 60, noteHome: true, noteLost: true },
   scene: { theme: 'loft', seats: 3, showSubLabels: true, hoverCards: true },
-  codex: { preferForImages: true, imageMode: 'builtin', imageModel: 'gpt-image-2', imageQuality: 'medium', imageAspect: 'square', imageTransparent: false, imageDir: 'assets/generated', sessionMode: 'keep', routeAll: true, openWhen: 'end', model: '', effort: '', sandbox: 'auto', timeoutMin: 10, maxConcurrent: 2, summaryChars: 300 },
+  codex: { preferForImages: true, imageMode: 'builtin', imageModel: 'gpt-image-2', imageQuality: 'medium', imageAspect: 'square', imageTransparent: false, imageDir: '.local/generated', imageCopy: true, sessionMode: 'keep', routeAll: true, openWhen: 'end', model: '', effort: '', sandbox: 'auto', timeoutMin: 10, maxConcurrent: 2, summaryChars: 300 },
   post: { relayThread: 'th-relay-0001', maxHops: 10, waitTimeoutMin: 10, confirmRemote: true, askRelay: true, askSplit: true, crossTimeoutSec: 90 },
   perch: { enabled: true, notch: true },
+  outputs: { keepDays: 30, keepRaw: false },
   quota: { show: 'hover', low: 20 },
   secrets: { mode: 'warn' },
   lead: { kind: 'agent', agent: 'claude', loft: 'local' },
@@ -212,6 +214,34 @@ function runDemo() {
 }
 setTimeout(runDemo, 5000);
 
+/* ---------- pigeon run 的记录和产出（GET /api/runs、/api/runs/<编号>/full|file|reveal|copy） ---------- */
+// 产出的路径是编的；真去读文件时按文件名换成 web/art 里现成的图
+const PROJ = '/Users/demo/Code/pigeon/.local/generated', BOX = '/Users/demo/.config/pigeon/outputs';
+const ART = { 'empty-state-1.png': 'art/manor/hall-day.jpg', 'empty-state-2.png': 'art/manor/hall-night.jpg', 'pigeon-mark.png': 'assets/mark.png',
+  'codex-done.png': 'art/manor/codex/done.png', 'claude-work.png': 'art/manor/claude/work.png', 'cursor-idle.png': 'art/manor/cursor/idle.png', 'codex-think.png': 'art/manor/codex/think.png' };
+const base = p => p.split('/').pop();
+const runOf = (id, title, names, { copied = true, mins = 20, summary = '' } = {}) => {
+  const box = `${BOX}/${id}`, outputs = names.map(n => `${box}/${n}`), cp = copied ? names.map(n => `${PROJ}/${n}`) : [];
+  return { id, title, kind: 'image', status: 'done', cwd: '/Users/demo/Code/pigeon', session: 'cl-main-0001', model: 'gpt-6.1-sol', thread: '', detail: '',
+    started: ago(mins * 60), ended: ago(mins * 60 - 100), updated: ago(mins * 60 - 100), summary, files: cp.length ? cp : outputs, outputs, copied: cp, raw: [], out_dir: box };
+};
+const runs = [
+  runOf('pg-mx7e3a01ab', '画设置页空状态的插图', ['empty-state-1.png', 'empty-state-2.png'], { mins: 25, summary: '画好了两张，已经复制到 .local/generated/。' }),
+  runOf('pg-mx2c9f02cd', '给 manor 外观画一套 agent 立绘', ['codex-done.png', 'claude-work.png', 'cursor-idle.png', 'codex-think.png', 'pigeon-mark.png', 'sprites.json'], { copied: false, mins: 40, summary: '5 张立绘画好了，还没复制进项目。' }),
+];
+const BRIEF = { 'pg-mx7e3a01ab': '# 设置页空状态插图\n\n- 一只信鸽叼着信封，扁平风格\n- 浅色、深色各一张，方形\n- 不要文字', 'pg-mx2c9f02cd': '# manor 立绘\n\n5 张，透明底，统一裁成 390×412，附 sprites.json 写锚点。' };
+const runListed = r => [...r.files, ...r.outputs, ...r.copied, ...r.raw];
+function imageRunDemo() {
+  const id = 'pg-' + hex().slice(0, 10), ev = (phase, x) => send({ type: 'hook', ts: Date.now(), payload: { hook_event_name: 'PigeonRun', phase, task_id: id, ...x } });
+  ev('start', { title: '画一个应用图标', kind: 'image', prompt: '画一个应用图标', cwd: '/Users/demo/Code/pigeon', model: 'gpt-6.1-sol', session_id: 'cl-main-0001' });
+  setTimeout(() => ev('activity', { activity: 'image', detail: '' }), 2000);
+  setTimeout(() => {
+    const r = runOf(id, '画一个应用图标', ['pigeon-mark.png'], { mins: 0, summary: '画好了，复制到 .local/generated/pigeon-mark.png。' });
+    runs.unshift(r); BRIEF[id] = '画一个应用图标：信鸽侧影，深色底，不要文字。';
+    ev('end', { status: 'done', summary: r.summary, files: r.files, outputs: r.outputs, copied: r.copied, raw: r.raw, out_dir: r.out_dir });
+  }, 8000);
+}
+
 /* ---------- 分派规则的建议：和网页用同一份判法 ---------- */
 let routeMod = null;
 async function suggestOf(text, to) {
@@ -254,7 +284,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/__fake/setup') { const v = url.searchParams.get('plugin'); plugin = { installed: v !== 'none', hookReceived: v === 'ok' || !v }; return json(res, 200, { ok: true, plugin }); }
     if (path === '/__fake/magpie') { magpieOn = url.searchParams.get('on') !== '0'; return json(res, 200, { ok: true, magpieOn }); }
     if (path === '/__fake/drop') { for (const c of clients) c.end(); clients.clear(); return json(res, 200, { ok: true }); }
-    if (path === '/__fake/run') { runDemo(); return json(res, 200, { ok: true }); }
+    if (path === '/__fake/run') { if (url.searchParams.get('kind') === 'image') imageRunDemo(); else runDemo(); return json(res, 200, { ok: true }); }
     if (path === '/__fake/state') return json(res, 200, { settings, lastDispatch, notchLog: notchLog.slice(-10), queue });
     if (path === '/__fake/ask') { const n = { band: 'b-' + hex(), kind: 'send', via: 'relay', state: 'asking', from: ME, to: P(REMOTE, 'codex', 'th-win-hello-02', '问候', { loft_name: 'STUDIO-WIN' }), preview: '帮我看一下那台的磁盘还剩多少', created: Date.now(), updated: Date.now(), why: { kind: 'lead', reason: '只有那台能看' } }; notes.push(n); pushNote(n); ask(n, url.searchParams.get('text') || n.preview, Number(url.searchParams.get('chars')) || 0); return json(res, 200, { ok: true, band: n.band }); }
     return json(res, 404, { error: '没有这个调试地址' });
@@ -278,6 +308,25 @@ const server = http.createServer(async (req, res) => {
     if (!settings.post?.relayThread) return json(res, 200, { ok: false, error: '还没设中继对话' });
     setTimeout(() => { lofts.remoteUpdated = Date.now(); pushLofts(); }, 1200);
     return json(res, 200, { ok: true });
+  }
+  if (path === '/api/runs' && M === 'GET') return json(res, 200, { runs });
+  const rm = path.match(/^\/api\/runs\/([^/]+)\/(full|file|reveal|copy)$/);
+  if (rm) {
+    const [, id, act] = rm, r = runs.find(x => x.id === id), want = act === 'full' || act === 'file' ? 'GET' : 'POST';
+    if (M !== want) return json(res, 405, { error: 'Method Not Allowed' });
+    if (!/^pg-[a-z0-9]{6,24}$/.test(id)) return json(res, 400, { ok: false, error: '编号不对' });
+    if (!r) return json(res, 404, { ok: false, error: '没有这件派活的记录' });
+    if (act === 'full') return json(res, 200, { ok: true, id, title: r.title, kind: r.kind, status: r.status, cwd: r.cwd, thread: r.thread, brief: BRIEF[id] || '', answer: r.summary + '\n\n（假服务的完整回复）', summary: r.summary, files: r.files, outputs: r.outputs, copied: r.copied, raw: r.raw });
+    if (act === 'file') {
+      const p = url.searchParams.get('p') || '';
+      if (!runListed(r).includes(p) || !ART[base(p)]) return json(res, 404, { ok: false, error: '没有这个文件' });
+      return serveFile(res, '/' + ART[base(p)]);
+    }
+    if (act === 'reveal') { if (![...runListed(r), r.out_dir].includes(body.path)) return json(res, 404, { ok: false, error: '没有这个文件' }); notchLog.push({ reveal: body.path }); return json(res, 200, { ok: true }); }
+    if (r.copied.length) return json(res, 409, { ok: false, error: '已经复制过了' });
+    r.copied = r.outputs.map(p => `${PROJ}/${base(p)}`); r.files = [...r.copied]; r.updated = Date.now();
+    send({ type: 'hook', ts: Date.now(), payload: { hook_event_name: 'PigeonRun', phase: 'files', task_id: id, files: r.files, outputs: r.outputs, copied: r.copied, raw: r.raw, out_dir: r.out_dir } });
+    return json(res, 200, { ok: true, copied: r.copied, files: r.files });
   }
   if (path === '/api/notes' && M === 'GET') return json(res, 200, { notes: [...notes].sort((a, b) => b.updated - a.updated).slice(0, 100) });
   if (path === '/api/queue' && M === 'GET') return json(res, 200, { items: queue });

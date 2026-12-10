@@ -104,7 +104,8 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
     "imageQuality": "medium",
     "imageAspect": "square",
     "imageTransparent": false,
-    "imageDir": "assets/generated",
+    "imageDir": ".local/generated",
+    "imageCopy": true,
     "sessionMode": "keep",
     "routeAll": true,
     "openWhen": "end",
@@ -117,6 +118,7 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
   },
   "post": { "relayThread": "", "maxHops": 10, "waitTimeoutMin": 10, "confirmRemote": true },
   "storage": { "dataDir": "", "keepDays": 7, "tmpDir": "" },
+  "outputs": { "keepDays": 30, "keepRaw": false },
   "perch": { "enabled": true }
 }
 ```
@@ -146,6 +148,8 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 
 `language`：界面语言。`"system"` 跟随系统（默认，没写或写了不认识的值也当它），或者 `"zh-Hans"`、`"zh-Hant"`、`"en"`。网页、原生的刘海面板、菜单栏、应用菜单、通知、提示框、命令行 `pigeon` 给人看的输出都跟着它（见 [i18n.md](i18n.md)）。跟随系统时按系统的语言列表找第一个认得的（`zh-Hant` / `zh-TW` / `zh-HK` / `zh-MO` 是繁体，别的 `zh` 是简体，`en` 开头是英文），一个都不认得用英文；三处实现跑同一份用例 `tests/fixtures/lang-cases.json`。网页设置页改它用 `PATCH /api/settings`，应用收到后马上换。
 
+`codex.imageDir`、`codex.imageCopy`、`outputs`：生图的产出放哪、留多久，见「派活产出」。
+
 `codex.timeoutMin`：`pigeon run` 的超时（分钟）。0 或没写时按任务类型：写代码（`code`）、审查（`review`）30 分钟，生图（`image`）和其他（`general`）10 分钟（`plugin/scripts/lib/common.mjs` 的 `TIMEOUT_BY_KIND`）；写了正数就所有类型都用它。0.5.0 之前默认是所有类型 10 分钟，存过自定义值的照旧。
 
 ## 包装层上报的 Codex 事件（`pigeon run`）
@@ -156,8 +160,51 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 { "hook_event_name": "PigeonRun", "phase": "start",    "task_id": "pg-…", "title": "…", "kind": "image", "prompt": "…", "cwd": "…", "model": "gpt-6.1-sol" }
 { "hook_event_name": "PigeonRun", "phase": "thread",   "task_id": "pg-…", "thread_id": "…" }
 { "hook_event_name": "PigeonRun", "phase": "activity", "task_id": "pg-…", "activity": "run", "detail": "npm test" }
-{ "hook_event_name": "PigeonRun", "phase": "end",      "task_id": "pg-…", "status": "done", "summary": "…", "files": ["…"], "thread_id": "…", "usage": {…} }
+{ "hook_event_name": "PigeonRun", "phase": "end",      "task_id": "pg-…", "status": "done", "summary": "…", "files": ["…"], "outputs": ["…"], "copied": ["…"], "raw": [], "out_dir": "…", "thread_id": "…", "usage": {…} }
+{ "hook_event_name": "PigeonRun", "phase": "files",    "task_id": "pg-…", "files": ["…"], "outputs": ["…"], "copied": ["…"], "raw": [], "out_dir": "…" }
 ```
+
+`end` 和 `files` 里的产出字段见「派活产出」。`files` 是跑完以后又复制到项目（`pigeon outputs copy`）时补报的，只换产出，不改状态；页面没见过这件活时不凭空建一件。
+
+## 派活产出
+
+`pigeon run --kind image` 生的图不让 Codex 自己往项目里写：Pigeon 给每件活开一个收件箱，Codex 只把成品放进去；跑完由 Pigeon 复制到项目、按设置在 Pigeon 里留一份，界面上直接看得到。
+
+设置（`PATCH /api/settings` 改，网页在接入页 Codex 卡片的“设置”里的“生图”一块，和“会在哪留下文件”一节的“存哪、留多久”）：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `codex.imageDir` | `.local/generated` | 相对项目根。复制到项目时放这里，重名时加 `-2`、`-3`。目标在 `<项目>/.local/` 下、且 `.local` 是 Pigeon 新建的，往里放一个内容为 `*` 的 `.gitignore` |
+| `codex.imageCopy` | `true` | 跑完把成品复制到项目的 `imageDir`。关掉就只留在 Pigeon 里，要用时在任务卡片上点“复制到项目” |
+| `outputs.keepDays` | `30` | Pigeon 自己留的那份保留几天；`0` 不留（复制到项目后就删收件箱），`-1` 永久。`imageCopy` 是 `false` 时 `0` 当 `30`（不然图就没了），网页上也不让这样选 |
+| `outputs.keepRaw` | `false` | Codex 缓存里的原图草稿（`~/.codex/generated_images/<会话>/`）也留一份，放在收件箱的 `raw/` |
+
+目录：收件箱 `<数据目录>/outputs/<任务编号>/`，原图草稿 `<数据目录>/outputs/<任务编号>/raw/`，项目里的副本 `<cwd>/<imageDir>/`。换数据目录时 `outputs/` 跟着搬（在搬家清单里），设置 → 数据 → 清理时算 Pigeon 自己的数据。
+
+run 的结果字段（`<任务编号>.meta.json`、`PigeonRun` 的 `end` 和 `files` 事件、`pigeon run --json` 的输出都带；没有的旧记录按空的算）：
+
+| 字段 | 说明 |
+|---|---|
+| `files` | 给人用的那份：复制到项目了就是项目里的副本，没复制就是收件箱里的。保持原有含义，旧界面照样能用 |
+| `outputs` | 收件箱里的成品绝对路径（不留时为空数组） |
+| `copied` | 复制进项目的绝对路径（没复制为空数组） |
+| `raw` | 留下的原图草稿绝对路径（没留为空数组） |
+| `out_dir` | 收件箱目录 |
+
+命令行（插件）：`pigeon outputs copy <任务编号> [--json]` 把收件箱里的成品复制到项目（规则同上），更新 meta 的 `copied` 和 `files`，并补报一条 `PigeonRun` 的 `files` 事件；`--json` 输出 `{ ok, copied: [...], files: [...] }`，失败 `{ ok: false, error }`。`pigeon outputs [list] [--json]` 列出 Pigeon 留着的产出。
+
+应用接口（任务编号要是 `pg-` 加 6–24 位小写字母数字，不对回 `400`；runs 目录里没有这件的 meta 回 `404`）：
+
+| 请求 | 说明 |
+|---|---|
+| `GET /api/runs/<任务编号>/full` | 读 runs 目录里的 meta、`.brief.md`、`.last.md`，回 `{ ok, id, title, kind, status, cwd, thread, brief, answer, summary, files, outputs, copied, raw }`。`brief` 是完整的任务说明，`answer` 是 Codex 的完整回复（各最多读 2 MB，没有就是空串）。频道和任务详情里“读全文”对 `pg-` 开头的编号走这里 |
+| `GET /api/runs/<任务编号>/file?p=<绝对路径>` | 只有这个路径一字不差地出现在这件 meta 的 `files` / `outputs` / `copied` / `raw` 里、而且是普通文件（不跟符号链接，最大 64 MB）时才回文件内容，否则 `404`。按扩展名给类型：图片照常，`txt`/`md`/`csv`/`log` 纯文本、`json` JSON，别的（含 `html`、`js`）一律 `application/octet-stream`；都带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff` 和带 `sandbox` 的 `Content-Security-Policy`。缩略图和大图用它 |
+| `POST /api/runs/<任务编号>/reveal` | 请求体 `{ "path": "<绝对路径>" }`。同样只认 meta 里列着的路径（外加收件箱目录 `out_dir`），文件不在了也是 `404`；在访达里选中它（`open -R`），回 `{ ok: true }` 或 `{ ok: false, error }` |
+| `POST /api/runs/<任务编号>/copy` | 跑 `pigeon outputs copy <编号> --json`（和 `GET /api/notes/<编号>` 一样找 node 和脚本目录，最多等 60 秒），原样回它最后一行 JSON：退出码 0 回 `200`，用法错误 `400`，别的失败 `409` |
+
+方法不对回 `405`；`/api/runs/<编号>/` 后面不是这四个的回 `404`。
+
+存储（`GET /api/storage` 的 `items`）：多一项 `{ id: "outputs", path: "<数据目录>/outputs", keep: "days", keepDays: <outputs.keepDays> }`；原来的 `images` 只统计各件 meta 里 `copied` 的路径（没有 `copied` 字段的旧记录仍按 `files` 算）。
 
 ## Codex 自己的 hook
 
@@ -165,7 +212,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 新界面里，这些事件由页面和应用按下面的规则处理（旧前端 `web/js/store.js` 里按任务展示这些事件的那套逻辑已经删除，不再是约定）：
 
-- 页面（`web/src/backend/adapt.js` 的 `mergeRun`）：把 `PigeonRun` 的 `start`、`thread`、`activity`、`end` 合并成一件"交给 Codex 的活"，和 `PigeonNote` 的消息一起放进任务列表。
+- 页面（`web/src/backend/adapt.js` 的 `mergeRun`）：把 `PigeonRun` 的 `start`、`thread`、`activity`、`end`（和后补的 `files`）合并成一件"交给 Codex 的活"，和 `PigeonNote` 的消息一起放进任务列表。
 - 应用（`mac/Sources/Pigeon/Sessions.swift`）：按 `payload.source` 区分 Codex 和 Claude Code 的 hook，算出每个对话的 `state`、`activity`（见「对话的状态和在做什么」）；`PermissionRequest` 让对话变成 `wait`、`activity` 是 `waiting`。
 - `pigeon_task_id` 仅在 `pigeon run` 派活时有值，用来把 Codex 的事件对上那件活。
 
@@ -246,7 +293,8 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 | `<数据目录>/answers/` | DeepSeek Harness 与 Antigravity 的回信存档。保留 `storage.keepDays` 天。 |
 | `<数据目录>/trails/` | 后台命令行执行的每一步过程（每件最多 4 MB）。保留 `storage.keepDays` 天。 |
 | `<数据目录>/lofts.json` | 设备和对话的缓存。插件写，应用读。 |
-| `<数据目录>/runs/` | `pigeon run` 的记录。保留 `storage.keepDays` 天。 |
+| `<数据目录>/runs/` | `pigeon run` 的记录：`<任务编号>.meta.json`、`.jsonl`（Codex 的输出）、`.last.md`（Codex 的完整回复）、`.brief.md`（派活时的完整任务说明）。保留 `storage.keepDays` 天。 |
+| `<数据目录>/outputs/` | 派活产出的收件箱：一件活一个 `<任务编号>/`，原图草稿在里面的 `raw/`。保留 `outputs.keepDays` 天，见「派活产出」。 |
 | `<数据目录>/tmp/` | 临时文件目录（可由 `storage.tmpDir` 修改），目前用于打开 `agy` 终端对话的 `agy-resume.command`。 |
 | `<数据目录>/changes/` | Pigeon 改过的别的应用的文件：一笔一个 `<id>.json`，加 `<id>.before`、`<id>.after` 原文（最多留 300 笔）。插件和应用都写，见「Pigeon 改过的文件」。 |
 | `<入口目录>/pigeon-mcp` | MCP 入口脚本（`0755`），应用维护，指向“应用程序”里那份 `mcp.mjs`。 |
@@ -881,7 +929,7 @@ stdio JSON-RPC 2.0，协议版本认 `2025-06-18`、`2025-03-26`、`2024-11-05`�
 | `prefs` | `~/Library/Preferences/dev.polang.pigeon.plist` | 删掉（真主目录时还 `defaults delete`） |
 | `webdata` | `~/Library/WebKit/dev.polang.pigeon`、`Caches/…`、`HTTPStorages/…`、`Saved Application State/….savedState` | 删掉（真主目录时先清 `WKWebsiteDataStore`） |
 | `hotkey` | 全局快捷键 | 退出就放开 |
-| `images` | 派活生成的图（从 `runs/*.meta.json` 的 `files` 找出目录） | 不会动 |
+| `images` | 派活生成、复制进项目的图（从 `runs/*.meta.json` 的 `copied` 找出目录；没有 `copied` 字段的旧记录按 `files` 算） | 不会动。Pigeon 自己留的那份在数据目录的 `outputs/` 里，跟着 `data` / `data-custom` 清（`outputs` 在自定义目录可删的清单里） |
 | `claude-plugin` | Claude Code 里装的插件 | 应用从不写 `~/.claude`；给两条命令，找得到 `claude` 命令行时可以勾上代跑 |
 | `notify` / `threads` / `app` | 通知授权、在 Codex 等应用里开的对话（含中继站对话）、应用本身 | 要你自己处理 |
 

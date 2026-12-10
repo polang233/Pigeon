@@ -15,6 +15,7 @@ import { by, cross, shortDev, jumpLabel, isYou, leadsOf, canTake } from '../core
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { whyChip, whyHTML, ctxHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
+import { outputsHTML, initOutputs } from './outputs.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
 
@@ -283,7 +284,7 @@ function taskMsg(m) {
     <header class="mh">${who(a, a.id !== 'you')}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
       <span class="sp"></span>${pill(task)}<time class="num">${task.time}</time></header>
     <div class="mtext ${more ? '' : 'clamp'}">${task.body && asking ? secretBody(st, task.body) : task.title}</div>${task.body && asking ? secretNote(st, task.body) : ''}${cutHTML(q)}
-    ${trackHTML(task, x)}
+    ${trackHTML(task, x)}${outputsHTML(task)}
     <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
       ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${canRetry(task) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}</footer>
     ${more ? html`<div class="mdetail">${task.error && ['refused', 'lost', 'failed'].includes(task.state) ? html`<p class="note">${task.error}</p>` : ''}${trailBody(task)}${asking ? '' : fullHTML(task, { reply: false })}${whyHTML(task)}${ctxHTML(task)}</div>` : ''}
@@ -570,7 +571,7 @@ export function mountChannels(main) {
   patch(main, html`<div class="chan" id="chan"><aside data-part="chlist"></aside><div class="chgrip" role="separator" aria-orientation="vertical" aria-label="${t('chan.width.aria')}" aria-valuemin="0" aria-valuemax="${CHW_MAX}" aria-valuenow="${chw}" aria-valuetext="${chwText()}" tabindex="0" data-tip="${t('chan.width.tip')}"></div><section class="chmain" id="chmain"></section><aside data-part="people"></aside></div>`);
   applyChw();
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL', 'TRAIL'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL', 'TRAIL', 'OUTS'], draw);
   clearInterval(poll);
   poll = setInterval(() => { if (root && !document.hidden) wantTrails(current(), true); }, POLL);
   // 草稿被清掉了（发完）：输入框跟着清。输入法正在组合时不动
@@ -602,6 +603,7 @@ export function mountChannels(main) {
 
 export function initChannels(s) {
   store = s; st = s.state; ui = st.ui;
+  initOutputs(s); // 卡片和任务详情里的产出（缩略图、大图、复制到项目）
   registerAll({
     chan: ({ d }) => store.setChan(d.id),
     'chan-wide': () => setChw(CHW_MAX),

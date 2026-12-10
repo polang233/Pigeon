@@ -2,6 +2,13 @@
 
 只记每个版本对用户来说有什么不同。没做完的见 [docs/TODO.md](docs/TODO.md)。
 
+## 还没发布
+
+- 生图产出改由 Pigeon 自己收：每件生图活有一个收件箱（`~/.config/pigeon/outputs/<任务编号>/`），Codex 只往里放成品，不再往项目里写；它没放的，从 Codex 自己的生图缓存里取原图。跑完 Pigeon 复制到项目的 `.local/generated/`（新建 `.local` 时放一个 `.gitignore`，草稿不会被误提交），能在 Codex 设置里改目录或关掉复制。
+- Pigeon 自己也留一份产出，默认 30 天，可选不留、7 天、90 天、永久，原图草稿也能一起留；在接入页“会在哪留下文件”里能看到占了多少。命令行：`pigeon outputs`、`pigeon outputs copy <编号>`。
+- 频道和任务详情里直接看产出：缩略图、点开看大图、在访达中显示、没复制的能一键复制到项目。
+- `pigeon run` 派的活能“读全文”了：完整的任务说明和 Codex 的完整回复（以前一点就报错）。
+
 ## 0.6.0（2026-12-08）
 
 接 agent 改成“添加”，任何添加了的 agent 都能当指挥；界面有了简体、繁體、English 三种语言；Pigeon 自己的文件搬到 `~/.config/pigeon`。
