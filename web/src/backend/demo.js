@@ -3,10 +3,10 @@
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
 import { AGENTS, AG, APP, catText } from '../core/labels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, leadsOf, isLead, askOn, isPaused, online, endOf, removalImpact, validLead, validLeads, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
-import { targets, routeOf } from '../core/route.js';
+import { targets, takes, routeOf } from '../core/route.js';
 import { kindsIn } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
-import { setAt, agentsFromWire, fromWire, toWire } from './adapt.js';
+import { setAt, agentsFromWire, fromWire, toWire, mcpPresent } from './adapt.js';
 import { CATALOG, FILES, WRAPPER, demoAfter, demoAgents, demoChanges } from '../data/agents-demo.js';
 import { outputsKeep, baseOf } from '../core/outputs.js';
 
@@ -120,6 +120,9 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   function launch(t, { ask = true, fresh = false } = {}) {
     const to = by(st, t.to), from = by(st, t.from);
     if (!to || !st.DEV[to.dev]) { refuse(t, 'no_target'); return 'no_target'; }
+    if (to.agent === 'minimax' && (to.dev !== st.home || !takes(st, keyOf(to)) || !fresh)) {
+      refuse(t, 'no_target'); return 'no_target';
+    }
     if (!online(st, to.dev)) { refuse(t, 'offline'); return 'offline'; }
     if (ask && from.dev !== to.dev && askOn(st, 'cross')) {
       t.state = 'asking';
@@ -137,7 +140,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   // 给 agent@设备 找一个能接活的对话（不是指挥、不是子对话），没有就新开一个；fresh 为真时一定新开
   function sessionFor(k, title, model, fresh = false) {
     const L = leadSession(st);
-    const s = !fresh && st.S.find(x => keyOf(x) === k && !x.parent && x !== L && x.state !== 'error');
+    const s = !fresh && agOf(k) !== 'minimax' && st.S.find(x => keyOf(x) === k && !x.parent && x !== L && x.state !== 'error');
     if (s) return [s, false];
     const [a, d] = [agOf(k), dvOf(k)], c = (st.CONN[d] || []).find(x => x.a === a), gate = (st.CONN[d] || []).find(x => x.role === 'gate');
     const n = lazy({ id: newId('n'), agent: a, dev: d, title: title.slice(0, 24), state: 'idle', model: model?.m || c?.model || '', think: model?.t ?? c?.think ?? '', note: tk('demo.session.new'), ...(c?.role === 'via' && gate ? { via: gate.a } : {}) });
@@ -227,7 +230,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     // 出错的对话重试：那台连不上就还是出错
     retrySession(id) {
-      const s = by(st, id); if (!s) return false;
+      const s = by(st, id); if (!s || s.agent === 'minimax') return false;
       if (!online(st, s.dev)) { setText(s, 'error', 'demo.session.offline', { name: st.DEV[s.dev].name }); emit('S'); return false; }
       s.state = 'run'; s.activity = 'thinking'; setText(s, 'note', 'demo.session.retrying'); delete s.error;
       emit('S');
@@ -337,12 +340,26 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     /* ---------- 接入 agent（演示）：在页面上模拟添加、移除、试一下和改过的文件，不碰任何文件 ---------- */
     reloadAgents() {
       ag.wire ??= demoAgents(clock(), { fresh });
+      for (const w of ag.wire.agents) {
+        for (const s of Object.values(w.status)) if (s.kind !== 'manual') s.configured = !!s.present;
+      }
       st.AGS = agentsFromWire(ag.wire);
       // 本机一行行的接入跟着“已添加”走：加了的出现，移除的去掉（原来就有的几家用 mock 里写好的那一行）
       const home = st.CONN[st.home] || (st.CONN[st.home] = []);
       for (const f of [...st.AGS.list, ...st.AGS.custom]) {
         const i = home.findIndex(c => c.a === f.a);
-        if (f.added && i < 0) home.push({ a: f.a, how: ['mcp'], out: 'yes', inn: f.receive === 'none' ? 'nope' : 'yes', on: true, model: '', think: '' });
+        if (f.added && i < 0) {
+          const how = f.receive === 'text' || f.a === 'dsh' ? ['cli'] : ['mcp'];
+          home.push({ a: f.a, how, ...(f.receive === 'text' ? { singleTurn: true } : {}),
+            out: 'nope', inn: f.receive === 'none' ? 'nope' : 'yes', on: true, model: '', think: '' });
+        }
+        if (f.added && f.receive !== 'text' && f.a !== 'claude' && f.a !== 'dsh') {
+          const c = home.find(x => x.a === f.a);
+          const ok = f.custom ? !!f.seen : mcpPresent(f);
+          c.out = ok ? 'yes' : 'nope';
+          if (f.receive === 'none') c.inn = 'nope';
+          if (f.receive !== 'none') c.how = [...c.how.filter(h => h !== 'mcp'), ...(ok ? ['mcp'] : [])];
+        }
         if (!f.added && i >= 0) home.splice(i, 1);
       }
       emit('DEV');
@@ -371,7 +388,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       if (p.custom) ag.wire.custom.push({ id: p.agent, name: p.name, custom: true, color: '#9aa0a6', letter: String(p.name).slice(0, 2), receive: 'none', added: { at: now, places: [], by: 'app' }, prefs: { send: body.send || 'ask', read: 'off' }, seen: null, places: [], status: {}, snippets: p.manual[0] });
       else {
         const w = ag.wire.agents.find(x => x.id === p.agent);
-        w.added = { at: now, places, by: 'app' }; w.prefs = { ...w.prefs, ...(body.send ? { send: body.send } : {}), ...(body.read ? { read: body.read } : {}) };
+        w.added = { at: now, places, by: 'app' };
+        if (w.receive !== 'text') w.prefs = { ...w.prefs, ...(body.send ? { send: body.send } : {}), ...(body.read ? { read: body.read } : {}) };
         for (const fp of p.files) { w.status[fp.place] = { ...w.status[fp.place], present: true }; ag.chg.unshift({ id: `demo-${++seq}`, at: now, file: fp.file, get why() { return t('demo.chg.add', { name: p.name, place: catText(`agents.${p.agent}.place.${fp.place}`, fp.label) }); }, agent: p.agent, op: 'add', effect: 'add', now: 'same', beforeText: fp.before, afterText: fp.after }); }
       }
       be.reloadAgents(); if (st.CHG) be.loadChanges();
@@ -401,10 +419,12 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       return { ok: true, agent, results: [] };
     },
     testAgent(agent) {
+      if (agent === 'minimax') return { ok: false, agent, error: t('conn.how.minimax.out') };
       const w = (ag.wire?.agents || []).find(x => x.id === agent) || (ag.wire?.custom || []).find(x => x.id === agent);
       return { ok: true, agent, tools: ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models'], seen: w?.seen || null };
     },
     setAgentPref(id, k, v) {
+      if (id === 'minimax') return null;
       ag.wire ??= demoAgents(clock(), { fresh });
       const w = [...ag.wire.agents, ...ag.wire.custom].find(x => x.id === id); if (w) w.prefs = { ...w.prefs, [k]: v };
       be.reloadAgents(); return null;
@@ -441,7 +461,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       st.TRAIL ??= {};
       const t = st.T.find(x => x.id === id);
       if (!t) return;
-      st.TRAIL[id] = lazy({ ...demoTrail(t), busy: false, err: '', state: t.state, at: Date.now() });
+      const trail = by(st, t.to)?.agent === 'minimax' ? { steps: [], total: 0, source: 'demo', note: '' } : demoTrail(t);
+      st.TRAIL[id] = lazy({ ...trail, busy: false, err: '', state: t.state, at: Date.now() });
       emit('TRAIL');
     },
     // 一件任务的全文：演示里正文就是要发的内容或标题，回信就是 reply
@@ -555,14 +576,27 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     // 没回音、没人理、连不上的重发：新任务带 retry_of，照样按规矩走。返回走到了哪一步
     retryTask(id) {
       const o = tById(st, id); if (!o) return null;
-      const to = by(st, o.to);
+      let to = by(st, o.to);
+      const fresh = to?.agent === 'minimax';
+      if (fresh) [to] = sessionFor(keyOf(to), o.title);
       if (to && to.state === 'error') { to.state = 'idle'; delete to.error; setText(to, 'note', 'state.idle'); }
       const t = newTask(by(st, o.from) || by(st, 'you'), to || { id: o.to }, o.title, { kind: o.kind, body: o.body, why: o.why, ctx: o.ctx, retry_of: o.id });
-      const r = launch(t);
+      const r = launch(t, { fresh });
       ui.tasks.open = t.id;
       if (r === 'asking') { ui.hud.q = st.Q.length - 1; }
       emit('T', 'S', 'Q', 'ui.tasks');
       return { result: r, task: t };
+    },
+
+    // 停下一件还没结束的活（演示：只改状态，说一句做到哪了）
+    stopTask(id) {
+      const o = tById(st, id); if (!o || !['queued', 'flying', 'delivered'].includes(o.state)) return null;
+      o.state = 'stopped'; o.ended = clock(); delete o.doing; delete o.paused;
+      setText(o, 'error', 'demo.task.stopped');
+      const to = by(st, o.to);
+      if (to && to.state === 'run') { to.state = 'idle'; delete to.activity; setText(to, 'note', 'state.idle'); }
+      emit('T', 'S');
+      return { ok: true, detail: t('demo.task.stopped') };
     },
 
     /* ---------- 刘海上派活、等你的一队 ---------- */
@@ -572,7 +606,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       const v = ui.hud.draft.trim(), k = m.target();
       if (!v) return { empty: true };
       const p = m.pickOf(k), msgTo = ui.hud.mode === 'msg' && by(st, ui.hud.session);
-      const [to, fresh] = msgTo && keyOf(msgTo) === k ? [msgTo, false] : sessionFor(k, v, p);
+      const [to, fresh] = msgTo && msgTo.agent !== 'minimax' && keyOf(msgTo) === k ? [msgTo, false] : sessionFor(k, v, p);
       if (fresh) { to.model = p.m; to.think = p.t; }
       const t = newTask(by(st, 'you'), to, v, { why: whyFor(v, k), ctx: { tokens: Math.max(200, v.length * 40), window: 200000, files: [] } });
       const result = launch(t, { fresh });
@@ -587,11 +621,18 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       const v = text.trim();
       if (!v || !targets.length) return { empty: true };
       const results = targets.map(x => {
-        const k = x.k, p = m.pickOf(k), given = x.session && by(st, x.session);
+        const k = x.k, p = m.pickOf(k), given = agOf(k) !== 'minimax' && x.session && by(st, x.session);
         const [to, fresh] = given ? [given, false] : sessionFor(k, v, p, !!x.fresh);
-        if (fresh) { to.model = p.m; to.think = p.t; const at = chan?.paths?.find(x => x.dev === to.dev) || chan?.paths?.[0]; if (at && !to.cwd) to.cwd = at.path; } // 新开的对话放进这个频道的项目目录
+        const at = chan?.paths?.find(x => x.dev === to.dev) || chan?.paths?.[0];
+        if (fresh) {
+          to.model = p.m;
+          to.think = p.t;
+          if (at && to.agent !== 'minimax' && !to.cwd) to.cwd = at.path;
+        }
         const why = x.lead && !x.picked ? lazy({ kind: 'lead', reason: tk('demo.why.channelLeader') }) : whyFor(v, k);
         const t = newTask(by(st, 'you'), to, v, { why, ctx: { tokens: Math.max(200, v.length * 40) + 900, window: 200000, files: [] } });
+        // 单次文本没有可续聊的项目会话，目录只用于把记录留在当前频道。
+        if (to.agent === 'minimax' && at) t.toCwd = at.path;
         return { result: launch(t, { fresh }), task: t, fresh };
       });
       emit('T', 'S', 'Q');
@@ -661,7 +702,7 @@ function demoTrail(task) {
     { k: 'tool', text: t('sample.trail.run'), s: 'ok' },
     { k: 'say', text: task.reply || t('sample.trail.done'), s: 'ok' },
   ];
-  const live = ['queued', 'flying', 'delivered'].includes(task.state), bad = ['lost', 'failed'].includes(task.state);
+  const live = ['queued', 'flying', 'delivered'].includes(task.state), bad = ['lost', 'failed', 'stopped'].includes(task.state);
   const n = ['queued', 'asking', 'refused'].includes(task.state) ? 0 : live || bad ? 3 + (task.id.charCodeAt(task.id.length - 1) % 5) : all.length;
   // 在做的停在最后一步；没回音的最后一步没做完
   const steps = all.slice(0, n).map((s, i) => (i === n - 1 && (live || bad) ? { ...s, s: live ? 'run' : 'err' } : s));

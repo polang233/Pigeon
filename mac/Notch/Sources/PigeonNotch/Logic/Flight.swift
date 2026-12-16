@@ -144,7 +144,7 @@ enum FlightPlanner {
             } else if prev == nil, n.state == .flying || n.state == .delivered {
                 pair = (n.from.agent, n.to.agent)
             }
-            guard let (a, b) = pair, a != b, a != .you, b != .you, n.from.isLocal, n.to.isLocal else { continue }
+            guard let (a, b) = pair, a != b, a.supportsSessions, b.supportsSessions, n.from.isLocal, n.to.isLocal else { continue }
             out.append((a, b))
         }
         return out
@@ -155,7 +155,7 @@ enum FlightPlanner {
     static func ongoing(_ notes: [NoteInFlight]) -> [(from: AgentKind, to: AgentKind)] {
         notes.compactMap { n in
             guard [.queued, .flying, .delivered].contains(n.state), n.from.agent != n.to.agent,
-                  n.from.agent != .you, n.to.agent != .you, n.from.isLocal, n.to.isLocal else { return nil }
+                  n.from.agent.supportsSessions, n.to.agent.supportsSessions, n.from.isLocal, n.to.isLocal else { return nil }
             return (n.from.agent, n.to.agent)
         }
     }

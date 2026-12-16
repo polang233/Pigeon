@@ -10,17 +10,18 @@ import {
   readMovingMarker, outputsConfig, OUTPUTS_DEFAULTS,
 } from './common.mjs';
 
-// 原来的六个状态不变，前面加一个 asking（等用户确认）。asking 只能走到 queued、flying、refused。
-export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost'];
+// 原来的六个状态不变，前面加一个 asking（等用户确认），后面加一个 stopped（被 pigeon stop 或应用里的“停止”停下）。
+// asking 只能走到 queued、flying、refused、stopped；没结束的都能停，停了就不再动。
+export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped'];
 // 没发出的原因
 export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline'];
-export const TERMINAL = new Set(['home', 'refused', 'lost']);
-const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3 };
+export const TERMINAL = new Set(['home', 'refused', 'lost', 'stopped']);
+const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3, stopped: 3 };
 export const KEEP_MS = 7 * 24 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 export const keepDays = () => storageConfig().keepDays;
 export const keepMs = () => keepDays() * 24 * 3600 * 1000;
-export const STATE_ZH = { asking: '等你确认', queued: '排队', flying: '进行中', delivered: '已送达', home: '已回信', refused: '没发出', lost: '没回音' };
+export const STATE_ZH = { asking: '等你确认', queued: '排队', flying: '进行中', delivered: '已送达', home: '已回信', refused: '没发出', lost: '没回音', stopped: '已停止' };
 
 // 状态只能往前走；唯一的例外是“没回音”后来又等到了回信，可以改成“已回信”。
 export function canMove(from, to) {
@@ -28,7 +29,7 @@ export function canMove(from, to) {
   if (from === to) return false;
   if (from === 'lost' && to === 'home') return true;
   if (TERMINAL.has(from)) return false;
-  if (from === 'asking') return to === 'queued' || to === 'flying' || to === 'refused';
+  if (from === 'asking') return to === 'queued' || to === 'flying' || to === 'refused' || to === 'stopped';
   return RANK[to] > RANK[from];
 }
 
@@ -70,6 +71,7 @@ export function pruneArtifacts(dir = pigeonDir(), now = Date.now(), { force = fa
   }
   lastPruned = now;
   let removed = 0;
+  // bodies/、runs/ 里也有派活原文（<编号>.order.json，pigeon resend 用），跟着一起清
   for (const sub of ['bodies', 'answers', 'trails', 'runs']) {
     const full = path.join(resolved, sub);
     let subSt;

@@ -3,6 +3,39 @@ import Foundation
 /// 分派规则的匹配。纯函数，和网页 `web/src/core/route.js` 跑同一份用例 `tests/fixtures/dispatch-cases.json`。
 /// 交给的正好是指挥自己：这条的意思是“指挥自己做”，不管在不在能接活的名单里都算数，不问用户，提示里写成“你自己做”。
 enum Dispatch {
+    /// 接入清单和安装检测是两件事。插件迁移完成后只认已添加的项，移除时 added 会变成 null。
+    struct Roster: Equatable, Sendable {
+        private let migrated: Bool
+        private let added: Set<String>
+        private let removed: Set<String>
+        private let off: [String: [String]]
+        private let hidden: Set<String>
+
+        init(_ settings: [String: Any]) {
+            migrated = ((settings["connect"] as? [String: Any])?["v"] as? Int ?? 0) >= 1
+            let agents = settings["agents"] as? [String: Any] ?? [:]
+            let entries = agents.compactMapValues { ($0 as? [String: Any])?["added"] }
+            added = Set(entries.filter { $0.value is [String: Any] }.keys)
+            removed = Set(entries.keys).subtracting(added)
+            let devices = settings["devices"] as? [String: Any] ?? [:]
+            off = devices["off"] as? [String: [String]] ?? [:]
+            hidden = Set(devices["hidden"] as? [String] ?? [])
+        }
+
+        func allows(_ agent: String, loft: String = "local") -> Bool {
+            guard !hidden.contains(loft), off[loft]?.contains(agent) != true else { return false }
+            if loft != "local" { return agent != "minimax" }
+            if migrated || agent == "minimax" { return added.contains(agent) }
+            return !removed.contains(agent)
+        }
+
+        func allowsKey(_ key: String) -> Bool {
+            let parts = key.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return false }
+            return allows(String(parts[0]), loft: String(parts[1]))
+        }
+    }
+
     struct Rule: Sendable, Equatable {
         var id: String
         var when = ""
@@ -72,6 +105,7 @@ enum Dispatch {
             return ctx.leads.count == 1 ? ctx.leads.first : nil
         }()
         func isAlive(_ key: String) -> Bool {
+            if key.hasPrefix("minimax@") { return key == "minimax@local" && ctx.alive?.contains(key) == true }
             if let from, !from.isEmpty {
                 return key == selfKey || (ctx.alive?.contains(key) ?? true)
             }
@@ -128,6 +162,11 @@ enum Dispatch {
     /// 只要 `leads` 这个键存在就以它为准（非数组返回空、格式不对的项丢掉），不再退回旧的 `lead`；
     /// 既没写 `leads` 也没写 `lead` 时默认本机的 Claude Code。
     static func leadKeys(settings: [String: Any]) -> [String] {
+        let roster = Roster(settings)
+        return configuredLeadKeys(settings: settings).filter(roster.allowsKey)
+    }
+
+    private static func configuredLeadKeys(settings: [String: Any]) -> [String] {
         if let rawLeads = settings["leads"] {
             guard let list = rawLeads as? [Any] else { return [] }
             var seen = Set<String>()
@@ -159,6 +198,11 @@ enum Dispatch {
     /// 设置里明确写出的指挥数组（写进 dispatch.json 用，保留 place；只要 `leads` 键存在就以它为准，不再退回旧的 `lead`；
     /// 既没写 leads 也没写 lead 时为空，不给 MCP 凭空多出免确认指挥）
     static func leadsJSON(settings: [String: Any]) -> [[String: String]] {
+        let roster = Roster(settings)
+        return configuredLeadsJSON(settings: settings).filter { roster.allows($0["agent"] ?? "", loft: $0["loft"] ?? "local") }
+    }
+
+    private static func configuredLeadsJSON(settings: [String: Any]) -> [[String: String]] {
         if let rawLeads = settings["leads"] {
             guard let list = rawLeads as? [Any] else { return [] }
             var seen = Set<String>()
@@ -204,7 +248,8 @@ enum Dispatch {
     /// 生成写进数据目录的 `dispatch.json` 供指定指挥读取的派活建议文本，脱离主窗口 WebView 也能独立计算。
     static func promptText(settings: [String: Any], alive: Set<String>, quota: [String: Double] = [:],
                            low: Double? = nil, loftNames: [String: String] = [:], forLead: String? = nil) -> String {
-        guard let me = forLead ?? leadKey(settings: settings) else { return "" }
+        let roster = Roster(settings)
+        guard let me = forLead ?? leadKey(settings: settings), roster.allowsKey(me), !me.hasPrefix("minimax@") else { return "" }
         let devices = settings["devices"] as? [String: Any] ?? [:]
         let customNames = devices["names"] as? [String: String] ?? [:]
         let post = settings["post"] as? [String: Any] ?? [:]
@@ -239,7 +284,7 @@ enum Dispatch {
         }
 
         // 指挥自己也算数（自己做）
-        func ok(_ key: String) -> Bool { !key.isEmpty && (key == me || alive.contains(key)) }
+        func ok(_ key: String) -> Bool { roster.allowsKey(key) && (key == me || alive.contains(key)) }
         let active = rules(from: settings).filter { $0.on && !$0.when.isEmpty && ok($0.to) }
         if active.isEmpty { return "" }
 
@@ -270,6 +315,8 @@ enum Dispatch {
 
     /// 网页用 `PUT /api/dispatch` 推来的东西，放在内存里
     struct Input: Sendable {
+        /// 插件直接改了接入清单时，下一次轮询用它判断是否需要重算。
+        var roster: Roster?
         var text = ""
         var texts: [String: String] = [:]
         var low: Double?
@@ -288,12 +335,24 @@ enum Dispatch {
             }
             if let a = obj["alive"] as? [Any] { alive = Set(a.compactMap { $0 as? String }) }
         }
+
+        mutating func rebuildPrompts(settings: [String: Any], loftNames: [String: String] = [:]) {
+            let keys = Dispatch.leadKeys(settings: settings)
+            texts = Dictionary(uniqueKeysWithValues: keys.map { key in
+                (key, Dispatch.promptText(settings: settings, alive: alive ?? [], quota: quota,
+                                          low: low, loftNames: loftNames, forLead: key))
+            })
+            text = keys.first.flatMap { texts[$0] } ?? ""
+        }
     }
 
     static func context(settings: [String: Any], input: Input) -> Context {
         let lowSetting = ((settings["quota"] as? [String: Any])?["low"] as? NSNumber)?.doubleValue
         let confirm = (settings["post"] as? [String: Any])?["confirmRemote"] as? Bool
-        return Context(rules: rules(from: settings), low: input.low ?? lowSetting ?? 20, quota: input.quota,
-                       alive: input.alive, confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings)))
+        let roster = Roster(settings)
+        let rules = rules(from: settings)
+        let candidates = input.alive ?? Set(rules.flatMap { [$0.to, $0.fb] }.filter { $0 != "minimax@local" })
+        return Context(rules: rules, low: input.low ?? lowSetting ?? 20, quota: input.quota,
+                       alive: candidates.filter(roster.allowsKey), confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings)))
     }
 }

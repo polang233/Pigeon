@@ -12,6 +12,7 @@ export const AG = lazy({
   cursor: { name: 'Cursor', c: 'var(--cursor)' },
   dsh: { name: 'DeepSeek Harness', c: 'var(--dsh)' },
   antigravity: { name: 'Antigravity', c: 'var(--antigravity)' },
+  unknown: { name: tk('agent.unknown'), c: 'var(--mut)' },
   you: { name: tk('agent.you'), c: 'var(--accent)' },
 });
 // 应用的名字（跳回对话时说“在 X 里打开”）和刘海里放得下的短名
@@ -40,7 +41,10 @@ export const TS = lazy({
   asking: [tk('task.asking'), 'var(--wait)'], queued: [tk('task.queued'), 'var(--run)'], flying: [tk('task.flying'), 'var(--run)'], delivered: [tk('task.delivered'), 'var(--run)'],
   home: [tk('task.home'), 'var(--ok)'], refused: [tk('task.refused'), 'var(--idle)'], lost: [tk('task.lost'), 'var(--wait)'],
   failed: [tk('task.failed'), 'var(--wait)'], // 经 pigeon run 交给 Codex 的活跑失败了（契约里纸条没有这个状态，只有派活记录有）
+  stopped: [tk('task.stopped'), 'var(--mut)'], // 有人让它停下的（pigeon stop、这里点的停止）：不是失败，用灰色，不用失败的橙色
 });
+// 还没结束、能停下的（排队、进行中、已送达）
+export const STOPPABLE = ['queued', 'flying', 'delivered'];
 // 还在路上的（连线上有鸽子在走）
 export const LIVE = ['queued', 'flying', 'delivered'];
 // 没发出的原因（契约里的 reason）

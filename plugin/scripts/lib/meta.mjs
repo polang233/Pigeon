@@ -1,5 +1,6 @@
 // 消息上的附加信息：为什么给它（why）、交出去多少（ctx），以及向应用发问（/api/ask）。
 import { request } from './common.mjs';
+import { maskSecrets } from './secrets.mjs';
 
 /* ---------- ctx：交出去的上下文 ---------- */
 // 没有 --ctx-tokens 时按文字估：汉字等宽字符一个字算 1，其余 4 个字符算 1
@@ -26,7 +27,8 @@ const KINDS = ['rule', 'quota', 'override', 'lead'];
 
 export async function whyOf(reason, text, toKey, fromKey = '') {
   const why = { kind: 'lead', reason: typeof reason === 'string' ? reason.trim() : '' };
-  const body = { text: String(text || '').slice(0, 4000) };
+  // 匹配规则发生在放行前。只把脱敏后的片段交给规则接口，原文留在确认面板。
+  const body = { text: maskSecrets(text).text.slice(0, 4000) };
   if (toKey) body.to = toKey;
   if (fromKey) body.from = fromKey;
   const r = await request('POST', '/api/dispatch/suggest', body, SUGGEST_TIMEOUT_MS);
@@ -34,6 +36,7 @@ export async function whyOf(reason, text, toKey, fromKey = '') {
   const j = r.json;
   if (KINDS.includes(j.kind)) why.kind = j.kind;
   if (j.rule) why.rule = String(j.rule);
+  if (j.ask === true && j.suggested === toKey) why.ask = true;
   if (j.suggested) {
     const s = String(j.suggested), at = s.indexOf('@');
     why.suggested = at > 0 ? { agent: s.slice(0, at), loft: s.slice(at + 1) } : { agent: s, loft: '' };

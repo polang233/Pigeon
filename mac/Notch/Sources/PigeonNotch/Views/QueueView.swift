@@ -127,7 +127,7 @@ struct QueueDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             switch item.kind {
             case .cross:
-                RouteLine(from: item.from.agent, to: item.to.agent, device: item.to.deviceName).padding(.top, 2)
+                RouteLine(from: item.from, to: item.to, device: item.to.deviceName).padding(.top, 2)
                 fullText(mode)
                 if let note = Secrets.note(kinds: item.secrets, found: Secrets.find(in: item.text).count, mode: mode) {
                     Label(note, systemImage: "key.fill")
@@ -145,7 +145,7 @@ struct QueueDetail: View {
                     ForEach(Array(item.parts.enumerated()), id: \.offset) { _, p in
                         HStack(spacing: 7) {
                             AgentLogo(agent: p.to.agent, size: 16)
-                            Text(p.to.agent.shortName).fontWeight(.medium)
+                            Text(p.to.agent == .unknown ? p.to.displayName : p.to.agent.shortName).fontWeight(.medium)
                             Text(p.preview).foregroundStyle(Theme.mut).lineLimit(1)
                             Spacer(minLength: 0)
                         }
@@ -210,7 +210,7 @@ struct QueueDetail: View {
 
 /// 转派那件的说明：“Codex（某对话）想把这件转给 Claude Code @ CHEN”，对象加粗
 private func relayLine(_ item: QueueItem) -> AttributedString {
-    let who = item.from.sessionTitle.isEmpty ? item.from.agent.displayName : tr("notch.queue.fromIn", ["name": item.from.agent.displayName, "title": item.from.sessionTitle])
+    let who = item.from.sessionTitle.isEmpty ? item.from.displayName : tr("notch.queue.fromIn", ["name": item.from.displayName, "title": item.from.sessionTitle])
     let marker = "\u{1}"
     let line = tr("notch.queue.relay", ["from": who, "to": marker])
     var out = AttributedString()
@@ -225,9 +225,9 @@ private func relayLine(_ item: QueueItem) -> AttributedString {
 /// 读给 VoiceOver 听的句子，以及跨设备那件的说明行
 enum QueueA11y {
     static func rowLabel(_ item: QueueItem, now: Date) -> String {
-        let to = item.kind == .split ? L10n.list(item.parts.map(\.to.agent.displayName)) : item.to.whoText
+        let to = item.kind == .split ? L10n.list(item.parts.map(\.to.displayName)) : item.to.whoText
         let when = item.kind == .cross ? item.deadline.map { TimeText.countdownShort($0, now: now) } : nil
-        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": item.from.agent.displayName, "to": to, "preview": item.preview, "when": when ?? TimeText.ago(item.created, now: now)])
+        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": item.from.displayName, "to": to, "preview": item.preview, "when": when ?? TimeText.ago(item.created, now: now)])
         return s
     }
 

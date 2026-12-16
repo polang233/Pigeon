@@ -290,6 +290,33 @@ test('pigeon mcp：认不出的客户端不当成你自己，也要先问', asyn
     assert.ok(!res.result.isError, res.result.content[0].text);
     assert.equal(app.asks.length, 1);
     assert.equal(app.asks[0].kind, 'relay');
+    assert.equal(app.asks[0].from.agent, 'unknown');
+  } finally { client.kill(); await app.close(); e.cleanup(); }
+});
+
+test('MCP 不用旧提示缓存认指挥，子任务按显式父编号交回，MiniMax 只列单次文本', async () => {
+  const { e, app } = await relayEnv({ ask: 'release', settings: { agents: { minimax: { added: { places: [] } } } } });
+  fs.mkdirSync(e.pigeonHome, { recursive: true });
+  const band = 'b-0123456789';
+  fs.writeFileSync(path.join(e.pigeonHome, 'dispatch.json'), JSON.stringify({ leads: [{ agent: 'codex', loft: 'local' }] }));
+  fs.writeFileSync(path.join(e.pigeonHome, 'journal.json'), JSON.stringify({ version: 1, notes: [
+    { band, chain: band, state: 'home', created: Date.now(), count: 1, to: { agent: 'codex', loft: 'local', session: 'cx' } },
+  ] }));
+  const client = startMcpProc(['--client', 'codex', '--place', 'config'], e.env);
+  try {
+    await init(client, 'codex');
+    const tool = async (name, id) => JSON.parse((await client.call({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })).result.content[0].text);
+    const me = await tool('pigeon_whoami', 2);
+    assert.equal(me.youAreLead, false);
+    assert.equal(me.dispatch, 'ask');
+    const mm = (await tool('pigeon_agents', 3)).agents.find(x => x.id === 'minimax');
+    assert.ok(mm.canTakeWork && !mm.isLead);
+    assert.match(mm.how, /minimax.*文本/);
+    const sent = await client.call(newDsh(4, { parent_id: band }));
+    const id = JSON.parse(sent.result.content[0].text).band;
+    const n = await until(() => e.journal().notes.find(x => x.band === id && x.state === 'home'));
+    assert.deepEqual([n.parent_id, n.chain, n.count, n.from.session], [band, band, 2, 'cx']);
+    assert.equal(app.asks.length, 1);
   } finally { client.kill(); await app.close(); e.cleanup(); }
 });
 

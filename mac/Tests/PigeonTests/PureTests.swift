@@ -25,6 +25,38 @@ import Testing
     #expect(NotchBridge.appearance(("", "", "", ""), bars: "bad") == .standard)
 }
 
+@MainActor @Test func notchKeepsTaskIdentitiesAfterRemoval() throws {
+    let source = ["agent": "x-editor", "session": "origin"]
+    let mini = ["agent": "minimax"]
+    let queue: [[String: Any]] = [
+        ["id": "a", "from": source, "to": mini],
+        ["id": "b", "from": mini, "to": source],
+        ["id": "c", "from": ["agent": "unknown"], "to": mini],
+        ["id": "d", "from": ["agent": "you"], "to": mini]
+    ]
+    var watch = Watch()
+    let event: [String: Any] = ["hook_event_name": "PigeonNote", "from": source, "to": mini]
+    for state in ["flying", "home"] {
+        _ = watch.ingest(event.merging(["band": state, "state": state]) { $1 }, notify: NotifyPrefs(), watching: true)
+    }
+    let yes = AgentStatus(installed: true, running: false, detail: "")
+    let detected = Agents(claude: yes, codex: yes, cursor: yes, deepseek: yes, antigravity: yes, minimax: yes)
+    let settings: [String: Any] = ["connect": ["v": 1], "agents": [
+        "codex": ["added": NSNull()], "minimax": ["added": ["at": 1]], "deepseek": ["added": ["at": 2]]]]
+    let model = NotchBridge.build(settings: settings, lofts: [["id": "local"]], queue: queue,
+                                  snapshot: watch.snapshot, agents: detected, codexModels: [], readBands: [])
+    #expect(model.queue.map(\.id) == ["a", "b", "c", "d"])
+    #expect(model.queue.map(\.from.agent) == [.unknown, .minimax, .unknown, .you])
+    #expect(model.queue.allSatisfy { !$0.canJump })
+    #expect(model.queue.first?.from.otherAgentID == "x-editor")
+    #expect(model.notes.first?.from.session == "origin" && model.notes.first?.to.agent == .minimax)
+    #expect(model.replies.first?.from.agent == .minimax && model.replies.first?.canJump == false)
+    #expect(model.replies.first?.to.otherAgentID == "x-editor")
+    #expect(model.agents.map(\.agent) == [.deepseek])
+    #expect(model.compose.devices.first?.agents.map(\.agent) == [.deepseek])
+    #expect(model.compose.defaultTarget == nil)
+}
+
 @Suite struct DispatchTests {
     static let fixtureURL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -64,6 +96,25 @@ import Testing
         let s = Dispatch.suggest(text: "画图", to: nil, Dispatch.Context(rules: rules))
         #expect(s.rule == "r1")
         #expect(s.ask)  // 不在本机，默认要问
+    }
+
+    @Test func removedTargetsAndOfflineMiniMax() {
+        let settings: [String: Any] = [
+            "agents": ["codex": ["added": NSNull()], "minimax": ["added": ["at": 1]]],
+            "leads": [["agent": "codex"], ["agent": "claude"]],
+            "dispatch": ["rules": [
+                ["id": "text", "kw": "翻译", "when": "翻译", "to": "minimax@local"],
+                ["id": "code", "kw": "代码", "when": "代码", "to": "codex@local"]
+            ]]
+        ]
+        // 迁移前也尊重明确移除的项。未提供在线名单时不能推定 mmx 可用。
+        let ctx = Dispatch.context(settings: settings, input: Dispatch.Input())
+        #expect(ctx.leads == ["claude@local"])
+        #expect(Dispatch.suggest(text: "翻译代码", to: nil, ctx).suggested.isEmpty)
+        #expect(Dispatch.promptText(settings: settings, alive: ["codex@local"]).isEmpty)
+        #expect(!Dispatch.Roster([:]).allows("minimax"))
+        #expect(!Dispatch.Roster(settings).allows("minimax", loft: "remote"))
+        #expect(Dispatch.Roster(settings).allows("codex", loft: "remote"))
     }
 
     @Test func promptTextGeneration() {

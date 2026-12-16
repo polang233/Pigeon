@@ -2,7 +2,7 @@
 // 规则来自设置里的 dispatch.rules（线上的样子：to 是 agent@设备，agent 用线上的名字 codex / deepseek / antigravity）。
 // mode 是 must（照做）时口气是“请交给”，否则是“建议交给，由你判断”。纯函数，不读文件。
 
-const NAME = { codex: 'Codex', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity', claude: 'Claude Code', cursor: 'Cursor' };
+const NAME = { codex: 'Codex', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity', claude: 'Claude Code', cursor: 'Cursor', minimax: 'MiniMax' };
 
 // 关键词按空格、顿号、逗号分开，任意一个出现在这句话里就算命中，不分大小写（和应用里的 Dispatch.suggest 一样）
 export const kwList = kw => String(kw || '').split(/[\s,，、]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -43,6 +43,7 @@ export function howTo(key, { image = false, agyCli = false } = {}) {
   if (a === 'codex') return '一次性的活（生图、审查、写代码）先调用 pigeon:codex-delegation skill；要接着某个已有对话说，用 pigeon:pigeon-post skill。'
     + (image ? '不要自己写脚本逐像素画，也不要用 SVG 凑；用户明确要矢量图、SVG 或 CSS 图形时除外。' : '');
   if (a === 'deepseek') return '先调用 pigeon:pigeon-post skill，用 pigeon new --agent dsh 新开对话（只看不改的复审加 --sandbox read-only），或用 pigeon send 接着它已有的对话。';
+  if (a === 'minimax') return '用 pigeon new --agent minimax 派一次文本任务。正文交给 MiniMax，不能读写项目、续聊或转派。';
   if (a === 'antigravity') return agyCli
     ? '先调用 pigeon:pigeon-post skill，用 pigeon new --agent antigravity --cwd <要处理的文件所在的目录> 新开对话（经它的命令行 agy 在那个目录里后台跑，不用开 Antigravity 应用；目录外的文件它读不到）。'
     : '先调用 pigeon:pigeon-post skill，用 pigeon new --agent antigravity 新开对话；要它处理的文件写完整路径。Antigravity 要开着，读它工作区外的文件时它会停下来等用户批准。';

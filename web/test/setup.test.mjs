@@ -37,7 +37,16 @@ test('Claude Code 插件只在本机有 Claude Code 时算，Codex 登录只在 
   assert.deepEqual(ids(setupStatus(st)), ['node', 'claude']);
   assert.ok(!setupStatus(st).opt.some(o => o.id === 'hooks'), '没有 Codex 也就没有 Codex 回调那一项');
   st.CONN[st.home] = st.CONN[st.home].filter(c => c.a !== 'claude');
-  assert.deepEqual(ids(setupStatus(st)), ['node']);
+  assert.deepEqual(ids(setupStatus(st)), ['node', 'lead'], '已移除的 Claude 不能算可用指挥');
+});
+
+test('接入检查不会把禁用的同名 MCP 或此前握手当成可用指挥', () => {
+  const st = createMock(NOW);
+  st.lead = { kind: 'agent', agent: 'codex', dev: st.home };
+  st.CONN[st.home].find(c => c.a === 'codex').out = 'nope';
+  st.AGS = { list: [{ added: {}, seen: { at: 20 }, places: [{ st: { present: true, configured: false } }] }] };
+  assert.ok(ids(setupStatus(st)).includes('lead'));
+  assert.equal(setupStatus(st).opt.find(o => o.id === 'mcp').ok, false);
 });
 
 test('没选指挥（只有你自己）算一步没做', () => {

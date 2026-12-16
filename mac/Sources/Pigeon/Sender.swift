@@ -94,11 +94,10 @@ enum Runner {
 extension Hub {
     static let sendTimeout: TimeInterval = 300
     static let refreshTimeout: TimeInterval = 180
-    static let maxRemembered = 200
     /// 能收活的 agent（线上的名字）
-    static let receivers: Set<String> = ["codex", "deepseek", "antigravity"]
+    static let receivers: Set<String> = ["codex", "deepseek", "antigravity", "minimax"]
 
-    /// 子进程的环境：去掉 CLAUDE_CODE_SESSION_ID（这样发件人是 you），端口和数据目录照本应用的，补上 GUI 应用缺的 PATH
+    /// 子进程的端口和数据目录照本应用的，补上 GUI 应用缺的 PATH
     func childEnvironment(nodePath: String) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["CLAUDE_CODE_SESSION_ID"] = nil
@@ -118,6 +117,19 @@ extension Hub {
         return env
     }
 
+    /// 只有应用主动派活、重发时才替换身份。不要把启动应用的终端所属对话、MCP 权限或上游任务带过去。
+    private func sendEnvironment(nodePath: String) -> [String: String] {
+        var env = childEnvironment(nodePath: nodePath)
+        for key in env.keys where key.hasPrefix("PIGEON_FROM_") { env[key] = nil }
+        for key in ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "PIGEON_WORKER_AGENT", "PIGEON_VIA_MCP", "PIGEON_SEND_ID",
+                    "PIGEON_TASK_ID", "PIGEON_BAND", "PIGEON_CHAIN", "PIGEON_PARENT_ID",
+                    "PIGEON_COUNT", "PIGEON_REPLY_TO", "PIGEON_RETRY_OF"] {
+            env[key] = nil
+        }
+        env["PIGEON_FROM_AGENT"] = "you"
+        return env
+    }
+
     private func scriptsDir() -> URL? { pluginScriptsOverride ?? PluginScripts.locate() }
 
     private func bodyObject(_ body: Data) -> [String: Any]? {
@@ -128,16 +140,32 @@ extension Hub {
         (status, Self.jsonData(["ok": false, "error": message]))
     }
 
+    /// 插件存下的派活原文（`pigeon resend` 用）：消息在 `bodies/<编号>.order.json`，run 在 `runs/<编号>.order.json`
+    static func orderURL(_ id: String) -> URL? {
+        let range = NSRange(id.startIndex..., in: id)
+        if runIdPattern.firstMatch(in: id, range: range) != nil { return Paths.runsDir.appendingPathComponent("\(id).order.json") }
+        if id.count == 12, id.hasPrefix("b-"), bandPattern.firstMatch(in: id, range: range) != nil {
+            return Paths.dataDir.appendingPathComponent("bodies/\(id).order.json")
+        }
+        return nil
+    }
+    /// 有派活原文的才能重发：命令行派的、run 派的、应用重启以前派的都算
+    static func hasOrder(_ id: String) -> Bool {
+        guard let url = orderURL(id), let a = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
+        return a[.type] as? FileAttributeType == .typeRegular
+    }
+
     /// 在 queue 上调用。`completion` 在 queue 上执行，参数是状态码和回应正文。
     func performSend(_ body: Data, completion: @escaping @Sendable (Int, Data) -> Void) {
-        guard var req = bodyObject(body) else { return completion(400, fail(400, "请求体必须是 JSON 对象").1) }
+        guard let req = bodyObject(body) else { return completion(400, fail(400, "请求体必须是 JSON 对象").1) }
         let retryOf = req["retry_of"] as? String ?? ""
         if !retryOf.isEmpty {
-            // 重发：原文只在内存里，界面不会再传
-            guard let old = sentBodies[retryOf], let saved = bodyObject(old) else {
-                return completion(400, fail(400, tr("send.err.noOriginal")).1)
-            }
-            for (k, v) in saved where (req[k] == nil || (req[k] as? String)?.isEmpty == true) { req[k] = v }
+            // 重发：原文从插件存下的派活原文里读（pigeon resend），界面不再传，应用也不在内存里留
+            guard Self.orderURL(retryOf) != nil, !retryOf.hasPrefix("pg-") else { return completion(400, fail(400, tr("send.err.badBand")).1) }
+            guard Self.hasOrder(retryOf) else { return completion(400, fail(400, tr("send.err.noOriginal")).1) }
+            guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
+            guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
+            return launchSend(node: node, arguments: [scripts.appendingPathComponent("pigeon.mjs").path, "resend", retryOf, "--json"], stdin: nil, completion: completion)
         }
         let to = req["to"] as? [String: Any] ?? [:]
         let agent = to["agent"] as? String ?? ""
@@ -151,6 +179,9 @@ extension Hub {
         }
         guard agent == "codex" || loft == "local" else {
             return completion(400, fail(400, tr("send.err.localOnly", ["name": Self.agentLabel(agent)])).1)
+        }
+        if agent == "minimax", !session.isEmpty {
+            return completion(400, fail(400, tr("agents.minimax.blurb")).1)
         }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return completion(400, fail(400, tr("send.err.empty")).1) }
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
@@ -171,30 +202,25 @@ extension Hub {
             args += ["send", "--to=\(session)@\(loft)"]
         }
         if let reason = (req["why"] as? [String: Any])?["reason"] as? String, !reason.isEmpty { args += ["--reason=\(reason)"] }
-        if !retryOf.isEmpty { args += ["--retry-of=\(retryOf)"] }
         args += ["--stdin", "--json"]
+        launchSend(node: node, arguments: args, stdin: Data(text.utf8), completion: completion)
+    }
 
-        // 留给重发用的：去掉 retry_of，正文原样留在内存里
-        var remembered = req
-        remembered["retry_of"] = nil
-        let rememberData = Self.jsonData(remembered)
+    /// 跑发送的命令（send、new、resend）。原文由插件存到派活原文里，重发时从那里读，应用不再自己留
+    private func launchSend(node: String, arguments: [String], stdin: Data?, completion: @escaping @Sendable (Int, Data) -> Void) {
         // 子进程去问 /api/ask 时带回这个号，见 sendAsked
         let sendID = UUID().uuidString
-        let env = childEnvironment(nodePath: node).merging(["PIGEON_SEND_ID": sendID]) { _, new in new }
-        let arguments = args
-        pendingSends[sendID] = (completion, rememberData)
-        let stdin = Data(text.utf8)
+        let env = sendEnvironment(nodePath: node).merging(["PIGEON_SEND_ID": sendID]) { _, new in new }
+        pendingSends[sendID] = completion
         let queue = self.queue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let r = Runner.run(executable: node, arguments: arguments, stdin: stdin, environment: env,
                                cwd: Paths.home, timeout: Self.sendTimeout)
             let (status, out) = Self.interpretSend(r)
-            let band = (try? JSONSerialization.jsonObject(with: out) as? [String: Any])?["band"] as? String ?? ""
             queue.async { [weak self] in
                 guard let self else { return }
-                if !band.isEmpty { self.remember(band: band, body: rememberData) }
                 // 已经在排进等你的一队时回过话了，就不再回第二次；结果看任务的状态
-                if let pending = self.pendingSends.removeValue(forKey: sendID) { pending.completion(status, out) }
+                if let pending = self.pendingSends.removeValue(forKey: sendID) { pending(status, out) }
             }
         }
     }
@@ -202,8 +228,7 @@ extension Hub {
     /// 应用自己派的活走到了“等你确认”：先回界面，不用等你点完。在 queue 上调用。
     func sendAsked(sendID: String, band: String) {
         guard let pending = pendingSends.removeValue(forKey: sendID) else { return }
-        if !band.isEmpty { remember(band: band, body: pending.remembered) }
-        pending.completion(200, Self.jsonData(["ok": true, "band": band, "state": "asking"]))
+        pending(200, Self.jsonData(["ok": true, "band": band, "state": "asking"]))
     }
 
     /// 命令行 `--json` 的最后一行 JSON → 回应。没有 JSON 时用退出码和错误输出说明。
@@ -213,18 +238,14 @@ extension Hub {
         for line in lines {
             guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
             var out: [String: Any] = [:]
-            for k in ["band", "state", "reason", "error", "paused"] { if let v = obj[k] { out[k] = v } }
+            for k in ["band", "state", "reason", "error", "paused", "from", "to", "chain", "parent_id", "count", "reply_to", "retry_of"] {
+                if let v = obj[k] { out[k] = v }
+            }
             out["ok"] = (obj["ok"] as? Bool) ?? (r.status == 0)
             return (200, jsonData(out))
         }
         let err = r.stderrText.split(whereSeparator: \.isNewline).last.map { String($0.prefix(200)) } ?? ""
         return (200, jsonData(["ok": false, "error": err.isEmpty ? tr("send.err.exit", ["code": "\(r.status)"]) : err]))
-    }
-
-    private func remember(band: String, body: Data) {
-        if sentBodies[band] == nil { sentOrder.append(band) }
-        sentBodies[band] = body
-        while sentOrder.count > Self.maxRemembered { sentBodies[sentOrder.removeFirst()] = nil }
     }
 
     static func agentLabel(_ agent: String) -> String {
@@ -327,6 +348,41 @@ extension Hub {
         }
     }
 
+    // MARK: 停下、重发（pigeon stop / pigeon resend）
+
+    /// `POST /api/notes/<编号>/stop`、`POST /api/runs/<编号>/stop`：交给插件的 `pigeon stop <编号> --json`（它停整个进程组、记成已停止、
+    /// 放掉并发位、上报）。退出码 0 回 200；没有这件 404；已经结束了、别的失败 409；编号不对 400
+    func performStop(id: String, completion: @escaping @Sendable (Int, Data) -> Void) {
+        guard Self.orderURL(id) != nil else { return completion(400, fail(400, tr("send.err.badBand")).1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
+        let env = childEnvironment(nodePath: node), queue = self.queue
+        let full = [scripts.appendingPathComponent("pigeon.mjs").path, "stop", id, "--json"]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: 30)
+            let (original, out) = Self.interpretRelay(r)
+            let missing = original == 409 && (try? JSONSerialization.jsonObject(with: out) as? [String: Any])?["code"] as? String == "not_found"
+            let status = missing ? 404 : original
+            queue.async { completion(status, out) }
+        }
+    }
+
+    /// `POST /api/runs/<编号>/resend`：照存下的派活原文在后台再派一次（`pigeon resend <编号> --background --json`），
+    /// 马上回 `{ ok, id: 新编号, retry_of }`，活照常在后台做、照常上报。没有原文 400
+    func performRunResend(id: String, completion: @escaping @Sendable (Int, Data) -> Void) {
+        guard Self.isRunID(id) else { return completion(400, fail(400, tr("send.err.badBand")).1) }
+        guard Self.hasOrder(id) else { return completion(400, fail(400, tr("send.err.noOriginal")).1) }
+        guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
+        guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
+        let env = sendEnvironment(nodePath: node), queue = self.queue
+        let full = [scripts.appendingPathComponent("pigeon.mjs").path, "resend", id, "--background", "--json"]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: 30)
+            let (status, out) = Self.interpretRelay(r)
+            queue.async { completion(status, out) }
+        }
+    }
+
     // MARK: 一张纸条的全文
 
     static let bandPattern = try! NSRegularExpression(pattern: #"^[a-z]-[0-9a-f]{6,16}$"#)
@@ -420,7 +476,7 @@ extension Hub {
             let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env,
                                cwd: Paths.home, timeout: Self.relayTimeout)
             let (status, out) = Self.interpretRelay(r)
-            queue.async {
+            queue.async { [weak self] in
                 completion(status, out)
                 // 换了中继站，对话列表里哪条标成中继站跟着变
                 if changes && status == 200 { self?.scheduleLoftsPush() }

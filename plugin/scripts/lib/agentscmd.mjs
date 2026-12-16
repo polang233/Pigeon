@@ -14,6 +14,9 @@ const out = (args, obj, text) => { if (args.json) console.log(JSON.stringify(obj
 const csv = v => (typeof v === 'string' && v.trim() ? v.split(',').map(s => s.trim()).filter(Boolean) : []);
 const when = at => { const d = new Date(at); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 const by = () => process.env.PIGEON_CHANGE_BY || 'cli';
+const loginLabel = a => a?.login ? t('agents.login.label') + ' ' + t(`agents.login.${a.login}`) : '';
+const configLabel = s => t(s.error ? 'cli.agents.list.unreadable' : s.configured ? 'cli.agents.list.present'
+  : s.disabled ? 'cli.agents.list.disabled' : s.present ? 'cli.agents.list.invalid' : 'cli.agents.list.absent');
 
 function showDiff(before, after) {
   return hunks(lineDiff(before, after)).map(d => (d.t === '…' ? '  …' : `${d.t} ${d.s}`)).join('\n');
@@ -48,14 +51,18 @@ async function showAgent(rawId, args) {
   const item = r.agents.find(a => a.id === cid) || r.custom.find(c => c.id === cid) || null;
   const raw = readSettingsFile().raw || {};
   const leads = leadsFromSettings(raw);
-  const isLead = leads.some(l => l.agent === cid);
+  const isLead = item?.receive !== 'text' && leads.some(l => l.agent === cid);
   const tr = transportOf(cid, raw);
   const storage = storageSnapshot(raw);
   const name = item?.name || familyOf(cid)?.name || cid;
-  const obj = { ok: true, agent: cid, name, added: !!item?.added, detected: !!item?.detected, isLead, transport: tr, storage };
+  const obj = { ok: true, agent: cid, name, added: !!item?.added, detected: !!item?.detected, isLead, transport: tr, storage,
+    ...(item?.login ? { login: item.login } : {}), status: item?.status || {}, seen: item?.seen || null };
   return out(args, obj, () => {
     const statusParts = [t(obj.added ? 'cli.agents.show.added' : 'cli.agents.show.notAdded')];
     if (isLead) statusParts.push(t('cli.agents.show.lead'));
+    if (item?.login) statusParts.push(loginLabel(item));
+    for (const [p, s] of Object.entries(obj.status)) if (s.kind !== 'manual') statusParts.push(`${p}: ${configLabel(s)}`);
+    if (obj.seen) statusParts.push(t('cli.agents.list.seen', { when: when(obj.seen.at), client: obj.seen.clientName || t('cli.agents.noClientName') }));
     const lines = [
       t('cli.agents.show.header', { name, id: cid }),
       t('cli.agents.show.status', { status: statusParts.join(t('common.listSep')) }),
@@ -79,7 +86,7 @@ export async function agentsCmd(args) {
       return out(args, r, () => {
         const lines = [t('cli.agents.list.header')];
         for (const a of r.agents) {
-          const st = Object.entries(a.status).filter(([, s]) => s.kind !== 'manual').map(([p, s]) => `${p}:${t(s.error ? 'cli.agents.list.unreadable' : s.present ? 'cli.agents.list.present' : 'cli.agents.list.absent')}`).join(' ');
+          const st = loginLabel(a) || Object.entries(a.status).filter(([, s]) => s.kind !== 'manual').map(([p, s]) => `${p}:${configLabel(s)}`).join(' ');
           lines.push(`${a.added ? '*' : ' '}${a.detected ? '·' : ' '} ${a.id.padEnd(12)} ${a.name}${st ? '  ' + st : ''}${a.seen ? '  ' + t('cli.agents.list.seen', { when: when(a.seen.at), client: a.seen.clientName || t('cli.agents.noClientName') }) : ''}`);
         }
         for (const c of r.custom) lines.push(`*  ${c.id.padEnd(12)} ${t('cli.agents.list.custom', { name: c.name })}`);
@@ -93,6 +100,7 @@ export async function agentsCmd(args) {
       return out(args, r, () => {
         if (!r.ok) return r.error;
         const lines = [t('cli.agents.plan.header', { name: r.name || r.agent })];
+        if (r.agent === 'minimax') lines.push(t('agents.minimax.blurb'));
         for (const f of r.files) {
           if (f.error) { lines.push(`\n✗ ${t('cli.agents.fileError', { file: f.file, error: f.error })}`); continue; }
           lines.push(`\n${f.file}${f.exists ? '' : t('cli.agents.plan.new')}${f.same ? t('cli.agents.plan.same') : ''}`);
@@ -123,6 +131,7 @@ export async function agentsCmd(args) {
     case 'test': {
       if (!id) { console.error(t('cli.agents.usage.test')); return 64; }
       const cid = canonId(id) || (isCustomId(id) ? id : '');
+      if (cid === 'minimax') return out(args, { ok: false, agent: cid, error: t('conn.how.minimax.out') }, () => t('conn.how.minimax.out'));
       const r = await probe(cid || id), seen = readSeen()[cid] || null;
       const res = { ...r, agent: cid, seen };
       return out(args, res, () => [r.ok ? `✓ ${t('cli.agents.test.ok', { n: (r.tools || []).length })}` : `✗ ${r.error}`,
@@ -132,6 +141,7 @@ export async function agentsCmd(args) {
       // pigeon agents set <id> --send ask|yes|no --read off|masked
       const cid = canonId(id) || (isCustomId(id) ? id : '');
       if (!cid) { console.error(t('cli.agents.usage.set')); return 64; }
+      if (cid === 'minimax') return out(args, { ok: false, agent: cid, error: t('conn.how.minimax.out') }, () => t('conn.how.minimax.out'));
       const r = await patchSettings(s => { s.agents = s.agents || {}; const a = (s.agents[cid] = s.agents[cid] || {}); a.mcp = { ...(a.mcp || {}), ...(args.send ? { send: args.send } : {}), ...(args.read ? { read: args.read } : {}) }; });
       return out(args, r, () => (r.ok ? t('cli.agents.set.done') : r.error));
     }

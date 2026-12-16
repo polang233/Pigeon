@@ -13,31 +13,18 @@
 - **看对话在做什么**：指挥台显示每个对话此刻在干活、在等你、空闲还是出错，包括本机 Claude Code 的对话和它的子代理；也能统计各 agent 今天和近 7 天的 token 用量（只读本机的对话记录）。
 - **全部暂停**：一键让 Pigeon 先不发出任何消息，继续后再发出。
 
-## 和同类工具有什么不同
+## Pigeon 和 magpie 可以一起用
 
-已经有几类工具和 Pigeon 沾边：[clawd-on-desk](https://github.com/rullerzhou-afk/clawd-on-desk) 这类桌宠盯着各个 agent 的状态，[agent-hud-open](https://agenthud.app/) 在刘海上显示进展、就地批准，[magpie](https://usemagpie.ai/) 帮各个 agent 切换模型。它们的重点是"看"和"管"，Pigeon 的重点是让 agent 之间真的能派活、传话，而且能跨电脑，同时你拦得住。
+Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到谁把活交给了谁、哪些分支还没回信、哪里要放行。跨电脑派活走 Codex 的远程连接。
 
-| | clawd-on-desk | agent-hud-open | magpie | Pigeon |
-|---|---|---|---|---|
-| 看各个 agent 在做什么 | 能 | 能 | — | 能 |
-| agent 之间派活、取回信 | 不能 | 能互发消息，只在同一台电脑上 | 不能 | 能：发出去，等对方做完，把回信取回来 |
-| 跨电脑 | 经 SSH 看远程 agent 的状态和权限请求 | 收费的 Remote，用手机、手表查看和回复 | — | 消息经 Codex 已连接的远程设备发到另一台电脑，那台电脑不用装 Pigeon |
-| 发出去之前拦得住 | 工具要你批准时弹卡片 | 就地批准 | — | 跨电脑的消息先在 Pigeon 的面板里问你，点放行才发；agent 之间连续来回有上限 |
-| 换模型 | — | — | 能 | — |
-
-具体来说：
-
-- **agent 之间真的能派活。** 一个 agent 写消息给另一个，可以接着已有的对话，也可以新开一个；Pigeon 一直跟着，等对方这一轮结束，把回信取回来给发信的一方。别的工具大多只把状态显示给你看。
-- **跨电脑借用 Codex 自己的远程连接。** 远程那台电脑只要在 Codex 里连好，不用装 Pigeon、不用开 SSH。代价是要在本机建一条中继站对话、每次消耗一些 token，见下文"跨电脑：设置中继站"。
-- **你始终拦得住。** 往别的电脑发之前一定先问你，不点"放行"就不发（可以"拦下"，也可以先"打码后放行"：消息里像密钥的字符串会换成占位符）；每条消息记着在链上传了几次，超过往返上限就拒发，防止 agent 之间无限来回；任务记录只存编号、双方、状态和一小段预览，不存正文。
-- **看得见谁在给谁派活。** 每条消息从哪来、到哪去、走到哪一步，都能在应用里看到，不只是"某个 agent 在忙"。
+[magpie 的工具库](https://usemagpie.ai/docs/library)也提供本机 Mailbox，供不同 agent 留言和等回复。Pigeon 可以直接读取本机 magpie 提供的模型、分组和[额度](https://usemagpie.ai/docs/quota)，不需要另外安装桥接插件。模型可用和某个客户端能接活是两件事。
 
 ## 第一版做到的范围
 
 细节见 [CONTRACT.md](CONTRACT.md) 的"第一版真的能做的"。
 
 - 指挥：本机的 Claude Code，也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）；可以同时选好几个，一个都不选时由你在 Pigeon 里直接派。
-- 接活：本机和远程电脑上的 Codex，以及本机的 DeepSeek Harness 和 Antigravity。
+- 接活方包括本机和远程的 Codex、本机的 DeepSeek Harness 和 Antigravity。MiniMax CLI 在本机接一次文本请求。
 - 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
 - 添加设备只有"Codex 应用内"（经中继站重读远程电脑）；经 SSH、经 magpie 添加设备还处于预览置灰状态。
 - Cursor、Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用经统一 MCP 接进来，能当指挥、往外派活；Pigeon 还不能把活送进它们。其中 Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用只照公开说明写了配置位置，还没在真机上试过。
@@ -191,6 +178,18 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 
 转发脚本 `plugin/scripts/forward.sh` 在后台发送，最多等 1 秒；Pigeon 没开时静默失败，不影响 Claude Code。
 
+## 核对发件人和看接力
+
+接入页里“已添加”表示已列入清单。“MCP 配置”检查命令入口、启用状态和客户端身份。“入口自测”由 Pigeon 自己握手，只说明服务能启动。新开一条客户端对话并调用 `pigeon_whoami`，才能核对这条对话实际用的身份、指挥和权限。上次客户端握手是历史记录。
+
+在终端或 agent 的命令行工具里运行 `pigeon whoami`。没有全局命令时，可在仓库里运行 `node plugin/scripts/pigeon.mjs whoami`。它显示当前调用者、指挥、默认派活权限和本机 MCP 配置。应用里手动发起或重发记作 Pigeon。从带会话编号的 Codex 命令行发起记作 Codex。使用什么模型由客户端决定。
+
+频道里切到“时间线”，每条线代表一个 agent。Claude 把活交给 Codex 后，Codex 可以把其中的设计部分交给 Antigravity。设计结果先回 Codex，再由 Codex 汇总给 Claude。点击任务可看详情。任务完成代表收到了回复，仍需发起方验收结果。
+
+- 后台任务保留了上游环境时会自动关联。客户端没带环境时，转派用 `pigeon_new` 或 `pigeon_send` 的 `parent_id`，命令行用 `--parent-id <收到的编号>`。独立新任务留空。
+- 直接回复或交棒用 `reply_to`，命令行用 `--reply-to`。同一件事重发用 `pigeon resend <编号>`。只按实际记录连线，不按时间猜测。
+- `pigeon stop <编号>` 可停止 Pigeon 启动并管理的本机任务。已交给 Codex 队列或远程服务的请求可能仍在执行，按返回提示到对应客户端处理。重发会创建一件新任务。
+
 ## 发消息
 
 命令入口是 `plugin/scripts/pigeon.mjs`。下面用 `pigeon` 代指它，实际输入时写成 `<仓库目录>/plugin/scripts/pigeon.mjs`，也可以把它链接到 `PATH` 里。装了插件后，Claude 会自己调用这些命令，你一般不用手敲。
@@ -261,6 +260,16 @@ pigeon log -n 20
 - **放在哪。** 默认在 `~/.config/pigeon`（设了 `XDG_CONFIG_HOME` 就在 `$XDG_CONFIG_HOME/pigeon`）。以前在 `~/.pigeon` 的，升级后第一次运行自动搬过来，别的应用配置里指着旧位置的路径一并改好。想放到别的盘：接入页“会在哪留下文件”里填目录一步搬过去，或者 `pigeon data move <目录>`；搬回默认是 `pigeon data use-default`。有活在路上时不搬。
 - **发件人。** 在 Claude Code 里运行时发件人记为 `claude`，否则是 `you`（应用里你自己派活也是 `you`）。
 - **记理由。** `pigeon send`、`new`、`run` 可以加 `--reason "<一句理由>"`，记下为什么交给它；消息的 `why.kind` 会标成按规则、额度改派、指挥改判或指挥判断。
+
+## MiniMax 单次文本
+
+先在本机安装并登录 [MiniMax CLI](https://platform.minimax.cn/docs/m-plan/minimax-cli)，再到“接入 → 添加 agent”选择 MiniMax。可在频道中 @ MiniMax，或使用下面的命令。
+
+```bash
+printf '%s' '将这段更新说明压缩到两行。……' | pigeon new --agent minimax --title "精简文案" --stdin
+```
+
+`mmx text chat` 会把这一次的文字发给 MiniMax，可能消耗额度。项目路径只用于归入频道，不附带本地文件、工具或历史对话。这个接法不支持指挥、续聊、转派或语音合成。接入页只显示本机检测到的登录状态，服务端是否接受请求以任务结果为准。
 
 ## DeepSeek Harness 和 Antigravity
 
@@ -395,7 +404,7 @@ pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-f
 
 ## 接入别的 agent（MCP）
 
-除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`），任何支持 MCP 的 agent 接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
+除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`），支持本机 stdio MCP 的客户端接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
 
 在 Pigeon 的**接入**页点“添加 agent”，挑一家：Codex、Antigravity、Cursor、Gemini CLI、Windsurf、VS Code 里的 GitHub Copilot、Cline、Claude 桌面应用（Claude Code 装插件；DeepSeek Harness 由 Pigeon 用它的命令行派活，启动时自动带上 Pigeon MCP，它干活时也能往外派；只有想在它桌面应用里你自己开的对话里用，才要把给出的命令加进它的 MCP 设置）。Pigeon 先给你看会改哪个文件、加哪几行，确认了才写，只加这一项：
 

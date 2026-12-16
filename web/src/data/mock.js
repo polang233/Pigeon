@@ -67,6 +67,8 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
     { id: 's7', cwd: 'F:\\Code\\pigeon', agent: 'codex', dev: 'win', title: t('sample.s.s7.title'), state: 'idle', model: 'GPT-5.5', think: 'low', note: t('sample.s.s7.note') },
     { id: 's8', cwd: 'F:\\Code\\pigeon', agent: 'claude', dev: 'win', via: 'codex', title: t('sample.s.s8.title'), state: 'wait', activity: 'waiting', model: 'Sonnet 5.5', think: 'medium', note: t('sample.s.s8.note') },
     { id: 's9', cwd: 'F:\\Code\\pigeon-installer', agent: 'cursor', dev: 'win', via: 'codex', title: t('sample.s.s9.title'), state: 'error', error: t('sample.s.s9.error'), model: 'Composer 2', think: '', note: t('sample.s.s9.note') },
+    { id: 's-agy-timeline', cwd: '/Users/demo/Code/pigeon', agent: 'antigravity', dev: 'mac', title: t('sample.timeline.redraw'), state: 'done', model: 'gemini-4-neon', think: 'high' },
+    { id: 's-dsh-timeline', cwd: '/Users/demo/Code/pigeon', agent: 'dsh', dev: 'mac', title: t('sample.timeline.failed'), state: 'idle', model: 'DeepSeek V4 Flash', think: 'low' },
     { id: 's1a', agent: 'claude', dev: 'mac', parent: 's1', title: t('sample.s.s1a.title'), state: 'run', activity: 'reading', model: 'Haiku 5.5', think: 'low', note: t('sample.s.s1a.note') },
     { id: 's6a', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6a.title'), state: 'run', activity: 'testing', model: 'GPT-5.5 mini', think: 'low', note: t('sample.s.s6a.note') },
     { id: 's6b', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6b.title'), state: 'done', model: 'GPT-5.5 mini', think: 'low', note: t('sample.s.s6b.note') },
@@ -82,6 +84,10 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
     { id: 't-c0d5', time: '10:40', from: 's2', to: 's5', kind: t('sample.t.tc0d5.kind'), title: t('sample.t.tc0d5.title'), state: 'flying', dur: '0:40' },
     { id: 't-5a2e', time: '10:40', from: 's1', to: 's4', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t5a2e.title'), state: 'queued', dur: '' },
     { id: 't-71ab', time: '10:39', from: 's1', to: 's6', kind: t('sample.t.t71ab.kind'), title: t('sample.t.t71ab.title'), state: 'delivered', dur: '4:02' },
+    { id: 't-tl-failed', time: '10:38', from: 's1', to: 's-dsh-timeline', kind: t('common.assign'), title: t('sample.timeline.failed'), state: 'failed', dur: '2:05', error: t('sample.timeline.error') },
+    { id: 't-tl-return', time: '10:37', from: 's-agy-timeline', to: 's1', kind: '回信', title: t('sample.timeline.return'), state: 'home', chain: 't-tl-first', reply_to: 't-tl-relay', dur: '0:02' },
+    { id: 't-tl-relay', time: '10:36', from: 's2', to: 's-agy-timeline', kind: t('common.assign'), title: t('sample.timeline.redraw'), state: 'home', chain: 't-tl-first', reply_to: 't-tl-first', dur: '0:44' },
+    { id: 't-tl-first', time: '10:35', from: 's1', to: 's2', kind: t('common.assign'), title: t('sample.timeline.draft'), state: 'home', chain: 't-tl-first', dur: '0:18', reply: t('sample.timeline.handoff') },
     // 交给 Codex 的生图活（经 pigeon run）：out 是产出，见 core/outputs.js。一件已经复制进项目；一件只留在 Pigeon 里（还没复制）
     { id: 't-7e3a', time: '10:38', from: 's1', to: 's3', kind: t('sample.t.t7e3a.kind'), title: t('sample.t.t7e3a.title'), state: 'home', dur: '1:46', reply: t('sample.t.t7e3a.reply'), via: 'run',
       out: { files: [`${PROJ}/empty-state-1.png`, `${PROJ}/empty-state-2.png`], outputs: [`${BOX}/pg-mx7e3a01/empty-state-1.png`, `${BOX}/pg-mx7e3a01/empty-state-2.png`],
@@ -91,10 +97,12 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
     { id: 't-2c9f', time: '10:33', from: 's1', to: 's3', kind: t('sample.t.t7e3a.kind'), title: t('sample.t.t2c9f.title'), state: 'home', dur: '3:12', reply: t('sample.t.t2c9f.reply'), via: 'run',
       out: (d => ({ files: SPRITES.map(f => `${d}/${f}`), outputs: SPRITES.map(f => `${d}/${f}`), copied: [], raw: [], dir: d }))(`${BOX}/pg-mx2c9f02`) },
     { id: 't-5c11', time: '10:30', from: 's1', to: 's3', kind: t('sample.t.t5c11.kind'), title: t('sample.t.t5c11.title'), state: 'home', dur: '0:52', reply: t('sample.t.t5c11.reply') },
+    { id: 't-tl-roundtrip', time: '10:24', from: 'you', to: 's1', kind: t('common.assign'), title: t('sample.timeline.plan'), state: 'home', dur: '0:52', reply: t('sample.timeline.planned') },
     { id: 't-4b90', time: '10:22', from: 's2', to: 's1', kind: '回信', title: t('sample.t.t4b90.title'), state: 'home', dur: '0:04', reply: t('sample.t.t4b90.reply') },
     { id: 't-29e4', time: '09:58', from: 's1', to: 's5', kind: t('sample.t.t29e4.kind'), title: t('sample.t.t29e4.title'), state: 'refused', reason: 'blocked', dur: '' },
     { id: 't-0e12', time: '09:41', from: 's1', to: 's7', kind: t('sample.t.t0e12.kind'), title: t('sample.t.t0e12.title'), state: 'refused', reason: 'timeout', dur: '' },
     { id: 't-9d31', time: '09:20', from: 's1', to: 's9', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t9d31.title'), state: 'lost', dur: '30:00' },
+    { id: 't-tl-earlier', time: '09:10', from: 's1', to: 's3', kind: t('common.assign'), title: t('sample.timeline.earlier'), state: 'lost', dur: '1:30' },
   ];
   // 每件任务的 why（为什么交给它）、ctx（交出去的上下文）、body（跨设备要发的原文）。字段照契约：
   // why.kind：rule 照规则、quota 额度不够改派、override 指挥没照建议、lead 没有规则命中由指挥判断；suggested 是规则建议给谁，reason 是指挥写的一句理由。
@@ -147,7 +155,7 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
   ];
 
   // 频道里你写的留言（只记在频道里，不送给任何 agent），按频道 id 分。seq 决定排在哪两件任务之间：任务从旧到新是 1、2、3……
-  const NOTES = { 'p:pigeon': [{ id: 'n-1', seq: 6.5, time: '10:33', text: t('sample.note.n1.text') }] };
+  const NOTES = { 'p:pigeon': [{ id: 'n-1', seq: T.length - T.findIndex(t => t.id === 't-2c9f') + 0.5, time: '10:33', text: t('sample.note.n1.text') }] };
 
   // 同一个 Codex 账号下能找到的其他电脑
   const FOUND = [{ name: 'LIN-MBP16', os: 'mac' }, { name: 'home-ubuntu', os: 'linux' }, { name: 'CHEN-Y9000P2023', os: 'win', added: true }];

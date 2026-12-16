@@ -14,6 +14,8 @@ import { CATALOG, OTHER, familyOf, canonId, isCustomId, customId, expand, tilde,
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
 import { writeTracked, setLegacyFiles, listChanges } from './ledger.mjs';
 import { t, catText } from './i18n.mjs';
+import { mmxBin } from './minimax.mjs';
+import { mmxLogin } from './login.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const wrapperPath = () => path.join(entryDir(), 'pigeon-mcp');
@@ -52,10 +54,10 @@ function hasBin(name) {
   return false;
 }
 const appDirs = () => (process.env.PIGEON_APPS_DIRS ? process.env.PIGEON_APPS_DIRS.split(':') : ['/Applications', path.join(os.homedir(), 'Applications')]);
-export function detect(f) {
+export function detect(f, mmx = f.id === 'minimax' && mmxBin()) {
   const d = f.detect || {}, why = [];
   for (const a of d.apps || []) if (appDirs().some(dir => exists(path.join(dir, a)))) why.push(a);
-  for (const b of d.bins || []) if (hasBin(b)) why.push(t('cli.agents.detect.bin', { bin: b }));
+  for (const b of d.bins || []) if (b === 'mmx' ? mmx : hasBin(b)) why.push(t('cli.agents.detect.bin', { bin: b }));
   for (const p of [...(d.dirs || []), ...(d.files || [])]) if (exists(expand(p))) why.push(tilde(expand(p)));
   return { found: why.length > 0, why };
 }
@@ -95,20 +97,28 @@ function findIn(place, text) {
   }
   return { present: false };
 }
-// present 有没有 pigeon 这一项；ours 是不是指向 Pigeon 的入口；identity 写的是不是这一家
+// present 仅表示同名项存在。配置检查不启动配置里的命令，也不推断客户端是否真的连过。
+function executable(file) {
+  try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
+}
 export function placeStatus(f, place) {
   if (place.kind === 'manual') return { kind: 'manual' };
   const file = expand(place.file);
   try {
     const text = readText(file);
     const r = findIn(place, text);
-    const args = Array.isArray(r.value?.args) ? r.value.args.map(String) : [];
-    const ours = r.present && /pigeon/i.test(String(r.value?.command || '')) ;
-    const ci = args.indexOf('--client');
+    const v = r.value || {}, args = Array.isArray(v.args) ? v.args : [];
+    const ours = r.present && v.command === wrapperPath();
+    const ci = args.indexOf('--client'), pi = args.indexOf('--place');
+    const identity = ci >= 0 && args[ci + 1] === f.id ? f.id : '';
+    const disabled = (v.enabled !== undefined && v.enabled !== true) || (v.disabled !== undefined && v.disabled !== false);
+    const configured = ours && executable(v.command) && !disabled && !v.url && !v.serverUrl &&
+      (v.type === undefined || v.type === 'stdio') && args.length === 4 && !!identity &&
+      ((ci === 0 && pi === 2) || (ci === 2 && pi === 0)) && args[pi + 1] === place.id;
     return { kind: place.kind, file: tilde(file), fileExists: text != null, present: r.present, ours,
-      identity: ci >= 0 ? args[ci + 1] || '' : '', old: r.present && !args.includes('--place') };
+      identity, disabled, configured, old: r.present && pi < 0 };
   } catch (e) {
-    return { kind: place.kind, file: tilde(file), error: t('cli.agents.fileError', { file: tilde(file), error: e.message || e }), ...(e.other ? { other: true } : {}) };
+    return { kind: place.kind, file: tilde(file), configured: false, error: t('cli.agents.fileError', { file: tilde(file), error: e.message || e }), ...(e.other ? { other: true } : {}) };
   }
 }
 
@@ -180,7 +190,8 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
   const p0 = plan(id0, { places, name });
   if (!p0.ok) return p0;
   const id = p0.agent, results = [];
-  if (!p0.custom) {
+  const textOnly = familyOf(id)?.receive === 'text';
+  if (!p0.custom && !textOnly) {
     const f = familyOf(id), wrapper = ensureWrapper();
     for (const fp of p0.files) {
       if (fp.error) { results.push({ place: fp.place, file: fp.file, ok: false, error: fp.error }); continue; }
@@ -208,6 +219,7 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
     // 本来就添加了的（再接一个位置、重新加上）：留着原来的时间，位置合起来
     a.added = a.added ? { ...a.added, places: [...new Set([...(a.added.places || []), ...okPlaces])] } : { at: Date.now(), places: okPlaces, by };
     if (p0.custom) { a.custom = true; a.name = p0.name; }
+    if (textOnly) return;
     const prefs = cleanPrefs({ send, read });
     if (Object.keys(prefs).length) a.mcp = { ...(a.mcp || {}), ...prefs };
   });
@@ -303,13 +315,17 @@ export async function list({ doMigrate = true } = {}) {
   if (doMigrate) { try { await migrate(); } catch {} }
   const { raw } = await loadSettings();
   const A = raw.agents && typeof raw.agents === 'object' ? raw.agents : {};
-  const seen = readSeen(), lead = raw.lead || null, leads = leadsFromSettings(raw);
+  const seen = readSeen(), lead = raw.lead?.agent === 'minimax' ? null : raw.lead || null;
+  const leads = leadsFromSettings(raw);
+  const mmx = mmxBin();
+  const login = await mmxLogin(mmx);
   const prefsOf = id => ({ ...PREFS0, ...cleanPrefs(A[id]?.mcp) });
   const fams = CATALOG.map(f => {
-    const d = detect(f);
+    const d = detect(f, mmx);
     return {
       ...localFamily(f), detected: d.found, detectedBy: d.why,
-      added: A[f.id]?.added || null, prefs: prefsOf(f.id), seen: seen[f.id] || null,
+      added: A[f.id]?.added || null,
+      ...(f.receive === 'text' ? { login, seen: null } : { prefs: prefsOf(f.id), seen: seen[f.id] || null }),
       status: Object.fromEntries(f.places.map(p => [p.id, placeStatus(f, p)])),
     };
   });
@@ -317,11 +333,12 @@ export async function list({ doMigrate = true } = {}) {
     id, name: String(v.name || id.slice(2)), custom: true, color: OTHER.color, letter: String(v.name || id.slice(2)).slice(0, 2),
     receive: 'none', added: v.added, prefs: prefsOf(id), seen: seen[id] || null, places: [], status: {}, snippets: snippets(id),
   }));
-  return { wrapper: wrapperPath(), wrapperOk: exists(wrapperPath()), lead, leads, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
+  return { wrapper: wrapperPath(), wrapperOk: executable(wrapperPath()), lead, leads, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
 }
 
 /* ---------- 试一下：自己当一回 MCP 客户端，经入口脚本握手 ---------- */
 export function probe(id, place = '', { timeoutMs = 15000, wrapper = wrapperPath() } = {}) {
+  if (familyOf(id)?.receive === 'text') return Promise.resolve({ ok: false, error: t('conn.how.minimax.out') });
   return new Promise(resolve => {
     if (!exists(wrapper)) return resolve({ ok: false, error: t('cli.agents.err.noWrapper', { file: tilde(wrapper) }) });
     const args = ['--client', id, ...(place ? ['--place', place] : []), '--probe'];

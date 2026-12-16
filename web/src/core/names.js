@@ -62,12 +62,14 @@ export function allLeadSessions(st) {
   return out;
 }
 // 能不能当指挥：接入页里能发出（out 不是 nope）、开着的 agent
-export const canLead = (st, a, d) => (st.CONN[d] || []).some(c => c.a === a && c.on && c.out !== 'nope');
-export const leadOptions = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] || []).filter(c => c.on && c.out !== 'nope').map(c => `${c.a}@${d}`));
+const leadable = c => c.a !== 'minimax' && c.on && c.out !== 'nope';
+export const canLead = (st, a, d) => (st.CONN[d] || []).some(c => c.a === a && leadable(c));
+export const leadOptions = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] || []).filter(leadable).map(c => `${c.a}@${d}`));
 // 能不能把活交给它：开着、并且能接收（inn 不是 nope）。第一版里本机的 Claude Code 还不能接收
 export const canTake = c => !!c && c.on && c.inn !== 'nope';
 // 照 catalog.mjs 的 receive 决定卡片上写“可接活”还是“只往外派”
 export function canReceiveAgent(a, rows = [], fam = null) {
+  if (fam?.receive === 'text') return fam.detected;
   if (fam && typeof fam.receive === 'string') return fam.receive !== 'none';
   return rows.some(([, c]) => c && c.inn !== 'nope');
 }
@@ -136,6 +138,7 @@ export const askOn = (st, id) => st.RULES2.find(r => r.id === id)?.on !== false;
 // 一个模型分哪几档思考强度。列表里没有的（自己填的模型名，多半是别的电脑上自定义的）不知道分几档，几档都列出来，由对方建对话时校验
 export const ALL_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 export const levelsOf = (st, a, m) => {
+  if (a === 'minimax') return [];
   const hit = (st.MODELS[a] || []).find(x => x[0] === m);
   if (hit) return (hit[1] || '').split(' ').filter(Boolean);
   return m && !m.startsWith('group/') ? ALL_LEVELS : [];

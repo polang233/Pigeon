@@ -79,8 +79,13 @@ function confirmHTML(ad) {
   const f = famOf(fromWire(ad.agent)); if (!f) return '';
   const ps = f.places, many = ps.length > 1;
   const p = ad.plan;
+  const summary = html`<div class="agsum"><span class="g">${brand(f.a)}</span><div><b>${f.name}</b><small class="mut">${blurbOf(f)}</small></div></div>`;
+  if (f.receive === 'text') return html`${summary}
+    <p class="mut">${t('conn.how.minimax.out')}</p>
+    ${f.detected ? loginHTML(f.login) : html`<p class="warn">${t('agents.minimax.missing')}</p>`}
+    ${p && !p.ok ? html`<p class="bad">${p.error}</p>` : ''}`;
   const mcpable = ps.some(x => x.kind !== 'manual') || f.id === 'deepseek';
-  return html`<div class="agsum"><span class="g">${brand(f.a)}</span><div><b>${f.name}</b><small class="mut">${blurbOf(f)}</small></div></div>
+  return html`${summary}
     ${many ? html`<h3>${t('agents.confirm.places')} <small class="mut">${t('agents.confirm.placesNote')}</small></h3>
       <div class="agplaces">${ps.map(x => html`<label class="agplace"><input type="checkbox" data-action="ag-place" data-id="${x.id}" ${ad.places.includes(x.id) ? raw('checked') : ''}><span><b>${placeText(f.id, x.id, '', x.label)}</b><small class="mut">${SURF[x.surface] || ''}${x.file ? html` · <span class="mono">${x.file}</span>` : x.kind === 'manual' ? ` · ${t('agents.manual.chip')}` : ''}</small></span></label>`)}</div>` : ''}
     ${mcpable ? html`<h3>${t('agents.send.title')} <small class="mut">${t('agents.send.note')}</small></h3>${segHTML('ag-send', SEND, ad.send)}` : ''}
@@ -107,14 +112,21 @@ export function addSheetHTML() {
 }
 
 /* ---------- 卡片上：接在哪儿、最近一次连上来、试一下 ---------- */
+export function loginHTML(login) {
+  const state = ['ok', 'expired', 'loggedOut'].includes(login) ? login : 'unknown';
+  return html`<span class="lb">${t('agents.login.label')}</span> <span class="${state === 'ok' ? 'ok' : 'warn'}">${t(`agents.login.${state}`)}</span>`;
+}
+
 // 接法一行行：每个位置写着配置里那一项在不在；手动的给命令
 export function placesHTML(f) {
-  if (!f) return '';
+  if (!f || f.receive === 'text') return '';
   const lb = (text, tip) => html`<span class="lb" ${tip ? html`data-tip="${tip}"` : ''}>${text}</span>`;
   const rows = f.places.filter(p => p.kind !== 'manual' || f.custom).map(p => {
     const s = p.st || {};
     const state = s.error ? html`<span class="bad">${s.error}</span>`
-      : s.present ? html`<span class="ok">${t(s.old ? 'agents.place.presentOld' : 'agents.place.present', { file: p.file })}</span>`
+      : s.configured ? html`<span class="ok">${t('agents.place.present', { file: p.file })}</span>`
+      : s.present ? html`<span class="warn">${t(s.disabled ? 'agents.place.disabled' : s.ours && s.identity && s.old ? 'agents.place.presentOld' : 'agents.place.invalid', { file: p.file })}
+          ${s.ours && s.identity && s.old && !s.disabled ? html`<button class="ghost sm" type="button" data-action="ag-readd" data-id="${f.id}" data-place="${p.id}">${t('agents.place.readd')}</button>` : ''}</span>`
       : (f.added?.places || []).includes(p.id) ? html`<span class="warn">${t('agents.place.gone', { file: p.file })} <button class="ghost sm" type="button" data-action="ag-readd" data-id="${f.id}" data-place="${p.id}">${t('agents.place.readd')}</button></span>`
       : html`<span class="mut">${t('agents.place.none')} <button class="ghost sm" type="button" data-action="ag-readd" data-id="${f.id}" data-place="${p.id}">${t('agents.place.add')}</button></span>`;
     return html`${lb(SURF[p.surface] ? `MCP · ${SURF[p.surface]}` : 'MCP', placeText(f.id, p.id, '', p.label))}${state}`;
@@ -123,18 +135,18 @@ export function placesHTML(f) {
   const seen = f.seen;
   const seenPlace = seen?.place && f.places.length > 1 ? f.places.find(x => x.id === seen.place) : null;
   const fp0 = filePlaces(f)[0];
-  if (seen || mcpPresent(f) || f.custom) rows.push(html`${lb(t('agents.seen.label'), t('agents.seen.tip'))}<span class="${seen ? 'mut' : 'warn'}">${seen ? `${ago(seen.at)} · ${seen.clientName || t('agents.seen.noName')} ${seen.clientVersion || ''}${seen.place && f.places.length > 1 ? ` · ${seenPlace?.label ? placeText(f.id, seenPlace.id, '', seenPlace.label) : seen.place}` : ''}` : (mcpPresent(f) || f.custom ? t('agents.seen.never', { how: fp0?.restart ? placeText(f.id, fp0.id, 'restart', fp0.restart) : t('agents.seen.newSession') }) : t('agents.seen.noMcp'))}</span>`);
+  if (seen || fp0 || f.custom) rows.push(html`${lb(t('agents.seen.label'), t('agents.seen.tip'))}<span class="${seen ? 'mut' : 'warn'}">${seen ? `${ago(seen.at)} · ${seen.clientName || t('agents.seen.noName')} ${seen.clientVersion || ''}${seen.place && f.places.length > 1 ? ` · ${seenPlace?.label ? placeText(f.id, seenPlace.id, '', seenPlace.label) : seen.place}` : ''}` : (mcpPresent(f) || f.custom ? t('agents.seen.never', { how: fp0?.restart ? placeText(f.id, fp0.id, 'restart', fp0.restart) : t('agents.seen.newSession') }) : t('agents.seen.noMcp'))}</span>`);
   const tr = (ui.conn.test || {})[f.id];
-  if (tr) rows.push(html`${lb(t('agents.test.label'))}<span class="${tr.busy ? 'mut' : tr.ok ? 'ok' : 'bad'}" role="status">${tr.busy ? t('agents.test.busy') : tr.ok ? `${t('agents.test.ok', { n: (tr.tools || []).length })}${tr.seen ? t('agents.test.seen', { when: ago(tr.seen.at), name: tr.seen.clientName || t('agents.seen.noName') }) : t('agents.test.never')}` : tr.error}</span>`);
+  if (tr) rows.push(html`${lb(t('agents.test.label'))}<span class="${tr.busy ? 'mut' : tr.ok ? 'ok' : 'bad'}" role="status">${tr.busy ? t('agents.test.busy') : tr.ok ? t('agents.test.ok', { n: (tr.tools || []).length }) : tr.error}</span>`);
   return rows;
 }
 
 // 卡片右上角：试一下、看改动、移除
 export function cardActionsHTML(f) {
   if (!f) return '';
-  const canTest = mcpPresent(f) || f.custom;
+  const canTest = f.receive !== 'text' && (mcpPresent(f) || f.custom);
   return html`${canTest ? html`<button type="button" class="chip2" data-action="ag-test" data-id="${f.id}" data-tip="${t('agents.test.tip')}">${icon('plug')}<span>${t('agents.test.label')}</span></button>` : ''}
-    ${f.custom ? '' : html`<button type="button" class="chip2" data-action="chg-of" data-id="${f.id}" data-tip="${t('agents.changes.tip')}">${icon('undo')}<span>${t('agents.changes.btn')}</span></button>`}
+    ${f.custom || f.receive === 'text' ? '' : html`<button type="button" class="chip2" data-action="chg-of" data-id="${f.id}" data-tip="${t('agents.changes.tip')}">${icon('undo')}<span>${t('agents.changes.btn')}</span></button>`}
     <button type="button" class="ghost icon" data-action="ag-rm" data-id="${f.id}" data-tip="${t('agents.remove.tip')}">${icon('trash')}</button>`;
 }
 export function removeAskHTML(f) {
@@ -147,7 +159,7 @@ export function removeAskHTML(f) {
 
 // 更多设置里的一块：能不能派活、能不能读别家的对话、是不是指挥
 export function prefsHTML(f) {
-  if (!f) return '';
+  if (!f || f.receive === 'text') return '';
   const lb = (text, tip) => html`<span class="lb" data-tip="${tip}">${text}</span>`;
   const on = isLead(st, f.a, st.home), can = on || canLead(st, f.a, st.home);
   return html`<h4>${t('agents.prefs.title')}</h4>
@@ -227,7 +239,7 @@ export function initAgents(s) {
       const ad = ui.conn.add; if (!ad?.plan?.ok) return;
       set({ busy: true, err: '' });
       try {
-        const r = await Promise.resolve(store.addAgent({ agent: ad.agent, places: ad.places, send: ad.send, ...(ad.agent === 'other' ? { name: ad.name } : {}) }));
+        const r = await Promise.resolve(store.addAgent({ agent: ad.agent, places: ad.places, ...(ad.agent === 'minimax' ? {} : { send: ad.send }), ...(ad.agent === 'other' ? { name: ad.name } : {}) }));
         if (!r || r.ok === false) { set({ busy: false, err: r?.error || t('agents.add.failed') }); return; }
         ui.conn.add = null; store.emit('ui.conn.add');
         const a = fromWire(r.agent), f = famOf(a);
@@ -235,7 +247,7 @@ export function initAgents(s) {
         toast(bad.length ? t('agents.add.partial', { name: f?.name || a, n: bad.length, error: bad[0].error }) : t(live() ? 'agents.add.done' : 'agents.add.doneDemo', { name: f?.name || a }));
         // 添加成功：展开卡片和更多设置，滚过去
         store.toggleConnAg?.(a, true);
-        ui.conn.ap = a; store.emit('ui.conn.mp');
+        ui.conn.ap = f?.receive === 'text' ? '' : a; store.emit('ui.conn.mp');
         setTimeout(() => document.getElementById(`ag-${a}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
       } catch (e) { set({ busy: false, err: e.message || String(e) }); }
     },

@@ -228,12 +228,61 @@ import Testing
         #expect(json(got.value[0])["state"] as? String == "queue" && json(got.value[0])["demo"] as? Bool == true)
     }
 
-    @Test func detectHasDeepseek() async throws {
+    @Test func detectLocalReceivers() async throws {
         TestEnv.prepare()
+        let mmx = TestEnv.root.appendingPathComponent(".local/bin/mmx")
+        try FileManager.default.createDirectory(at: mmx.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/sh\ntouch \"$HOME/mmx-invoked\"\n".write(to: mmx, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mmx.path)
+        defer { try? FileManager.default.removeItem(at: mmx) }
+        let settings: [String: Any] = ["leads": [["agent": "minimax"], ["agent": "codex"]], "connect": ["v": 1],
+                                       "agents": ["codex": ["added": ["at": 1]], "deepseek": ["added": NSNull()]],
+                                       "dispatch": ["rules": [["id": "text", "kw": "翻译", "when": "翻译", "to": "minimax@local"]]]]
+        try Settings.save(jsonBytes(settings))
         let hub = try await Client.startHub(port: 47419)
         defer { hub.stop() }
-        let (_, data) = try await Client(port: 47419).get("/api/detect")
+        let c = Client(port: 47419)
+        let (_, data) = try await c.get("/api/detect")
         #expect(json(data)["deepseek"] != nil)
+        #expect((json(data)["minimax"] as? [String: Any])?["installed"] as? Bool == true)
+        #expect(!FileManager.default.fileExists(atPath: TestEnv.root.appendingPathComponent("mmx-invoked").path))
+        #expect(Dispatch.leadKeys(settings: settings) == ["codex@local"])
+        let stale = jsonBytes(["alive": ["minimax@local", "minimax@remote", "deepseek@local", "codex@remote"],
+                               "text": "旧提示 MiniMax", "texts": ["codex@local": "旧提示 MiniMax"]])
+        let detected = json(try Data(contentsOf: Paths.dispatchFile))
+        #expect((detected["alive"] as? [String])?.contains("minimax@local") == false)
+        let rejected = json(try await c.request("PUT", "/api/dispatch", body: stale).1)
+        #expect(rejected["alive"] as? [String] == ["codex@remote"])
+        #expect(rejected["text"] as? String == "")
+        #expect(json(try await c.post("/api/dispatch/suggest", ["text": "翻译"]).1)["suggested"] as? String == "")
+
+        // 插件直接写设置后，即使检测没变，也要重算名单并通知刘海。
+        let refreshed = Box(false)
+        hub.onSettings = { _ in refreshed.mutate { $0 = true } }
+        _ = try Settings.update { Settings.merge(&$0, patch: ["agents": ["minimax": ["added": ["at": 2]]]]) }
+        hub.queue.sync { hub.loftsTickFired() }
+        #expect(refreshed.value)
+        let dispatch = json(try Data(contentsOf: Paths.dispatchFile))
+        #expect((dispatch["alive"] as? [String])?.contains("minimax@local") == true)
+        #expect((dispatch["text"] as? String)?.contains("MiniMax") == true)
+        #expect((dispatch["leads"] as? [[String: String]])?.map { $0["agent"] } == ["codex"])
+        #expect(json(try await c.post("/api/dispatch/suggest", ["text": "翻译"]).1)["suggested"] as? String == "minimax@local")
+        #expect(try await c.post("/api/mcp", ["client": "minimax", "enable": true]).0 == 400)
+        let patch = try await c.request("PATCH", "/api/settings", body: jsonBytes(["devices": ["off": ["local": ["minimax"]]]]))
+        #expect(patch.0 == 200)
+        // 设置接口先回给网页，再在同一队列上同步分派文件。
+        hub.queue.sync {}
+        let disabled = json(try Data(contentsOf: Paths.dispatchFile))
+        #expect((disabled["alive"] as? [String])?.contains("minimax@local") == false)
+        _ = try Settings.update { $0["devices"] = nil }
+        // 即使系统安装了别的 mmx，也只检查这个临时文件。
+        let previous = ProcessInfo.processInfo.environment["PIGEON_MMX_BIN"]
+        setenv("PIGEON_MMX_BIN", mmx.path, 1)
+        defer { if let previous { setenv("PIGEON_MMX_BIN", previous, 1) } else { unsetenv("PIGEON_MMX_BIN") } }
+        try FileManager.default.removeItem(at: mmx)
+        _ = try await c.get("/api/detect")
+        let missing = json(try await c.request("PUT", "/api/dispatch", body: stale).1)
+        #expect(missing["alive"] as? [String] == ["codex@remote"])
     }
 
     @Test func loftsReflectHooks() async throws {
@@ -255,6 +304,25 @@ import Testing
 
     // MARK: 应用自己派活（用假的 pigeon.mjs）
 
+    @Test(.enabled(if: Detector.which("node") != nil)) func textOnlyAgentAndConfiguredStatus() async throws {
+        TestEnv.prepare()
+        let hub = try await Client.startHub(port: 47433)
+        defer { hub.stop() }
+        hub.pluginScriptsOverride = try fakePlugin(script: """
+        const args = process.argv.slice(2);
+        const status = { demo: { present: true, configured: false }, active: { configured: true } };
+        if (args.join(' ') === 'agents list --json') console.log(JSON.stringify({ agents: [{ id: 'codex', status }] }));
+        else console.log(JSON.stringify({ ok: args.join(' ') === 'agents add minimax --json' }));
+        """)
+        let c = Client(port: 47433)
+        let add = try await c.post("/api/agents/add", ["agent": "minimax"])
+        #expect(add.0 == 200 && json(add.1)["ok"] as? Bool == true)
+        #expect(!FileManager.default.fileExists(atPath: MCPInstall.wrapperURL.path))
+        let agents = json(try await c.get("/api/agents").1)["agents"] as? [[String: Any]]
+        let status = try #require(agents?.first?["status"] as? [String: [String: Bool]])
+        #expect(status["demo"]?["configured"] == false && status["active"]?["configured"] == true)
+    }
+
     func fakePlugin(script: String) throws -> URL {
         let root = TestEnv.root.appendingPathComponent("fake-\(UUID().uuidString)")
         let scripts = root.appendingPathComponent("scripts")
@@ -268,10 +336,28 @@ import Testing
     const out = process.env.PIGEON_HOME + '/fake-call.json';
     let stdin = fs.readFileSync(0, 'utf8');
     fs.mkdirSync(process.env.PIGEON_HOME, { recursive: true });
-    fs.writeFileSync(out, JSON.stringify({ args: process.argv.slice(2), stdin, sid: process.env.CLAUDE_CODE_SESSION_ID || null, port: process.env.PIGEON_PORT }));
+    const inherited = Object.keys(process.env).filter(k => (k.startsWith('PIGEON_FROM_') && k !== 'PIGEON_FROM_AGENT')
+      || ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'PIGEON_WORKER_AGENT', 'PIGEON_VIA_MCP', 'PIGEON_TASK_ID', 'PIGEON_BAND'].includes(k));
+    const user = process.env.PIGEON_FROM_AGENT === 'you' && inherited.length === 0;
+    fs.writeFileSync(out, JSON.stringify({ args: process.argv.slice(2), stdin, user, port: process.env.PIGEON_PORT,
+      localBin: process.env.PATH.split(':').includes(process.env.HOME + '/.local/bin') }));
     if (process.argv[2] === 'lofts') process.exit(0);
     console.log(JSON.stringify({ ok: true, band: 'b-fake000001', state: 'flying' }));
     """
+
+    /// 模拟从有上游任务的终端启动应用，只让假插件记录校验结果。
+    func simulateParent() -> () -> Void {
+        let keys = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "PIGEON_WORKER_AGENT",
+                    "PIGEON_FROM_AGENT", "PIGEON_FROM_SESSION", "PIGEON_FROM_CWD", "PIGEON_FROM_SOURCE",
+                    "PIGEON_FROM_PLACE", "PIGEON_FROM_TITLE", "PIGEON_VIA_MCP", "PIGEON_TASK_ID", "PIGEON_BAND"]
+        let old = ProcessInfo.processInfo.environment
+        for key in keys { setenv(key, "1", 1) }
+        return {
+            for key in keys {
+                if let value = old[key] { setenv(key, value, 1) } else { unsetenv(key) }
+            }
+        }
+    }
 
     /// 浏览器里别的网站的页面也能往 127.0.0.1 发请求。带着别处的 Origin 来的一律拒绝，免得它读到等你确认的原文、替你点放行。
     @Test func foreignOriginIsRefused() async throws {
@@ -328,8 +414,8 @@ import Testing
 
     @Test(.enabled(if: Detector.which("node") != nil)) func sendAndRetry() async throws {
         TestEnv.prepare()
-        setenv("CLAUDE_CODE_SESSION_ID", "should-not-leak", 1)
-        defer { unsetenv("CLAUDE_CODE_SESSION_ID") }
+        let restore = simulateParent()
+        defer { restore() }
         let hub = try await Client.startHub(port: 47412)
         defer { hub.stop() }
         hub.pluginScriptsOverride = try fakePlugin(script: Self.recorder)
@@ -344,21 +430,31 @@ import Testing
         #expect(args.starts(with: ["new", "--loft=local", "--title=标题", "--project=Mac", "--model=m1", "--effort=high", "--reason=因为所以"]))
         #expect(args.suffix(2) == ["--stdin", "--json"])
         #expect(rec["stdin"] as? String == "多行\n正文")
-        #expect(rec["sid"] is NSNull)
+        #expect(rec["user"] as? Bool == true)
         #expect(rec["port"] as? String == "47412")
 
-        // 发出去的原文留在内存里，journal 里这条记 retryable
-        try FileManager.default.createDirectory(at: Paths.dataDir, withIntermediateDirectories: true)
-        try jsonBytes(["notes": [["band": "b-fake000001", "updated": 2], ["band": "b-other", "updated": 1]]]).write(to: Paths.journalFile)
+        // 插件把派活原文存在 bodies/<编号>.order.json：有原文的记 retryable（命令行派的、应用重启以前派的也算）
+        try FileManager.default.createDirectory(at: Paths.dataDir.appendingPathComponent("bodies"), withIntermediateDirectories: true)
+        try jsonBytes(["v": 1, "cmd": "new", "text": "多行\n正文"]).write(to: Paths.dataDir.appendingPathComponent("bodies/b-fa0e000001.order.json"))
+        try jsonBytes(["notes": [["band": "b-fa0e000001", "updated": 2], ["band": "b-0123456789", "updated": 1]]]).write(to: Paths.journalFile)
         let notes = json(try await c.get("/api/notes").1)["notes"] as? [[String: Any]] ?? []
         #expect(notes[0]["retryable"] as? Bool == true && notes[1]["retryable"] == nil)
 
-        // 重发：不带原文，带 retry_of
-        let re = try await c.post("/api/send", ["retry_of": "b-fake000001"])
+        // 重发：不带原文，带 retry_of，交给插件的 pigeon resend 从盘上读原文
+        let re = try await c.post("/api/send", ["retry_of": "b-fa0e000001"])
         #expect(re.0 == 200)
         rec = try call()
-        #expect((rec["args"] as? [String])?.contains("--retry-of=b-fake000001") == true && rec["stdin"] as? String == "多行\n正文")
+        #expect(rec["args"] as? [String] == ["resend", "b-fa0e000001", "--json"])
+        #expect(rec["user"] as? Bool == true)
+        #expect(try await c.post("/api/send", ["retry_of": "b-0123456789"]).0 == 400, "没有原文")
         #expect(try await c.post("/api/send", ["retry_of": "b-unknown"]).0 == 400)
+
+        // 停下：交给插件的 pigeon stop
+        let stop = try await c.post("/api/notes/b-0123456789/stop", [:])
+        #expect(stop.0 == 200)
+        #expect(try call()["args"] as? [String] == ["stop", "b-0123456789", "--json"])
+        #expect(try await c.post("/api/notes/nope/stop", [:]).0 == 400)
+        #expect(try await c.get("/api/notes/b-0123456789/stop").0 == 405)
 
         // 给已有对话发
         _ = try await c.post("/api/send", ["to": ["loft": "remote-control:env_1", "agent": "codex", "session": "sess-1"], "text": "hi"])
@@ -380,6 +476,15 @@ import Testing
         #expect(withCwd.0 == 200 && json(withCwd.1)["ok"] as? Bool == true)
         let cwdArgs = try call()["args"] as? [String] ?? []
         #expect(cwdArgs.contains("--agent=antigravity") && cwdArgs.contains("--cwd=/tmp/my-proj"))
+
+        let mini = try await c.post("/api/send", ["to": ["agent": "minimax"], "text": "翻译\n正文"])
+        #expect(mini.0 == 200 && json(mini.1)["ok"] as? Bool == true)
+        rec = try call()
+        #expect(rec["args"] as? [String] == ["new", "--loft=local", "--title=翻译", "--agent=minimax", "--stdin", "--json"])
+        #expect(rec["user"] as? Bool == true && rec["localBin"] as? Bool == true)
+        #expect(rec["stdin"] as? String == "翻译\n正文")
+        #expect(try await c.post("/api/send", ["to": ["agent": "minimax", "session": "old"], "text": "续聊"]).0 == 400)
+        #expect(try await c.post("/api/send", ["to": ["agent": "minimax", "loft": "remote"], "text": "跨机"]).0 == 400)
     }
 
     @Test(.enabled(if: Detector.which("node") != nil)) func setupAndLocalLoftsRefresh() async throws {
@@ -468,6 +573,102 @@ import Testing
         #expect(try await c.post("/api/open", ["agent": "codex", "session": "a b"]).0 == 400)
     }
 
+    @Test func taskNotificationOrigin() throws {
+        var watch = Watch()
+        for agent in ["you", "claude", "cursor"] {
+            let event: [String: Any] = ["hook_event_name": "PigeonRun", "task_id": "pg-\(agent)"]
+            _ = watch.ingest(event.merging(["phase": "start", "from": ["loft": "local", "agent": agent]]) { $1 },
+                             notify: NotifyPrefs(), watching: false)
+            #expect(watch.snapshot.inFlight.first?.from.agent == agent)
+            let done = event.merging(["phase": "end", "status": "done"]) { $1 }
+            let result = watch.ingest(done, notify: NotifyPrefs(), watching: false)
+            let alert = try #require(result)
+            #expect(alert.focusClaude == (agent == "claude"))
+            #expect(alert.title.contains(Watch.Party.agentName(agent)))
+        }
+    }
+
+    @Test func taskOriginsAndLinks() async throws {
+        TestEnv.prepare()
+        let id = "pg-test1234", band = "b-1122334455"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let origin = ["agent": "codex", "loft": "local", "session": "source", "title": "上游", "cwd": "/tmp/source"]
+        let links: [String: Any] = ["from": origin, "chain": "b-0123456789", "parent_id": "pg-parent01",
+                                    "retry_of": "pg-original", "count": 3]
+        let run = links.merging(["id": id, "status": "running", "started": now, "title": "下游", "thread": "worker"]) { $1 }
+        let note = links.merging(["band": band, "state": "flying", "reply_to": "b-9988776655", "updated": now,
+                                  "to": ["agent": "deepseek", "cwd": "/tmp/target"]]) { $1 }
+        let result = Runner.Result(status: 0, stdout: jsonBytes(note), stderr: Data(), timedOut: false)
+        let sent = json(Hub.interpretSend(result).1)
+        #expect(sent["parent_id"] as? String == "pg-parent01" && sent["reply_to"] as? String == "b-9988776655")
+        #expect(sent["chain"] as? String == "b-0123456789" && sent["retry_of"] as? String == "pg-original")
+        for dir in [Paths.runsDir, Paths.runningDir] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        try jsonBytes(run).write(to: Paths.runsDir.appendingPathComponent("\(id).meta.json"))
+        try Data().write(to: Paths.runningDir.appendingPathComponent("\(getpid()).\(id)"))
+        try jsonBytes(["notes": [note]]).write(to: Paths.journalFile)
+        let hub = try await Client.startHub(port: 47432)
+        defer { hub.stop() }
+        let c = Client(port: 47432)
+        func snapshot() async -> Watch.Snapshot {
+            await withCheckedContinuation { cont in hub.currentSnapshot { cont.resume(returning: $0) } }
+        }
+        let initial = await snapshot()
+        #expect(initial.inFlight.count == 2)
+        let task = try #require(initial.running.first?.run)
+        #expect(task.from.agent == "codex" && task.from.session == "source" && task.from.cwd == "/tmp/source")
+        #expect(task.to.session == "worker" && task.links.count == 3)
+        #expect(initial.notes.first?.links.replyTo == "b-9988776655")
+        #expect(initial.notes.first?.to.cwd == "/tmp/target")
+        for (path, key) in [("/api/runs", "runs"), ("/api/runs/\(id)/full", ""), ("/api/notes", "notes")] {
+            let body = json(try await c.get(path).1)
+            let item = key.isEmpty ? body : (body[key] as? [[String: Any]])?.first ?? [:]
+            #expect(item["from"] as? [String: String] == origin)
+            #expect(item["chain"] as? String == "b-0123456789" && item["count"] as? Int == 3)
+            #expect(item["parent_id"] as? String == "pg-parent01" && item["retry_of"] as? String == "pg-original")
+            if key == "notes" {
+                #expect(item["reply_to"] as? String == "b-9988776655")
+                #expect((item["to"] as? [String: String])?["cwd"] == "/tmp/target")
+            }
+        }
+
+        // 先等到 detect 首帧，再发两种事件，验证 SSE 保留整个 payload。
+        let (stream, _) = try await c.session.bytes(from: URL(string: "http://127.0.0.1:47432/events")!)
+        defer { stream.task.cancel() }
+        let start = links.merging(["hook_event_name": "PigeonRun", "task_id": "pg-next1234", "phase": "start", "title": "下一件"]) { $1 }
+        let progress = note.merging(["hook_event_name": "PigeonNote"]) { $1 }
+        var events = [start, progress]
+        for try await line in stream.lines {
+            if line.hasPrefix(": ping") { break }
+            guard line.hasPrefix("data: ") else { continue }
+            let frame = json(Data(line.dropFirst(6).utf8))
+            if frame["type"] as? String == "detect" {
+                for event in events { #expect(try await c.post("/ev", event).0 == 204) }
+            } else if frame["type"] as? String == "hook" {
+                let expected = events.removeFirst()
+                #expect((frame["payload"] as? NSDictionary)?.isEqual(to: expected) == true)
+                if events.isEmpty { break }
+            }
+        }
+        #expect(events.isEmpty)
+        #expect(hub.queue.sync { hub.lastHookAt == nil })
+        _ = try await c.post("/ev", ["hook_event_name": "PigeonRun", "task_id": "pg-next1234", "phase": "thread", "thread_id": "new-worker"])
+        _ = try await c.post("/ev", ["hook_event_name": "PigeonRun", "task_id": "pg-next1234", "phase": "end", "status": "done", "summary": "好了"])
+        _ = try await c.post("/ev", ["hook_event_name": "PigeonRun", "task_id": id, "phase": "end", "status": "stopped"])
+        _ = try await c.post("/ev", ["hook_event_name": "PigeonNote", "band": band, "state": "lost"])
+        _ = try await c.post("/ev", ["hook_event_name": "PigeonNote", "band": band, "state": "home", "retry_of": ""])
+        let done = await snapshot()
+        #expect(done.inFlight.isEmpty && done.replies.count == 2)
+        let reply = try #require(done.replies.first { $0.band == "pg-next1234" })
+        #expect(reply.from.session == "source" && reply.from.title == "上游" && reply.to.session == "new-worker")
+        #expect(reply.answer == "好了" && reply.links.parentID == "pg-parent01")
+        let late = try #require(done.replies.first { $0.band == band })
+        #expect(late.links.replyTo == "b-9988776655" && late.links.retryOf == "pg-original")
+        #expect(late.from.agent == "codex" && late.links.chain == "b-0123456789")
+        #expect(late.to.cwd == "/tmp/target")
+    }
+
     @Test func runsAndAutostartEndpoints() async throws {
         TestEnv.prepare()
         let fm = FileManager.default
@@ -498,7 +699,7 @@ import Testing
         let runs = json(runsData)["runs"] as? [[String: Any]] ?? []
         let byID = Dictionary(uniqueKeysWithValues: runs.compactMap { r in (r["id"] as? String).map { ($0, r) } })
         #expect(byID["pg-done"]?["status"] as? String == "done")
-        #expect(byID["pg-stale"]?["status"] as? String == "failed")
+        #expect(byID["pg-stale"]?["status"] as? String == "stopped", "没人占位的“在跑”记成已停止，不算失败")
         #expect(byID["pg-live"]?["status"] as? String == "running")
         #expect(!fm.fileExists(atPath: deadLock.path))
         #expect(fm.fileExists(atPath: liveLock.path))
@@ -507,6 +708,40 @@ import Testing
         #expect(stAuto == 200)
         let auto = json(autoData)
         #expect(auto["supported"] as? Bool == false && auto["enabled"] as? Bool == false)
+    }
+
+    /// 停下、重发一件 run：交给插件的 pigeon stop / pigeon resend --background；有派活原文的才算能重发
+    @Test(.enabled(if: Detector.which("node") != nil)) func runStopAndResend() async throws {
+        TestEnv.prepare()
+        let restore = simulateParent()
+        defer { restore() }
+        let fm = FileManager.default
+        try fm.createDirectory(at: Paths.runsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: Paths.runsDir) }
+        let id = "pg-mx00stop01"
+        try jsonBytes(["id": id, "title": "挂着", "kind": "code", "status": "done", "started": 1000, "updated": 2000])
+            .write(to: Paths.runsDir.appendingPathComponent("\(id).meta.json"))
+        let hub = try await Client.startHub(port: 47431)
+        defer { hub.stop() }
+        hub.pluginScriptsOverride = try fakePlugin(script: Self.recorder)
+        let c = Client(port: 47431)
+        let call = { json(try Data(contentsOf: Paths.dataDir.appendingPathComponent("fake-call.json"))) }
+
+        #expect(try await c.post("/api/runs/\(id)/stop", [:]).0 == 200)
+        #expect(try call()["args"] as? [String] == ["stop", id, "--json"])
+        #expect(try await c.get("/api/runs/\(id)/stop").0 == 405)
+        #expect(try await c.post("/api/runs/pg-mx00nothere/stop", [:]).0 == 404)
+
+        // 没有原文：不能重发，列表里也不标 retryable
+        #expect(try await c.post("/api/runs/\(id)/resend", [:]).0 == 400)
+        var runs = json(try await c.get("/api/runs").1)["runs"] as? [[String: Any]] ?? []
+        #expect(runs.first?["retryable"] == nil)
+        try jsonBytes(["v": 1, "cmd": "run", "text": "一直跑", "args": ["kind": "code"]]).write(to: Paths.runsDir.appendingPathComponent("\(id).order.json"))
+        runs = json(try await c.get("/api/runs").1)["runs"] as? [[String: Any]] ?? []
+        #expect(runs.first?["retryable"] as? Bool == true)
+        #expect(try await c.post("/api/runs/\(id)/resend", [:]).0 == 200)
+        #expect(try call()["args"] as? [String] == ["resend", id, "--background", "--json"])
+        #expect(try call()["user"] as? Bool == true)
     }
 
     /// 派活产出：全文读 runs 目录里的三个文件；文件、在访达里显示只认 meta 里列着的路径；复制交给插件的 pigeon outputs copy
@@ -596,6 +831,10 @@ import Testing
     }
 
     @Test func mcpInstallAndHTTPEndpoints() async throws {
+        // agents list 可能查询登录状态，测试里不要碰系统安装的 mmx。
+        let oldBin = ProcessInfo.processInfo.environment["PIGEON_MMX_BIN"]
+        setenv("PIGEON_MMX_BIN", "", 1)
+        defer { if let oldBin { setenv("PIGEON_MMX_BIN", oldBin, 1) } else { unsetenv("PIGEON_MMX_BIN") } }
         TestEnv.prepare()
         let fm = FileManager.default
         let codexFile = MCPInstall.Client.codex.configFile

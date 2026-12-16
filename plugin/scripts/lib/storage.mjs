@@ -1228,6 +1228,9 @@ export async function autoMigrateDefaultDir({ moveFile = defaultMoveFile, quiet 
 export function transportOf(id, raw = readSettingsFile().raw) {
   const cid = canonId(id) || (isCustomId(id) ? id : '');
   const wrapper = tilde(path.join(entryDir(), 'pigeon-mcp'));
+  if (cid === 'minimax') {
+    return { agent: cid, outbound: t('conn.how.minimax.out'), inbound: t('conn.how.minimax.in'), configs: [] };
+  }
   if (cid === 'claude') {
     return {
       agent: 'claude',

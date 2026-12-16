@@ -13,13 +13,14 @@ import { AGENTS, AG, TH, CAP } from '../core/labels.js';
 import { named, shortDev, isPaused, levelsOf, online, leadKey, leadKeys, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
 import { usageShare, FAM, METRIC, PERIOD, fmtTokens } from '../core/usage.js';
 import { devIc, quotaDisc, modelTag, thinkPick, howChip, LINK, icOf, cmdBox } from './parts.js';
+import { mcpPresent } from '../backend/adapt.js';
 import { setupStatus, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
 import { registerAll } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
 import { outputsKeep, KEEP_CHOICES } from '../core/outputs.js';
-import { famOf, addSheetHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, changesHTML, initAgents } from './agents.js';
+import { famOf, addSheetHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, changesHTML, initAgents } from './agents.js';
 
 export { fmtTokens };
 
@@ -45,8 +46,8 @@ function mpanelHTML(c) {
   const own = m => html`<span class="mown">${chip(m, m, 'own', t('conn.model.ownTip'))}<button class="mx" type="button" data-action="conn-model-rm" data-m="${m}" aria-label="${t('conn.model.remove', { model: m })}">${icon('x')}</button></span>`;
   return html`<div class="mpanel"><span class="lb">${t('common.model')}<i class="htip" data-tip="${t('conn.model.note')}">${icon('help')}</i></span><span class="mpick">${live() ? chip('', t('conn.model.agentDefault', { name: AG[c.a].name }), '', t('conn.model.agentDefaultTip')) : ''}${list.map(([m, , label]) => chip(m, label || m))}${mine.map(own)}${live() && !list.length && !mine.length ? html`<span class="none">${t('conn.model.none')}</span>` : ''}</span>
     <span class="lb" data-tip="${remote ? t('conn.model.customTipRemote') : t('conn.model.customTip')}">${t('conn.model.custom')}</span><span><input class="txtin" data-action="conn-model-add" placeholder="${remote ? t('conn.model.customPhRemote') : t('conn.model.customPh')}" maxlength="80" autocomplete="off" spellcheck="false" aria-label="${t('conn.model.customAria')}"></span>
-    ${st.MAGPIE.on ? html`<span class="lb" data-tip="${t('conn.model.magpieTip')}">magpie</span><span class="mpick">${st.MAGPIE.groups.map(([m, tip]) => chip(m, m, 'mg', tip))}</span>` : ''}
-    <span class="lb">${t('compose.effort')}</span><span>${grp ? html`<span class="none">${t('conn.model.byMagpie')}</span>` : !c.model && live() ? html`<span class="none">${t('conn.model.byAgent', { name: AG[c.a].name })}</span>` : thinkPick(levelsOf(st, c.a, c.model), c.think, 'conn-think')}</span></div>`;
+    ${!c.singleTurn && st.MAGPIE.on ? html`<span class="lb" data-tip="${t('conn.model.magpieTip')}">magpie</span><span class="mpick">${st.MAGPIE.groups.map(([m, tip]) => chip(m, m, 'mg', tip))}</span>` : ''}
+    ${c.singleTurn ? '' : html`<span class="lb">${t('compose.effort')}</span><span>${grp ? html`<span class="none">${t('conn.model.byMagpie')}</span>` : !c.model && live() ? html`<span class="none">${t('conn.model.byAgent', { name: AG[c.a].name })}</span>` : thinkPick(levelsOf(st, c.a, c.model), c.think, 'conn-think')}</span>`}</div>`;
 }
 
 /* ---------- 接入方式：每个 agent 自己的几种接法 ---------- */
@@ -70,10 +71,21 @@ function waysHTML(a, c) {
       ${placesHTML(famOf('claude'))}
     </div>`;
   }
+  if (a === 'minimax') {
+    const f = famOf(a);
+    return html`<div class="cpanel ways">
+      ${lb('mmx')}<span class="${f?.detected ? 'mut' : 'warn'}">${f?.detected ? t('agents.pick.detected') : t('agents.minimax.missing')}
+        ${live() ? html`<button class="ghost sm" type="button" data-action="ag-refresh">${t('conn.setup.recheck')}</button>` : ''}</span>
+      ${loginHTML(f?.login)}
+      ${lb(t('conn.ways.receive'))}<span class="mut">${t('agents.minimax.blurb')}</span>
+    </div>`;
+  }
   if (a === 'codex') {
+    const loggedIn = st.SETUP?.codex?.loggedIn;
     const H = st.HOOKS || {}, relay = srv(st, ['post', 'relayThread'], '') || (live() ? '' : st.RELAY?.shared || '');
     return html`<div class="cpanel ways">
       ${lb(t('conn.ways.codex.app'), t('conn.ways.codex.appTip'))}<span class="mut">${det || t('conn.ways.codex.appDesc')}</span>
+      ${loginHTML(loggedIn === true ? 'ok' : loggedIn === false ? 'loggedOut' : 'unknown')}
       ${lb(t('conn.ways.codex.hooks'), t('conn.ways.codex.hooksTip'))}
       <span class="hookrow">${sw(!!H.installed, 'cx-hooks', t('conn.ways.codex.hooksAria'), {}, H.busy || H.installed == null)}<small class="${H.err ? 'bad' : 'mut'}" role="status">${H.err || (H.busy ? t('conn.loading') : H.detail || (H.installed == null ? '' : H.working ? t('conn.ways.codex.hooksWorking') : t('conn.ways.codex.hooksIdle')))}</small></span>
       ${placesHTML(famOf('codex'))}
@@ -168,7 +180,7 @@ function agRunHTML(a) {
 // 更多设置：交给它的活怎么跑（Codex、DeepSeek Harness、Antigravity），加上经 MCP 来时能做什么（每家都有）
 const runHTML = a => { const r = a === 'codex' ? codexRunHTML() : a === 'dsh' || a === 'antigravity' ? agRunHTML(a) : '', f = famOf(a);
   return html`${r}${f ? html`<div class="cpanel aset">${prefsHTML(f)}</div>` : ''}`; };
-const hasRun = (a, c) => (!!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a)) || !!famOf(a)?.added;
+const hasRun = (a, c) => (!!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a)) || (a !== 'minimax' && !!famOf(a)?.added);
 
 /* ---------- 怎么连的：发消息走什么、会在哪留下文件、存储设置 ---------- */
 function fmtBytes(n) {
@@ -189,6 +201,7 @@ function keepText(it) {
 }
 function transportLines(a) {
   const wrapper = st.STORAGE?.wrapper || st.AGS?.wrapper || st.MCP?.wrapper || '~/.config/pigeon/pigeon-mcp';
+  if (a === 'minimax') return { out: t('conn.how.minimax.out'), inn: t('conn.how.minimax.in') };
   if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t('conn.how.claude.in') };
   if (a === 'codex') return { out: t('conn.how.codex.out', { wrapper }), inn: t('conn.how.codex.in') };
   if (a === 'dsh') {
@@ -405,7 +418,7 @@ function devRowHTML(d, c) {
     <span class="g dev">${devIc(st, d)}</span><b data-tip="${home ? t('device.thisMac') : `${D.host} · ${LINK[D.link].label}`}">${shortDev(st, d, true)}</b>
     <span class="chips">${c.role === 'gate' ? html`<i class="flag gate" data-tip="${t('conn.dev.gateTip')}">${icon('door')}</i>` : ''}${isLeadHere ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${c.na
       ? html`<span class="chip2 na" data-tip="${t('conn.dev.naTip', { name: AG[c.a].name })}">${t('conn.notWired')}</span>`
-      : html`${mdl}${c.how.map(howChip)}`}</span>
+      : html`${mdl}${c.singleTurn ? html`<span class="chip2" data-tip="${t('agents.minimax.blurb')}">${icon('term')}<span>mmx</span></span>` : c.how.map(howChip)}`}</span>
     <span class="caps">${cap('out', c.out)}${cap('in', c.inn)}</span>
     ${st.SUB[`${c.a}@${d}`] ? quotaDisc(st, c.a, d) : html`<i class="quota none" data-tip="${live() ? t('conn.dev.noQuota') : t('common.noSubscription')}"></i>`}
     ${c.na ? html`<button class="sw" type="button" role="switch" aria-checked="false" disabled aria-label="${t('compose.notConnected', { name: AG[c.a].name })}"></button>` : sw(c.on, 'conn-on', t('conn.dev.switchAria', { dev: D.name, name: AG[c.a].name }), { dev: d, a: c.a })}</div>
@@ -414,12 +427,16 @@ function devRowHTML(d, c) {
 function agentCardHTML(a) {
   const rows = Object.keys(st.DEV).map(d => [d, (st.CONN[d] || []).find(c => c.a === a)]).filter(([, c]) => c);
   const home = (rows.find(([d]) => d === st.home) || [])[1], open = ui.conn.ap === a, run = hasRun(a, home);
-  const na = rows.every(([, c]) => c.na), off = !na && rows.every(([, c]) => !c.on || c.na);
+  const f = famOf(a);
+  const na = !rows.length || rows.every(([, c]) => c.na), off = !na && rows.every(([, c]) => !c.on || c.na);
   const expanded = !!ui.conn.open?.ag?.[a];
   const isLeadAny = rows.some(([d, c]) => isLead(st, c.a, d));
-  const canRecv = canReceiveAgent(a, rows, famOf(a));
-  const connText = na ? t('conn.notWired') : off ? t('conn.card.allOff') : !home ? t('conn.card.remoteOnly') : t('conn.card.connected');
-  const statText = [connText, !na ? t(canRecv ? 'conn.card.canReceive' : 'conn.card.noReceive') : ''].filter(Boolean).join(' · ');
+  const canRecv = canReceiveAgent(a, rows, f);
+  const connText = f?.added ? t('agents.pick.added') : !home ? t('conn.card.remoteOnly') : t('conn.card.connected');
+  const canSend = rows.some(([, c]) => c.out !== 'nope');
+  const detail = f?.receive === 'text' ? t(`agents.login.${f.login || 'unknown'}`)
+    : !na && !off && (canRecv || canSend) ? t(canRecv ? 'conn.card.canReceive' : 'conn.card.noReceive') : '';
+  const statText = [connText, detail].filter(Boolean).join(' · ');
   const prim = home ? [st.home, home] : rows[0];
   const canLeadPrim = prim && canLead(st, a, prim[0]);
   const leadPrimOn = prim && isLead(st, a, prim[0]);
@@ -439,7 +456,7 @@ function agentCardHTML(a) {
         ${cardActionsHTML(famOf(a))}
       </div>
       ${removeAskHTML(famOf(a))}
-      ${home ? waysHTML(a, home) : ''}
+      ${home || f?.added ? waysHTML(a, home) : ''}
       <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
       ${run && open ? runHTML(a) : ''}
       <details class="howfold"><summary>${icon('plug')}<span>${t('conn.how.title')}</span><span class="sp"></span>${icon('down')}</summary>${howBlockHTML(a)}</details>
@@ -449,7 +466,7 @@ function agentCardHTML(a) {
 function leadChipsHTML() {
   const opts = leadOptions(st);
   const configured = Array.isArray(st.ALL_LEADS)
-    ? st.ALL_LEADS
+    ? st.ALL_LEADS.filter(l => l.agent !== 'minimax')
     : leadsOf(st).map(l => ({ agent: l.agent, dev: l.dev, ...(l.place ? { place: l.place } : {}), online: opts.includes(`${l.agent}@${l.dev}`) && online(st, l.dev) }));
   const confKeys = new Set(configured.map(l => `${l.agent}@${l.dev}:${l.place || ''}`));
   const items = [];
@@ -662,7 +679,8 @@ function setupHTML() {
     : S.tried ? step('ok', icon('check'), tryTitle, { desc: t('conn.setup.tryDone'), act: html`<button class="ghost sm" type="button" data-action="nav" data-v="tasks">${t('conn.setup.goChan')}</button>` })
     : step('next', String(n), tryTitle, { body: tryHTML() });
   // 可选的几项：不算进“还差几步”
-  const ags = st.AGS?.list || [], mcpOn = ags.filter(f => f.added && f.places.some(p => p.kind !== 'manual' && p.st?.present)), notYet = ags.filter(f => !f.added && f.detected);
+  const ags = (st.AGS?.list || []).filter(f => f.receive !== 'text');
+  const mcpOn = ags.filter(f => f.added && mcpPresent(f)), notYet = ags.filter(f => !f.added && f.detected);
   const opt = (ok, title, desc, act = '') => html`<div class="setup-row optrow"><span class="sdot ${ok ? 'ok' : ''}"></span><div class="smeta"><b>${title}</b><small class="mut">${desc}</small></div><span class="sp"></span>${act}</div>`;
   const opts = S.opt.map(o => o.id === 'hooks'
     ? opt(o.ok, t('conn.setup.codex'), H.installed ? (H.working ? t('conn.setup.codexWorking') : t('conn.setup.codexInstalled')) : t('conn.setup.codexOff'),
@@ -670,7 +688,7 @@ function setupHTML() {
     : o.id === 'mcp'
       ? opt(o.ok, t('conn.setup.mcp'),
         mcpOn.length ? (notYet.length ? t('conn.setup.mcpOnMore', { names: mcpOn.map(agName).join(t('common.listSep')), more: notYet.map(agName).join(t('common.listSep')) }) : t('conn.setup.mcpOn', { names: mcpOn.map(agName).join(t('common.listSep')) }))
-          : t('conn.setup.mcpOff', { names: (notYet.length ? notYet : ags.slice(1, 4)).map(agName).join(' / ') }),
+          : t('conn.setup.mcpOff'),
         html`<button class="ghost sm" type="button" data-action="ag-open">${t('conn.agents.add')}</button>`)
       : opt(o.ok, t('conn.setup.sessions'), o.ok ? t('conn.setup.sessionsN', { n: S.sessN }) : t('conn.setup.sessionsNone'),
         html`<button class="ghost sm" type="button" data-action="refresh-local">${icon('undo')}${t('conn.refreshLocal')}</button>`));
@@ -838,15 +856,18 @@ export function initConn(s) {
   const flash = el => { if (!el) return; el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh'); setTimeout(() => el.classList.remove('fresh'), 900); };
   registerAll({
     adddev: () => { store.openSheet(); if (ui.view !== 'conn') store.setView('conn'); },
+    'ag-refresh': () => store.reloadAgents?.(),
     'refresh-local': () => after(store.refreshLocal().then(async msg => { if (ui.conn.dp || ui.conn.sheet) await store.loadRelay(); return msg; }), msg => { if (msg) toast(msg); }),
     // 默认展开的时候（还差几步、还没派过活）收起只记这一次打开；都好了时展开、收起记在这台电脑上
     'setup-toggle': () => { if (setupAuto(setupStatus(st))) store.set('ui.conn.setupFold', !ui.conn.setupFold); else store.toggleConnSetup(); },
-    // 重新检查：应用模式重读 GET /api/setup；演示里把这一步当成做好了
+    // 整体复查也重读接入清单，带回在应用外改过的 MCP 配置、握手与登录状态。
     'setup-recheck': ({ d }) => {
       if (ui.conn.checking || !store.recheckSetup) return;
       store.set('ui.conn.checking', true);
       const done = () => store.set('ui.conn.checking', false);
-      after(Promise.resolve(store.recheckSetup(d.id || '')).then(r => { done(); return r; }, e => { done(); throw e; }),
+      const checks = [store.recheckSetup(d.id || '')];
+      if (live() && !d.id) checks.push(store.reloadAgents?.());
+      after(Promise.all(checks).then(() => setupStatus(st)).finally(done),
         r => toast(r?.pending ? t('conn.setup.recheckLeft', { n: r.pending }) : t('conn.setup.recheckDone')));
     },
     'storage-toggle': () => store.toggleConnStorage(),

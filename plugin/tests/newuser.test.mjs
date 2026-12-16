@@ -78,7 +78,7 @@ test('node-hook：缺 Node 时两个 hook 都安静退出，装在 Volta 后能�
   assert.equal(JSON.parse(nvm.stdout).hookSpecificOutput.permissionDecision, 'deny');
 });
 
-test('run：没登录时不调用 Codex、不占位、不写记录，设置 API key 后可跑', async t => {
+test('run：没登录时不派活、不占位，记录失败，设置 API key 后能重发', async t => {
   const e = makeEnv();
   t.after(e.cleanup);
   assert.equal(e.env.PIGEON_PORT, '1');
@@ -94,13 +94,22 @@ test('run：没登录时不调用 Codex、不占位、不写记录，设置 API 
   // 只问过 codex login status，没有真的派出去
   assert.ok(e.calls().every(c => c.argv[0] !== 'exec'), JSON.stringify(e.calls()));
   assert.ok(e.calls().some(c => c.argv[0] === 'login' && c.argv[1] === 'status'));
-  assert.equal(fs.existsSync(path.join(e.pigeonHome, 'runs')), false);
   assert.equal(fs.existsSync(path.join(e.pigeonHome, 'running')), false);
-  assert.deepEqual(app.events, []);
+  assert.deepEqual(app.events.map(ev => ev.phase), ['start', 'end']);
+  const id = app.events[0].task_id;
+  assert.ok(r.stdout.includes(`pigeon resend ${id}`));
+  const meta = JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'runs', id + '.meta.json'), 'utf8'));
+  assert.equal(meta.status, 'failed');
+  assert.match(meta.summary, /还没登录/);
+  assert.equal(app.events[1].task_id, id);
+  assert.equal(app.events[1].status, meta.status);
+  assert.equal(app.events[1].summary, meta.summary);
+  assert.equal(app.asks.length, 0);
 
-  const withKey = await pigeon(args, { ...e.env, OPENAI_API_KEY: 'fake-key' });
+  const withKey = await pigeon(['resend', id], { ...e.env, OPENAI_API_KEY: 'fake-key' });
   assert.equal(withKey.code, 0, withKey.stdout + withKey.stderr);
-  assert.ok(e.calls().some(c => c.argv[0] === 'exec'));
+  assert.equal(app.events[2].retry_of, id);
+  assert.ok(e.calls().some(c => c.argv[0] === 'exec' && c.argv.at(-1).startsWith('检查登录')));
 });
 
 test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 done', async t => {

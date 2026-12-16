@@ -51,7 +51,7 @@ Each rule can also name a fallback for when the first choice is running low. If 
 
 <img src="docs/images/connect.en.png" width="860" alt="Connections: Add agent and the lead picker at the top, then a card per added agent explaining how it's connected, with one row per device for model and on/off">
 
-Click Add agent on the Connections page and pick one; it appears on the page once you confirm. Claude Code connects through the plugin, everything else through Pigeon MCP. Any agent you've added can be a lead, and you can pick several at once. With none picked, you can still assign work yourself from Pigeon's notch or a channel.
+Choose **Add agent** in Connections. An agent can assign tasks, receive them, or do both. Claude Code assigns through its plugin. Other clients can use the local Pigeon MCP server. You can choose several leads or assign work yourself. The connection card distinguishes the configuration check from the last client handshake.
 
 | | Leads and assigns work | Receives work |
 |---|---|---|
@@ -60,6 +60,7 @@ Click Add agent on the Connections page and pick one; it appears on the page onc
 | DeepSeek Harness | nothing to set up: Pigeon attaches Pigeon MCP when it starts it | this Mac, optionally read-only |
 | Antigravity | add it, uses Pigeon MCP | this Mac |
 | Cursor | add it, uses Pigeon MCP | not yet |
+| MiniMax CLI | No | One text request on this Mac, without project tools or follow-up |
 | Pigeon (you assign) | from the notch or a channel | — |
 
 Gemini CLI, Windsurf, GitHub Copilot, Cline and the Claude desktop app are also in the Add agent list, but their config locations come from public docs and are untested. For any other MCP client, paste the few lines the Connections page gives you into its config.
@@ -70,7 +71,9 @@ Messages to another computer travel over Codex's own remote connection, so the o
 
 <img src="docs/images/channels.en.png" width="860" alt="Channels: one card per assigned task with a progress bar and the current step; the channel's members on the right">
 
-Each project gets one channel for everything that passes between tools and computers. Every assigned task is a card with a progress bar, and the full message and full reply are both there. Open Steps to see which files the receiving agent read, which commands it ran and what it changed; running tasks refresh every few seconds. Steps are available for Codex on this Mac, DeepSeek Harness and the Antigravity CLI; tasks sent through the Antigravity app or to another computer show progress only. Type @ and a name to assign a task to that agent, or leave the @ out and it goes to the lead.
+Switch between **List** and **Timeline** in a project channel. Each agent has a colored lane. Branches show assignments and merges show replies. Open a task for its message, progress, results and controls. Type @ to choose a recipient. You can omit the mention if your lead can also receive work.
+
+These changes describe the current source tree. See the [changelog](CHANGELOG.md) for released features.
 
 ## Notch panel: no window needed
 

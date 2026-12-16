@@ -19,6 +19,11 @@ extension Hub {
         if Paths.hasInterruptedStorageMove() {
             recoverInterruptedMoveIfNeeded()
         }
+        // 插件添加、移除接收方时直接改设置文件，安装检测结果可能完全没变。
+        if let roster = dispatchInput.roster, roster != Dispatch.Roster(Settings.object()) {
+            syncDispatchFileIfNeeded()
+            onSettings?(Settings.load())
+        }
         let now = Date()
         var changed = false
         let m = loftsFileMTime()
@@ -206,23 +211,18 @@ extension Hub {
         guard let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any], let input = Dispatch.Input(obj) else {
             return respondStatus(conn, 400, Self.jsonData(["error": "请求体必须是 JSON 对象"]), keepAlive: keepAlive)
         }
-        dispatchInput = input
-        let curSettings = Settings.object()
-        let leadsJSON = Dispatch.leadsJSON(settings: curSettings)
-        var out: [String: Any] = ["text": input.text, "quota": input.quota,
-                                  "updated": Int64(Date().timeIntervalSince1970 * 1000),
-                                  "leads": leadsJSON]
-        if let first = leadsJSON.first {
-            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
-            if let place = first["place"], !place.isEmpty { compat["place"] = place }
-            out["lead"] = compat
-        } else if curSettings["leads"] != nil || curSettings["lead"] != nil {
-            out["lead"] = ["kind": "you"]
+        let settings = Settings.object()
+        let roster = Dispatch.Roster(settings)
+        var checked = input
+        checked.roster = roster
+        checked.alive = input.alive?.filter { key in
+            roster.allowsKey(key) && (key != "minimax@local" || lastAgents?.minimax.installed == true)
         }
-        if !input.texts.isEmpty { out["texts"] = input.texts }
-        if let low = input.low { out["low"] = low }
-        if let alive = input.alive { out["alive"] = alive.sorted() }
-        let data = Self.jsonData(out)
+        // 网页可能还拿着移除前的名单，提示正文里的旧规则也要一起去掉。
+        if checked.alive != input.alive || input.texts.keys.contains(where: { !roster.allowsKey($0) || $0.hasPrefix("minimax@") }) {
+            checked.rebuildPrompts(settings: settings)
+        }
+        let data = dispatchData(checked, settings: settings)
         do {
             let dir = try Paths.ensureDataDir()
             try data.write(to: dir.appendingPathComponent("dispatch.json"), options: .atomic)
@@ -238,7 +238,28 @@ extension Hub {
         } catch {
             return respondStatus(conn, 500, Self.jsonData(["error": "写 dispatch.json 失败：\(error.localizedDescription)"]), keepAlive: keepAlive)
         }
+        // 网页可能赶在下一次轮询前推送新名单，不能因此漏掉刘海的刷新。
+        if dispatchInput.roster != roster { onSettings?(Settings.load()) }
+        dispatchInput = checked
         respondStatus(conn, 200, data, keepAlive: keepAlive)
+    }
+
+    private func dispatchData(_ input: Dispatch.Input, settings curSettings: [String: Any]) -> Data {
+        let leadsJSON = Dispatch.leadsJSON(settings: curSettings)
+        var out: [String: Any] = ["text": input.text, "quota": input.quota,
+                                  "updated": Int64(Date().timeIntervalSince1970 * 1000),
+                                  "leads": leadsJSON]
+        if let first = leadsJSON.first {
+            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
+            if let place = first["place"], !place.isEmpty { compat["place"] = place }
+            out["lead"] = compat
+        } else if curSettings["leads"] != nil || curSettings["lead"] != nil {
+            out["lead"] = ["kind": "you"]
+        }
+        if !input.texts.isEmpty { out["texts"] = input.texts }
+        if let low = input.low { out["low"] = low }
+        if let alive = input.alive { out["alive"] = alive.sorted() }
+        return Self.jsonData(out)
     }
 
     // MARK: magpie
@@ -379,60 +400,33 @@ extension Hub {
         let d = settings["dispatch"] as? [String: Any] ?? [:]
         let rules = d["rules"] as? [[String: Any]] ?? []
         let seeded = (d["seeded"] as? NSNumber)?.intValue ?? 0
-        guard !rules.isEmpty || seeded != 0 else { return }
+        let roster = Dispatch.Roster(settings)
+        dispatchInput.roster = roster
+        guard !rules.isEmpty || seeded != 0 || dispatchInput.alive != nil else { return }
 
-        let devices = settings["devices"] as? [String: Any] ?? [:]
-        let hidden = Set(devices["hidden"] as? [String] ?? [])
-        let off = devices["off"] as? [String: [String]] ?? [:]
-        let localOff = Set(off["local"] ?? [])
         var alive = Set<String>()
         if let a = lastAgents {
-            if a.codex.installed && !localOff.contains("codex") { alive.insert("codex@local") }
-            if a.deepseek.installed && !localOff.contains("deepseek") { alive.insert("deepseek@local") }
-            if a.antigravity.installed && !localOff.contains("antigravity") { alive.insert("antigravity@local") }
+            if a.codex.installed { alive.insert("codex@local") }
+            if a.deepseek.installed { alive.insert("deepseek@local") }
+            if a.antigravity.installed { alive.insert("antigravity@local") }
+            if a.minimax.installed { alive.insert("minimax@local") }
         } else {
-            if !localOff.contains("codex") { alive.insert("codex@local") }
+            alive.insert("codex@local")
         }
         var loftNames: [String: String] = [:]
         if let data = try? Data(contentsOf: Paths.loftsFile),
            let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
            let lofts = root["lofts"] as? [[String: Any]] {
             for l in lofts {
-                guard let id = l["id"] as? String, !id.isEmpty, id != "local", !hidden.contains(id) else { continue }
+                guard let id = l["id"] as? String, !id.isEmpty, id != "local", roster.allows("codex", loft: id) else { continue }
                 if let name = l["name"] as? String, !name.isEmpty { loftNames[id] = name }
-                let devOff = Set(off[id] ?? [])
-                if !devOff.contains("codex") { alive.insert("codex@\(id)") }
+                alive.insert("codex@\(id)")
             }
         }
 
-        let leadKeys = Dispatch.leadKeys(settings: settings)
-        let texts = Dictionary(uniqueKeysWithValues: leadKeys.map { k in
-            (k, Dispatch.promptText(settings: settings, alive: alive, quota: dispatchInput.quota,
-                                    low: dispatchInput.low, loftNames: loftNames, forLead: k))
-        })
-        let text = leadKeys.first.flatMap { texts[$0] } ?? ""
-        dispatchInput.text = text
-        dispatchInput.texts = texts
-        dispatchInput.alive = alive
-
-        let leadsJSON = Dispatch.leadsJSON(settings: settings)
-        var out: [String: Any] = [
-            "text": text,
-            "texts": texts,
-            "quota": dispatchInput.quota,
-            "updated": Int64(Date().timeIntervalSince1970 * 1000),
-            "leads": leadsJSON,
-            "alive": alive.sorted(),
-        ]
-        if let first = leadsJSON.first {
-            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
-            if let place = first["place"], !place.isEmpty { compat["place"] = place }
-            out["lead"] = compat
-        } else if settings["leads"] != nil || settings["lead"] != nil {
-            out["lead"] = ["kind": "you"]
-        }
-        if let low = dispatchInput.low { out["low"] = low }
-        let data = Self.jsonData(out)
+        dispatchInput.alive = alive.filter(roster.allowsKey)
+        dispatchInput.rebuildPrompts(settings: settings, loftNames: loftNames)
+        let data = dispatchData(dispatchInput, settings: settings)
         if let dir = try? Paths.ensureDataDir() {
             try? data.write(to: dir.appendingPathComponent("dispatch.json"), options: .atomic)
         }

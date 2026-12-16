@@ -1,6 +1,7 @@
 // 项目频道（设计见 docs/CHANNELS.md）。纯逻辑，不碰 DOM（测试见 test/channels.test.mjs）。
 // 0.3a 不存新数据：频道从对话的项目目录推出来。目录名相同的算同一个项目（本机的 ~/Code/pigeon 和 Windows 上的
 // F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。手动拉进来的成员按频道记在 extra 里。
+import { taskRows, seqOf } from './timeline.js';
 import { AG, LIVE } from './labels.js';
 import { by, leadSession, leadSessionFor, leadsOf, isLead, keyOf, isYou, canTake } from './names.js';
 import { t, tk, lazy, LANGS, table } from '../i18n.js';
@@ -25,6 +26,8 @@ export function topOf(st, s) {
   return x;
 }
 
+const isReply = task => !task.parent_id && task.kind === '回信' && !task.why;
+
 // 一件任务归哪个频道：看干活的那一方。发件的是 Pigeon 或指挥，就看收件的；收件的是 Pigeon 或指挥（比如回信），就看发件的
 export function workerOf(st, t) {
   const f = by(st, t.from), to = by(st, t.to);
@@ -33,20 +36,44 @@ export function workerOf(st, t) {
     const top = topOf(st, s);
     return isLead(st, top.agent, top.dev);
   };
+  if (isReply(t)) return f;
   if (boss(f)) return to;
   if (boss(to)) return f;
   return to;
 }
 // 一件任务在哪个目录：干活那一方的目录；它没有目录（比如经 pigeon run 新开、对话列表里没有的占位对话），就用另一头的
-export function taskCwd(st, t) {
-  const w = workerOf(st, t), f = by(st, t.from), to = by(st, t.to);
-  const other = w === f ? to : f;
-  return (w && cwdOf(st, w)) || (other && other.id !== 'you' ? cwdOf(st, other) : '');
+function taskPlace(st, t, worker) {
+  // 子任务可以在单独的工作目录里执行，接力仍归原任务的频道。保留实际目录供详情使用。
+  if (t.parent_id) {
+    const visited = new Set([t.id]);
+    let root = t;
+    while (root.parent_id && !visited.has(root.parent_id)) {
+      const parent = st.T.find(x => x.id === root.parent_id);
+      if (!parent) break;
+      visited.add(parent.id);
+      root = parent;
+    }
+    if (root !== t) {
+      const place = endpointPlace(st, root, workerOf(st, root));
+      if (place.cwd) return place;
+    }
+  }
+  return endpointPlace(st, t, worker);
 }
+function endpointPlace(st, t, worker) {
+  // 会话后来可能切换目录，以这一件派活记录的端点为准。
+  const other = by(st, worker?.id === t.from ? t.to : t.from);
+  for (const s of [worker, other]) {
+    if (!s || s.id === 'you') continue;
+    const cwd = (s.id === t.from ? t.fromCwd : t.toCwd) || cwdOf(st, s);
+    if (cwd) return { dev: s.dev, cwd };
+  }
+  return { cwd: '' };
+}
+export const taskCwd = (st, t) => taskPlace(st, t, workerOf(st, t)).cwd;
 export const taskChan = (st, t) => chanIdOf(projectKey(taskCwd(st, t)));
 
-// 排先后用的数：应用模式下任务有毫秒时间戳，演示模式按 T 里的位置（T 从新到旧）
-export const seqOf = (st, t, i) => t.created || st.T.length - i;
+export { seqOf };
 // 现在发一条留言该排在哪：比所有已有的都靠后
 export const seqNow = (st, now) => (st.mode === 'live' ? now : st.T.length + 0.5);
 
@@ -78,13 +105,14 @@ export function channelsOf(st, extra = {}) {
     else join(c, s);
   }
   st.T.forEach((t, i) => {
-    const w = workerOf(st, t), cwd = taskCwd(st, t), key = projectKey(cwd);
-    const c = get(key, cwd);
+    const w = workerOf(st, t), place = taskPlace(st, t, w);
+    const c = get(projectKey(place.cwd), place.cwd);
+    if (place.cwd) addPath(c, place);
     c.tasks.push(t.id);
     const seq = seqOf(st, t, i);
     c.last = Math.max(c.last, seq);
     // 回信（kind 回信、没有 why）是接活的那方发回来的，不算派活
-    if (!(t.kind === '回信' && !t.why)) {
+    if (!isReply(t)) {
       const f = by(st, t.from);
       if (f) {
         const fid = f.id === 'you' ? 'you' : topOf(st, f).id;
@@ -106,7 +134,7 @@ export function channelsOf(st, extra = {}) {
   }
   // 转派等你点头的那几件，算在发起转派的那个对话所在的频道
   for (const q of st.Q) {
-    if (q.kind === 'cross') continue;
+    if (q.kind === 'cross' || (q.band && st.T.some(t => t.id === q.band))) continue;
     const s = by(st, q.from.session), c = s && map.get(chanIdOf(projectKey(cwdOf(st, s))));
     if (c) c.waiting++;
   }
@@ -134,13 +162,19 @@ const MAX_ROWS = 8;
 // 接活的又往下派了活（Claude → Codex → DSH），下一层那组挂在派给它的那一行的 sub 上，不单独成组
 export function boardOf(st, ch, { now = Date.now(), trail = {} } = {}) {
   if (!ch) return [];
-  const ids = new Set(ch.tasks), groups = new Map();
-  st.T.forEach(t => {
-    if (!ids.has(t.id) || (t.kind === '回信' && !t.why)) return;
-    const f = by(st, t.from), boss = f && f.id !== 'you' ? topOf(st, f) : null, key = boss ? boss.id : 'you';
-    if (!groups.has(key)) groups.set(key, { key, boss, tasks: [] });
+  const ids = new Set(ch.tasks), groups = new Map(), workers = new Map();
+  for (const row of taskRows(st).values()) {
+    const { task: t } = row;
+    if (!ids.has(t.id) || (row.kind === 'reply' && t.state === 'home')) continue;
+    const f = by(st, t.from), boss = f && f.id !== 'you' ? topOf(st, f) : null;
+    // 同一个会话可能同时接几件活。按父任务分组，旧数据只在先前有唯一在途任务时推断。
+    let parent = row.parent;
+    if (!parent && !t.parent_id && !t.reply_to && !t.chain && !t.retry_of) parent = workers.get(t.from);
+    const key = parent ? `parent:${parent}` : `boss:${boss?.id || 'you'}`;
+    if (!groups.has(key)) groups.set(key, { key, boss, parent, tasks: [] });
     groups.get(key).tasks.push(t);
-  });
+    if (row.status === 'run' && row.kind === 'dispatch') workers.set(t.to, workers.has(t.to) ? null : t.id);
+  }
   const order = (a, b) => (a.created || 0) - (b.created || 0) || st.T.indexOf(b) - st.T.indexOf(a);
   const built = [];
   for (const g of groups.values()) {
@@ -158,18 +192,14 @@ export function boardOf(st, ch, { now = Date.now(), trail = {} } = {}) {
       return { t: task, w, phase, ...(phase === 'fail' ? { why: FAIL[task.state] || t('chan.phase.fail') } : {}), doing: String(doing).replace(/\s+/g, ' ').trim() };
     });
     const back = rows.filter(r => r.phase === 'back');
-    built.push({ key: g.key, boss: g.boss, rows, going: open.length, back: back.length, done: !open.length,
+    built.push({ key: g.key, parent: g.parent, boss: g.boss, rows, going: open.length, back: back.length, done: !open.length,
       lastBack: back.length ? back[back.length - 1] : null, at: Math.max(...g.tasks.map(t => t.created || 0)) });
   }
-  // 挂到上一层：这组的发起人，正是别的组里某件还在做的活的接活方
-  const nested = new Set();
+  const nested = new Set(), visible = new Map();
+  for (const g of built) for (const r of g.rows) visible.set(r.t.id, r);
   for (const g of built) {
-    if (!g.boss) continue;
-    for (const h of built) {
-      if (h === g || nested.has(h)) continue;
-      const r = h.rows.find(r => r.w && topOf(st, r.w) === g.boss && !r.sub);
-      if (r) { r.sub = g; nested.add(g); break; }
-    }
+    const parent = visible.get(g.parent);
+    if (parent) { parent.sub = g; nested.add(g); }
   }
   return built.filter(g => !nested.has(g)).sort((a, b) => (a.done - b.done) || b.at - a.at);
 }
@@ -205,7 +235,7 @@ export function activeRelaysOf(st, { ch = null, trail = {}, now = Date.now(), re
   const rows = [];
   st.T.forEach((task, i) => {
     if (ids && !ids.has(task.id)) return;
-    if (task.kind === '回信' && !task.why) return;
+    if (isReply(task)) return;
     const isLive = task.state === 'asking' || LIVE.includes(task.state);
     const isRecentBack = task.state === 'home' && !!task.ended && now - task.ended < recentMs;
     if (!isLive && !isRecentBack) return;
@@ -243,9 +273,9 @@ export function streamOf(st, ch, notes = []) {
   st.T.forEach((t, i) => {
     if (!ids.has(t.id)) return;
     const seq = seqOf(st, t, i);
-    if (t.kind === '回信' && !t.why) { out.push({ kind: 'reply', id: t.id, t, seq, from: t.from, own: true }); return; }
+    if (isReply(t) && t.state === 'home') { out.push({ kind: 'reply', id: t.id, t, seq, from: t.from, own: true }); return; }
     out.push({ kind: 'task', id: t.id, t, seq });
-    if (t.reply) out.push({ kind: 'reply', id: `${t.id}:r`, t, seq: seq + 0.01, from: t.to, thread: t.id });
+    if (t.reply && !t.separateReply && t.state === 'home') out.push({ kind: 'reply', id: `${t.id}:r`, t, seq: seq + 0.01, from: t.to, thread: t.id });
   });
   for (const n of notes) out.push({ kind: 'note', id: n.id, seq: n.seq, text: n.text, time: n.time });
   return out.sort((a, b) => a.seq - b.seq);
@@ -254,10 +284,14 @@ export function streamOf(st, ch, notes = []) {
 // 未读：回信算，派活和留言不算（是你或指挥自己发的）
 export const replyCount = msgs => msgs.filter(m => m.kind === 'reply').length;
 
+const connOf = (st, s) => s && st.CONN?.[s.dev]?.find(c => c.a === s.agent);
+export const singleTurn = (st, s) => !!connOf(st, s)?.singleTurn || !!s && !!st.AGS?.list?.some(f => f.a === s.agent && f.receive === 'text');
+const asNew = m => ({ ...m, session: '', sub: t('common.newSession'), fresh: true });
+
 // @ 的候选：先是频道里的对话（发给它），再是能接活、还不在频道里的 agent（新开一个对话）。q 是 @ 后面打的字
 export function mentionsOf(st, ch, q = '') {
   const out = [], seen = new Set();
-  const ok = s => s && !s.relay && canTake((st.CONN[s.dev] || []).find(c => c.a === s.agent));
+  const ok = s => s && !s.relay && canTake(connOf(st, s)) && !singleTurn(st, s);
   for (const id of [ch.lead, ...(ch.leads || []), ...ch.members]) {
     if (!id || id === 'you' || seen.has(id)) continue;
     seen.add(id);
@@ -286,9 +320,15 @@ export function mentionAt(text, caret) {
 
 // 发出去交给谁：选了 @ 的就是那几个；一个都没选就交给指挥（多个指挥时交给本频道最近派过活的，没有就第一个；没有 agent 指挥时返回空，要 @ 一个）
 export function targetsOf(st, ch, picks) {
-  if (picks.length) return picks;
+  if (picks.length) {
+    const renew = m => singleTurn(st, m) && (!m.fresh || m.session);
+    return picks.some(renew) ? picks.map(m => renew(m) ? asNew(m) : m) : picks;
+  }
   const s = ch.lead && ch.lead !== 'you' ? by(st, ch.lead) : null;
-  if (s) return [{ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false }];
+  if (s) {
+    const target = { k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false };
+    return [singleTurn(st, s) ? asNew(target) : target];
+  }
   const la = ch.leadAgent;
   if (la && !isYou(st) && AG[la.agent]) return [{ k: `${la.agent}@${la.dev}`, session: '', agent: la.agent, dev: la.dev, label: AG[la.agent].name, sub: t('common.newSession'), lead: true, fresh: true }];
   return [];

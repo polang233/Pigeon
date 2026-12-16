@@ -94,7 +94,7 @@ enum PixelArt {
     }
 }
 
-/// 一家 agent 的像素标志。you 画一个带“你”字的小圆
+/// 一家 agent 的像素标志。没有专属图案时沿用圆形字标。
 struct AgentLogo: View {
     var agent: AgentKind
     var size: CGFloat = 16
@@ -106,8 +106,9 @@ struct AgentLogo: View {
                     PixelArt.draw(s.grid, palette: s.palette, in: &ctx, cell: sz.width / 16)
                 }
             } else {
+                let letter = agent == .you ? tr("avatar.you") : agent == .minimax ? "M" : "?"
                 Circle().fill(Theme.chipOn)
-                    .overlay(Text(tr("avatar.you")).font(.system(size: size * (tr("avatar.you").count > 1 ? 0.4 : 0.55), weight: .semibold)).foregroundStyle(Theme.text))
+                    .overlay(Text(letter).font(.system(size: size * (letter.count > 1 ? 0.4 : 0.55), weight: .semibold)).foregroundStyle(Theme.text))
             }
         }
         .frame(width: size, height: size)

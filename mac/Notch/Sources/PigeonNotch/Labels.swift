@@ -11,6 +11,8 @@ extension AgentKind {
         case .cursor: "Cursor"
         case .deepseek: "DeepSeek Harness"
         case .antigravity: "Antigravity"
+        case .minimax: "MiniMax"
+        case .unknown: tr("agent.unknown")
         case .you: tr("agent.you")
         }
     }
@@ -23,6 +25,7 @@ extension AgentKind {
         case .cursor: "Cursor"
         case .deepseek: "DSH"
         case .antigravity: "AGY"
+        case .minimax, .unknown: displayName
         case .you: tr("agent.you")
         }
     }
@@ -35,6 +38,8 @@ extension AgentKind {
         case .cursor: 0xd9d5cc
         case .deepseek: 0x6f8bff
         case .antigravity: 0x8ab4f8
+        case .minimax: 0xec5265
+        case .unknown: 0xb4b4b8
         case .you: 0xececee
         }
     }
@@ -89,6 +94,11 @@ extension QueueKind {
 }
 
 extension Endpoint {
+    var displayName: String {
+        if agent == .unknown, let id = otherAgentID, !id.isEmpty { return id }
+        return agent.displayName
+    }
+
     /// “Claude Code” 或 “Claude Code @ CHEN”
-    var whoText: String { isLocal ? agent.displayName : "\(agent.displayName) @ \(deviceName)" }
+    var whoText: String { isLocal ? displayName : "\(displayName) @ \(deviceName)" }
 }

@@ -17,8 +17,12 @@ import { ensureWrapper, wrapperPath } from './connect.mjs';
 
 export const DSH = 'deepseek', AGY = 'antigravity';
 // pigeon new --agent 认的写法
-export const agentOfArg = a => ({ dsh: DSH, deepseek: DSH, 'deepseek-harness': DSH, antigravity: AGY, agy: AGY, codex: 'codex' })[String(a || '').toLowerCase()] || '';
-export const AGENT_NAME = { codex: 'Codex', [DSH]: 'DeepSeek Harness', [AGY]: 'Antigravity' };
+const receiverNames = { dsh: DSH, deepseek: DSH, 'deepseek-harness': DSH, antigravity: AGY, agy: AGY, codex: 'codex', minimax: 'minimax', mmx: 'minimax' };
+export const agentOfArg = a => {
+  const key = String(a || '').toLowerCase();
+  return Object.hasOwn(receiverNames, key) ? receiverNames[key] : '';
+};
+export const AGENT_NAME = { codex: 'Codex', [DSH]: 'DeepSeek Harness', [AGY]: 'Antigravity', minimax: 'MiniMax' };
 // Antigravity 老的三个档位（agentapi --model 认）。flash_lite 落到很旧的 gemini-3.5-flash-lite，不要当默认用；
 // 正经的选法是具体的模型 id，比如 gemini-4-neon-high（模型系列 + 思考强度），列表从它本机服务读，见 agyModels
 export const AGY_TIERS = ['flash_lite', 'flash', 'pro'];

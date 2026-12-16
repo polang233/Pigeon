@@ -2,7 +2,8 @@
 // 数据来自应用的 GET /api/setup（st.SETUP，演示里是 data/mock.js 的示例）、本机接了哪些 agent（st.CONN）、指挥（leadsOf）、Codex 回调（st.HOOKS）。
 // 必须的：Node（版本够新）、Claude Code 插件装好并收到过 hook（本机有 Claude Code 时）、Codex 能用且已登录（Codex 已添加时）、选好指挥。
 // 可选的不算进“还差几步”：Codex 事件回调、别的 agent 经 MCP 接进来、本机已有对话。
-import { leadsOf } from './names.js';
+import { leadsOf, canLead } from './names.js';
+import { mcpPresent } from '../backend/adapt.js';
 
 // Node 要多新：读压缩过的对话记录（Codex 闲着的记录、DeepSeek Harness 的对话）要 zstd，v22.15 起才有
 export const NODE_MIN = '22.15';
@@ -43,12 +44,12 @@ export function setupStatus(st) {
   const steps = [{ id: 'node', state: nodeState(S0) }];
   if (has('claude')) steps.push({ id: 'claude', state: claudeState(S0) });
   if (has('codex')) steps.push({ id: 'codex', state: codexState(S0) });
-  steps.push({ id: 'lead', state: leadsOf(st).length ? 'ok' : 'none' });
+  steps.push({ id: 'lead', state: leadsOf(st).some(l => canLead(st, l.agent, l.dev)) ? 'ok' : 'none' });
   steps.forEach(s => { s.ok = DONE.has(s.state); });
   const pending = steps.filter(s => !s.ok).length, sessN = localSessions(st);
   const opt = [];
   if (has('codex')) opt.push({ id: 'hooks', ok: !!st.HOOKS?.installed });
-  if (st.AGS) opt.push({ id: 'mcp', ok: (st.AGS.list || []).some(f => f.added && (f.places || []).some(p => p.kind !== 'manual' && p.st?.present)) });
+  if (st.AGS) opt.push({ id: 'mcp', ok: (st.AGS.list || []).some(f => f.added && mcpPresent(f)) });
   opt.push({ id: 'sessions', ok: sessN > 0 });
   return { known: true, steps, pending, ok: pending === 0, opt, sessN, tried: !!st.T?.length };
 }

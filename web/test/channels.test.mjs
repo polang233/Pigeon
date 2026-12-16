@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { baseName, projectKey, channelsOf, streamOf, mentionsOf, mentionAt, targetsOf, taskChan, LOOSE, afterSend, draftSync, clearsSent, activeRelaysOf } from '../src/core/channels.js';
+import { mapLive } from '../src/backend/adapt.js';
 import { freshState, rehome } from './helpers.mjs';
 import { by } from '../src/core/names.js';
 
@@ -172,7 +173,9 @@ test('复审补的：在路上的活不会因为交回的太多被挤掉；接�
   assert.ok(g.rows.length <= 8);
   assert.ok(g.rows.some(r => r.sub && r.sub.rows.some(x => x.t.id === 'sub')));
   lv.T.find(t => t.id === 'old').state = 'lost';
-  const f = boardOf(lv, ch, { now })[0].rows.find(r => r.t.id === 'h8');
+  const after = boardOf(lv, ch, { now });
+  assert.equal(after.length, 2, '没有在途父任务时，不猜是哪件已交回的活派出了下一棒');
+  const f = after.find(g => g.boss === boss).rows.find(r => r.t.id === 'h8');
   assert.equal(f.phase, 'back');
 });
 
@@ -254,4 +257,31 @@ test('实时交接状态条（activeRelaysOf）：列出正在做的任务、优
   const fallback = activeRelaysOf(s, { ch, now, recentMs: 8000 });
   assert.deepEqual(fallback.map(r => r.t.id), ['t-run', 't-recent'], '传 ch 时只保留该频道任务');
   assert.equal(fallback[0].doing, '在跑命令', '没有 trail 时回退到 worker 的工具状态');
+});
+
+test('“现在”按任务编号区分同一对话的多件活，保留各自的并行分支', () => {
+  const st = freshState();
+  const task = (id, from, to, parent_id, state = 'delivered') => ({ id, from, to, parent_id, state });
+  st.T = [task('x', 's2', 's3', 'a'), task('y', 's2', 's4', 'b'), task('z', 's2', 's3', 'a', 'asking'),
+    task('b', 's1', 's2'), task('a', 's1', 's2')];
+  const groups = boardOf(st, { tasks: st.T.map(t => t.id) });
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].rows.map(r => [r.t.id, r.sub.rows.map(x => x.t.id)]), [['a', ['z', 'x']], ['b', ['y']]]);
+});
+
+test('单轮连接只能新开，@、自动收件人和旧草稿都不会续聊', () => {
+  const st = mapLive({
+    agents: { agents: [{ id: 'minimax', name: 'MiniMax', added: {}, detected: true, receive: 'text' }] },
+    notes: [{ band: 'one', from: { agent: 'you' }, to: { agent: 'minimax', session: 'mm', cwd: '/demo' }, state: 'home' }],
+  });
+  const s = by(st, 'mm'), ch = { ...channelsOf(st)[0], lead: s.id };
+  assert.ok(s.stub);
+  const same = mentionsOf(st, ch).filter(m => m.agent === s.agent && m.dev === s.dev);
+  assert.deepEqual(same.map(m => [m.fresh, m.session]), [[true, '']]);
+  for (const picks of [[], [{ ...same[0], session: s.id, fresh: false }]]) {
+    const [m] = targetsOf(st, ch, picks);
+    assert.equal(m.fresh, true);
+    assert.equal(m.session, '');
+    assert.notEqual(m.sub, s.title);
+  }
 });

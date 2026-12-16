@@ -12,6 +12,10 @@ process.env.PIGEON_SYSTEM_LANGS ??= 'zh-Hans';
 // 默认目录是 $XDG_CONFIG_HOME/pigeon（没设时 ~/.config/pigeon）：测试只认临时 HOME，跑测试的机器上设的 XDG_CONFIG_HOME 不能带进来，
 // 不然测试会去读写真实的配置目录。各个测试都是从 process.env 展开出子进程环境的，在这里删掉就都干净了
 delete process.env.XDG_CONFIG_HOME;
+// 在 Codex 终端或另一件 Pigeon 任务里跑测试时，也要从空白的发件身份开始。
+for (const k of Object.keys(process.env)) {
+  if (/^(?:CODEX_(?:THREAD|SESSION)_ID|PIGEON_(?:VIA_MCP|FROM_.*|WORKER_AGENT|BAND|TASK_ID|SEND_ID))$/.test(k)) delete process.env[k];
+}
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FIX = path.join(HERE, 'fixtures');

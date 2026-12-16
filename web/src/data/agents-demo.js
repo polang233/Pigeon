@@ -37,6 +37,8 @@ export const CATALOG = [
   { id: 'cline', name: 'Cline', short: 'Cline', color: '#e6b34a', letter: 'Cl', receive: 'none',
     blurb: 'VS Code 里的 Cline 插件。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
     places: [{ id: 'config', label: 'Cline（VS Code 插件）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json', restart: '在 Cline 的 MCP 面板里重新连一下' }] },
+  { id: 'minimax', name: 'MiniMax', short: 'MiniMax', color: '#ec5265', letter: 'M', receive: 'text',
+    blurb: '仅限本机。mmx text chat 会把这次的文本交给 MiniMax，不能续聊、读写文件或使用工具。', places: [] },
 ];
 // 把描述里给人看的字换成读的时候才取词的 getter（照样能展开、能比对）
 const textAt = (o, k, key) => { const text = o[k]; Object.defineProperty(o, k, { get: () => catText(key, text), enumerable: true, configurable: true }); };
@@ -93,7 +95,8 @@ export function demoAgents(now = Date.now(), { fresh = false } = {}) {
   return {
     wrapper: WRAPPER,
     agents: CATALOG.map(f => ({
-      ...f, detected: (fresh ? ['claude', 'codex'] : ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini']).includes(f.id),
+      ...f, detected: (fresh ? ['claude', 'codex'] : ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini', 'minimax']).includes(f.id),
+      ...(f.receive === 'text' && !fresh ? { login: 'ok' } : {}),
       added: added[f.id] ? { at: now - (fresh ? 0.1 : 72) * H, places: added[f.id], by: 'migrated' } : null,
       prefs: { send: f.id === 'cursor' ? 'yes' : 'ask', read: f.id === 'codex' ? 'masked' : 'off' },
       seen: seen[f.id] || null,

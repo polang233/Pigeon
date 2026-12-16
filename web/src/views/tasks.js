@@ -1,12 +1,13 @@
 // 全部任务（频道页里的“全部”，见 views/channels.js）：agent 之间发出的每一件事，谁给谁、什么状态、走到哪一步、回信、为什么给它、交出去多少上下文。
 // 跨设备的任务在这里放行或拦下；没回音、没人理、连不上的可以重发。几块：head 页头和筛选、list 列表、drawer 展开的那件。
-// 状态和原因照契约：asking / queued / flying / delivered / home / refused（reason）/ lost，暂停是 paused 叠在上面。
+// 状态和原因照契约：asking / queued / flying / delivered / home / refused（reason）/ lost / stopped，暂停是 paused 叠在上面。
+// 还没结束的能停下（先点一下“停止”，再点一下“确认停止”才停）。
 import { whenOf } from '../core/route.js';
 import { html, fill } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
-import { AG, REASON, TS, LIVE } from '../core/labels.js';
+import { AG, REASON, TS, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
 import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll } from '../actions.js';
@@ -19,8 +20,22 @@ let store, st, ui, shown = '';
 
 const FILTERS = lazy([['all', tk('common.all'), () => true], ['mine', tk('tasks.filter.mine'), t => t.state === 'asking'], ['cross', tk('queue.kind.cross'), t => cross(st, t)]]);
 const listOf = () => st.T.filter(FILTERS.find(f => f[0] === ui.tasks.filter)[2]);
-// 能重发的：没回音、没人理、连不上。应用模式下只有应用自己发的（retryable，应用留着原文）
-export const canRetry = t => (st.mode !== 'live' || t.retryable) && (t.state === 'lost' || (t.state === 'refused' && ['timeout', 'offline'].includes(t.reason)));
+// 能重发的：没回音、没人理、连不上、停下了、跑失败了。应用模式下要有存下的派活原文（retryable：插件存在数据目录里，命令行派的、重启以前派的都算）
+export const canRetry = t => (st.mode !== 'live' || t.retryable) && (['lost', 'stopped', 'failed'].includes(t.state) || (t.state === 'refused' && ['timeout', 'offline'].includes(t.reason)));
+// 能停下的：排队、进行中、已送达
+export const canStop = t => STOPPABLE.includes(t.state);
+// 停止按钮：点一下先变成“确认停止”（几秒内再点才停），免得误点。armed 是等确认的那件
+let armed = '', armTimer = 0;
+export const stopArmed = id => armed === id;
+export function stopBtn(task, cls = 'ghost') {
+  if (!canStop(task)) return '';
+  const on = armed === task.id;
+  return html`<button class="${cls} stopbtn ${on ? 'armed' : ''}" type="button" data-action="stop-task" data-id="${task.id}" data-tip="${t('tasks.stop.tip')}">${icon('x')}${t(on ? 'tasks.stop.confirm' : 'tasks.stop')}</button>`;
+}
+// 最后几步：pigeon run 的活记下的最后几条命令、改了哪些文件（超时、停下时看做到哪了）
+const STEP_KIND = lazy({ cmd: tk('tasks.steps.cmd'), edit: tk('tasks.steps.edit') });
+export const lastStepsHTML = task => (task.steps && task.steps.length
+  ? html`<h4>${t('tasks.steps.title')}</h4><ol class="laststeps">${task.steps.map(s => html`<li><b>${STEP_KIND[s.k] || STEP_KIND.cmd}</b><code>${s.text}</code></li>`)}</ol>` : '');
 // 用了多久：应用模式下还在路上的按现在算
 const durOf = t => (st.mode === 'live' && t.created && (LIVE.includes(t.state) || t.state === 'asking') ? durZh(store.clock() - t.created) : t.dur);
 const isReply = t => !t.why && t.kind === '回信';
@@ -97,7 +112,7 @@ const STEPS = lazy({
 export function stepsHTML(task, x) {
   const order = [...(x ? ['asking'] : []), 'queued', 'flying', 'delivered', 'home'];
   // 没发出停在哪一步：拦下、没人理停在“你确认”，其余停在“排队”；没回音停在“送达”
-  const bad = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && x ? 0 : order.indexOf('queued')) : task.state === 'lost' || task.state === 'failed' ? order.indexOf('delivered') : -1;
+  const bad = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && x ? 0 : order.indexOf('queued')) : ['lost', 'failed', 'stopped'].includes(task.state) ? order.indexOf('delivered') : -1;
   const at = bad >= 0 ? bad : order.indexOf(task.state);
   const failure = task.state === 'refused' && REASON[task.reason] ? REASON[task.reason] : TS[task.state]?.[0];
   return html`<div class="steps">${order.map((k, i) => html`<div class="${i === bad ? 'bad' : i < at || task.state === 'home' ? 'done' : i === at ? 'now' : ''}"><b>${STEPS[k][0]}</b>${i === bad ? failure : i === at && task.paused ? t('tasks.step.paused') : STEPS[k][1]}</div>`)}</div>`;
@@ -117,7 +132,7 @@ export function fullHTML(task, { body = true, reply = true } = {}) {
   const sent = body ? (F && F.body ? html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(F.body)}` : F && F.busy ? html`<p class="note mut">${t('common.readFullBusy')}</p>`
     : F && !F.err ? html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(task.title)}<p class="note mut">${t('tasks.full.previewOnly')}</p>` : '') : '';
   const answer = F?.answer || task.reply;
-  const ans = reply && answer ? html`<h4>${t(task.state === 'failed' ? 'tasks.full.failure' : 'notch.over.reply')}</h4>${mdBlock(answer)}` : '';
+  const ans = reply && answer ? html`<h4>${t(task.state === 'failed' ? 'tasks.full.failure' : task.state === 'stopped' ? 'tasks.full.stopped' : 'notch.over.reply')}</h4>${mdBlock(answer)}` : '';
   return html`${sent}${F && F.err ? html`<p class="note">${F.err}</p>` : ''}${ans}`;
 }
 function drawerHTML(task) {
@@ -131,12 +146,13 @@ function drawerHTML(task) {
     ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
     ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}
-    ${task.error && ['refused', 'lost', 'failed'].includes(task.state) ? html`<p class="note">${task.error}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
+    ${task.error && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${task.error}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
     ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: task.doing })}</p>` : ''}
     ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdBlock(task.reply)}` : '') : fullHTML(task)}
+    ${lastStepsHTML(task)}
     ${(o => (o ? html`<h4>${t('outputs.title')}</h4>${o}` : ''))(outputsHTML(task))}
     ${whyHTML(task)}${ctxHTML(task)}
-    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
+    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
 }
 
@@ -168,6 +184,17 @@ export function initTasks(s) {
     'open-task': ({ d }) => { store.openTask(d.id); store.chanFocus(d.id); if (ui.view !== 'tasks') store.setView('tasks'); },
     'task-filter': ({ d }) => store.setTaskFilter(d.f),
     'retry-task': ({ d }) => after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
+    // 停下：第一下只是“确认停止”，几秒内再点一下才真停
+    'stop-task': ({ d }) => {
+      clearTimeout(armTimer);
+      if (armed !== d.id) {
+        armed = d.id; store.emit('T');
+        armTimer = setTimeout(() => { if (armed === d.id) { armed = ''; store.emit('T'); } }, 4000);
+        return;
+      }
+      armed = ''; store.emit('T');
+      after(store.stopTask(d.id), r => { if (r) toast(r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done')); });
+    },
     // 在分派规则里看：把这件的标题填进试算框
     'see-rule': ({ d }) => { store.setTry(tById(st, d.id).title); store.setView('route'); },
     // 照这件加一条规则：交给的就是这件交给的那家，接着去写“当任务是”和关键词

@@ -117,6 +117,8 @@ test('ask：打码放行 → 发出去的是打码后的文字', async () => {
     const band = e.journal().notes[0].band;
     const saved = fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.md'), 'utf8');
     assert.ok(!saved.includes(SECRET) && saved.includes('已打码'), '存下的是打码后的样子');
+    const order = JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
+    assert.equal(order.text, saved, '重发副本不得恢复未打码的原文');
   } finally { await done(); }
 });
 
@@ -442,13 +444,15 @@ test('--json：成功、被拦下、对方不存在、超过往返上限，都�
   } finally { await s.done(); }
 });
 
-test('--json：前置条件不满足（没设中继站）→ 退出码 3，reason 是 offline，没有编号', async () => {
+test('--json：没设中继站仍返回编号并记录没发出的原因，退出码 3', async () => {
   const { e, done } = await remote({ post: { relayThread: '' } });
   try {
     const r = await sendRemote(e, 'x', ['--json']);
     assert.equal(r.code, 3);
     const j = jsonOf(r);
-    assert.deepEqual(j, { ok: false, band: '', state: 'refused', reason: 'offline', error: j.error });
+    assert.match(j.band, /^b-[0-9a-f]{10}$/);
+    assert.deepEqual(j, { ok: false, band: j.band, state: 'refused', reason: 'offline', error: j.error });
+    assert.equal(e.journal().notes.find(n => n.band === j.band).reason, 'offline');
     assert.match(j.error, /relay use/);
   } finally { await done(); }
 });
@@ -560,6 +564,19 @@ test('why：应用回的不是 200 / 没有 kind → 还是 lead', async () => {
   try {
     await pigeon(['send', '--to', T.local, '--reason', 'x', '你好'], e.env);
     assert.deepEqual(e.journal().notes[0].why, { kind: 'lead', reason: 'x' });
+  } finally { await done(); }
+});
+
+test('应用返回命中规则要求确认时，指挥发给本机也要放行，包含 run', async () => {
+  const suggest = { rule: 'r6', suggested: 'codex@local', kind: 'rule', ask: true };
+  const { e, app, done } = await local({ appOpts: { ask: 'block', suggest }, extra: { leads: [{ agent: 'claude', loft: 'local' }] } });
+  try {
+    for (const args of [['send', '--to', T.local], ['new', '--agent', 'codex'], ['run']]) {
+      const r = await pigeon([...args, '--', '需要放行'], e.env);
+      assert.equal(r.code, 1, r.stdout + r.stderr);
+    }
+    assert.deepEqual(app.asks.map(a => a.rule), ['r6', 'r6', 'r6']);
+    assert.equal(e.calls().length, 0);
   } finally { await done(); }
 });
 

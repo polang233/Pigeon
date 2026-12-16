@@ -4,9 +4,9 @@
 // 不假装成功：接口回错就把它的错误交给页面去提示（返回被拒绝的 Promise，或者调 notify）。
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
-import { mapLive, mergeNote, mergeRun, runOut, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
+import { mapLive, mergeNote, mergeRun, runOut, runStatus, lastSteps, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
 import { settingsWriter } from './settings.js';
-import { by, tById, isPaused, validLead, validLeads, canLead, leadsOf, leadKeys, isLead, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
+import { by, tById, isPaused, validLead, validLeads, canLead, canTake, leadsOf, leadKeys, isLead, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
 import { APP } from '../core/labels.js';
 import { promptText, promptTexts, targets } from '../core/route.js';
 import { createDemo } from './demo.js';
@@ -81,13 +81,15 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
           model: String(r.model || ''),
           cwd: String(r.cwd || ''),
           session: String(r.session || ''),
-          status: r.status === 'running' ? 'running' : r.status === 'done' ? 'done' : 'failed',
+          status: runStatus(r.status),
           started: Number(r.started) || Date.now(),
           updated: Number(r.updated) || Number(r.started) || Date.now(),
           ...(r.ended ? { ended: Number(r.ended) } : {}),
           thread: String(r.thread || ''),
           detail: String(r.detail || ''),
           summary: String(r.summary || ''),
+          ...(r.retry_of ? { retry_of: String(r.retry_of) } : {}), ...(r.retryable ? { retryable: true } : {}),
+          ...(Array.isArray(r.last_steps) && r.last_steps.length ? { steps: lastSteps(r.last_steps) } : {}),
           ...runOut({}, r),
         });
       }
@@ -273,7 +275,12 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         // 装好插件后第一次收到 Claude Code 的 hook：连接检查里那一步自己变好，不用再点重新检查
         if (raw.setup && !raw.setup.claudePlugin?.hookReceived) recheckSoon();
         if (ev === 'PigeonNote' && p.band) { notes.set(p.band, mergeNote(notes.get(p.band) || null, p, ts)); trim(); rebuildSoon(); }
-        else if (ev === 'PigeonRun' && p.task_id) { const r = mergeRun(runs.get(p.task_id) || null, p, ts); if (r) { runs.set(r.id, r); trim(); rebuildSoon(); } }
+        else if (ev === 'PigeonRun' && p.task_id) {
+          const r = mergeRun(runs.get(p.task_id) || null, p, ts);
+          // 刚开始的活：插件一开始就存了派活原文，能重发
+          if (r && p.phase === 'start') r.retryable = true;
+          if (r) { runs.set(r.id, r); trim(); rebuildSoon(); }
+        }
         break;
       }
     }
@@ -721,16 +728,37 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     },
 
     /* ---------- 任务 ---------- */
-    // 重发：只有应用自己发的（retryable）才有原文。POST /api/send { to, text, title, retry_of }，原文由应用按 retry_of 从内存里取
+    // 重发：插件存了派活原文的（retryable）才能重发，命令行派的、应用重启以前派的也算。
+    // 消息走 POST /api/send { retry_of }，应用交给 pigeon resend 从盘上读原文；pigeon run 的活走 POST /api/runs/<编号>/resend，在后台重派。
     // 结果照应用回的说：等你确认、暂停中排着、那台连不上、对方不在了；别的没发出的把应用的错误交给页面
     retryTask(id) {
       const task = tById(st, id); if (!task) return null;
       if (!task.retryable) return no(t('live.task.retryUnavailable'));
+      if (/^pg-/.test(id)) {
+        return api(`/api/runs/${encodeURIComponent(id)}/resend`, { method: 'POST', body: {} }).then(r => {
+          if (!r || r.ok === false) throw new Error(r?.error || t('live.api.empty'));
+          if (r.id) { ui.tasks.open = r.id; emit('ui.tasks'); }
+          return { result: 'flying', task: { id: r.id || '' } };
+        });
+      }
       const to = by(st, task.to); if (!to) return Promise.resolve({ result: 'no_target', task: { id: '' } });
       return sendOne({ to: wireEnd(to), text: '', title: task.title, project: '', model: '', effort: '', retry_of: id }).then(r => {
         if (r.result === 'failed') throw new Error(r.error);
         if (r.band) { ui.tasks.open = r.band; emit('ui.tasks'); }
         return { result: r.result, task: { id: r.band } };
+      });
+    },
+    // 停下一件还没结束的活：POST /api/notes/<编号>/stop 或 /api/runs/<编号>/stop（应用交给 pigeon stop：整组停、记成已停止、放掉并发位）。
+    // 回 { ok, detail }：detail 说撤没撤回（排进了 Codex 队列、经中继站转出去的撤不回）。先照回的改上，推送丢了也对
+    stopTask(id) {
+      const task = tById(st, id); if (!task) return null;
+      const run = /^pg-/.test(id);
+      return api(`/api/${run ? 'runs' : 'notes'}/${encodeURIComponent(id)}/stop`, { method: 'POST', body: {} }).then(r => {
+        if (!r || r.ok === false) throw new Error(r?.error || t('live.api.empty'));
+        if (run) { const cur = runs.get(id); if (cur && cur.status === 'running') runs.set(id, { ...cur, status: 'stopped', summary: String(r.summary || cur.summary || ''), ended: Date.now(), updated: Date.now() }); }
+        else { const cur = notes.get(id); if (cur) notes.set(id, mergeNote(cur, { band: id, state: 'stopped', error: String(r.detail || ''), updated: Date.now() }, Date.now())); }
+        rebuild();
+        return { ok: true, detail: String(r.detail || r.summary || '') };
       });
     },
     send() { return no(t('live.notch.composeTask')); },
@@ -739,7 +767,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // stop：可选的 Promise，兑现时不再等（页面上的“停止等待”）
     async chanSend({ targets, text, chan, stop }) {
       const list = [...(targets || [])];
-      const takeable = list.filter(m => ['codex', 'deepseek', 'antigravity'].includes(toWire(m.agent)));
+      const connection = m => (st.CONN[m.dev] || []).find(c => c.a === m.agent);
+      const takeable = list.filter(m => canTake(connection(m)));
       if (!takeable.length) return no(t('chan.send.mentionFirst'));
       const localCwd = (chan?.paths || []).find(p => p.dev === st.home)?.path || '';
       const defProj = dev => {
@@ -753,8 +782,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       // 整批到点、或者页面点了“停止等待”（stop 兑现）时，还没回的都记成 unknown
       const one = async m => {
         if (!takeable.includes(m)) return { result: 'skip' };
-        const w = toWire(m.agent), isNew = m.fresh || !m.session;
-        const c = (st.CONN[m.dev] || []).find(x => x.a === m.agent);
+        const c = connection(m);
+        const w = toWire(m.agent), isNew = c.singleTurn || m.fresh || !m.session;
         const project = isNew ? defProj(m.dev) : '';
         const body = isNew
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(c?.model ? { model: c.model } : {}), ...(c?.think ? { effort: c.think } : {}), ...(project ? { project } : {}), ...(localCwd && m.dev === st.home ? { cwd: localCwd } : {}), why: { reason: '你在频道里派的' } }

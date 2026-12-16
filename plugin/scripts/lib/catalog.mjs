@@ -9,7 +9,7 @@
 //          Pigeon 自己起 DSH 时用 --patch 带上 Pigeon MCP，见 agents.mjs 的 ensureDshPatch，不算在这里）
 // 路径里的 ~ 是 HOME，$CODEX_HOME 没设时是 ~/.codex。配置位置拿不准的不写进来。
 //
-// receive：Pigeon 能不能把活交给它，以及怎么交（codex-app 经 Codex 应用、cli 经它自己的命令行、none 还不能）。
+// receive：codex-app 经 Codex 应用，cli 经命令行，text 仅本机单次文本，none 还不能接活。
 // clientNames：MCP 握手时 clientInfo.name 里出现这些字就认成这一家（配置里没写 --client 时才用得上）。
 import os from 'node:os';
 import path from 'node:path';
@@ -112,6 +112,11 @@ export const CATALOG = [
         container: ['mcpServers'], restart: '在 Cline 的 MCP 面板里重新连一下' },
     ],
   },
+  {
+    id: 'minimax', name: 'MiniMax', short: 'MiniMax', color: '#ec5265', letter: 'M',
+    blurb: '仅限本机。mmx text chat 会把这次的文本交给 MiniMax，不能续聊、读写文件或使用工具。',
+    receive: 'text', clientNames: [], detect: { bins: ['mmx'] }, places: [],
+  },
 ];
 
 // “别的支持 MCP 的客户端”：Pigeon 不替你写文件，只给出那几行。自己起的名字记成 x-<名字>
@@ -129,7 +134,7 @@ export const canonId = v => {
   const s = String(v || '').trim().toLowerCase();
   if (!s) return '';
   if (familyOf(s)) return s;
-  if (ALIAS[s]) return ALIAS[s];
+  if (Object.hasOwn(ALIAS, s)) return ALIAS[s];
   if (isCustomId(s)) return s;
   return '';
 };

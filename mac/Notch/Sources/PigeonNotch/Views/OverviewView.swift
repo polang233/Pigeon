@@ -144,7 +144,7 @@ struct ReplyView: View {
                 HudHeader(title: r.unread ? tr("hud.state.reply") : tr("notch.over.reply")) {
                     TimelineView(.periodic(from: .now, by: 30)) { c in Text(TimeText.ago(r.at, now: c.date)) }
                 }
-                RouteLine(from: r.from.agent, to: r.to.agent, device: r.from.isLocal ? nil : r.from.deviceName)
+                RouteLine(from: r.from, to: r.to, device: r.from.isLocal ? nil : r.from.deviceName)
                     .contentShape(Rectangle())
                     .onTapGesture { if r.canJump { vm.jump(r.from); vm.markRead(r); vm.collapse() } }
                     .help(r.canJump ? tr("notch.over.jumpReply") : "")

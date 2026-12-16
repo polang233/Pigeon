@@ -55,7 +55,7 @@ public struct NotchBar: Sendable, Hashable, Codable {
         self.hex = hex
     }
 
-    public static let defaults = AgentKind.allCases.filter { $0 != .you }.map { NotchBar(agent: $0) }
+    public static let defaults = AgentKind.allCases.filter(\.supportsSessions).map { NotchBar(agent: $0) }
 
     /// 照设置里的顺序取每家第一次出现的项，没写的按默认顺序接上
     public static func list(from raw: Any?) -> [NotchBar] {
@@ -63,7 +63,7 @@ public struct NotchBar: Sendable, Hashable, Codable {
         var bars: [NotchBar] = []
         for value in raw as? [Any] ?? [] {
             guard let item = value as? [String: Any], let name = item["a"] as? String,
-                  let agent = AgentKind(rawValue: name), agent != .you, seen.insert(agent).inserted else { continue }
+                  let agent = AgentKind(rawValue: name), agent.supportsSessions, seen.insert(agent).inserted else { continue }
 
             // JSON 的数字 0 也能桥接成 false，先确认它真的是布尔值
             let off = (item["on"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && !$0.boolValue } ?? false

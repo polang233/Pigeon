@@ -4,6 +4,7 @@
 //   reply（默认）  queue 后立刻写完整的一轮，回复“收到：<第一行>”
 //   silent        queue 成功但对方一直不接手
 //   fail          queue 失败
+// FAKE_CODEX_RESUME_BUSY=1：exec resume 报“already has an active writer”（桌面应用占着那条对话）
 //   relay-ok      对中继站排队：写一轮带 send_message_to_thread / wait_threads 的记录
 //   relay-never   对中继站排队：send_message_to_thread 因审批策略 never 失败
 //   relay-lofts   对中继站排队：写 list_projects / list_threads 的记录
@@ -86,6 +87,34 @@ if (cmd === 'queue') {
   }
   // 模拟桌面应用过一会儿才接手
   setTimeout(() => { fs.appendFileSync(file, text); process.exit(0); }, Number(process.env.FAKE_CODEX_DELAY_MS || 0));
+} else if (cmd === 'exec' && argv.includes('resume')) {
+  // 接着 codex exec 开的对话跑一轮：exec [选项] resume <对话id> -，正文从标准输入读。往那条对话的记录里接一轮，回“接着做：<第一行>”
+  const thread = argv[argv.indexOf('resume') + 1];
+  const chunks = [];
+  for await (const c of process.stdin) chunks.push(c);
+  const prompt = Buffer.concat(chunks).toString('utf8');
+  const file = rolloutOf(thread);
+  if (!file || mode === 'fail') { console.error(`Error: no rollout found for thread id ${thread}`); process.exit(1); }
+  // 对话正被桌面应用占着（run 做完后在应用里打开了）：接着跑会被拒
+  if (process.env.FAKE_CODEX_RESUME_BUSY) { console.log(JSON.stringify({ type: 'error', message: `thread/resume: thread/resume failed: thread ${thread} already has an active writer (code -32600)` })); process.exit(1); }
+  const answer = '接着做：' + prompt.split('\n')[0];
+  fs.appendFileSync(file, turn(thread, 't-resume-' + Date.now(), prompt, [], answer).replace(/"turn_trigger":"queue"/g, '"turn_trigger":"exec"'));
+  for (const o of [{ type: 'thread.started', thread_id: thread }, { type: 'item.completed', item: { type: 'agent_message', text: answer } }, { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 2 } }]) console.log(JSON.stringify(o));
+  process.exit(0);
+} else if (cmd === 'exec' && mode === 'hang') {
+  // 一直不结束的活：起一个孙进程（像 vite 那样占着不走，pid 写进 $FAKE_CODEX_GRANDCHILD），报几步动作，然后挂着等被停
+  const { spawn } = await import('node:child_process');
+  const gc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  if (process.env.FAKE_CODEX_GRANDCHILD) fs.writeFileSync(process.env.FAKE_CODEX_GRANDCHILD, String(gc.pid));
+  const id = '0199eeee-0000-7000-8000-' + String(Date.now()).slice(-12).padStart(12, '0');
+  const cwd = opt('-C') || process.cwd();
+  for (const o of [
+    { type: 'thread.started', thread_id: id },
+    { type: 'item.started', item: { type: 'command_execution', command: '/bin/zsh -lc "npm run dev"' } },
+    { type: 'item.completed', item: { type: 'file_change', changes: [{ path: path.join(cwd, 'src/app.js'), kind: 'update' }, { path: path.join(cwd, 'README.md'), kind: 'update' }] } },
+    { type: 'item.completed', item: { type: 'agent_message', text: '改好了入口，正在起开发服务器看效果' } },
+  ]) console.log(JSON.stringify(o));
+  setInterval(() => {}, 1000);
 } else if (cmd === 'exec') {
   const prompt = argv[argv.length - 1];
   const id = '0199ffff-0000-7000-8000-' + String(Date.now()).slice(-12).padStart(12, '0');

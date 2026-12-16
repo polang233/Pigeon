@@ -8,7 +8,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { makeEnv, T, until } from '../../plugin/tests/helpers.mjs';
+import { makeEnv, pigeon, T, until } from '../../plugin/tests/helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BIN = path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
@@ -21,11 +21,12 @@ const LOFTS = { version: 1, updated: 1, lofts: [
   { id: T.host, name: 'DESKTOP-TEST01', online: true, sessions: [{ id: T.remote, agent: 'codex', title: '构建', cwd: 'D:\\Work', updated: 1 }], projects: [{ id: 'p-1', name: 'Projects', path: 'D:/Work' }] }] };
 
 // 起一个没有界面的应用。设置文件用临时 HOME 下的默认位置，这样应用和命令行读的是同一份
-async function start({ mode = 'reply', settings = {} } = {}) {
+async function start({ mode = 'reply', settings = {}, prepare } = {}) {
   const e = makeEnv({ mode });
   const port = await freePort();
   const env = { ...e.env, HOME: e.root, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1', PIGEON_WEB_ROOT: e.root, PIGEON_PLUGIN_ROOT: path.join(ROOT, 'plugin') };
   delete env.PIGEON_SETTINGS_FILE; delete env.CLAUDE_CODE_SESSION_ID; delete env.MAGPIE_PORT;
+  prepare?.(env);
   const settingsFile = path.join(e.root, 'Library', 'Application Support', 'Pigeon', 'settings.json');
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
   fs.writeFileSync(settingsFile, JSON.stringify({ version: 1, keepMe: { x: 1 }, post: { relayThread: T.relay }, ...settings }));
@@ -42,7 +43,7 @@ async function start({ mode = 'reply', settings = {} } = {}) {
     return { status: r.status, json, text };
   };
   await until(async () => { try { return (await fetch(base + '/api/settings')).ok; } catch { return false; } }, 15000, 100).catch(() => { child.kill(); throw new Error('应用没起来：' + err); });
-  return { e, call, settingsFile,
+  return { e, call, settingsFile, env,
     notes: async () => (await call('GET', '/api/notes')).json.notes,
     note: async band => (await call('GET', '/api/notes')).json.notes.find(n => n.band === band),
     stop: async () => { child.kill(); await new Promise(r => child.once('exit', r)); e.cleanup(); } };
@@ -67,6 +68,42 @@ test('应用派活：本机新开对话、给已有对话发消息，发件人�
 
     const cursor = await a.call('POST', '/api/send', { to: { loft: 'local', agent: 'cursor', session: '' }, text: 'x' });
     assert.equal(cursor.status, 501);
+  } finally { await a.stop(); }
+});
+
+test('同一台 Mac 上 Codex 命令行、应用派活和重发的身份分开，真实服务保留 MiniMax 的单次文本回信', { skip }, async () => {
+  const a = await start({
+    settings: { leads: [{ agent: 'claude', loft: 'local' }], agents: { minimax: { added: { places: [] } } } },
+    prepare(env) {
+      env.CODEX_THREAD_ID = 'cx-calling';
+      env.PIGEON_MMX_BIN = path.join(env.HOME, 'mmx');
+      fs.writeFileSync(env.PIGEON_MMX_BIN, `#!/usr/bin/env node
+const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+console.log(JSON.stringify({ content: [{ type: 'text', text: input[0].content + '已核对' }] }));
+`, { mode: 0o700 });
+    },
+  });
+  try {
+    const task = pigeon(['new', '--agent', 'minimax', '--cwd', a.e.root, '--json', '--', '草稿'], a.env);
+    const q = await until(async () => (await a.call('GET', '/api/queue')).json.items[0]);
+    assert.equal(q.kind, 'relay');
+    assert.equal(q.from.agent, 'codex');
+    assert.equal(q.from.session, 'cx-calling');
+    await a.call('POST', '/api/queue/' + q.id, { action: 'release' });
+    const sent = JSON.parse((await task).stdout);
+    assert.equal(sent.band, q.band);
+    await until(async () => (await a.note(q.band))?.state === 'home');
+    const original = await a.note(q.band);
+    assert.equal(original.from.agent, 'codex');
+    assert.equal(original.to.cwd, a.e.root);
+    assert.equal((await a.call('GET', '/api/notes/' + q.band)).json.answer, '草稿已核对');
+    const retry = await a.call('POST', '/api/send', { retry_of: q.band });
+    assert.equal(retry.json.ok, true, retry.text);
+    const next = await until(async () => { const n = await a.note(retry.json.band); return n?.state === 'home' && n; });
+    assert.equal(next.from.agent, 'you');
+    assert.equal(next.retry_of, q.band);
+    const bad = await a.call('POST', '/api/send', { to: { loft: 'local', agent: 'minimax', session: 'fake' }, text: '继续' });
+    assert.equal(bad.status, 400);
   } finally { await a.stop(); }
 });
 

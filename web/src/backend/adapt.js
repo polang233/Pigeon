@@ -6,6 +6,7 @@
 //   - DeepSeek Harness：接口里是 deepseek，界面里是 dsh（图片文件名也用 dsh）
 import { LANG_SETTING, t } from '../i18n.js';
 import { AG, ST, ACT, TH, registerAgent } from '../core/labels.js';
+import { taskRows } from '../core/timeline.js';
 import { cleanName } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
@@ -51,23 +52,41 @@ const WEEK = 7 * 86400e3;
 const DONE_FOR = 10 * 60e3; // 刚完成：一轮结束后 10 分钟内
 
 /* ---------- 纸条：GET /api/notes 和 SSE 的 PigeonNote 合成一份 ---------- */
-const NOTE_STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost'];
-const TERMINAL = new Set(['home', 'refused', 'lost']);
+const NOTE_STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped', 'failed'];
+const TERMINAL = new Set(['home', 'refused', 'lost', 'stopped', 'failed']);
+const linkKeys = ['chain', 'parent_id', 'reply_to', 'retry_of'];
+const links = p => Object.fromEntries(linkKeys.filter(k => p?.[k]).map(k => [k, String(p[k])]));
+const taskLinks = p => ({
+  ...links(p),
+  ...(p?.from?.cwd ? { fromCwd: String(p.from.cwd) } : {}),
+  ...(p?.to?.cwd ? { toCwd: String(p.to.cwd) } : {}),
+});
 const endpoint = (o, old = {}) => {
   const v = obj(o), out = { ...old };
   for (const k of ['loft', 'loft_name', 'agent', 'session', 'title', 'cwd']) if (v[k] != null && v[k] !== '') out[k] = String(v[k]);
   out.loft = out.loft || HOME; out.agent = out.agent || ''; out.session = out.session || ''; out.title = out.title || '';
   return out;
 };
-// 状态只往前走（插件 journal 的 canMove）：asking < queued < flying < delivered < home、refused、lost；到了后三种就不再动，只有 lost 能补成 home。
+// 状态只往前走。到终态后，只有 lost 能补成 home。
 // 页面看到的是隔一阵的样子，可能跳过中间几步（比如断线时 asking 一路走到了 delivered），所以只比先后，不要求一步一步走
-const RANK = { asking: 0, queued: 1, flying: 2, delivered: 3, home: 4, refused: 4, lost: 4 };
+const RANK = { asking: 0, queued: 1, flying: 2, delivered: 3, home: 4, refused: 4, lost: 4, stopped: 4, failed: 4 };
 export const canMove = (a, b) => a === b || (TERMINAL.has(a) ? a === 'lost' && b === 'home' : RANK[b] > RANK[a]);
-// 一条纸条的新消息合进已有的那条。让状态往回走的整条不要；比手上这份旧（updated 更早）的也不要，
+// 合并纸条时，状态回退或时间更旧的消息只补固定字段，
 // 除非它让状态往前走了：那只拿它的状态（和暂停），对话、回信预览、进度这些留着手上新的，错误和原因只补空的；
 // 从 lost 补成 home 的例外：错误和原因清掉，回信预览拿它的（手上那份是没回音时的，没有回信）
 export function mergeNote(prev, p, ts = Date.now()) {
   const at1 = Number(p.updated || p.ts) || ts, s = NOTE_STATES.includes(p.state) ? p.state : null;
+  // 快照可能比 SSE 旧，但带回了事件缺少的固定关系。只补缺项，不回退进度。
+  if (prev && (at1 < prev.updated || (s && !canMove(prev.state, s)))) {
+    const missing = {};
+    if (Number(p.created) && p.created < prev.created) missing.created = Number(p.created);
+    for (const k of linkKeys) if (p[k] && (!prev[k] || (k === 'chain' && prev.chain === prev.band && p.chain !== prev.chain))) missing[k] = String(p[k]);
+    for (const k of ['from', 'to']) {
+      const extra = Object.entries(obj(p[k])).filter(([key, v]) => v && (!prev[k]?.[key] || (key === 'loft' && !prev[k]?.agent)));
+      if (extra.length) missing[k] = endpoint(Object.fromEntries(extra), prev[k]);
+    }
+    if (Object.keys(missing).length) prev = { ...prev, ...missing };
+  }
   if (prev && s && !canMove(prev.state, s)) return prev;
   if (prev && at1 < (Number(prev.updated) || 0)) {
     if (!s || s === prev.state) return prev;
@@ -84,7 +103,7 @@ export function mergeNote(prev, p, ts = Date.now()) {
     return n;
   }
   const n = prev ? { ...prev } : { band: p.band, chain: p.band, count: 1, kind: 'send', via: '', state: 'queued', from: endpoint(), to: endpoint(), preview: '', answer_preview: '', error: '', created: ts, updated: ts };
-  for (const k of ['chain', 'kind', 'via', 'reply_to', 'retry_of', 'reason', 'model', 'effort']) if (p[k]) n[k] = String(p[k]);
+  for (const k of [...linkKeys, 'kind', 'via', 'reason', 'model', 'effort']) if (p[k]) n[k] = String(p[k]);
   if (Number(p.count) > 0) n.count = Number(p.count);
   if (p.from) n.from = endpoint(p.from, n.from);
   if (p.to) n.to = endpoint(p.to, n.to);
@@ -105,26 +124,35 @@ export function mergeNote(prev, p, ts = Date.now()) {
   return n;
 }
 
-/* ---------- pigeon run：Claude Code 经包装层交给 Codex 的活（SSE 的 PigeonRun） ---------- */
+/* ---------- pigeon run：经包装层交给 Codex 的活（快照和 PigeonRun 事件） ---------- */
 // 产出（docs/CONTRACT.md「派活产出」）：files 给人用的那份，outputs 收件箱里的，copied 复制进项目的，raw 原图草稿，out_dir 收件箱。
 // 给了的才换，没给的留着原来的
 const OUT_KEYS = ['files', 'outputs', 'copied', 'raw'];
 const paths = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x).map(String) : null);
 export function runOut(r, p) {
-  const o = { ...r };
+  // 刷新时 takeRuns 也从这里取扩展字段，和 SSE 共用一套映射。
+  const o = { ...r, ...links(p) };
+  if (p?.from?.agent) o.from = endpoint(p.from, r.from);
   for (const k of OUT_KEYS) { const v = paths(p?.[k]); if (v) o[k] = v; else o[k] ??= []; }
   if (typeof p?.out_dir === 'string') o.out_dir = p.out_dir; else o.out_dir ??= '';
   return o;
 }
+// 派活记录的状态：running、done、stopped（被停下，不算失败），别的都算 failed
+export const runStatus = s => (['running', 'done', 'stopped'].includes(s) ? s : 'failed');
+// 最后几步（meta 的 last_steps）：{ k: 'cmd' | 'edit', text }，最多 5 条
+export const lastSteps = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x.text === 'string' && x.text).slice(-5).map(x => ({ k: x.k === 'edit' ? 'edit' : 'cmd', text: oneLine(x.text, 120) }));
 export function mergeRun(prev, p, ts = Date.now()) {
-  if (p.phase === 'start') return runOut({ id: p.task_id, title: oneLine(p.title, 40), kind: p.kind || '', model: p.model || '', cwd: p.cwd || '', session: p.session_id || '', status: 'running', started: Number(p.ts) || ts, updated: ts, thread: '', detail: '', summary: '' }, {});
+  if (p.phase === 'start' && !prev) return runOut({ id: p.task_id, title: oneLine(p.title, 40), kind: p.kind || '', model: p.model || '', cwd: p.cwd || '', session: p.session_id || '', status: 'running', started: Number(p.ts) || ts, updated: ts, thread: '', detail: '', summary: '' }, p);
   if (!prev) return null;
-  const r = { ...prev, updated: ts };
+  const r = runOut(prev, p);
+  if (p.phase === 'start') return r;
+  r.updated = Math.max(prev.updated || 0, ts);
   if (p.phase === 'thread') r.thread = p.thread_id || r.thread;
   if (p.phase === 'activity') r.detail = oneLine(p.detail, 80);
-  if (p.phase === 'end') { r.status = p.status === 'done' ? 'done' : 'failed'; r.summary = oneLine(p.summary, 160); r.files = []; r.thread = p.thread_id || r.thread; r.ended = ts; return runOut(r, p); }
-  // 跑完以后复制到项目（pigeon outputs copy）补报的：只换产出
-  if (p.phase === 'files') return runOut(r, p);
+  if (p.phase === 'end') {
+    r.status = runStatus(p.status); r.summary = oneLine(p.summary, 300); r.thread = p.thread_id || r.thread; r.ended = ts;
+    if (Array.isArray(p.last_steps)) r.steps = lastSteps(p.last_steps);
+  }
   return r;
 }
 const RUN_KIND = { image: '生图', review: '审查', code: '写代码' };
@@ -234,12 +262,13 @@ export function agentsFromWire(v) {
     return { a, id: String(x.id || ''), name: String(x.name || a), color: String(x.color || ''), blurb: String(x.blurb || ''), receive: String(x.receive || 'none'),
       detected: !!x.detected, detectedBy: Array.isArray(x.detectedBy) ? x.detectedBy.map(String) : [], added: x.added && typeof x.added === 'object' ? x.added : null,
       prefs: { send: ['ask', 'yes', 'no'].includes(obj(x.prefs).send) ? x.prefs.send : 'ask', read: obj(x.prefs).read === 'masked' ? 'masked' : 'off' },
+      login: ['ok', 'expired', 'loggedOut'].includes(x.login) ? x.login : 'unknown',
       seen: x.seen && typeof x.seen === 'object' ? x.seen : null, places, custom: !!x.custom, snippets: obj(x.snippets) };
   };
   return { list: o.agents.map(fam), custom: (Array.isArray(o.custom) ? o.custom : []).map(fam), other: obj(o.other), wrapper: String(o.wrapper || ''), unknownSeen: o.unknownSeen || null };
 }
-// 这一家在本机的配置里有没有 Pigeon 那一项（任何一个位置）
-export const mcpPresent = f => !!f && f.places.some(p => p.st && p.st.present);
+// 有同名项不代表能用。入口、身份和位置由插件核验，真实握手另看 seen。
+export const mcpPresent = f => !!f && f.places.some(({ st }) => st?.configured ?? (!!st?.present && !st.disabled && !st.error && !st.old && st.ours !== false));
 
 // 本机：添加了的才列（接口给了 agent 列表时）；还没有列表（旧版应用、读失败）时照旧按检测到的列，还不知道检测结果就一个都不列。
 // Claude Code 能发出、还不能接收；Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 和后加的几家接上 MCP 后能当指挥。
@@ -264,6 +293,11 @@ function localConn(detect, off, models, agyCli = false, mcp = null, ags = null) 
   // 后加的几家和自己接的：只经 MCP，能当指挥、往外派活；配置里那一项不在（或者是自己接的、还没连上来过）就先不能发出
   for (const f of ags ? [...ags.list, ...ags.custom] : []) {
     if (!f.added || ['claude', 'codex', 'dsh', 'antigravity', 'cursor'].includes(f.a)) continue;
+    if (f.receive === 'text') {
+      out.push({ a: f.a, how: ['cli'], singleTurn: true, out: 'nope', inn: f.detected ? 'yes' : 'nope',
+        on: !isOff(f.a), ...modelOf(models, `${f.a}@${HOME}`), think: '', det: det(f.a) });
+      continue;
+    }
     const ok = f.custom ? !!f.seen : mcpPresent(f);
     out.push({ a: f.a, how: ['mcp'], out: ok ? 'yes' : 'nope', inn: 'nope', on: !isOff(f.a), model: '', think: '', det: {} });
   }
@@ -312,17 +346,30 @@ export function mapLive(raw, now = Date.now()) {
     if (nm && nm !== def) NAMES[id] = nm;
     CONN[id] = id === HOME ? localConn(raw.detect, off[HOME], models, !!obj(obj(raw.agentModels).antigravity).cli, raw.mcp, AGS) : remoteConn(id, off[id], models);
   };
+  // 设备之间、不同工具之间可能复用会话编号。只给撞号的那份分配界面编号。
+  const ids = new Set();
+  const identify = s => {
+    if (ids.has(s.id)) {
+      s.wireSession = s.id;
+      s.id = `${s.agent}@${s.dev}#${s.id}`;
+    }
+    ids.add(s.id);
+    S.push(s);
+    return s.id;
+  };
+  const find = (dev, sid, agent) => S.find(s => s.dev === dev && (!agent || agent === s.agent) && (s.wireSession || s.id) === sid);
   for (const l of lofts) {
     if (l.id !== HOME && hidden.has(l.id)) { HIDDEN.push({ id: l.id, name: cleanName(names[l.id]) || l.name || l.id }); continue; }
     addDev(l.id, l.name, l);
-    for (const s of l.sessions || []) if (s && s.id) S.push(sessionOf(s, l.id));
+    for (const s of l.sessions || []) if (s && s.id) identify(sessionOf(s, l.id));
   }
-  // 子对话的父对话不在列表里就当成普通对话
-  const ids = new Set(S.map(s => s.id));
-  S.forEach(s => { if (s.parent && !ids.has(s.parent)) delete s.parent; });
+  for (const s of S) if (s.parent) {
+    const parent = find(s.dev, s.parent, s.agent);
+    if (parent) s.parent = parent.id;
+    else delete s.parent;
+  }
 
-  // 纸条、队列里提到、但对话列表里没有的对话：补一个占位的。设备被移除了就不显示这件；设备不认识（列表里没有）就补一台
-  const find = (dev, sid) => S.find(s => s.dev === dev && s.id === sid);
+  // 纸条、队列里提到、但对话列表里没有的对话：补一个占位的。
   function party(e, tag, { title = '', state = 'idle' } = {}) {
     const a = fromWire(e.agent);
     if (a === 'you') return 'you';
@@ -330,14 +377,14 @@ export function mapLive(raw, now = Date.now()) {
     const dev = e.loft || HOME;
     if (dev !== HOME && hidden.has(dev)) return null;
     if (!DEV[dev]) addDev(dev, e.loft_name || '', null);
-    if (e.session) { const s = find(dev, e.session); if (s) { if (e.cwd && !s.cwd) s.cwd = e.cwd; return s.id; } }
+    if (e.session) { const s = find(dev, e.session, a); if (s) { if (e.cwd && !s.cwd) s.cwd = e.cwd; return s.id; } }
     const id = e.session || `${a}@${dev}#${tag}`;
-    if (!S.some(s => s.id === id)) S.push({ id, agent: a, dev, title: oneLine(e.title || title, 40) || t(e.session ? 'live.session.unlisted' : 'live.session.new'), state, model: '', think: '', note: t(e.session ? 'live.session.unlisted.tip' : 'live.session.new.tip'), stub: true, ...(e.cwd ? { cwd: e.cwd } : {}) });
-    else if (e.cwd) { const s = S.find(s => s.id === id); if (!s.cwd) s.cwd = e.cwd; }
-    return id;
+    if (!e.session && ids.has(id)) return id;
+    return identify({ id, agent: a, dev, title: oneLine(e.title || title, 40) || t(e.session ? 'live.session.unlisted' : 'live.session.new'), state, model: '', think: '', note: t(e.session ? 'live.session.unlisted.tip' : 'live.session.new.tip'), stub: true, ...(e.cwd ? { cwd: e.cwd } : {}) });
   }
 
-  const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter(n => n && n.band);
+  const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter(n => n && n.band)
+    .sort((a, b) => b.created - a.created || String(b.band).localeCompare(String(a.band)));
   const queue = (Array.isArray(raw.queue) ? raw.queue : []).filter(q => q && q.id && ['cross', 'relay', 'split'].includes(q.kind));
   const qByBand = new Map(queue.filter(q => q.band).map(q => [q.band, q]));
   const T = [];
@@ -351,13 +398,13 @@ export function mapLive(raw, now = Date.now()) {
     const q = qByBand.get(n.band), w = n.why && typeof n.why === 'object' ? n.why : null, c = n.ctx && typeof n.ctx === 'object' ? n.ctx : null;
     const created = Number(n.created) || now, ended = live(state) ? now : Number(n.updated) || created;
     T.push({
-      id: n.band, time: whenZh(created, now), created, from, to, kind: n.reply_to ? '回信' : n.kind === 'new' ? '新开对话' : '发消息',
+      id: n.band, time: whenZh(created, now), created, from, to, kind: n.kind === 'new' ? '新开对话' : '发消息',
       // 任务记录里不存正文，预览只在应用开着时经事件送到；应用重启后只剩对话标题，再没有就照实说
       title: n.preview || n.to?.title || t('live.note.unsaved'), state, dur: durZh(ended - created), ...(live(state) ? {} : { ended }),
       ...(state === 'refused' && n.reason ? { reason: n.reason } : {}),
-      ...(w && !n.reply_to ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
+      ...(w ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
       ...(c && Number(c.tokens) >= 0 ? { ctx: { tokens: Number(c.tokens) || 0, window: Number(c.window) || 0, files: Array.isArray(c.files) ? c.files.map(String) : [] } } : {}),
-      ...(n.retry_of ? { retry_of: n.retry_of } : {}), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
+      ...taskLinks(n), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
       ...(n.answer_preview ? { reply: n.answer_preview } : {}), ...(n.retryable ? { retryable: true } : {}), ...(n.error ? { error: String(n.error) } : {}),
       ...(stale ? { stale: true } : {}), ...(q?.text ? { body: String(q.text) } : {}), via: n.via || '',
       ...(n.progress && live(state) ? { doing: n.progress } : {}),
@@ -367,30 +414,44 @@ export function mapLive(raw, now = Date.now()) {
   }
   // 队列里有、纸条还没到的：先按队列里的样子记一件“等你确认”
   const seen = new Set(T.map(t => t.id));
-  for (const q of queue) if (q.kind === 'cross' && !seen.has(q.band || q.id)) {
-    const from = party(endpoint(q.from), `${q.id}:from`), to = party(endpoint(q.to), q.id);
+  for (const q of queue) if ((q.kind === 'cross' || (q.kind === 'relay' && q.band)) && !seen.has(q.band || q.id)) {
+    const from = party(endpoint(q.from), `${q.band || q.id}:from`), to = party(endpoint(q.to), q.band || q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
-    T.push({ id: q.band || q.id, time: whenZh(created, now), created, from, to, kind: '发消息', title: q.preview || t('live.note.noPreview'), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
+    T.push({ id: q.band || q.id, ...taskLinks(q), time: whenZh(created, now), created, from, to, kind: '发消息', title: q.preview || t('live.note.noPreview'), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
   }
-  // pigeon run：只在应用开着时从 SSE 收到的
+  // 新 run 认发件端点。旧记录仍按本机会话找，找不到时沿用 Claude 占位。
   for (const r of Array.isArray(raw.runs) ? raw.runs : []) {
     if (!r || !r.id) continue;
     const recent = r.ended && now - r.ended < DONE_FOR, sstate = r.status === 'running' ? 'run' : recent ? 'done' : 'idle';
     const title = r.title || t('notify.codexTask');
-    const from = r.session && find(HOME, r.session) ? r.session : party({ loft: HOME, agent: 'claude', session: '' }, 'run-lead', { title: t('live.run.leadSession') });
-    const to = r.thread && find(HOME, r.thread) ? r.thread : party({ loft: HOME, agent: 'codex', session: '' }, `run:${r.id}`, { title, state: sstate });
+    const from = r.from?.agent ? party(endpoint(r.from), `${r.id}:from`)
+      : (r.session && find(HOME, r.session)?.id) || party({ loft: HOME, agent: 'claude' }, 'run-lead', { title: t('live.run.leadSession') });
+    const thread = r.from?.agent || (r.thread && find(HOME, r.thread, 'codex')) ? r.thread : '';
+    const to = party({ loft: HOME, agent: 'codex', session: thread, cwd: r.cwd }, `run:${r.id}`, { title, state: sstate });
     if (!from || !to) continue;
-    const ss = S.find(s => s.id === to); if (ss?.stub) { ss.state = sstate; ss.note = r.status === 'running' ? (r.detail || t('live.run.running')) : r.summary || t('live.run.finished'); if (r.model) ss.model = r.model; if (r.cwd && !ss.cwd) ss.cwd = r.cwd; }
+    const ss = S.find(s => s.id === to);
+    if (ss?.stub) {
+      ss.state = sstate;
+      ss.note = r.status === 'running' ? (r.detail || t('live.run.running')) : r.summary || t('live.run.finished');
+      if (r.model) ss.model = r.model;
+    }
     T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
-      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : 'failed', ...(r.summary ? { reply: r.summary } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
+      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : r.status === 'stopped' ? 'stopped' : 'failed', ...(r.summary ? { reply: r.summary } : {}), ...(r.summary && r.status === 'failed' ? { error: r.summary } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
+      ...taskLinks(r), ...(r.cwd ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
+      ...(r.status === 'running' && r.detail ? { doing: r.detail } : {}),
       out: { files: r.files || [], outputs: r.outputs || [], copied: r.copied || [], raw: r.raw || [], dir: r.out_dir || '' } });
   }
-  T.sort((a, b) => b.created - a.created);
+  T.sort((a, b) => b.created - a.created || String(b.id).localeCompare(String(a.id)));
+  // reply_to 也用于旧式接力，只有实际返程才是回信。
+  for (const { task, kind, forwarded, returned } of taskRows({ S, T, home: HOME }).values()) {
+    if (kind === 'reply') { task.kind = '回信'; delete task.why; }
+    if (forwarded || returned) task.separateReply = true;
+  }
 
   const Q = [];
   for (const q of queue) {
-    const from = party(endpoint(q.from), `${q.id}:from`);
+    const from = party(endpoint(q.from), `${q.band || q.id}:from`);
     const parts = Array.isArray(q.parts) ? q.parts.map(p => ({ to: endFromWire(p.to), preview: String(p.preview || '') })) : undefined;
     if (!from || (q.kind !== 'split' && !party(endpoint(q.to), q.band || q.id))) continue;
     Q.push({ id: String(q.id), kind: q.kind, ...(q.band ? { band: q.band } : {}), from: { ...endFromWire(q.from), session: from === 'you' ? '' : from }, ...(q.to ? { to: endFromWire(q.to) } : {}), ...(parts ? { parts } : {}),

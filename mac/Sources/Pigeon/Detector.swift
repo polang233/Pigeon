@@ -14,6 +14,7 @@ struct Agents: Codable, Equatable, Sendable {
     var cursor: AgentStatus
     var deepseek: AgentStatus
     var antigravity: AgentStatus
+    var minimax: AgentStatus
 }
 
 enum Detector {
@@ -35,7 +36,8 @@ enum Detector {
             codex: detectCodex(runningIDs: runningIDs),
             cursor: detectCursor(runningIDs: runningIDs),
             deepseek: detectDeepSeek(runningIDs: runningIDs),
-            antigravity: detectAntigravity(runningIDs: runningIDs)
+            antigravity: detectAntigravity(runningIDs: runningIDs),
+            minimax: detectMiniMax()
         )
     }
 
@@ -131,6 +133,21 @@ enum Detector {
             detail = tr("detect.agy.none")
         }
         return AgentStatus(installed: app || agy || running, running: running, detail: detail)
+    }
+
+    /// 单次文本任务只需要命令可执行，不启动 mmx，也不查询登录状态。
+    private static func detectMiniMax() -> AgentStatus {
+        // 和插件 minimax.mjs 的 mmxBin 一致，避免识别出派活时找不到的命令。
+        let env = ProcessInfo.processInfo.environment
+        let dirs = env["PIGEON_BIN_DIRS"]?.split(separator: ":").map(String.init)
+            ?? ["\(currentHomePath)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        let candidates = env["PIGEON_MMX_BIN"].map { [$0] } ?? dirs.map { $0 + "/mmx" }
+        let installed = candidates.contains { path in
+            path.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: path)
+                && (try? URL(fileURLWithPath: path).resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }
+        let detail = installed ? tr("agents.pick.detected") + " mmx" : tr("agents.minimax.missing")
+        return AgentStatus(installed: installed, running: false, detail: detail)
     }
 
     private static func exists(_ path: String) -> Bool {

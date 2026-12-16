@@ -29,7 +29,7 @@ const SCRIPT_BLOCK = [
 
 // 确认框里的文字。正文只在这里显示，不写进任何文件。
 const WHO = { codex: 'Codex', cursor: 'Cursor', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity' };
-const TO_AGENT = { codex: 'Codex', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity' };
+const TO_AGENT = { codex: 'Codex', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity', minimax: 'MiniMax' };
 
 // ask：cross 往另一台电脑发；relay 接活的 agent 想把活再交给别人（本机的也问）
 export function confirmText({ band, from, kind, ask = 'cross', to, project, text, secrets }, waitS = CONFIRM_WAIT_S) {

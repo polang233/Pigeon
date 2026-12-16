@@ -1269,10 +1269,11 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .chmain { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chmain.all { overflow: auto; }
 .chhead { flex: none; flex-wrap: nowrap; }
-.chtitle { min-width: 0; display: grid; gap: 1px; }
+.chtitle { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .chtitle h1 { font-size: 16px; }
 .chtitle p { display: flex; gap: 10px; flex-wrap: wrap; color: var(--mut); font-size: 11.5px; }
-.chpath { display: inline-flex; align-items: center; gap: 4px; } .chpath svg { width: 12px; height: 12px; }
+.chpath { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; } .chpath svg { width: 12px; height: 12px; flex: none; }
+.chpath .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chhead > .ghost { white-space: nowrap; flex: none; }
 .chhead .ghost svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
 
@@ -1307,6 +1308,12 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .spill.p-wait { background: color-mix(in srgb, var(--wait) 16%, transparent); } .spill.p-wait .st { color: var(--text); }
 .spill.p-ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .spill.p-bad { background: color-mix(in srgb, var(--wait) 9%, transparent); }
+.spill.p-stop { background: color-mix(in srgb, var(--mut) 12%, transparent); }
+/* 停止按钮：点一下变成“确认停止”，再点才停 */
+.stopbtn.armed { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 45%, var(--line)); }
+.laststeps { margin: 4px 0 8px; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.laststeps b { font-weight: 500; color: var(--mut); margin-right: 6px; }
+.laststeps code { font-size: 11.5px; word-break: break-all; }
 .mtext { white-space: pre-wrap; line-height: 1.55; overflow-wrap: anywhere; font-size: 13px; }
 .mtext.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* 底栏：能点的都是一样的小按钮，悬停有底色；能展开的带一个小三角 */
@@ -1443,6 +1450,151 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .chan.slim .chi .chrun { position: absolute; bottom: 4px; right: 4px; }
 .chan.slim .chidle summary { text-align: center; padding: 6px 2px; }
 .chan.slim .chlist-h { justify-content: center; padding-left: 0; padding-right: 0; }
+
+/* 频道时间线：任务行与 SVG 共用左侧泳道宽度，窗口缩放时仍对齐。 */
+.chmain { container: chmain / inline-size; }
+.chtitle h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chview { flex: none; white-space: nowrap; }
+.chview button { display: inline-flex; align-items: center; gap: 4px; }
+.chview svg { width: 13px; height: 13px; }
+.tl-view { flex: 1; min-height: 0; overflow: auto; background: var(--win); overflow-anchor: none; scroll-padding-top: 52px;
+  --lane-w: 44px; --rail-pad: 14px; --tl-gutter: 18px; --rail-w: calc(var(--lanes) * var(--lane-w) + 2 * var(--rail-pad)); }
+.tl-canvas { display: flex; flex-direction: column; min-height: 100%; min-width: calc(var(--rail-w) + 175px); }
+.tl-head { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; min-height: 48px;
+  background: color-mix(in srgb, var(--win) 92%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.tl-lanes { flex: none; width: var(--rail-w); display: flex; padding: 5px var(--rail-pad); }
+.tl-lane { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 0 0 var(--lane-w); min-width: 0;
+  color: var(--mut); font-size: 10px; line-height: 1.2; font-weight: 600; }
+.tl-lane .ell { max-width: 100%; }
+.tl-brand { display: grid; place-items: center; width: 16px; height: 16px; }
+.tl-brand :is(svg, .youmark, .agmono) { width: 100%; height: 100%; }
+.tl-lane > i { width: 6px; height: 3px; border-radius: 2px; background: var(--c); }
+.tl-lane.active { color: var(--text); }
+.tl-lane.active > i { width: 10px; box-shadow: 0 0 8px color-mix(in srgb, var(--c) 75%, transparent); }
+.tl-legend { margin-left: auto; padding: 0 var(--tl-gutter) 0 10px; display: flex; gap: 12px; color: var(--faint); font-size: 11px; }
+.tl-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.tl-legend i { width: 10px; height: 3px; border-radius: 2px; background: var(--claude); }
+.tl-legend .key-run i { background: repeating-linear-gradient(to right, var(--run) 0 3px, transparent 3px 5px); }
+.tl-legend .key-reply i { background: var(--codex); }
+
+.tl-body { position: relative; flex: 1 0 auto; padding: 10px 0 18px; }
+.tl-svg { position: absolute; inset: 0 auto 0 0; width: var(--rail-w); height: 100%; overflow: visible; pointer-events: none; }
+.tl-rows { position: relative; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.tl-rows button, .tl-rows article { pointer-events: auto; }
+.tl-inset { padding-left: var(--rail-w); padding-right: var(--tl-gutter); }
+.tl-day, .tl-now { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--faint); padding-block: 4px; }
+.tl-day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.tl-now { margin-top: 3px; }
+.tl-now > i { width: 6px; height: 6px; border-radius: 50%; background: var(--idle); }
+.tl-now > i.on { background: var(--run); animation: chpulse 1.6s var(--ease-io) infinite; }
+.tl-fold button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 34px; padding: 6px 10px;
+  border: 1px dashed var(--line2); border-radius: 9px; background: var(--card); text-align: left; color: var(--mut); font-size: 12px; }
+.tl-fold button:hover { background: var(--sel); color: var(--text); }
+.tl-chevron { display: inline-block; color: var(--faint); }
+.tl-fold [aria-expanded="true"] .tl-chevron { transform: rotate(90deg); }
+.tl-fold small { margin-left: auto; white-space: nowrap; color: var(--faint); font-size: 11px; }
+.tl-fold-dots { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.tl-fold-dots i { width: 6px; height: 6px; border-radius: 2px; background: var(--c); }
+
+.tl-row { display: flex; transition: opacity .18s ease; }
+.tl-row.relay-child .tl-card { margin-left: 14px; }
+.tl-card { flex: 1; min-width: 0; min-height: 58px; display: flex; align-items: center; gap: 9px; position: relative; padding: 8px 11px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); text-align: left;
+  transition: background-color .16s ease, border-color .16s ease; }
+.tl-card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 2px 2px 0; background: var(--c); }
+.tl-row.st-run .tl-card { border-color: color-mix(in srgb, var(--run) 30%, var(--line)); }
+.tl-row:is(.st-fail, .st-ask) .tl-card { border-color: color-mix(in srgb, var(--wait) 30%, var(--line)); }
+.tl-row.st-lost .tl-card { border-style: dashed; }
+/* 停下的（有人让它停的）：不是失败，灰色、方块，不用失败的橙色和叉 */
+.tl-row.st-stop .tl-card { border-color: color-mix(in srgb, var(--mut) 35%, var(--line)); }
+.st-stop .tl-meta .spill i { background: var(--mut); border-radius: 1px; }
+.tl-span.st-stop { stroke: var(--mut); opacity: .55; }
+.tl-stop { fill: var(--mut); stroke: var(--win); stroke-width: 1.4px; }
+.tl-row.hot .tl-card, .tl-card[aria-expanded="true"] { border-color: color-mix(in srgb, var(--c) 55%, var(--line2)); background: var(--card2); }
+.tl-card:focus-visible, .tl-fold button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tl-event.flash .tl-card { animation: msgflash 1.6s ease-out; }
+.tl-copy { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.tl-card-top, .tl-sub { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.tl-route { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--faint); font-size: 11px; }
+.tl-route b { color: color-mix(in srgb, var(--c) 76%, var(--text)); font-weight: 600; }
+.tl-relay-tag { flex: none; color: var(--mut); background: var(--sel); border-radius: 4px; padding: 0 4px; font-size: 10px; }
+.tl-title { min-width: 0; font-weight: 600; font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tl-sub { font-size: 11px; color: var(--faint); }
+.tl-sub .ell { min-width: 0; }
+.tl-row.st-fail .tl-sub { color: var(--wait); }
+.tl-device { flex: none; }
+.tl-device svg { width: 11px; height: 11px; }
+.tl-meta { flex: none; display: grid; justify-items: end; gap: 3px; }
+.tl-meta .spill { gap: 5px; white-space: nowrap; }
+.tl-meta .spill i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--idle); }
+.st-run .tl-meta .spill { background: color-mix(in srgb, var(--run) 16%, transparent); }
+.st-run .tl-meta .spill i { background: var(--run); animation: chpulse 1.4s var(--ease-io) infinite; }
+.st-ok .tl-meta .spill { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.st-ok .tl-meta .spill i { background: var(--ok); }
+:is(.st-fail, .st-ask) .tl-meta .spill { background: color-mix(in srgb, var(--wait) 15%, transparent); }
+:is(.st-fail, .st-ask) .tl-meta .spill i { background: var(--wait); }
+.st-fail .tl-meta .spill { color: var(--wait); }
+.st-lost .tl-meta .spill i { background: transparent; border: 1px dashed var(--mut); }
+.st-relay .tl-meta .spill { background: color-mix(in srgb, var(--next) 14%, transparent); }
+.st-relay .tl-meta .spill i { background: var(--next); }
+.tl-time { display: flex; gap: 6px; white-space: nowrap; color: var(--faint); font-size: 10.5px; }
+.tl-time [data-tl-timer] { color: var(--text); font-variant-numeric: tabular-nums; }
+.tl-thumb { display: block; flex: none; width: 40px; height: 40px; border-radius: 7px; cursor: inherit; }
+.tl-thumb-count { position: absolute; right: 1px; bottom: 1px; border-radius: 4px; padding: 0 3px; font-size: 10px; background: var(--win); color: var(--text); }
+.tl-detail { padding-top: 6px; }
+.tl-detail .mh { flex-wrap: wrap; white-space: normal; }
+.tl-sub, .tl-detail .mtext { overflow-wrap: anywhere; }
+
+.tl-guide { stroke-width: 1.5px; opacity: .22; }
+.tl-guide.gap { stroke-dasharray: 1.5 3.5; }
+.tl-halo, .tl-edge { fill: none; stroke-linecap: round; }
+.tl-halo { stroke: var(--win); stroke-width: 6px; }
+.tl-edge { stroke-width: 2.2px; }
+.tl-link.hot .tl-edge { stroke-width: 3px; }
+.tl-link.dim, .tl-node.dim { opacity: .22; }
+.tl-row.dim { opacity: .34; }
+.tl-span, .tl-flow { stroke-width: 4px; stroke-linecap: round; }
+.tl-span.st-run { opacity: .32; }
+.tl-span.st-fail { stroke: var(--wait); }
+.tl-span.st-lost { stroke-dasharray: 3 4; opacity: .65; stroke-width: 2.5px; }
+:is(.tl-span, .tl-flow).subtrack { stroke-width: 3px; }
+.tl-flow { stroke-dasharray: 6 6; stroke-linecap: butt; animation: tlflow .95s linear infinite; }
+.tl-ring { fill: var(--win); stroke: var(--c); stroke-width: 2.2px; }
+.tl-ring.lost { stroke-dasharray: 2.5 2; stroke-width: 1.5px; }
+.tl-send-dot, .tl-reply-dot, .tl-fail-dot, .tl-live-dot, .tl-ping { fill: var(--c); }
+.tl-reply-dot, .tl-live-dot { stroke: var(--win); stroke-width: 1.3px; }
+.tl-fail-x { fill: none; stroke: var(--win); stroke-width: 1.6px; stroke-linecap: round; }
+.tl-ping { transform-box: fill-box; transform-origin: center; animation: tlping 1.7s ease-out infinite; }
+.tl-hit { fill: transparent; pointer-events: all; cursor: pointer; }
+.tl-overflow { fill: var(--text); stroke: var(--win); stroke-width: 2.4px; paint-order: stroke; font-size: 10px; font-weight: 650; }
+@keyframes tlflow { from { stroke-dashoffset: 12; } to { stroke-dashoffset: 0; } }
+@keyframes tlping { from { transform: scale(.8); opacity: .9; } to { transform: scale(2.1); opacity: 0; } }
+
+@container chmain (max-width: 680px) {
+  .chhead .nowbtn .faces { display: none; }
+  .chtitle p { flex-wrap: nowrap; }
+  .tl-view { --lane-w: 32px; --rail-pad: 8px; --tl-gutter: 10px; }
+  .tl-lane { font-size: 9px; }
+  .tl-brand { width: 18px; height: 18px; }
+  .tl-legend, .tl-route, .tl-fold small { display: none; }
+  .tl-thumb { width: 32px; height: 32px; }
+}
+@container chmain (max-width: 590px) {
+  .chhead { gap: 6px; padding-inline: 8px; }
+  .chhead .chtitle p, .chhead .nowbtn .num, .chview svg { display: none; }
+  .chview button { padding-inline: 6px; }
+}
+@container chmain (max-width: 500px) {
+  .tl-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 6px 8px; }
+  .tl-meta { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 6px; }
+  .tl-sub { flex-wrap: wrap; gap: 2px 5px; }
+  .tl-row.relay-child .tl-card { margin-left: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-view *, .tl-view *::before { animation: none !important; transition: none !important; }
+  .tl-ping { display: none; }
+}
 
 /* 接入页：远程设备的设置（中继对话），模型面板里自己填的模型名 */
 .devpanel { margin-left: 14px; }
@@ -1773,6 +1925,9 @@ nav button .count + .ndot { margin-left: 6px; }
 .tln { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tln em { font-style: normal; color: var(--text); font-weight: 550; margin-right: 6px; }
 .tln.bad { color: var(--wait); }
+/* 停下的不是失败：进度条和那行字用灰色 */
+.mtrack.stopped .tseg.bad, .mtrack.stopped .tseg.bad .tk:last-child { background: var(--mut); } .mtrack.stopped .tln.bad { color: var(--mut); }
+.mtrack.stopped .tseg.bad.ticks { background: linear-gradient(var(--mut), var(--mut)) center / 100% 2px no-repeat; }
 .tseg.bad.ticks { background: linear-gradient(var(--wait), var(--wait)) center / 100% 2px no-repeat; } .tseg.bad .tk { opacity: .4; } .tseg.bad .tk:last-child { opacity: 1; min-width: 4px; }
 .mtrack.paused .tseg.now { background: var(--faint); }
 .tln:focus-visible { outline: 2px solid var(--line2); outline-offset: 1px; }

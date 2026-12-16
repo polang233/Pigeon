@@ -43,10 +43,9 @@ final class Hub: @unchecked Sendable {
     var loftsMTime: Date?
     lazy var asks: AskQueue = AskQueue(queue: queue)
     var dispatchInput = Dispatch.Input()
-    var sentBodies: [String: Data] = [:]
-    var sentOrder: [String] = []
-    /// 应用自己派出去、命令还没跑完的活：send_id → 回话的闭包和留给重发的原文。跨设备的那件一排进等你的一队就先回话。
-    var pendingSends: [String: (completion: @Sendable (Int, Data) -> Void, remembered: Data)] = [:]
+    /// 应用自己派出去、命令还没跑完的活：send_id → 回话的闭包。跨设备的那件一排进等你的一队就先回话。
+    /// 重发用的原文由插件存在数据目录里（派活原文），应用不在内存里留
+    var pendingSends: [String: @Sendable (Int, Data) -> Void] = [:]
     var refreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshing = false
@@ -96,7 +95,9 @@ final class Hub: @unchecked Sendable {
     init(webRoot: URL, port: UInt16 = Hub.port) {
         self.webRoot = webRoot
         self.port = port
-        watch.seed(journal: Self.readJournal())
+        // 只读有活进程占位的任务，启动时不改写 meta，也不触发孤儿进程清理。
+        let liveRuns = Self.aliveRunTaskIDs(allowCleanup: false).compactMap(Self.runMeta)
+        watch.seed(journal: Self.readJournal(), liveRuns: liveRuns)
         asks.onChange = { [weak self] in self?.queueChanged() }
     }
 
@@ -289,7 +290,13 @@ final class Hub: @unchecked Sendable {
         case (_, "/api/codex/hooks"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/notes"):
-            respondJSON(conn, Self.notesBody(retryable: Set(sentBodies.keys)), keepAlive: keepAlive)
+            respondJSON(conn, Self.notesBody(), keepAlive: keepAlive)
+        case ("POST", _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
+            let band = String(path.dropFirst("/api/notes/".count).dropLast("/stop".count))
+            guard Self.isBand(band) else { return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("send.err.badBand")]), keepAlive: keepAlive) }
+            performStop(id: band) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+        case (_, _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
+            methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", _) where path.hasPrefix("/api/notes/"):
             performNoteFull(band: String(path.dropFirst("/api/notes/".count))) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         case (_, "/api/notes"):
@@ -589,11 +596,11 @@ final class Hub: @unchecked Sendable {
     }
 
     /// `{ "notes": [...] }`：按 updated 从新到旧，最多 100 条。文件不存在或坏了时是空列表。
-    /// `retryable` 里的编号是应用自己发的、原文还在内存里，加 `retryable: true`。
-    static func notesBody(retryable: Set<String> = []) -> Data {
+    /// 数据目录里留着派活原文（`bodies/<编号>.order.json`）的加 `retryable: true`：不管是应用、命令行还是别的 agent 派的，重启以后也算
+    static func notesBody() -> Data {
         func updated(_ n: [String: Any]) -> Double { (n["updated"] as? NSNumber)?.doubleValue ?? 0 }
         var notes = Array(readJournal().sorted { updated($0) > updated($1) }.prefix(100))
-        for i in notes.indices where retryable.contains(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }
+        for i in notes.indices where hasOrder(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }
         // 任务记录里不放正文；回信存在 answers/ 里，带上开头一小段，页面刷新、应用重启后频道卡片上照样看得到回信
         for i in notes.indices where notes[i]["state"] as? String == "home" && (notes[i]["answer_preview"] as? String ?? "").isEmpty {
             guard let band = notes[i]["band"] as? String, isBand(band),
@@ -639,7 +646,9 @@ final class Hub: @unchecked Sendable {
         return alive
     }
 
-    /// `{ "runs": [...] }`：读数据目录的 `runs/*.meta.json`，把已经不在跑的孤儿 `running` 修正为 `failed`。
+    /// `{ "runs": [...] }`：读数据目录的 `runs/*.meta.json`。已经没人占位的孤儿 `running`（命令被强行停掉、来不及收拾的）
+    /// 记成 `stopped`（已停止，不算失败），它记下的进程组（`pgid`）还在的话一起停掉，免得 Codex 在后台接着改文件。
+    /// 留着派活原文（`runs/<编号>.order.json`）的加 `retryable: true`。
     static func runsBody() -> Data {
         let fm = FileManager.default
         let dir = Paths.runsDir
@@ -662,7 +671,8 @@ final class Hub: @unchecked Sendable {
                   let id = obj["id"] as? String ?? obj["task_id"] as? String, !id.isEmpty else { continue }
             obj["id"] = id
             if (obj["status"] as? String) == "running" && !alive.contains(id) {
-                obj["status"] = "failed"
+                if !moving, let pgid = (obj["pgid"] as? NSNumber)?.int32Value { stopGroup(pgid) }
+                obj["status"] = "stopped"
                 if (obj["ended"] as? NSNumber) == nil { obj["ended"] = nowMs }
                 obj["updated"] = nowMs
                 let curSummary = (obj["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -673,6 +683,7 @@ final class Hub: @unchecked Sendable {
                     try? fixed.write(to: url, options: .atomic)
                 }
             }
+            if hasOrder(id) { obj["retryable"] = true }
             runs.append(obj)
         }
         func sortTime(_ r: [String: Any]) -> Double {
@@ -684,6 +695,15 @@ final class Hub: @unchecked Sendable {
         runs.sort { sortTime($0) > sortTime($1) }
         let out: [String: Any] = ["runs": Array(runs.prefix(100))]
         return (try? JSONSerialization.data(withJSONObject: out, options: [.withoutEscapingSlashes])) ?? Data(#"{"runs":[]}"#.utf8)
+    }
+
+    /// 停掉一件 run 留下的进程组：先 SIGTERM，3 秒后还在就 SIGKILL。组号就是插件 detached 起的 Codex 的 pid
+    static func stopGroup(_ pgid: Int32) {
+        guard pgid > 1, pgid != getpid(), kill(-pgid, 0) == 0 || errno == EPERM else { return }
+        kill(-pgid, SIGTERM)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+            if kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }
+        }
     }
 
     private func handleAutostart(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
@@ -736,8 +756,11 @@ final class Hub: @unchecked Sendable {
             payload["source"] = "codex"
             payload["pigeon_task_id"] = codexTask
             lastCodexHookAt = Date()
+        } else if !Self.forwardedHooks.contains(payload["hook_event_name"] as? String ?? ""),
+                  payload["source"] as? String != "codex" {
+            // 派活事件也走 /ev，不能据此认定 Claude 正在运行。
+            lastHookAt = Date()
         }
-        lastHookAt = Date()
         // 转给网页的那几种原文本来就是插件发来的样子，直接用收到的字节
         if Self.forwardsHook(payload) {
             broadcast(Self.envelope(type: "hook", key: "payload", json: Self.singleLine(req.body)))

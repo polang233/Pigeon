@@ -17,8 +17,7 @@ extension Hub {
         guard let scripts = pluginScriptsOverride ?? PluginScripts.locate() else {
             return completion(500, Self.jsonData(["ok": false, "error": tr("send.err.noScriptsBundled")]))
         }
-        var env = childEnvironment(nodePath: node)
-        env["PIGEON_CHANGE_BY"] = "app"
+        let env = childEnvironment(nodePath: node).merging(["PIGEON_CHANGE_BY": "app"]) { _, value in value }
         let full = [scripts.appendingPathComponent("pigeon.mjs").path] + args + ["--json"]
         let q = queue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -35,7 +34,7 @@ extension Hub {
                 body = Self.jsonData(["ok": false, "error": said.isEmpty ? tr("agentsApi.noResult", ["code": "\(r.status)"]) : said])
             }
             if status == 200, args.first == "agents", args.dropFirst().first == "list" { AgentNames.learn(from: body) }
-            q.async {
+            q.async { [weak self] in
                 completion(status, body)
                 if broadcastAfter, status == 200 { self?.broadcast(Self.envelope(type: "agents", key: "agents", json: Data("{}".utf8))) }
             }
@@ -82,7 +81,8 @@ extension Hub {
             if let v = obj[k] as? String, ["ask", "yes", "no", "off", "masked"].contains(v) { args += ["--\(k)", v] }
         }
         let respond: @Sendable (Int, Data) -> Void = { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
-        if verb == "add", agent != "other", !agent.hasPrefix("x-") {
+        // MiniMax 只让插件记下接收方，不安装 MCP 入口。
+        if verb == "add", agent != "minimax", agent != "other", !agent.hasPrefix("x-") {
             // 先写好入口脚本：指向这个应用（或“应用程序”里那份）的 mcp.mjs，不让命令行自己挑
             if let err = MCPInstall.prepareWrapper(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()) {
                 return respondStatus(conn, 409, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)
@@ -208,7 +208,7 @@ extension Hub {
                 body = Self.jsonData(["ok": false, "error": said.isEmpty ? tr("agentsApi.noResult", ["code": "\(r.status)"]) : said])
             }
             let endMs = Int64(Date().timeIntervalSince1970 * 1000)
-            q.async {
+            q.async { [weak self] in
                 guard let self else { return }
                 self.storageMove.running = false
                 self.storageMove.finishedAt = endMs
@@ -364,6 +364,7 @@ enum AgentNames {
     }
 
     static func name(_ id: String) -> String? {
+        if id == "minimax" { return "MiniMax" }
         lock.lock(); defer { lock.unlock() }
         return names[id]
     }

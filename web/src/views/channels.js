@@ -12,10 +12,11 @@ import { icon, brand } from '../icons.js';
 import { $, part, patch, mpart, reduce } from '../dom.js';
 import { AG, LIVE } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, isYou, leadsOf, canTake } from '../core/names.js';
-import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
+import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, singleTurn, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
-import { whyChip, whyHTML, ctxHTML, canRetry, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
+import { whyChip, whyHTML, ctxHTML, canRetry, stopBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
+import { mountTimeline, timelineShell } from './timeline.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
 
@@ -34,6 +35,9 @@ let menu = { open: false, list: [], i: 0, at: -1 }; // @ 的候选框
 // 频道列宽：拖右边那条线调，58（只剩头像）到 184（原来的宽度）；拖到只剩头像再往左，就收成频道区顶上一行（chw 记成 0）。
 // 只是这台电脑上看着顺手的设置，存在浏览器里，存不了就只在这次有效
 const CHW_KEY = 'pigeon.chw', CHW_MAX = 184, CHW_MIN = 58, CHW_SLIM = 120, CHW_TOP = 34;
+const VIEW_KEY = 'pigeon.chan.view';
+let timeline = null, timelineHistory = false, timelineDetail = '';
+const isTimeline = () => ui.chan.view === 'timeline';
 let chw = (() => { try { const v = localStorage.getItem(CHW_KEY); return v === null ? CHW_MAX : Math.min(CHW_MAX, Math.max(0, Number(v) || 0)); } catch { return CHW_MAX; } })();
 const saveChw = () => { try { localStorage.setItem(CHW_KEY, String(chw)); } catch {} };
 const chTop = () => chw === 0;
@@ -151,13 +155,15 @@ function chlistHTML() {
 
 /* ---------- 中间：频道头 ---------- */
 function chheadHTML(c) {
-  const n = c.members.length + (c.lead ? 1 : 0);
+  const n = c.members.filter(id => !singleTurn(st, by(st, id))).length + (c.lead ? 1 : 0);
   const hint = live()
     ? (c.key ? t('chan.intro.liveProject', { name: c.name }) : t('chan.intro.liveNoProject'))
     : (c.key ? t('chan.intro.demoProject', { name: c.name }) : t('chan.intro.demoNoProject'));
   return html`<div class="head chhead" data-part="chhead"><span class="chic big" data-tip="${hint}">${icon('folder')}</span><div class="chtitle"><h1>${c.name}</h1>
       <p>${c.paths.length ? c.paths.map(p => html`<span class="chpath" data-tip="${t('common.labelTip', { label: st.DEV[p.dev]?.name || p.dev, tip: p.path })}">${devIc(st, p.dev)}<span class="mono">${shortPath(p.path)}</span></span>`) : html`<span class="mut">${t('chan.noProjectSessions')}</span>`}</p></div>
-    <span class="sp"></span>${nowHTML(c)}<button class="ghost num" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}" data-tip="${t('chan.people.count', { n })}">${icon('users')}<span>${fmtNum(n)}</span></button></div>`;
+    <span class="sp"></span><div class="seg sm chview" role="group" aria-label="${t('chan.timeline.switch')}">${[['list', 'tasks'], ['timeline', 'route']].map(([view, glyph]) =>
+      html`<button type="button" data-action="chan-view" data-view="${view}" aria-pressed="${ui.chan.view === view ? 'true' : 'false'}">${icon(glyph)}${t(view === 'list' ? 'chan.timeline.list' : 'chan.timeline.title')}</button>`)}</div>
+    ${nowHTML(c)}<button class="ghost num" type="button" data-action="chan-people" aria-pressed="${ui.chan.people ? 'true' : 'false'}" data-tip="${t('chan.people.count', { n })}">${icon('users')}<span>${fmtNum(n)}</span></button></div>`;
 }
 
 /* ---------- 频道头右上的“现在”：一个小按钮，悬停（或点一下钉住）展开成一张卡 ---------- */
@@ -166,11 +172,11 @@ const agName = a => (a === 'dsh' ? 'DSH' : AG[a]?.name || a);
 function nowHTML(c) {
   const gs = boardOf(st, c, { trail: st.TRAIL || {} });
   if (!gs.length) { nowPin = false; return html`<div class="now" id="now" hidden></div>`; }
-  const going = gs.reduce((n, g) => n + g.going, 0);
   // 按钮上带几个正在做的头像
   const rows = [], walk = r => { rows.push(r); r.sub?.rows.forEach(walk); };
   gs.forEach(g => g.rows.forEach(walk));
-  const faces = rows.filter(r => r.w && ['run', 'ask', 'queue'].includes(r.phase)).slice(0, 3);
+  const active = rows.filter(r => ['run', 'ask', 'queue'].includes(r.phase));
+  const going = active.length, faces = active.filter(r => r.w).slice(0, 3);
   const boss = g => g.boss ? html`${ava(g.boss)}<b>${agName(g.boss.agent)}</b><small class="ell">${g.boss.title}</small>`
     : html`<span class="g you bare">${brand('you')}</span><b>${t('agent.you')}</b>`;
   // 一件活一行；接活的又往下派了活，下一层缩进挂在它下面
@@ -207,13 +213,13 @@ function trackHTML(task, x) {
   const T = (st.TRAIL || {})[task.id], steps = T?.steps || [], n = T ? T.total || steps.length : 0, last = steps[steps.length - 1];
   const live = LIVE.includes(task.state), segs = TRACK.filter(([k]) => k !== 'asking' || x || task.state === 'asking');
   const pos = { asking: 'asking', queued: 'queued', flying: 'run', delivered: 'run', home: 'home' }[task.state] || 'queued'; // 不认识的状态按排队画，不至于整条灰
-  const badAt = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && segs[0][0] === 'asking' ? 'asking' : 'queued') : ['lost', 'failed'].includes(task.state) ? 'run' : '';
+  const badAt = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && segs[0][0] === 'asking' ? 'asking' : 'queued') : ['lost', 'failed', 'stopped'].includes(task.state) ? 'run' : '';
   const at = segs.findIndex(([k]) => k === (badAt || pos));
   const cls = i => i === at ? (badAt ? 'bad' : task.state === 'home' ? 'done' : 'now') : i < at ? 'done' : '';
   // 在做那段：读到过程时一步一小格（最多画最后 40 步），颜色按动手、说话、想；没读到就是一整条
   const ticks = steps.length ? steps.slice(-TICKS).map((s, i, a) => html`<i class="tk k-${s.k} s-${s.s} ${live && i === a.length - 1 ? 'cur' : ''}"></i>`) : '';
   const seg = ([k, name], i) => html`<span class="tseg g-${k} ${cls(i)} ${k === 'run' && ticks && i <= at ? 'ticks' : ''}" data-tip="${cls(i) ? t('common.labelTip', { label: name, tip: TRACK_WORD[cls(i)] }) : name}">${k === 'run' && i <= at ? ticks : ''}</span>`;
-  const head = task.state === 'refused' ? t('notch.notSent') : task.state === 'lost' ? t('chan.track.noReply') : t('task.failed');
+  const head = task.state === 'refused' ? t('notch.notSent') : task.state === 'lost' ? t('chan.track.noReply') : task.state === 'stopped' ? t('task.stopped') : t('task.failed');
   // 这一行可能被截：字多一点就给悬停提示，也能用键盘聚焦看全
   const ln = (text, cls = '', working = false) => {
     const full = working ? t('chan.track.doing', { emStart: '', emEnd: '', step: text }) : text;
@@ -229,7 +235,7 @@ function trackHTML(task, x) {
     : html`<span class="tln"></span>`;
   const meta = [n ? t(live ? 'chan.track.step' : 'chan.trail.steps', { n }) : '', task.dur || ''].filter(Boolean).join(' · ');
   const label = segs.map(([, phase], i) => cls(i) ? t('chan.track.phaseStatus', { phase, status: TRACK_WORD[cls(i)] }) : phase).join(t('common.sep'));
-  return html`<div class="mtrack ${live && !task.paused ? 'live' : ''} ${task.paused ? 'paused' : ''} ${badAt ? 'bad' : ''}"><span class="tbar" role="img" aria-label="${label}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
+  return html`<div class="mtrack ${live && !task.paused ? 'live' : ''} ${task.paused ? 'paused' : ''} ${badAt ? 'bad' : ''} ${task.state === 'stopped' ? 'stopped' : ''}"><span class="tbar" role="img" aria-label="${label}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
 }
 // 详情里的“过程”：默认最后几步，可以看全部
 function trailBody(task) {
@@ -253,13 +259,14 @@ const who = (s, title) => s.id === 'you' ? html`<span class="who"><span class="g
   : html`<span class="who">${g_(s)}<b>${AG[s.agent].name}</b>${title ? html`<small class="ell" data-tip="${s.title}">${s.title}</small>` : ''}</span>`;
 const devTag = s => s.dev !== st.home ? html`<span class="badge">${devIc(st, s.dev)}${devShort(s.dev)}</span>` : '';
 // 状态做成小牌子：颜色跟着状态
-const PILL = { asking: 'wait', queued: 'queue', flying: 'run', delivered: 'run', home: 'ok', refused: 'bad', lost: 'bad', failed: 'bad' };
+const PILL = { asking: 'wait', queued: 'queue', flying: 'run', delivered: 'run', home: 'ok', refused: 'bad', lost: 'bad', failed: 'bad', stopped: 'stop' };
 const pill = t => html`<span class="spill p-${PILL[t.state] || 'queue'}">${taskSt(t)}</span>`;
 // 回信太长时收着，点了才看全的
 const LONG = 600; // 大致宽度：汉字算 2、其余算 1；约 6 行多，超过 9em 才折
 const wide = s => { let n = 0; for (const c of String(s)) n += c.charCodeAt(0) > 0x2e7f ? 2 : 1; return n; };
 function replyBlock(task, s, text, own) {
   const F = fullOf(task.id), whole = F && F.answer;
+  const once = singleTurn(st, s);
   const cut = !whole && st.mode === 'live' && !own;
   const key = own ? task.id : `${task.id}:r`, long = wide(text) > LONG || String(text).split('\n').length > 6, full = replyFull.has(key);
   return html`<section class="mreply" id="r-${key}">
@@ -267,7 +274,7 @@ function replyBlock(task, s, text, own) {
     <div class="rbody ${long && !full ? 'fold' : ''}">${mdBlock(text)}</div>
     <footer class="mbar">${long ? html`<button type="button" class="act tog" data-action="reply-more" data-k="${key}" aria-expanded="${full ? 'true' : 'false'}">${t(full ? 'common.collapse' : 'chan.reply.expandAll')}</button>` : ''}
       ${cut ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('common.readFullBusy') : F?.err ? t('chan.retryRead', { error: F.err }) : t('chan.reply.readFull')}</button>` : ''}
-      <span class="sp"></span><button class="act ic" type="button" data-action="chan-ask" data-s="${s.id}" aria-label="${t('chan.reply.askAgain')}" data-tip="${t('chan.reply.askAgain')}">${icon('at')}</button><button class="act ic" type="button" data-action="chan-fwd" data-id="${task.id}" data-s="${s.id}" aria-label="${t('chan.reply.forward')}" data-tip="${t('chan.reply.forward')}">${icon('send')}</button>${s.stub && st.mode === 'live' ? '' : html`<button class="act ic" type="button" data-action="jump" data-s="${s.id}" aria-label="${jumpLabel(st, s)}" data-tip="${jumpLabel(st, s)}">${icon('jump')}</button>`}</footer>
+      <span class="sp"></span>${once ? '' : html`<button class="act ic" type="button" data-action="chan-ask" data-s="${s.id}" aria-label="${t('chan.reply.askAgain')}" data-tip="${t('chan.reply.askAgain')}">${icon('at')}</button>`}<button class="act ic" type="button" data-action="chan-fwd" data-id="${task.id}" data-s="${s.id}" aria-label="${t('chan.reply.forward')}" data-tip="${t('chan.reply.forward')}">${icon('send')}</button>${once || s.wireSession || (s.stub && live()) ? '' : html`<button class="act ic" type="button" data-action="jump" data-s="${s.id}" aria-label="${jumpLabel(st, s)}" data-tip="${jumpLabel(st, s)}">${icon('jump')}</button>`}</footer>
   </section>`;
 }
 function taskMsg(m) {
@@ -277,7 +284,7 @@ function taskMsg(m) {
   const ask = html`${leftHTML(q, store.clock())}${decideHTML(st, task, q, { pri: 'act pri', sec: 'act' })}`;
   // 接活那边的对话标题常常就是这件活的开头，重复的不写
   const bt = b.title && !String(task.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
-  const F = fullOf(task.id), noPrev = !m.reply && task.state === 'home' && !!store.loadFull;
+  const F = fullOf(task.id), noPrev = !m.reply && !task.separateReply && task.state === 'home' && !!store.loadFull;
   const R = m.reply ? by(st, m.reply.from) : noPrev && F?.answer ? b : null;
   const seeReply = noPrev && !R ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('chan.reply.loading') : F?.err ? t('chan.retryRead', { error: F.err }) : t(F ? 'chan.reply.none' : 'chan.reply.read')}</button>` : '';
   return html`<article class="msg card ${task.state} ${LIVE.includes(task.state) ? 'going' : ''}" id="m-${task.id}" data-id="${task.id}">
@@ -286,8 +293,8 @@ function taskMsg(m) {
     <div class="mtext ${more ? '' : 'clamp'}">${task.body && asking ? secretBody(st, task.body) : task.title}</div>${task.body && asking ? secretNote(st, task.body) : ''}${cutHTML(q)}
     ${trackHTML(task, x)}${outputsHTML(task)}
     <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
-      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${canRetry(task) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}</footer>
-    ${more ? html`<div class="mdetail">${task.error && ['refused', 'lost', 'failed'].includes(task.state) ? html`<p class="note">${task.error}</p>` : ''}${trailBody(task)}${asking ? '' : fullHTML(task, { reply: false })}${whyHTML(task)}${ctxHTML(task)}</div>` : ''}
+      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${stopBtn(task, 'act')}${canRetry(task) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}</footer>
+    ${more ? html`<div class="mdetail">${task.error && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${task.error}</p>` : ''}${trailBody(task)}${lastStepsHTML(task)}${asking ? '' : fullHTML(task, { reply: false })}${whyHTML(task)}${ctxHTML(task)}</div>` : ''}
     ${R ? replyBlock(task, R, F?.answer || task.reply, false) : ''}
   </article>`;
 }
@@ -312,19 +319,20 @@ function streamHTML(c) {
 
 /* ---------- 中间：输入框 ---------- */
 function picksHTML(c) {
-  const picks = store.picksOf(c.id), note = !live() && ui.chan.mode === 'note';
+  const picked = store.picksOf(c.id), picks = picked.length ? targetsOf(st, c, picked) : [], note = !live() && ui.chan.mode === 'note';
   const auto = targetsOf(st, c, []);
   const autoCanTake = auto.length && canTake((st.CONN[auto[0].dev] || []).find(x => x.a === auto[0].agent));
   const multiLead = leadsOf(st).length > 1;
-  const autoReason = multiLead ? t(c.recentLead ? 'chan.pick.recentLead' : 'chan.pick.firstLead') : t('chan.pick.auto');
+  const autoReason = auto[0]?.fresh ? t('common.newSession') : multiLead ? t(c.recentLead ? 'chan.pick.recentLead' : 'chan.pick.firstLead') : t('chan.pick.auto');
   const chip = (m, i) => html`<span class="pick">${g(m.agent, 'sm')}<b>${m.label}</b><small>${m.fresh ? t('common.newSession') : m.sub}${m.dev !== st.home ? ` · ${devShort(m.dev)}` : ''}</small><button type="button" class="px" data-action="chan-unpick" data-i="${i}" ${busy(c.id) ? raw('disabled') : ''} aria-label="${t('chan.pick.remove', { name: m.label })}">${icon('x')}</button></span>`;
   const autoChip = auto.length ? html`<span class="pick auto" data-tip="${t('chan.pick.autoTip')}">${g(auto[0].agent, 'sm')}<b>${t('chan.boss.named', { name: auto[0].label })}</b><small>${autoReason}</small></span>` : '';
   const who = note ? html`<span class="mut">${t('chan.note.onlyHere')}</span>`
     : picks.length ? picks.map(chip)
-    : live() && !autoCanTake ? html`${autoChip}<span class="mut">${fill(t('chan.pick.liveHint'), { at: html`<code>@</code>` })}</span>`
+    : live() && !autoCanTake ? html`<span class="mut">${fill(t('chan.pick.liveHint'), { at: html`<code>@</code>` })}</span>`
     : auto.length ? autoChip
     : html`<span class="warn-t">${t('chan.pick.youLeadHint')}</span>`;
-  return html`<div class="cmp-top" data-part="picks"><span class="mut">${t(note ? 'chan.note' : 'common.assignTo')}</span>${who}<span class="sp"></span>
+  const single = picks.some(p => singleTurn(st, p));
+  return html`<div class="cmp-top" data-part="picks"><span class="mut">${t(note ? 'chan.note' : 'common.assignTo')}</span>${who}${!note && single ? html`<small class="mut" data-tip="${t('agents.minimax.blurb')}">${t('chan.singleText')}</small>` : ''}<span class="sp"></span>
     ${live() ? '' : html`<div class="seg sm">${[['task', 'common.assign'], ['note', 'chan.note']].map(([k, key]) => html`<button type="button" data-action="chan-mode" data-m="${k}" aria-pressed="${ui.chan.mode === k ? 'true' : 'false'}">${t(key)}</button>`)}</div>`}</div>`;
 }
 const composerHTML = c => html`<div class="composer" data-part="composer">${picksHTML(c)}
@@ -336,14 +344,14 @@ const composerHTML = c => html`<div class="composer" data-part="composer">${pick
 function peopleHTML(c) {
   if (!c || !ui.chan.people) return html`<aside class="people" data-part="people" hidden></aside>`;
   const leadIds = [...new Set([c.lead, ...(c.leads || [])].filter(id => id && id !== 'you'))];
-  const leadSessionsList = leadIds.map(id => by(st, id)).filter(Boolean);
+  const leadSessionsList = leadIds.map(id => by(st, id)).filter(s => s && !singleTurn(st, s));
   const row = (s, role) => html`<div class="prow">${ava(s, s.state)}<button type="button" class="pmain" data-action="chan-mention" data-s="${s.id}" data-tip="${t('chan.people.mention')}">
       <b>${AG[s.agent].name}${role ? html`<i class="role">${role}</i>` : ''}</b><small class="ell">${s.title}</small>${modelTag(mdlOf(null, s))}</button>
       ${stTag(s.state)}</div>`;
   const byDev = {};
-  c.members.map(id => by(st, id)).filter(Boolean).forEach(s => (byDev[s.dev] ??= []).push(s));
+  c.members.map(id => by(st, id)).filter(s => s && !singleTurn(st, s)).forEach(s => (byDev[s.dev] ??= []).push(s));
   const devs = Object.keys(byDev).sort((a, b) => (a === st.home ? -1 : b === st.home ? 1 : 0));
-  const rest = st.S.filter(s => !s.parent && !s.relay && !leadIds.includes(s.id) && !c.members.includes(s.id));
+  const rest = st.S.filter(s => !singleTurn(st, s) && !s.parent && !s.relay && !leadIds.includes(s.id) && !c.members.includes(s.id));
   return html`<aside class="people" data-part="people" aria-label="${t('chan.people')}">
     <div class="people-h"><b>${t('chan.people')}</b><span class="sp"></span><button class="px" type="button" data-action="chan-people" aria-label="${t('chan.people.close')}">${icon('x')}</button></div>
     <h3>${t('stage.leader')}</h3>${leadSessionsList.length ? leadSessionsList.map(s => row(s, '')) : html`<div class="prow"><span class="g you">${brand('you')}</span><div class="pmain"><b>${t('agent.you')}</b><small>${t('chan.people.youLead')}</small></div></div>`}
@@ -354,9 +362,22 @@ function peopleHTML(c) {
     </details>`}</aside>`;
 }
 
+function stopTimeline() {
+  timeline?.stop(); timeline = null;
+}
+function updateStream(main, c) {
+  if (!isTimeline()) { mpart(main, 'stream', streamHTML(c)); return; }
+  timeline ||= mountTimeline($('[data-part="stream"]', main));
+  timelineHistory = timeline.update(st, c, {
+    expanded: timelineHistory, focusId: ui.chan.focus,
+    detailId: opened.has(timelineDetail) ? timelineDetail : '',
+    detail: row => taskMsg({ t: row.task, reply: row.kind === 'dispatch' && row.status === 'ok' && !row.returned && row.task.reply ? { from: row.task.to } : null }),
+    outputUrl: (id, path) => store.outputUrl?.(id, path), notes: notesOf(c), note: noteMsg,
+  });
+}
 // 就地改消息流：元素都留着，滚动位置不动
 function redrawStream() {
-  const c = current(); if (c && root) mpart($('#chmain', root), 'stream', streamHTML(c));
+  const c = current(); if (c && root) updateStream($('#chmain', root), c);
 }
 
 /* ---------- 画 ---------- */
@@ -368,7 +389,7 @@ function draw(changed) {
   mpart(root, 'chlist', chlistHTML());
   const main = $('#chmain', root);
   if (!c) { // 全部任务
-    if (!unTasks) { main.className = 'chmain all'; main.innerHTML = ''; unTasks = mountTasks(main); cur = null; nowPin = false; }
+    if (!unTasks) { stopTimeline(); main.className = 'chmain all'; main.innerHTML = ''; unTasks = mountTasks(main); cur = null; nowPin = false; }
     mpart(root, 'people', peopleHTML(null));
     return;
   }
@@ -377,7 +398,9 @@ function draw(changed) {
   if (fresh) {
     main.className = 'chmain';
     nowPin = false; composing = false;
-    patch(main, html`${chheadHTML(c)}${streamHTML(c)}${composerHTML(c)}`);
+    stopTimeline(); timelineHistory = false; timelineDetail = '';
+    patch(main, html`${chheadHTML(c)}${isTimeline() ? timelineShell(c) : streamHTML(c)}${composerHTML(c)}`);
+    if (isTimeline()) updateStream(main, c);
     cur = c.id;
     busyBtn();
     toBottom(true);
@@ -385,9 +408,16 @@ function draw(changed) {
     // 就地改，不整块换掉：换掉的话新的那块从顶上开始，看着像整页又滚了一遍。贴着底的，有新内容时直接留在底上
     const sv = $('[data-part="stream"]', main), near = sv.scrollHeight - sv.scrollTop - sv.clientHeight < 80, h = sv.scrollHeight;
     mpart(main, 'chhead', chheadHTML(c));
-    mpart(main, 'stream', streamHTML(c));
+    if (isTimeline() !== sv.classList.contains('tl-view')) {
+      stopTimeline();
+      part(main, 'stream', isTimeline() ? timelineShell(c) : streamHTML(c));
+      if (isTimeline()) updateStream(main, c);
+      toBottom(true);
+    } else {
+      updateStream(main, c);
+      if (near && sv.scrollHeight !== h) sv.scrollTop = sv.scrollHeight;
+    }
     part(main, 'picks', picksHTML(c));
-    if (near && sv.scrollHeight !== h) sv.scrollTop = sv.scrollHeight;
   }
   // 输入框里的字就是这个频道的草稿：打字时一直相同；重挂载、换频道回来由这里换上（发完清草稿走 ui.chan.draft）
   const ta = $('#chan-input', main), v = ta && draftSync({ value: ta.value, draft: store.draftOf(c.id), fresh, composing });
@@ -403,17 +433,19 @@ const POLL = 3000;
 const STATIC = ['relay', 'agy'];
 function wantTrails(c, tick = false) {
   if (!c || !store.loadTrail) return;
-  const T = st.TRAIL || {};
+  const T = st.TRAIL || {}, board = new Set();
+  const collect = r => { board.add(r.t.id); r.sub?.rows.forEach(collect); };
+  for (const group of boardOf(st, c)) group.rows.forEach(collect);
   for (const id of c.tasks) {
     const t = st.T.find(x => x.id === id); if (!t || t.state === 'asking') continue;
     const f = T[id], live = LIVE.includes(t.state);
     if (f && f.busy) continue;
     // 读一次就知道的：经中继站、经 Antigravity 应用的读不到过程，排队的还没开始，不用每几秒再读
     const still = f && (STATIC.includes(f.source) || t.state === 'queued') && f.state === t.state;
-    if (live ? (!f || (tick && !still)) : (opened.has(id) || boardHas(c, id)) && (!f || f.state !== t.state)) store.loadTrail(id);
+    if (live ? (!f || (tick && !still)) : (opened.has(id) || board.has(id)) && (!f || f.state !== t.state)) store.loadTrail(id);
   }
 }
-const boardHas = (c, id) => boardOf(st, c, { trail: {} }).some(g => g.rows.some(r => r.t.id === id));
+
 function toBottom(instant) {
   const sv = $('[data-part="stream"]', root);
   if (sv) sv.scrollTo({ top: sv.scrollHeight, behavior: instant || reduce ? 'auto' : 'smooth' });
@@ -423,7 +455,8 @@ function flashFocus() {
   const id = ui.chan.focus;
   if (!id) return;
   ui.chan.focus = '';
-  const el = $(`#m-${CSS.escape(id)}`, root);
+  const key = CSS.escape(id);
+  const el = $(`#m-${key}, #tl-${key}`, root);
   if (!el) return;
   requestAnimationFrame(() => { el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); });
 }
@@ -528,7 +561,13 @@ function send() {
   };
   if (!live() && ui.chan.mode === 'note') { store.chanNote(cid, text); done(); return; }
   // 抄一份：发的这段时间“交给”变了，结果也和这一份对上
-  const targets = [...targetsOf(st, c, store.picksOf(cid))];
+  const picked = [...store.picksOf(cid)];
+  const targets = targetsOf(st, c, picked);
+  // 对话撞号时，界面编号只用于定位，送出仍用该设备的原编号。
+  const wireTargets = targets.map(m => {
+    const session = m.session && by(st, m.session)?.wireSession;
+    return session ? { ...m, session } : m;
+  });
   if (!targets.length || (live() && !targets.some(m => canTake((st.CONN[m.dev] || []).find(x => x.a === m.agent))))) {
     toast(t(live() ? 'chan.send.mentionFirst' : 'chan.send.mentionAsLead'));
     ta.focus();
@@ -537,7 +576,7 @@ function send() {
   // 每个对象各算各的：发出了的从“交给”里去掉；有没发出的、不知道发没发出的，字留着，“交给”里只剩它们
   const got = r => {
     if (!r || r.empty) return;
-    const rs = r.results || [], { bad, unsure, picks, clear } = afterSend(store.picksOf(cid), targets, rs);
+    const rs = r.results || [], { bad, unsure, picks, clear } = afterSend(picked.length ? targets : [], targets, rs);
     if (clear) done(); else store.setPicks(picks, cid);
     const ok = targets.filter((x, i) => rs[i] && !bad.includes(x) && !unsure.includes(x) && rs[i].result !== 'skip'), asking = rs.filter(x => x.result === 'asking').length;
     const sent = ok.length ? t(asking ? 'chan.send.confirmCross' : 'chan.send.sent', { names: ok.map(toName).join(t('common.listSep')), n: asking }) : '';
@@ -560,7 +599,7 @@ function send() {
   lock(cid, () => stopIt());
   const unlock = () => lock(cid, null);
   let res;
-  try { res = after(store.chanSend({ targets: [...targets], text, chan: c, stop }), got); } finally { if (!res?.then) unlock(); }
+  try { res = after(store.chanSend({ targets: wireTargets, text, chan: c, stop }), got); } finally { if (!res?.then) unlock(); }
   if (res?.then) res.then(unlock, unlock);
 }
 
@@ -568,6 +607,14 @@ export function mountChannels(main) {
   root = main; cur = null; menu = { open: false, list: [], i: 0, at: -1 };
   // 窗口窄、成员栏只能盖在消息上时，默认不打开
   if (main.clientWidth && main.clientWidth < 1000) ui.chan.people = false;
+  // 从并排布局缩到浮层时先收起成员，别把正在看的任务盖住。仍可手动展开。
+  let narrow = main.clientWidth <= 820;
+  const resize = new ResizeObserver(() => {
+    const next = main.clientWidth <= 820;
+    if (next && !narrow && ui.chan.people) store.togglePeople();
+    narrow = next;
+  });
+  resize.observe(main);
   patch(main, html`<div class="chan" id="chan"><aside data-part="chlist"></aside><div class="chgrip" role="separator" aria-orientation="vertical" aria-label="${t('chan.width.aria')}" aria-valuemin="0" aria-valuemax="${CHW_MAX}" aria-valuenow="${chw}" aria-valuetext="${chwText()}" tabindex="0" data-tip="${t('chan.width.tip')}"></div><section class="chmain" id="chmain"></section><aside data-part="people"></aside></div>`);
   applyChw();
   draw();
@@ -592,23 +639,34 @@ export function mountChannels(main) {
   main.addEventListener('compositionstart', onCompose); main.addEventListener('compositionend', onCompose);
   main.addEventListener('pointerdown', gripDown); main.addEventListener('keydown', gripKey, true);
   return () => {
+    resize.disconnect();
     off(); offDraft(); offPicks(); clearInterval(poll); poll = null; composing = false;
     main.removeEventListener('input', onInput); main.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', blur);
     main.removeEventListener('compositionstart', onCompose); main.removeEventListener('compositionend', onCompose);
     main.removeEventListener('pointerdown', gripDown); main.removeEventListener('keydown', gripKey, true);
     if (unTasks) { unTasks(); unTasks = null; }
+    stopTimeline();
     root = null; cur = null;
   };
 }
 
 export function initChannels(s) {
   store = s; st = s.state; ui = st.ui;
+  ui.chan.view = 'list';
+  try { if (localStorage.getItem(VIEW_KEY) === 'timeline') ui.chan.view = 'timeline'; } catch {}
   initOutputs(s); // 卡片和任务详情里的产出（缩略图、大图、复制到项目）
   registerAll({
     chan: ({ d }) => store.setChan(d.id),
     'chan-wide': () => setChw(CHW_MAX),
     'chan-new': () => toast(t('chan.list.createUnavailable')),
     'chan-people': () => store.togglePeople(),
+    'chan-view': ({ d }) => {
+      if (!['list', 'timeline'].includes(d.view) || ui.chan.view === d.view) return;
+      ui.chan.view = d.view;
+      try { localStorage.setItem(VIEW_KEY, d.view); } catch {}
+      draw();
+    },
+    'chan-timeline-history': () => { timelineHistory = !timelineHistory; redrawStream(); },
     'chan-mode': ({ d }) => { store.chanMode(d.m); $('#chan-input')?.focus(); },
     'chan-unpick': ({ d }) => { if (!locked()) store.chanUnpick(+d.i, current()?.id); },
     'chan-pick': ({ d }) => choose(+d.i),
@@ -658,12 +716,20 @@ export function initChannels(s) {
     // 点完“现在”收起，免得盖着消息
     'board-go': ({ d }) => {
       opened.add(d.id); ui.chan.focus = d.id; nowPin = false; document.activeElement?.blur();
+      if (isTimeline()) timelineDetail = d.id;
       const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c));
       redrawStream(); flashFocus(); wantTrails(c);
     },
-    'msg-more': ({ d }) => {
-      if (opened.has(d.id)) opened.delete(d.id); else { opened.add(d.id); wantFull(st.T.find(x => x.id === d.id)); }
+    'msg-more': ({ d, el }) => {
+      const closing = opened.has(d.id) && (!isTimeline() || timelineDetail === d.id);
+      if (closing) opened.delete(d.id); else { opened.add(d.id); wantFull(st.T.find(x => x.id === d.id)); }
+      if (isTimeline()) timelineDetail = closing ? '' : d.id;
       redrawStream(); wantTrails(current());
+      if (isTimeline()) {
+        const key = CSS.escape(d.id), card = $(`#tl-${key} .tl-card`, root);
+        if (el !== card) card?.focus({ preventScroll: true });
+        if (!closing) $(`#tl-detail-${key}`, root)?.scrollIntoView({ block: 'nearest' });
+      }
     },
   });
 }

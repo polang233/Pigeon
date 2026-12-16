@@ -27,7 +27,7 @@ enum QueueLogic {
     /// 展开那件的按钮，从左到右。左边一组是跳回对话、以后直接转；右边是拦下和放行
     static func buttons(for item: QueueItem, mode: SecretsMode, now: Date) -> (leading: [QueueButton], trailing: [QueueButton]) {
         var lead: [QueueButton] = []
-        if item.canJump && item.from.agent != .you { lead.append(.jump) }
+        if item.canJump && item.from.agent.supportsSessions { lead.append(.jump) }
         if item.kind == .relay && !isCut(item) { lead.append(.autoRelay) } // “以后直接转”也会放行这一件，看不全的不给
         if isExpired(item, now: now) { return (lead, []) }
         if isCut(item) { return (lead, [.block]) }
