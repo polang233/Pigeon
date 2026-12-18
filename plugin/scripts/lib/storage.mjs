@@ -1272,8 +1272,8 @@ export function transportOf(id, raw = readSettingsFile().raw) {
   const configs = f ? f.places.filter(p => p.file).map(p => tilde(expand(p.file))) : [];
   return {
     agent: cid || id,
-    outbound: t('conn.how.other.out', { wrapper }),
-    inbound: t('conn.how.other.in'),
+    outbound: t(cid === 'opencode' ? 'cli.acp.receiveOnly' : 'conn.how.other.out', { wrapper }),
+    inbound: t(f?.receive === 'acp' ? 'cli.acp.inbound' : 'conn.how.other.in'),
     configs,
   };
 }

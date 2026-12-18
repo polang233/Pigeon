@@ -118,7 +118,7 @@ if (cmd === 'queue') {
 } else if (cmd === 'exec') {
   const prompt = argv[argv.length - 1];
   const id = '0199ffff-0000-7000-8000-' + String(Date.now()).slice(-12).padStart(12, '0');
-  const answer = mode === 'fail' ? '' : `完成：${prompt.split('\n')[0]}（任务 ${process.env.PIGEON_TASK_ID || '-'}）`;
+  const answer = mode === 'verify' ? prompt.match(/PIGEON-[A-F0-9]{12}/)?.[0] || '' : mode === 'fail' ? '' : `完成：${prompt.split('\n')[0]}（任务 ${process.env.PIGEON_TASK_ID || '-'}）`;
   if (!argv.includes('--ephemeral')) {
     fs.mkdirSync(dayDir(), { recursive: true });
     fs.writeFileSync(path.join(dayDir(), `rollout-2026-11-11T00-00-00-${id}.jsonl`), turn(id, 't-exec', prompt, [], answer).replace(/"turn_trigger":"queue"/, '"turn_trigger":"exec"'));

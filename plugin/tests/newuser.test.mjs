@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { makeEnv, fakeApp, pigeon, PIGEON, SCRIPTS } from './helpers.mjs';
+import { makeEnv, fakeApp, deadPort, pigeon, PIGEON, SCRIPTS } from './helpers.mjs';
 
 const nodeHook = path.join(SCRIPTS, 'node-hook.sh');
 const shellQuote = s => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -165,6 +165,9 @@ test('run：产图时正常完成，新记录仅自己可读写', async t => {
 test('doctor：优先用 PATH，找不到时按版本找 Claude 桌面应用的命令', async t => {
   const e = makeEnv();
   t.after(e.cleanup);
+  e.env.PIGEON_PORT = String(await deadPort());
+  delete e.env.PIGEON_BIN_DIRS;
+  delete e.env.PIGEON_CLAUDE_BIN;
   const entry = path.join(e.root, 'doctor.mjs');
   // 把系统安装位置也指到临时 HOME，避免本机是否装了 Claude 影响结果。
   fs.writeFileSync(entry, [
@@ -182,6 +185,10 @@ test('doctor：优先用 PATH，找不到时按版本找 Claude 桌面应用的�
     fs.writeFileSync(file, '#!/bin/sh\nexit 0\n', { mode });
   };
   e.env.PATH = path.join(e.root, 'bin');
+  const project = path.join(e.root, 'project');
+  install(path.join(project, 'claude'), 0o755);
+  const native = e.env.PATH;
+  e.env.PATH = [project, '.', native].join(':');
   assert.match((await doctor()).stdout, /^Claude Code：没找到命令/m);
   fs.mkdirSync(path.join(e.root, 'Applications/Claude.app'), { recursive: true });
   assert.match((await doctor()).stdout, /^Claude Code：没在 PATH 里，可以在 Claude 桌面应用的 Code 页里用/m);
@@ -195,7 +202,10 @@ test('doctor：优先用 PATH，找不到时按版本找 Claude 桌面应用的�
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.ok(r.stdout.includes('Claude Code：Claude 桌面应用自带（' + latest + '）'), r.stdout);
 
-  const cli = path.join(e.env.PATH, 'claude');
+  const fixed = path.join(e.root, 'Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude');
+  install(fixed, 0o755);
+  assert.ok((await doctor()).stdout.includes('Claude Code：Claude 桌面应用自带（' + fixed + '）'));
+  const cli = path.join(native, 'claude');
   install(cli, 0o755);
   assert.ok((await doctor()).stdout.includes('Claude Code：' + cli + '；'));
 });

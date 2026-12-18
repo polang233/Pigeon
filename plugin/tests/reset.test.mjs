@@ -34,7 +34,7 @@ function makeHome() {
   hooks.hooks.Stop.push({ hooks: [ours] });
   hooks.hooks.SessionStart = [{ hooks: [ours] }];
   w('.codex/hooks.json', JSON.stringify(hooks, null, 2));
-  w('.cursor/mcp.json', JSON.stringify({ ...USER_CURSOR, mcpServers: { ...USER_CURSOR.mcpServers, pigeon: { command: 'x', args: [] } } }));
+  w('.cursor/mcp.json', JSON.stringify({ ...USER_CURSOR, mcpServers: { ...USER_CURSOR.mcpServers, pigeon: { command: path.join(home, DIR, 'pigeon-mcp'), args: ['--client', 'cursor'] } } }));
   // Pigeon 自己的
   w(DIR + '/journal.json', JSON.stringify({ version: 1, notes: [{ band: 'b-0000000001', state: 'home', kind: 'new' }] }));
   w(DIR + '/runs/pg-1.meta.json', JSON.stringify({ id: 'pg-1', files: [path.join(home, 'proj/assets/generated/a.png')] }));
@@ -113,7 +113,7 @@ test('只装过 Pigeon 的 hooks.json、config.toml，去掉后是空的就删�
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-'));
   try {
     fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
-    fs.writeFileSync(path.join(home, '.codex/config.toml'), '[mcp_servers.pigeon]\ncommand = "x"\n');
+    fs.writeFileSync(path.join(home, '.codex/config.toml'), '[mcp_servers.pigeon]\ncommand = ' + JSON.stringify(path.join(home, DIR, 'pigeon-mcp')) + '\n');
     fs.writeFileSync(path.join(home, '.codex/hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `"${path.join(home, '.pigeon/codex-hook.sh')}"` }] }] } }));
     assert.equal(run(home, '--reset', '--yes').status, 0);
     assert.equal(fs.existsSync(path.join(home, '.codex/config.toml')), false);
@@ -169,8 +169,8 @@ test('Cursor、Antigravity 的配置去掉 pigeon 后只剩空壳就删掉；还
   try {
     fs.mkdirSync(path.join(home, '.cursor'), { recursive: true });
     fs.mkdirSync(path.join(home, '.gemini/config'), { recursive: true });
-    fs.writeFileSync(path.join(home, '.cursor/mcp.json'), JSON.stringify({ mcpServers: { pigeon: { command: 'x' } } }));
-    fs.writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { pigeon: { command: 'x' }, other: { command: 'o' } } }));
+    fs.writeFileSync(path.join(home, '.cursor/mcp.json'), JSON.stringify({ mcpServers: { pigeon: { command: path.join(home, DIR, 'pigeon-mcp') } } }));
+    fs.writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { pigeon: { command: path.join(home, DIR, 'pigeon-mcp') }, other: { command: 'o' } } }));
     assert.equal(run(home, '--reset', '--yes').status, 0);
     assert.equal(fs.existsSync(path.join(home, '.cursor/mcp.json')), false);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, '.gemini/config/mcp_config.json'), 'utf8')), { mcpServers: { other: { command: 'o' } } });
@@ -234,5 +234,18 @@ test('pigeon data move：不再接受 --from，只能指定目标目录', () => 
     });
     assert.equal(r.status, 64);
     assert.equal(JSON.parse(r.stdout).ok, false);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('外部同名服务没有指向 Pigeon 入口，清理时不列为待删除，也不动它的配置', () => {
+  const home = makeHome();
+  try {
+    const file = path.join(home, '.cursor/mcp.json');
+    const before = JSON.stringify({ mcpServers: { pigeon: { command: '/other-mcp', args: ['--local'] } } });
+    fs.writeFileSync(file, before);
+    const inv = JSON.parse(run(home, '--json').stdout);
+    assert.equal(inv.items.find(it => it.id === 'mcp-cursor').exists, false);
+    assert.equal(run(home, '--reset', '--yes').status, 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

@@ -152,7 +152,11 @@ export function showChange(id) {
 function surgical(e, text) {
   const edit = e.effect === 'edit' && e.value && e.prevValue;
   if (e.kind === 'json') {
-    if (e.effect === 'add') return jsonFind(text, e.container, e.name).present ? jsonRemove(text, e.container, e.name).text : undefined;
+    if (e.effect === 'add') {
+      const current = jsonFind(text, e.container, e.name);
+      if (!current.present) return undefined;
+      return current.value?.command === e.value?.command ? jsonRemove(text, e.container, e.name).text : null;
+    }
     if (e.effect === 'remove') return jsonAdd(text, e.container, e.name, e.value).text;
     if (edit) {
       if (jsonFind(text, e.container, e.name).value?.command !== e.value.command) return undefined;
@@ -160,7 +164,11 @@ function surgical(e, text) {
     }
   }
   if (e.kind === 'toml') {
-    if (e.effect === 'add') return tomlFind(text, e.table).present ? tomlRemove(text, e.table).text : undefined;
+    if (e.effect === 'add') {
+      const current = tomlFind(text, e.table);
+      if (!current.present) return undefined;
+      return current.values?.command === e.value?.command ? tomlRemove(text, e.table).text : null;
+    }
     if (e.effect === 'remove') return tomlAdd(text, e.table, e.value).text;
     if (edit) {
       if (tomlFind(text, e.table).values?.command !== e.value.command) return undefined;

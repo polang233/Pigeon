@@ -8,6 +8,7 @@ import {
 import { listThreads, listProjects, searchThreads, getThread } from './codex-state.mjs';
 import { DSH, AGY, dshSessions, agySessions, agyHub, agyCliSessions } from './agents.mjs';
 import { recent, getNote } from './journal.mjs';
+import { isAcp } from './acp-agents.mjs';
 import { isRunId, readRunMeta, runOfThread } from './proc.mjs';
 
 // 本机 DSH、Antigravity 的对话。正有消息在等它回的标成在干活（它们没有 hook 告诉 Pigeon）
@@ -165,6 +166,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
   if (!noJournal && isBand(s)) {
     const n = getNote(s);
     if (!n) return { ok: false, notFound: true, error: `任务记录里没有 ${s}。` };
+    if (isAcp(n.to?.agent)) return { ok: false, error: tr('cli.acp.single', { agent: n.to.agent }) };
     if (n.to?.agent === 'minimax') return { ok: false, error: 'MiniMax 只接单次文本任务。请用 pigeon new --agent minimax 发新任务。' };
     if (!n.to || !n.to.session) return { ok: false, error: `${s} 还没拿到对话 id（可能还在开对话，或者没发出去）。稍等再发，或者先 pigeon read ${s} 看看。` };
     return resolveFromNote(n, lofts);

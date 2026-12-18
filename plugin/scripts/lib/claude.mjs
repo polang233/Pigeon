@@ -1,0 +1,214 @@
+// Claude Code 只接收本机单轮文本。可执行文件、参数和子进程环境均不取自任务。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { disabledAgent, readSettingsFile } from './common.mjs';
+import { killGroup, onStopSignals } from './proc.mjs';
+import { t } from './i18n.mjs';
+
+export const CLAUDE = 'claude';
+export const CLAUDE_METHOD = 'claude-code';
+const SYSTEM_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin';
+const STATUS = ['auth', 'status', '--json'];
+const LOGIN = ['auth', 'login', '--claudeai'];
+const PRINT = ['-p', '--output-format', 'json', '--tools', '', '--permission-mode', 'dontAsk',
+  '--permission-prompts', 'none', '--safe-mode', '--strict-mcp-config', '--disable-slash-commands',
+  '--no-session-persistence'];
+
+export function claudeCodeEnabled(raw) {
+  const places = raw?.agents?.claude?.added?.places;
+  return Array.isArray(places) && places.includes('cli');
+}
+
+function executable(file) {
+  if (!path.isAbsolute(file)) return false;
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile() && path.dirname(fs.realpathSync(file)) !== process.cwd();
+  } catch { return false; }
+}
+
+export function claudeCommand() {
+  const home = os.homedir();
+  // 测试显式指定时不回退到系统安装。正常 PATH 只决定可信安装目录的优先顺序。
+  const override = process.env.PIGEON_CLAUDE_BIN;
+  if (override !== undefined) return executable(override) ? { bin: override, source: 'cli' } : null;
+  const trusted = ['.local/bin', '.claude/local', 'bin'].map(d => path.join(home, d)).concat(SYSTEM_PATH.split(':'));
+  const onPath = (process.env.PATH || '').split(':').filter(d => trusted.includes(d) ||
+    (path.isAbsolute(d) && /^\.nvm\/versions\/node\/v\d+\.\d+\.\d+\/bin$/.test(path.relative(home, d))));
+  const dirs = process.env.PIGEON_BIN_DIRS?.split(':') ?? [...onPath, ...trusted];
+  for (const dir of new Set(dirs)) {
+    if (!path.isAbsolute(dir)) continue;
+    const bin = path.join(dir, 'claude');
+    if (executable(bin)) return { bin, source: 'cli' };
+  }
+  const root = path.join(home, 'Library/Application Support/Claude');
+  const app = 'claude.app/Contents/MacOS/claude';
+  const fixed = path.join(root, 'claude-code-fixed/a', app);
+  if (executable(fixed)) return { bin: fixed, source: 'desktop' };
+  const versions = path.join(root, 'claude-code');
+  const entries = dir => { try { return fs.readdirSync(dir); } catch { return []; } };
+  for (const v of entries(versions).filter(s => /^\d+\.\d+\.\d+$/.test(s)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))) {
+    for (const hash of entries(path.join(versions, v))) {
+      const bin = path.join(versions, v, hash, app);
+      if (executable(bin)) return { bin, source: 'desktop' };
+    }
+  }
+  return null;
+}
+
+// 登录检查和接活都只让 CLI 自己取登录状态。白名单隔离发件身份、密钥、模型覆盖和脚本加载选项。
+// 不收集 stderr，stdout 仅在内存中解析一次，不把账号、会话号或错误明细写进记录。
+async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGroup }) {
+  let cwd;
+  try {
+    if (signal?.aborted || !Number.isFinite(deadline) || deadline <= Date.now()) return { error: 'timeout' };
+    const tmp = os.tmpdir();
+    if (!path.isAbsolute(tmp)) return { error: 'failed' };
+    cwd = fs.mkdtempSync(path.join(tmp, 'pigeon-claude-'));
+    // 登录可能输出带授权参数的链接。三个描述符直接接空设备，连内存也不收集。
+    const login = args === LOGIN;
+    const child = spawn(bin, args, {
+      cwd, detached: true, stdio: login ? 'ignore' : ['pipe', 'pipe', 'ignore'],
+      env: { HOME: os.homedir(), PATH: SYSTEM_PATH, TMPDIR: tmp },
+    });
+    const closed = new Promise(resolve => {
+      child.once('error', () => resolve(-1));
+      child.once('close', resolve);
+    });
+    const limit = message === undefined ? 32 * 1024 : 4 * 1024 * 1024;
+    let size = 0, error = '', stopping;
+    const chunks = [];
+    const stop = why => {
+      if (error) return;
+      error = why;
+      if (child.pid) stopping = killGroup(child.pid, { graceMs: 500 });
+    };
+    const abort = () => stop('failed');
+    const timer = setTimeout(() => stop('timeout'), Math.max(1, deadline - Date.now()));
+    signal?.addEventListener('abort', abort, { once: true });
+    child.stdout?.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) stop('tooLarge');
+      else if (!error) chunks.push(chunk);
+    });
+    child.stdout?.on('error', abort);
+    child.stdin?.on('error', abort);
+    onStart?.(child);
+    child.stdin?.end(message);
+    const code = await closed;
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+    if (stopping) await stopping;
+    else if (cleanupGroup && child.pid) await killGroup(child.pid, { graceMs: 500 });
+    if (error) return { error };
+    if (login) return { code };
+    return { code, data: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) };
+  } catch { return { error: 'failed' }; }
+  finally {
+    if (cwd) { try { fs.rmSync(cwd, { recursive: true, force: true }); } catch {} }
+  }
+}
+
+function authStatus(bin, options) {
+  return invoke(bin, STATUS, { ...options, deadline: Math.min(options.deadline ?? Infinity, Date.now() + 3000) });
+}
+
+const loggedIn = ({ code, data }) => code === 0 && data?.loggedIn === true && !data.error;
+
+async function inspect(raw, options = {}) {
+  const enabled = claudeCodeEnabled(raw), cmd = claudeCommand();
+  let login = 'unknown';
+  if (enabled && cmd) {
+    const result = await authStatus(cmd.bin, options);
+    if (result.data?.loggedIn === false) login = 'loggedOut';
+    else if (loggedIn(result)) login = 'ok';
+  }
+  return { cmd, status: { enabled, available: !!cmd, login, source: cmd?.source || '' } };
+}
+
+export async function claudeCodeStatus(raw) {
+  return (await inspect(raw)).status;
+}
+
+export function claudeCodeError(status) {
+  if (status?.enabled !== true) return t('cli.claude.disabled');
+  if (status.available !== true) return t('cli.claude.missing');
+  if (status.login !== 'ok') return t(status.login === 'loggedOut' ? 'cli.claude.loggedOut' : 'cli.claude.unknown');
+  return '';
+}
+
+// 对刚检查过的同一程序发一轮。旧版不认安全参数就失败，绝不减掉参数重试。
+export async function claudeText(raw, { message, deadline, signal, onStart, ready }) {
+  const { cmd, status } = await inspect(raw, { deadline, signal, onStart });
+  if (Date.now() >= deadline) return { error: t('cli.claude.timeout') };
+  const error = claudeCodeError(status);
+  if (error) return { refused: true, error };
+  if (!(await ready())) return { refused: true, error: t('cli.claude.disabled') };
+  const r = await invoke(cmd.bin, PRINT, { message, deadline, signal, onStart });
+  if (r.error) return { error: t('cli.claude.' + r.error) };
+  const d = r.data;
+  if (r.code !== 0 || d?.type !== 'result' || d.subtype !== 'success' || d.is_error !== false ||
+      d.error || (d.errors != null && (!Array.isArray(d.errors) || d.errors.length)) ||
+      (d.stop_reason != null && d.stop_reason !== 'end_turn') || (d.num_turns != null && d.num_turns !== 1) ||
+      (d.permission_denials != null && (!Array.isArray(d.permission_denials) || d.permission_denials.length)) ||
+      typeof d.result !== 'string' || !d.result.trim()) return { error: t('cli.claude.failed') };
+  return { answer: d.result };
+}
+
+// Mac 主窗口确认后专用。只用退出码通信，0 也不算成功（旧脚本没有这个入口）。
+// 不挂到 pigeon 命令、MCP 或 HTTP。开关从本机设置重读，绝不接受网页指定的程序、参数或路径。
+const EXIT = { ok: 20, disabled: 21, unavailable: 22, timeout: 23, failed: 24 };
+function canLogin() {
+  const { raw } = readSettingsFile();
+  return claudeCodeEnabled(raw) && !disabledAgent(raw, CLAUDE);
+}
+
+// 自动更新可能改掉 CLI 链接或替换文件。登录和复查都只用刚才确认过的那一份。
+function installation(bin) {
+  try {
+    const { dev, ino, ctimeNs } = fs.statSync(bin, { bigint: true });
+    return [dev, ino, ctimeNs].join(':');
+  } catch { return null; }
+}
+
+async function loginFromMac(signal) {
+  // 只接受父进程持有的管道，拒绝终端、文件和空设备。
+  const parent = fs.fstatSync(0);
+  if (!parent.isFIFO() && !parent.isSocket()) return EXIT.unavailable;
+  if (['PIGEON_CLAUDE_BIN', 'PIGEON_BIN_DIRS', 'PIGEON_SETTINGS_FILE'].some(k => k in process.env)) return EXIT.unavailable;
+  if (!canLogin()) return EXIT.disabled;
+  const cmd = claudeCommand();
+  const version = cmd && installation(cmd.bin);
+  if (!version) return EXIT.unavailable;
+  const options = { signal, deadline: Date.now() + 180_000, cleanupGroup: true };
+  const before = await authStatus(cmd.bin, options);
+  if (before.error === 'timeout') return EXIT.timeout;
+  if (signal.aborted) return EXIT.failed;
+  if (!canLogin()) return EXIT.disabled;
+  if (installation(cmd.bin) !== version) return EXIT.unavailable;
+  if (loggedIn(before)) return EXIT.ok;
+  // 官方 CLI 未登录时可退出 1。解析失败、异常退出或不明确的状态都不触发登录。
+  if (![0, 1].includes(before.code) || before.data?.loggedIn !== false || before.data.error) return EXIT.unavailable;
+  const login = await invoke(cmd.bin, LOGIN, options);
+  if (login.error === 'timeout') return EXIT.timeout;
+  if (signal.aborted || login.code !== 0) return EXIT.failed;
+  if (installation(cmd.bin) !== version) return EXIT.unavailable;
+  const after = await authStatus(cmd.bin, options);
+  if (after.error === 'timeout') return EXIT.timeout;
+  if (!canLogin()) return EXIT.disabled;
+  return loggedIn(after) ? EXIT.ok : EXIT.failed;
+}
+
+if (process.argv.length === 3 && process.argv[2] === '--pigeon-mac-login' &&
+    process.argv[1] === fileURLToPath(import.meta.url)) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const off = onStopSignals(abort);
+  // 这根管道不传内容。应用退出（包括崩溃）写端就会关闭，跟着停掉 CLI 进程组。
+  process.stdin.once('end', abort).once('error', abort).resume();
+  loginFromMac(controller.signal).then(code => { process.exitCode = code; }, () => { process.exitCode = EXIT.failed; })
+    .finally(() => { off(); process.stdin.destroy(); });
+}

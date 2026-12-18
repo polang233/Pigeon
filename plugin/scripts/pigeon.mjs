@@ -8,7 +8,7 @@ import { placeStatus, readSeen } from './lib/connect.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
 import { run, settingsCmd, doctor, liveRuns } from './lib/run.mjs';
 import { outputsCmd } from './lib/outputs.mjs';
-import { sendCmd, newCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
+import { sendCmd, newCmd, verifyCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
 import { startStdioServer } from './mcp.mjs';
 import { dataCmd } from './lib/reset.mjs';
 import { agentsCmd, changesCmd } from './lib/agentscmd.mjs';
@@ -84,6 +84,7 @@ export async function main(argv) {
     case 'lofts': return loftsCmd(args);
     case 'send': return sendCmd(args);
     case 'new': return newCmd(args);
+    case 'verify': return verifyCmd(args);
     case 'wait': return waitCmd(args);
     case 'read': return readCmd(args);
     case 'fetch': return fetchCmd(args);

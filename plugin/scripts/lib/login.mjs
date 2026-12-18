@@ -35,7 +35,7 @@ export async function mmxLogin(bin) {
     const env = { HOME: home, PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin' };
     if (path.isAbsolute(config)) env.XDG_CONFIG_HOME = config;
     execFile(bin, ['auth', 'status', '--output', 'json'], {
-      env, cwd: '/', timeout: 900, killSignal: 'SIGKILL', maxBuffer: 16384,
+      env, cwd: '/', timeout: 1600, killSignal: 'SIGKILL', maxBuffer: 16384,
     }, (err, out) => {
       try {
         const value = loginState(JSON.parse(out));

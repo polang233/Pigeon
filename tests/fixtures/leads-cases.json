@@ -2,10 +2,10 @@
   "说明": "指挥设置解析的共用用例。Node（plugin/scripts/lib/common.mjs 的 leadsFromSettings）和 Swift（mac/Sources/Pigeon/Dispatch.swift 的 leadsJSON、leadKeys）都要跑过。核心约定：只要 settings 里存在 leads 键就以它为准，非数组返回空，数组里格式不对的项丢掉，不再退回旧的 lead。",
   "cases": [
     {
-      "name": "空设置：leadsFromSettings/leadsJSON 为空，leadKeys 默认 claude@local",
+      "name": "空设置：三个入口都不默认指定指挥",
       "settings": {},
       "expectLeads": [],
-      "expectLeadKeys": ["claude@local"]
+      "expectLeadKeys": []
     },
     {
       "name": "仅有旧 lead kind=you：两者皆空",

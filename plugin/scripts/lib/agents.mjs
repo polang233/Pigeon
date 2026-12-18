@@ -1,4 +1,4 @@
-// 本机除了 Codex 还能收活的两个 agent：DeepSeek Harness（DSH）和 Antigravity。2026-11-24 实测都能新开对话、接着已有对话说、把回复读回来。
+// 本机接收方的名称与能力。这里实现能续聊的 DeepSeek Harness（DSH）和 Antigravity，单轮接收由 claude.mjs、minimax.mjs、acp.mjs 处理。
 //
 // DSH：自带命令行 dsh。headless 档案跑一件事就退出：--json 一行一个事件，--session-id 接着已有对话，正文从标准输入读（`-`）。
 //   对话存在 $DSH_HOME/sessions/<目录>/<session-id>/session.v4.jsonl.zstd，是几段 zstd 接在一起的 JSON 行。
@@ -14,15 +14,18 @@ import {
   waitIfStorageMovingSync, ensureDataDir,
 } from './common.mjs';
 import { ensureWrapper, wrapperPath } from './connect.mjs';
+import { ACP_IDS, isAcp } from './acp-agents.mjs';
+import { familyOf } from './catalog.mjs';
 
 export const DSH = 'deepseek', AGY = 'antigravity';
 // pigeon new --agent 认的写法
-const receiverNames = { dsh: DSH, deepseek: DSH, 'deepseek-harness': DSH, antigravity: AGY, agy: AGY, codex: 'codex', minimax: 'minimax', mmx: 'minimax' };
+const receiverNames = { claude: 'claude', 'claude-code': 'claude', dsh: DSH, deepseek: DSH, 'deepseek-harness': DSH, antigravity: AGY, agy: AGY, codex: 'codex', minimax: 'minimax', mmx: 'minimax' };
 export const agentOfArg = a => {
   const key = String(a || '').toLowerCase();
-  return Object.hasOwn(receiverNames, key) ? receiverNames[key] : '';
+  return isAcp(key) ? key : Object.hasOwn(receiverNames, key) ? receiverNames[key] : '';
 };
-export const AGENT_NAME = { codex: 'Codex', [DSH]: 'DeepSeek Harness', [AGY]: 'Antigravity', minimax: 'MiniMax' };
+export const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', [DSH]: 'DeepSeek Harness', [AGY]: 'Antigravity', minimax: 'MiniMax',
+  ...Object.fromEntries(ACP_IDS.map(id => [id, familyOf(id).name])) };
 // Antigravity 老的三个档位（agentapi --model 认）。flash_lite 落到很旧的 gemini-3.5-flash-lite，不要当默认用；
 // 正经的选法是具体的模型 id，比如 gemini-4-neon-high（模型系列 + 思考强度），列表从它本机服务读，见 agyModels
 export const AGY_TIERS = ['flash_lite', 'flash', 'pro'];
@@ -194,13 +197,29 @@ export function agyStepText(p) {
   return '';
 }
 export const agyCliInput = text => JSON.stringify({ event: 'user', message: { content: String(text) } }) + '\n';
-// 一行输出 → { conversation }、{ result: { status, response, error, usage } }，别的不管
+// agy 没有明确说明思考、缓存是否已包含在其他分项里。只认回执的总数，不自行拼总量。
+function agyTotal(u) {
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return null;
+  const total = u.total_tokens;
+  if (!Number.isSafeInteger(total) || total <= 0 || total > 0xffffffff) return null;
+  const fields = ['input_tokens', 'output_tokens', 'thinking_tokens', 'cache_read_tokens'];
+  for (const k of fields) {
+    if (Object.hasOwn(u, k) && (!Number.isSafeInteger(u[k]) || u[k] < 0 || u[k] > total)) return null;
+  }
+  // 分项只用来排除矛盾数据。即使完全不重叠，四项之和也不该小于总量。
+  const io = (u.input_tokens ?? 0) + (u.output_tokens ?? 0);
+  if (io > total || (fields.every(k => Object.hasOwn(u, k)) && io + u.thinking_tokens + u.cache_read_tokens < total)) return null;
+  return total;
+}
+
+// 一行输出 → { conversation }、{ result: { status, response, error, totalTokens } }，别的不管
 export function agyCliEvent(line) {
   let e; try { e = JSON.parse(line); } catch { return null; }
   if (!e || typeof e !== 'object') return null;
   const p = e[e.event] && typeof e[e.event] === 'object' ? e[e.event] : {};
   if (e.event === 'step_update' && p.conversation_id) return { conversation: String(p.conversation_id), step: agyStepText(p) };
-  if (e.event === 'result') return { result: { conversation: String(p.conversation_id || ''), status: String(p.status || ''), response: String(p.response || ''), error: p.error ? String(p.error.message || p.error) : '', usage: p.usage || null } };
+  if (e.event === 'result') return { result: { conversation: String(p.conversation_id || ''), status: String(p.status || ''), response: String(p.response || ''), error: p.error ? String(p.error.message || p.error) : '',
+    totalTokens: p.status === 'SUCCESS' && !p.error && typeof p.response === 'string' ? agyTotal(p.usage) : null } };
   return null;
 }
 // 错误输出里“没批准、跳过了”的说明

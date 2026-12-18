@@ -29,7 +29,8 @@ test('dsh 的事件：对话编号、正文、最终回复；没正常结束的�
   assert.deepEqual(dshArgs(), ['headless', '--json', '-']);
   assert.equal(agentOfArg('DSH'), 'deepseek');
   assert.equal(agentOfArg('agy'), 'antigravity');
-  assert.equal(agentOfArg('cursor'), '');
+  assert.equal(agentOfArg('cursor'), 'cursor');
+  assert.equal(agentOfArg('unknown'), '');
 });
 
 test('DSH 的对话列表：几段 zstd 接在一起也读得全，取最后一次起的标题，按改动时间排', { skip: !zst }, () => {
@@ -131,7 +132,7 @@ test('新开 DSH 对话、接着已有对话说：回信存下来能读；--sand
     // 参数不对的不发
     r = await pigeon(['new', '--agent', 'dsh', '--model', 'x', 'hi'], e.env);
     assert.equal(r.code, 64);
-    r = await pigeon(['new', '--agent', 'cursor', 'hi'], e.env);
+    r = await pigeon(['new', '--agent', 'unknown', 'hi'], e.env);
     assert.equal(r.code, 64);
   } finally { await app.close(); e.cleanup(); }
 });

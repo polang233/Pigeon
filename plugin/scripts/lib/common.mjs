@@ -1,6 +1,7 @@
 // Pigeon 的公共小工具：路径、参数解析、和应用通信、读设置、找 codex 命令。
 // 所有路径都可以用环境变量改，测试靠这个把读写引到临时目录，不碰真实的 ~/.codex、~/.config/pigeon 和 ~/.pigeon。
 import { canonId } from './catalog.mjs';
+import { isAcp } from './acp-agents.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -583,7 +584,7 @@ export const isBand = s => /^b-[0-9a-f]{10}$/.test(String(s || ''));
 
 /* ---------- 参数 ---------- */
 // --k v / --k=v / --flag / -n 20 / -- 后面整体算正文。flags 里列的键永远是开关，不吃后面的参数。
-export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin', 'force', 'probe', 'default', 'abandon', 'background'];
+export const BOOL_FLAGS = ['wait', 'refresh', 'temp', 'keep', 'json', 'help', 'h', 'all', 'stdin', 'force', 'probe', 'default', 'abandon', 'background', 'passive'];
 export function parseArgs(argv, flags = BOOL_FLAGS) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -1532,9 +1533,20 @@ export function normalizeAgentName(v) {
 // 与 Swift 的 Dispatch.Roster 同步。迁移后移除的客户端即使还没退出，也不保留指挥权限。
 export function disabledAgent(raw, agent, loft = LOCAL) {
   if (raw?.devices?.hidden?.includes?.(loft) || raw?.devices?.off?.[loft]?.includes?.(agent)) return true;
-  if (loft !== LOCAL) return agent === 'minimax';
+  if (loft !== LOCAL) return agent === 'minimax' || isAcp(agent);
   const entry = raw?.agents?.[agent];
   return (raw?.connect?.v >= 1 || Object.hasOwn(entry || {}, 'added')) && !entry?.added;
+}
+
+// 仅接收的位置不能沿用指挥或 MCP 的派活权限。Claude 未指定位置的旧指挥指向插件。
+function receiveOnly(raw, agent, place = '') {
+  if (agent === 'minimax' || agent === 'opencode') return true;
+  const places = raw?.agents?.[agent]?.added?.places;
+  if (agent === 'claude') {
+    const sender = place || 'plugin';
+    return !['plugin', 'desktop'].includes(sender) || (Array.isArray(places) && !places.includes(sender));
+  }
+  return isAcp(agent) && Array.isArray(places) && !places.includes('config');
 }
 
 // 指挥列表：只要设置里存在 leads 这个键就以它为准（格式不对或非数组不再退回旧的 lead，格式不对的项丢掉）；
@@ -1551,7 +1563,7 @@ export function leadsFromSettings(raw) {
       const loft = loftRaw || LOCAL;
       const place = typeof x.place === 'string' ? x.place.trim() : '';
       const k = `${agent}@${loft}:${place}`;
-      if (!agent || agent === 'you' || agent === 'minimax' || seen.has(k) || disabledAgent(raw, agent, loft)) continue;
+      if (!agent || agent === 'you' || receiveOnly(raw, agent, place) || seen.has(k) || disabledAgent(raw, agent, loft)) continue;
       seen.add(k);
       out.push(place ? { agent, loft, place } : { agent, loft });
     }
@@ -1561,11 +1573,11 @@ export function leadsFromSettings(raw) {
   if (lead && typeof lead === 'object' && !Array.isArray(lead)) {
     if (lead.kind === 'you') return [];
     const agent = normalizeAgentName(lead.agent || '');
-    if (!agent || agent === 'you' || agent === 'minimax') return [];
+    const place = typeof lead.place === 'string' ? lead.place.trim() : '';
+    if (!agent || agent === 'you' || receiveOnly(raw, agent, place)) return [];
     const loftRaw = typeof lead.loft === 'string' ? lead.loft.trim() : typeof lead.dev === 'string' ? lead.dev.trim() : '';
     const loft = loftRaw || LOCAL;
     if (disabledAgent(raw, agent, loft)) return [];
-    const place = typeof lead.place === 'string' ? lead.place.trim() : '';
     return [place ? { agent, loft, place } : { agent, loft }];
   }
   return [];
@@ -1576,11 +1588,12 @@ export function leadsFromSettings(raw) {
 export function isLeadAgent(raw, agent, loft = LOCAL, { viaMcp = false, place = '', source = '' } = {}) {
   const a = normalizeAgentName(agent);
   if (!a || a === 'you') return false;
+  if (a === 'claude' && place && place !== (viaMcp ? 'desktop' : 'plugin')) return false;
   if (viaMcp && source !== 'config') return false;
   return leadsFromSettings(raw).some(l => {
     if (l.agent !== a || (l.loft && l.loft !== loft)) return false;
+    if (a === 'claude') return (l.place || 'plugin') === (place || (!viaMcp ? 'plugin' : ''));
     if (l.place) return !!place && l.place === place;
-    if (a === 'claude' && viaMcp) return false;
     return true;
   });
 }
@@ -1591,8 +1604,9 @@ export function dispatchPermission(from, raw, { viaMcp = process.env.PIGEON_VIA_
   const a = from?.agent;
   if (!viaMcp && (!a || a === 'you')) return 'direct';
   if (!a || a === 'unknown' || a === 'you') return 'ask';
-  if (a === 'minimax' || disabledAgent(raw, a)) return 'no';
-  if (!viaMcp && a === 'claude' && !raw?.lead && !Object.hasOwn(raw || {}, 'leads')) return 'direct';
+  if (a === 'claude' && place && place !== (viaMcp ? 'desktop' : 'plugin')) return 'no';
+  if (receiveOnly(raw, a, place || (viaMcp ? 'desktop' : 'plugin')) || disabledAgent(raw, a)) return 'no';
+  if (!viaMcp && a === 'claude' && !raw?.connect?.v && !raw?.lead && !Object.hasOwn(raw || {}, 'leads')) return 'direct';
   if (isLeadAgent(raw, a, LOCAL, { viaMcp, place, source })) return 'direct';
   const send = raw?.agents?.[a]?.mcp?.send;
   if (send === 'no') return 'no';
@@ -1624,7 +1638,7 @@ export function sender(env = process.env) {
 export function childAgentEnv(agent, id, env = process.env) {
   const next = { ...env };
   for (const key of Object.keys(next)) {
-    if (key.startsWith('PIGEON_FROM_') || ['PIGEON_VIA_MCP', 'PIGEON_SEND_ID', 'PIGEON_TASK_ID', 'PIGEON_BAND',
+    if (key.startsWith('PIGEON_FROM_') || ['PIGEON_CHECK_CLIENT', 'PIGEON_VIA_MCP', 'PIGEON_SEND_ID', 'PIGEON_TASK_ID', 'PIGEON_BAND',
       'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDE_CODE_SESSION_ID'].includes(key)) delete next[key];
   }
   next.PIGEON_WORKER_AGENT = agent;

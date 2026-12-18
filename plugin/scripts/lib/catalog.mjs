@@ -9,24 +9,27 @@
 //          Pigeon 自己起 DSH 时用 --patch 带上 Pigeon MCP，见 agents.mjs 的 ensureDshPatch，不算在这里）
 // 路径里的 ~ 是 HOME，$CODEX_HOME 没设时是 ~/.codex。配置位置拿不准的不写进来。
 //
-// receive：codex-app 经 Codex 应用，cli 经命令行，text 仅本机单次文本，none 还不能接活。
+// receive：codex-app 经 Codex 应用，cli 经命令行，text 和 claude-code 仅本机单次文本，acp 按需启用的本机会话，none 还不能接活。
 // clientNames：MCP 握手时 clientInfo.name 里出现这些字就认成这一家（配置里没写 --client 时才用得上）。
 import os from 'node:os';
 import path from 'node:path';
+import { acpPlace } from './acp-agents.mjs';
 
 export const CATALOG = [
   {
     id: 'claude', name: 'Claude Code', short: 'Claude', color: '#d97757', letter: 'C',
-    blurb: 'Anthropic 的编程 agent。装 Pigeon 插件后能当指挥、往外派活；桌面应用里的 Claude 也能接 MCP。',
-    receive: 'none', clientNames: ['claude-code', 'claude code', 'claude-ai', 'claude'],
+    blurb: 'Claude Code 插件和 Claude 桌面应用的 MCP 可往外派活。另可启用 Claude Code 命令行，在本机接收单轮文本。',
+    receive: 'claude-code', clientNames: ['claude-code', 'claude code', 'claude-ai', 'claude'],
     detect: { apps: ['Claude.app'], bins: ['claude'], dirs: ['~/.claude'] },
     places: [
-      { id: 'plugin', label: 'Claude Code（命令行和应用里的）', kind: 'manual', surface: 'cli',
-        how: '装 Pigeon 插件：带 hook、pigeon 命令和两个 skill，它当指挥时每一轮把分派规则写进提示。',
+      { id: 'plugin', label: 'Claude Code 插件（桌面版与 CLI）', kind: 'manual', surface: 'cli',
+        how: '通过 Pigeon 插件派活。指挥只在命中分派规则时收到简短提示。',
         commands: ['/plugin marketplace add <Pigeon 应用里的插件目录>', '/plugin install pigeon@pigeon'] },
       { id: 'desktop', label: 'Claude 桌面应用（聊天）', kind: 'json', surface: 'desktop',
         file: '~/Library/Application Support/Claude/claude_desktop_config.json', container: ['mcpServers'],
         detect: { apps: ['Claude.app'] }, restart: '退出 Claude 桌面应用再打开' },
+      { id: 'cli', label: '通过 Claude Code 命令行接活', kind: 'manual', surface: 'cli', optional: true,
+        how: '使用 Claude Code 自己的登录状态，每次在本机空目录处理一条文本。禁用工具，不续聊，不修改客户端配置。' },
     ],
   },
   {
@@ -62,22 +65,24 @@ export const CATALOG = [
   },
   {
     id: 'cursor', name: 'Cursor', short: 'Cursor', color: '#c3c7d1', letter: 'Cu',
-    blurb: '编辑器里的 agent。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进 Cursor。',
-    receive: 'none', clientNames: ['cursor'],
-    detect: { apps: ['Cursor.app'], bins: ['cursor'], dirs: ['~/.cursor'] },
+    blurb: 'Cursor 经 MCP 派活。另可启用 Cursor Agent 命令行，通过 ACP 在本机接活。',
+    receive: 'acp', clientNames: ['cursor'],
+    detect: { apps: ['Cursor.app'], bins: ['cursor', 'cursor-agent'], dirs: ['~/.cursor'] },
     places: [
       { id: 'config', label: 'Cursor（编辑器和 cursor-agent 命令行共用）', kind: 'json', surface: 'both',
         file: '~/.cursor/mcp.json', container: ['mcpServers'], restart: '在 Cursor 里新开一个对话' },
+      acpPlace('cursor'),
     ],
   },
   {
     id: 'gemini', name: 'Gemini CLI', short: 'Gemini', color: '#4f8df5', letter: 'G',
-    blurb: 'Google 的命令行 agent。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
-    receive: 'none', clientNames: ['gemini-cli', 'gemini'],
+    blurb: 'Gemini CLI 经 MCP 派活，也可启用 ACP 在本机接活。',
+    receive: 'acp', clientNames: ['gemini-cli', 'gemini'],
     detect: { bins: ['gemini'], files: ['~/.gemini/settings.json'] },
     places: [
       { id: 'config', label: 'Gemini CLI', kind: 'json', surface: 'cli',
         file: '~/.gemini/settings.json', container: ['mcpServers'], restart: '重新打开 gemini' },
+      acpPlace('gemini'),
     ],
   },
   {
@@ -91,14 +96,23 @@ export const CATALOG = [
     ],
   },
   {
-    id: 'copilot', name: 'GitHub Copilot (VS Code)', short: 'Copilot', color: '#a371f7', letter: 'Co',
-    blurb: 'VS Code 里 Copilot 的 agent 模式。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
-    receive: 'none', clientNames: ['visual studio code', 'vscode', 'copilot'],
-    detect: { apps: ['Visual Studio Code.app'], bins: ['code'], dirs: ['~/Library/Application Support/Code/User'] },
+    id: 'copilot', name: 'GitHub Copilot', short: 'Copilot', color: '#a371f7', letter: 'Co',
+    blurb: 'VS Code 里的 Copilot 经 MCP 派活。另可启用 Copilot CLI，通过 ACP 在本机接活。',
+    receive: 'acp', clientNames: ['visual studio code', 'vscode', 'copilot'],
+    detect: { apps: ['Visual Studio Code.app'], bins: ['code', 'copilot'], dirs: ['~/Library/Application Support/Code/User'] },
     places: [
       { id: 'config', label: 'VS Code（用户级 MCP 配置）', kind: 'json', surface: 'desktop',
         file: '~/Library/Application Support/Code/User/mcp.json', container: ['servers'], extra: { type: 'stdio' },
         restart: '在 VS Code 里打开 Copilot 的 agent 模式，服务列表里会出现 pigeon' },
+      acpPlace('copilot'),
+    ],
+  },
+  {
+    id: 'opencode', name: 'OpenCode', short: 'OpenCode', color: '#928bd7', letter: 'O',
+    blurb: '通过 OpenCode 命令行在本机接一次 ACP 任务，使用它自己的模型和登录状态。',
+    receive: 'acp', clientNames: [], detect: { bins: ['opencode'] },
+    places: [
+      acpPlace('opencode'),
     ],
   },
   {

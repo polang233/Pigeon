@@ -1,0 +1,249 @@
+// ACP v1 stdio：每次起一个进程，最多新建一场对话、发一轮纯文本。
+// https://agentclientprotocol.com/protocol/v1/initialization
+import { spawn } from 'node:child_process';
+import { resolve } from 'node:path';
+import { t } from './i18n.mjs';
+import { killGroup } from './proc.mjs';
+import { detectSecrets, maskSecrets } from './secrets.mjs';
+
+const MAX_LINE = 4 * 1024 * 1024, MAX_OUTPUT = 16 * 1024 * 1024;
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const validId = id => id === null || typeof id === 'string' || Number.isSafeInteger(id);
+const packet = message => JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n';
+
+// 只给看护进程固定提示。对端的报错、诊断流、工具参数和思考内容都可能带密钥。
+class AcpError extends Error {
+  constructor(code) {
+    super(t('cli.acp.transport.' + code));
+    this.code = code;
+  }
+}
+
+function checkInitialize({ protocolVersion, agentCapabilities: caps = {}, authMethods = [] }) {
+  // v1 默认支持纯文本；扩展字段可以不认识，不能把错误类型当成协商成功。
+  if (protocolVersion !== 1 || !object(caps) || !Array.isArray(authMethods)
+      || (caps.loadSession !== undefined && typeof caps.loadSession !== 'boolean')
+      || ['promptCapabilities', 'mcpCapabilities', 'sessionCapabilities', 'auth']
+        .some(key => key in caps && !object(caps[key]))) throw new AcpError('capabilities');
+  const { promptCapabilities: prompt = {}, mcpCapabilities: mcp = {} } = caps;
+  for (const flag of [prompt.image, prompt.audio, prompt.embeddedContext, mcp.http, mcp.sse]) {
+    if (flag !== undefined && typeof flag !== 'boolean') throw new AcpError('capabilities');
+  }
+}
+
+function denyPermission(params, sessionId) {
+  // 只选明确且唯一对应“拒绝这一次”的编号，不替用户记住任何决定。
+  const options = params?.options;
+  if (sessionId && params?.sessionId === sessionId && Array.isArray(options)) {
+    const id = options.find(o => o?.kind === 'reject_once')?.optionId;
+    if (typeof id === 'string' && id && options.filter(o => o?.optionId === id).length === 1) {
+      return { outcome: 'selected', optionId: id };
+    }
+  }
+  return { outcome: 'cancelled' };
+}
+
+// 按字节限长再解码。即使换行一直没来，或中文的几个字节分两次到达，也不会无限缓存或乱码。
+function readLines(receive) {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  let total = 0, size = 0, parts = [];
+  return chunk => {
+    total += chunk.length;
+    if (total > MAX_OUTPUT) throw new AcpError('too_large');
+    for (let start = 0; start < chunk.length;) {
+      const end = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, end < 0 ? chunk.length : end);
+      size += part.length;
+      if (size > MAX_LINE) throw new AcpError('too_large');
+      if (end < 0) { parts.push(part); return; }
+      const line = parts.length ? Buffer.concat([...parts, part], size) : part;
+      parts = [];
+      size = 0;
+      receive(JSON.parse(decoder.decode(line)));
+      start = end + 1;
+    }
+  };
+}
+
+function rpcFailure(error) {
+  if (!Number.isInteger(error?.code) || typeof error.message !== 'string') return 'protocol';
+  if (error.code === -32000) return 'auth';
+  if (error.code === -32800) return 'cancelled';
+  if (error.code === -32601 || error.code === -32602) return 'capabilities';
+  return 'failed';
+}
+
+// 先送取消和 EOF，给服务一点时间收尾。组长退出后，仍可能有同组孙进程。
+async function stop(child, exited, cancelSession) {
+  const waitForExit = async () => {
+    let timer;
+    await Promise.race([exited, new Promise(done => { timer = setTimeout(done, 100); })]);
+    clearTimeout(timer);
+  };
+  const cancel = cancelSession && packet({ method: 'session/cancel', params: { sessionId: cancelSession } });
+  try { child.stdin.end(cancel); } catch {}
+  await waitForExit();
+  child.stdin.destroy();
+  child.stdout.destroy();
+  const { forced } = await killGroup(child.pid, { graceMs: 250, stepMs: 25 });
+  if (forced) await waitForExit();
+}
+
+async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSpawn, onReady, onUpdate }, probe) {
+  if (signal != null && !(signal instanceof AbortSignal)) throw new AcpError('start');
+  if (signal?.aborted) throw new AcpError('cancelled');
+  timeoutMs ??= probe ? 5000 : 600000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new AcpError('timeout');
+  const limit = Math.min(timeoutMs, probe ? 10000 : 2147483647);
+  let child;
+  try {
+    cwd = resolve(cwd ?? process.cwd());
+    if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string')) throw new AcpError('start');
+    child = spawn(command, args, { cwd, env, detached: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] });
+  } catch { throw new AcpError('start'); }
+
+  let seq = 0, pending, failure, sessionId, lastProgress, exitTimer, closing = false;
+  const chunks = [];
+  function fail(code) {
+    failure ??= new AcpError(code);
+    pending?.reject(failure);
+  }
+  function progress(value) {
+    if (failure || value === lastProgress) return;
+    lastProgress = value;
+    try { onUpdate?.(value); } catch { fail('failed'); }
+  }
+  function send(message) {
+    if (failure) throw failure;
+    if (child.stdin.writableLength > MAX_LINE) throw new AcpError('too_large');
+    child.stdin.write(packet(message));
+  }
+  // 三个请求串行，只有当前请求的同类型、同值 id 能完成它。对端反向请求另行答复。
+  async function request(method, params) {
+    if (failure) throw failure;
+    const result = await new Promise((resolve, reject) => {
+      pending = { id: ++seq, method, resolve, reject };
+      send({ id: seq, method, params });
+    });
+    // 同一批输出中，合法响应后面还可能紧跟一行无效消息。
+    if (failure) throw failure;
+    return result;
+  }
+  function update(params) {
+    const u = params?.update;
+    if (typeof params?.sessionId !== 'string' || typeof u?.sessionUpdate !== 'string') throw new AcpError('protocol');
+    if (pending?.method !== 'session/prompt' || params.sessionId !== sessionId) return;
+    switch (u.sessionUpdate) {
+      case 'agent_thought_chunk': return progress(t('cli.acp.transport.thinking'));
+      case 'tool_call':
+      case 'tool_call_update': return progress(t('cli.acp.transport.usingTool'));
+      case 'agent_message_chunk': {
+        const c = u.content;
+        if (typeof c?.type !== 'string') throw new AcpError('protocol');
+        if (c.type !== 'text') return;
+        if (typeof c.text !== 'string') throw new AcpError('protocol');
+        const audience = c.annotations?.audience;
+        if (audience != null && !(Array.isArray(audience) && audience.includes('user'))) return;
+        chunks.push(c.text);
+        progress(t('cli.acp.transport.receiving'));
+      }
+    }
+  }
+  const read = readLines(msg => {
+    if (failure) return;
+    if (!object(msg) || msg.jsonrpc !== '2.0') throw new AcpError('protocol');
+    const { id, method, params } = msg;
+    if ('id' in msg && !validId(id)) throw new AcpError('protocol');
+    if ('method' in msg) {
+      if (typeof method !== 'string' || !method || 'result' in msg || 'error' in msg) throw new AcpError('protocol');
+      if (!('id' in msg)) {
+        if (method === 'session/update') update(params);
+      } else if (method === 'session/request_permission') {
+        send({ id, result: { outcome: denyPermission(params, sessionId) } });
+        progress(t('cli.acp.transport.denied'));
+      } else {
+        send({ id, error: { code: -32601, message: 'Method not found' } });
+      }
+      return;
+    }
+    if (!('id' in msg) || ('result' in msg) === ('error' in msg)) throw new AcpError('protocol');
+    if (pending?.id !== id) return;
+    if ('error' in msg) {
+      fail(rpcFailure(msg.error));
+      pending = null;
+      return;
+    }
+    if (!object(msg.result)) throw new AcpError('protocol');
+    pending.resolve(msg.result);
+    pending = null;
+  });
+
+  const abort = () => fail('cancelled');
+  const timer = setTimeout(() => fail('timeout'), limit);
+  const exited = new Promise(done => {
+    child.once('error', () => { fail('start'); done(); });
+    child.once('exit', () => {
+      // 组长退出后，管道里可能还有最后一帧，也可能有孙进程一直占着管道。
+      if (!closing && pending && !failure) exitTimer = setTimeout(() => fail('closed'), 100);
+      done();
+    });
+  });
+  child.stdin?.on('error', () => fail('closed'));
+  child.stdout?.on('error', () => fail('closed'));
+  child.stdout?.on('end', () => { if (pending) fail('closed'); });
+  child.stdout?.on('data', chunk => {
+    if (failure || closing) return;
+    try { read(chunk); } catch (e) { fail(e instanceof AcpError ? e.code : 'protocol'); }
+  });
+
+  try {
+    signal?.addEventListener('abort', abort, { once: true });
+    if (!child.pid) throw new AcpError('start');
+    onSpawn?.(child);
+    progress(t('cli.acp.transport.connecting'));
+    const init = await request('initialize', {
+      protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'pigeon-acp', version: '1' },
+    });
+    checkInitialize(init);
+    if (probe) return { protocolVersion: 1 };
+
+    progress(t('cli.acp.transport.opening'));
+    ({ sessionId } = await request('session/new', { cwd, mcpServers: [] }));
+    if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 1024
+        || /[\x00-\x1f\x7f]/.test(sessionId) || detectSecrets(sessionId).length) {
+      throw new AcpError('protocol');
+    }
+    progress(t('cli.acp.transport.waiting'));
+    if (failure) throw failure;
+    // 完成握手之后再由看护进程核对派活状态。停止时不把正文写进管道。
+    if (await onReady?.() === false) throw new AcpError('cancelled');
+    if (failure) throw failure;
+    const { stopReason } = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
+    if (stopReason !== 'end_turn') {
+      const known = ['max_tokens', 'max_turn_requests', 'refusal', 'cancelled'];
+      throw new AcpError(known.includes(stopReason) ? stopReason : 'protocol');
+    }
+    const answer = chunks.join('');
+    if (!answer.trim()) throw new AcpError('empty');
+    // 密钥也可能拆在两个文本块里，合并后再打码。
+    return { answer: maskSecrets(answer).text, sessionId };
+  } catch (e) {
+    throw e instanceof AcpError ? e : new AcpError('failed');
+  } finally {
+    closing = true;
+    clearTimeout(timer);
+    clearTimeout(exitTimer);
+    signal?.removeEventListener('abort', abort);
+    if (child.pid) await stop(child, exited, pending?.method === 'session/prompt' ? sessionId : undefined);
+  }
+}
+
+// 探测只握手，不登录、不开对话、不发任务。CLI 本身能做什么仍取决于其运行环境。
+export async function probeAcp({ command, args, cwd, env, timeoutMs, signal }) {
+  return run({ command, args, cwd, env, timeoutMs, signal }, true);
+}
+
+export async function acpPrompt({ command, args, cwd, text, env, timeoutMs, signal, onSpawn, onReady, onUpdate }) {
+  if (typeof text !== 'string' || !text.trim()) throw new AcpError('text');
+  return run({ command, args, cwd, text, env, timeoutMs, signal, onSpawn, onReady, onUpdate }, false);
+}

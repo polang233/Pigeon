@@ -205,6 +205,8 @@ export function patchNote(band, patch, file) {
     if (to) n.to = { ...n.to, ...to };
     if (track) n.track = { ...(n.track || {}), ...track };
     n.updated = Date.now();
+    // 取回、验收与异步补充的文件摘要不能延长执行耗时。
+    if (moved && TERMINAL.has(n.state)) n.ended = n.updated;
     return { note: structuredClone(n), moved };
   }, file);
 }

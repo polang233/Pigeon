@@ -112,16 +112,36 @@ test('JSONC 插入沿用缩进和行尾，末项的行尾注释留在原行', ()
     '{\n  "mcpServers": {\n    "pigeon": {\n      "command": "/x"\n    }\n  }\n}\n');
 });
 
-test('JSONC 用值的原文范围做替换，保留键、冒号和相邻注释', () => {
+const entry = { command: '/local/pigeon-mcp', args: ['--client', 'codex', '--place', 'config'] };
+
+test('JSONC 重加只补参数，保留工具限制、超时、环境变量、转义键、注释与尾逗号', () => {
   const before = '{\r\n\t"mcpServers": {\r\n\t\t"a": 9,\r\n\t\t// 替换前\r\n\t\t"pige\\u006fn" /* 键 */ : /* 值 */ ';
   const after = ', // 替换后\r\n\t\t"b": "https://x",\r\n\t},\r\n\t"其他": { "顺序": true }\r\n}';
-  const old = before + '{"command":"旧","args":["--x",],}' + after;
-  const added = jsonAdd(old, mcp, 'pigeon', { command: '新' });
+  const old = before + [
+    '{ "command": "/local/pigeon-mcp", // 我的入口',
+    '\t\t\t"ar\\u0067s": [ /* 参数 */ "--client", "cod\\u0065x", // 身份',
+    '\t\t\t], "disabledTools": ["pigeon_send"], "timeout": 1e3,',
+    '\t\t\t"env": {"command": "别动", "args": ["codex"]}, /* 自定义 */ }',
+  ].join('\r\n') + after;
+  const added = jsonAdd(old, mcp, 'pigeon', entry);
   assert.deepEqual(added, {
-    text: before + '{\r\n\t\t\t"command": "新"\r\n\t\t}' + after,
+    text: old.replace('"cod\\u0065x",', '"cod\\u0065x", "--place", "config",'),
     createdFile: false, createdContainer: false, replaced: true,
   });
-  assert.deepEqual(jsonFind(added.text, mcp, 'pigeon'), { present: true, value: { command: '新' } });
+  assert.deepEqual(readJsonc(added.text).mcpServers.pigeon, { ...readJsonc(old).mcpServers.pigeon, ...entry });
+  assert.equal(jsonAdd(added.text, mcp, 'pigeon', entry).text, added.text);
+  assert.deepEqual(jsonRemove(added.text, mcp, 'pigeon'), jsonRemove(old, mcp, 'pigeon'));
+});
+
+test('JSONC 重加 VS Code 时只补缺少的 type 和位置，不改已配好的参数顺序', () => {
+  const wanted = { ...entry, type: 'stdio', args: ['--client', 'copilot', '--place', 'config'] };
+  const old = '{"servers":{"pigeon":{"command":"/local/pigeon-mcp","args":["--client", "copilot"] // 末行\n}}}';
+  const result = jsonAdd(old, ['servers'], 'pigeon', wanted);
+  assert.deepEqual(readJsonc(result.text).servers.pigeon, wanted);
+  assert.match(result.text, /\/\/ 末行\n/);
+  const reordered = result.text.replace('"--client", "copilot", "--place", "config"', '"--place","config", "--client","copilot"');
+  assert.notEqual(reordered, result.text);
+  assert.equal(jsonAdd(reordered, ['servers'], 'pigeon', wanted).text, reordered);
 });
 
 test('JSONC 删除首项、中间项、末项时只删一个逗号，保留前后注释', () => {
@@ -227,32 +247,78 @@ for (const [label, original, expected = original] of tomlFixtures) {
   });
 }
 
-test('TOML 原位替换带引号的表头下的正文和子表，保留下一张表的注释', () => {
+test('TOML 重加只补参数，保留表头、工具限制、超时、子表和注释', () => {
   const before = '[profiles]\r\nname = "fast"\r\n \t\r\n';
   const header = '  [ mcp_servers . "pigeon" ] # 原表头\r\n';
-  const body = 'command = "old"\r\n' +
-    'args = [\r\n  \'literal\', # 注释\r\n  "line\\n",\r\n]\r\n' +
+  const body = "command = '/local/pigeon-mcp'   # 入口\r\n" +
+    '"args" = [\r\n  \'--client\', # 注释\r\n  "cod\\u0065x", # 身份\r\n]  # 参数\r\n' +
+    'disabled_tools = ["pigeon_send"]\r\ntool_timeout_sec = 240\r\n' +
     'limit = +1_000\r\nnumber = 0x20\r\nenabled = true\r\nstamp = 2026-12-04\r\n' +
     '\r\n[mcp_servers.pigeon.env]\r\nKEEP = "old"\r\n';
   const after = '# 下一张表的注释\r\n  # 还有一行\r\n[mcp_servers.other]\r\ncommand = "other"\r\n';
   const original = before + header + body + '\r\n' + after;
   assert.deepEqual(tomlFind(original, table), {
     present: true, other: false, values: {
-      command: 'old', args: ['literal', 'line\n'], limit: 1000, number: 32, enabled: true,
+      command: entry.command, args: ['--client', 'codex'], limit: 1000, number: 32, enabled: true,
+      disabled_tools: ['pigeon_send'], tool_timeout_sec: 240,
     },
   });
-  const result = tomlAdd(original, table, tomlValues);
+  const result = tomlAdd(original, table, entry);
   assert.deepEqual(result, {
-    text: before + header +
-      'command = "/x/\\"pigeon\\"\\\\mcp"\r\nargs = ["--client", "codex", "#[]\\t"]\r\nlimit = -1.5\r\nenabled = false\r\n' +
-      '\r\n' + after,
+    text: original.replace('"cod\\u0065x",', '"cod\\u0065x", "--place", "config",'),
     createdFile: false, replaced: true,
   });
-  assert.deepEqual(tomlFind(result.text, table), { present: true, other: false, values: tomlValues });
+  assert.deepEqual(tomlFind(result.text, table).values, { ...tomlFind(original, table).values, ...entry });
+  assert.equal(tomlAdd(result.text, table, entry).text, result.text);
+  assert.deepEqual(tomlRemove(result.text, table), tomlRemove(original, table));
   assert.deepEqual(tomlRemove(original, table), {
     text: '[profiles]\r\nname = "fast"\r\n' + after,
     removed: true,
   });
+});
+
+test('JSONC 和 TOML 都不自动接管同名项，不清除禁用状态或额外参数', () => {
+  const legacy = { command: entry.command, args: ['--client', 'codex'] };
+  for (const [fields, error = /同名项配置不匹配/] of [
+    [{ enabled: false }, /已禁用/], [{ disabled: true }, /已禁用/], [{ disabled: 'false' }, /已禁用/],
+    [{ command: '/other/pigeon-mcp' }], [{ url: 'https://example.invalid' }], [{ serverUrl: '' }],
+    [{ type: 'http' }], [{ args: ['--client', 'cursor'] }], [{ args: ['--client', 'codex', '--probe'] }],
+    [{ args: ['--client', 'codex', '--place', 'other'] }], [{ args: [] }], [{ args: '--client codex' }],
+  ]) {
+    const current = { ...legacy, ...fields };
+    const json = JSON.stringify({ mcpServers: { pigeon: current } });
+    const toml = tomlAdd(null, table, current).text;
+    assert.throws(() => jsonAdd(json, mcp, 'pigeon', entry), error);
+    assert.throws(() => tomlAdd(toml, table, entry), error);
+  }
+  for (const v of [false, null, [], '不是对象']) {
+    assert.throws(() => jsonAdd(JSON.stringify({ mcpServers: { pigeon: v } }), mcp, 'pigeon', entry), /不是对象/);
+  }
+});
+
+test('TOML 重加拒绝重复键、无法判断的开关、冲突的点号键和残留子表', () => {
+  const head = '[mcp_servers.pigeon]\ncommand = "/local/pigeon-mcp"\nargs = ["--client", "codex"]\n';
+  for (const tail of [
+    '"comm\\u0061nd" = "/local/pigeon-mcp"', 'args = ["--client", "codex"]',
+    'enabled = false\nenabled = true', 'disabled = { value = true }', 'enabled =',
+    'args.other = "x"', '[mcp_servers.pigeon.args]\nother = "x"', '[mcp_servers.pigeon',
+  ]) {
+    const text = head + tail;
+    assert.equal(tomlFind(text, table).other, true);
+    assert.throws(() => tomlAdd(text, table, entry), /请手动修改/);
+    assert.throws(() => tomlRemove(text, table), /请手动修改/);
+  }
+  assert.throws(() => tomlAdd('[mcp_servers.pigeon.env]\nKEEP = "x"', table, entry), /请手动修改/);
+});
+
+test('TOML 重加不改分散的子表、内联配置和末行换行，已就绪时逐字不动', () => {
+  const before = '[mcp_servers.pigeon.env]\nargs = "别动"\n[other]\nx = 1\n' +
+    '[mcp_servers.pigeon]\ncommand="/local/pigeon-mcp"\ncustom={timeout=5}\ndisabled=false\n';
+  const old = before + "args = [ '--client', 'codex' ]   # 末行";
+  const result = tomlAdd(old, table, entry);
+  assert.equal(result.text, old.replace("'codex'", "'codex', \"--place\", \"config\""));
+  const ready = before + 'args = ["--place", "config", "--client", "codex"]';
+  assert.equal(tomlAdd(ready, table, entry).text, ready);
 });
 
 test('TOML 删除分开的子表，只移除目标表路径下的节', () => {
@@ -270,8 +336,9 @@ test('TOML 支持转义键名、末行表头、多行字符串和原型同名的
   const added = tomlAdd(null, names, values);
   assert.match(added.text, /^\["mcp servers"\."鸽\.\\""\]\n/);
   assert.deepEqual(tomlFind(added.text, names), { present: true, other: false, values });
-  assert.equal(tomlAdd('[' + ' mcp_servers . "pige\\U0000006Fn" ]', table, { command: 'x' }).text,
-    '[ mcp_servers . "pige\\U0000006Fn" ]\ncommand = "x"\n');
+  const header = '[ mcp_servers . "pige\\U0000006Fn" ]';
+  assert.equal(tomlFind(header, table).present, true);
+  assert.throws(() => tomlAdd(header, table, entry), /同名项配置不匹配/);
   const original = '[mcp_servers.pigeon]\ncommand = """\n  a\\\n  b"""\nargs = [\'#\', """c"""]\n';
   assert.deepEqual(tomlFind(original, table).values, { command: '  ab', args: ['#', 'c'] });
 });
@@ -356,7 +423,7 @@ command = "/old/pigeon-mcp"
   assert.equal(tomlFind(r.text, keys).values.command, '/new dir/pigeon-mcp');
   assert.deepEqual(tomlFind(r.text, keys).values.args, ['--client', 'codex']);
   assert.equal(tomlFind(r.text, ['mcp_servers', 'other']).values.command, '/old/pigeon-mcp');
-  assert.ok(r.text.includes('[mcp_servers.pigeon.env]\ncommand = "/old/pigeon-mcp"'), '子表留着，里面的同名键不动（tomlAdd 整张重写会把它弄丢）');
+  assert.ok(r.text.includes('[mcp_servers.pigeon.env]\ncommand = "/old/pigeon-mcp"'), '子表留着，里面的同名键不动');
   assert.deepEqual(tomlSetString(text, keys, 'command', '/old/pigeon-mcp'), { text, changed: false });
   assert.deepEqual(tomlSetString(text, keys, 'args', '/x'), { text, changed: false });
   assert.deepEqual(tomlSetString(text, keys, 'nope', '/x'), { text, changed: false });

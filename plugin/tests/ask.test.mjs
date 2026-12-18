@@ -632,23 +632,25 @@ function hintEnv({ dispatch, settings } = {}) {
   const sf = path.join(root, 'settings.json');
   if (settings !== undefined) fs.writeFileSync(sf, JSON.stringify(settings));
   const env = { ...process.env, HOME: root, PIGEON_HOME: home, PIGEON_SETTINGS_FILE: sf };
-  return { root, run: prompt => spawnSync(process.execPath, [path.join(SCRIPTS, 'prompt-hint.mjs')], { input: JSON.stringify({ prompt }), env, encoding: 'utf8' }).stdout };
+  return { root, run: (prompt, ...args) => spawnSync(process.execPath, [path.join(SCRIPTS, 'prompt-hint.mjs'), ...args], { input: JSON.stringify({ prompt }), env, encoding: 'utf8' }).stdout };
 }
 const DISPATCH = { text: '分派规则：生图交给 codex@local。', updated: 1, lead: 'claude' };
 
-test('prompt-hint：指挥是 Claude Code（没写 lead 或写的就是 claude）→ 每轮追加分派规则', () => {
-  for (const settings of [undefined, {}, { lead: { kind: 'agent', agent: 'claude', loft: 'local' } }]) {
+test('prompt-hint：新旧指挥设置都只在显式查询时提供规则全文', () => {
+  for (const settings of [{ leads: [{ agent: 'claude', loft: 'local' }] }, { lead: { kind: 'agent', agent: 'claude', loft: 'local' } }]) {
     const h = hintEnv({ dispatch: DISPATCH, settings });
-    assert.equal(h.run('把这个函数改成 async'), '分派规则：生图交给 codex@local。\n');
-    // 关键词提示还在，规则排在后面
+    assert.equal(h.run('把这个函数改成 async'), '');
+    assert.equal(h.run('', '--rules'), DISPATCH.text + '\n');
     const out = h.run('帮我画一张登录页插图');
-    assert.match(out, /^Pigeon 提醒：[\s\S]*\n分派规则：生图交给 codex@local。\n$/);
+    assert.match(out, /pigeon:codex-delegation/);
+    assert.doesNotMatch(out, /分派规则/);
     fs.rmSync(h.root, { recursive: true, force: true });
   }
 });
 
 test('prompt-hint：指挥是别的 agent 或你自己 → 不追加；没有文件、空文字、坏文件 → 不追加也不报错', () => {
   const cases = [
+    [{ dispatch: DISPATCH, settings: {} }, ''],
     [{ dispatch: DISPATCH, settings: { lead: { kind: 'you' } } }, ''],
     [{ dispatch: DISPATCH, settings: { lead: { kind: 'agent', agent: 'codex' } } }, ''],
     [{ settings: {} }, ''],
@@ -659,14 +661,16 @@ test('prompt-hint：指挥是别的 agent 或你自己 → 不追加；没有文
   for (const [opts, want] of cases) {
     const h = hintEnv(opts);
     assert.equal(h.run('把这个函数改成 async'), want);
+    assert.equal(h.run('', '--rules'), want);
     fs.rmSync(h.root, { recursive: true, force: true });
   }
 });
 
-test('prompt-hint：1200 字的保护只管关键词提示，分派规则照写', () => {
-  const h = hintEnv({ dispatch: DISPATCH, settings: {} });
+test('prompt-hint：长日志不提示，规则仍可查询', () => {
+  const h = hintEnv({ dispatch: DISPATCH, settings: { leads: [{ agent: 'claude' }] } });
   try {
-    assert.equal(h.run('画一张图 ' + '长'.repeat(1300)), '分派规则：生图交给 codex@local。\n');
+    assert.equal(h.run('画一张图 ' + '长'.repeat(1300)), '');
+    assert.equal(h.run('', '--rules'), DISPATCH.text + '\n');
   } finally { fs.rmSync(h.root, { recursive: true, force: true }); }
 });
 
@@ -677,16 +681,16 @@ test('prompt-hint：加过默认规则后，这句话命中规则的关键词就
     { id: 'seed-review', when: '复审', kw: '复审 review', to: 'deepseek@local', on: true, mode: 'suggest' },
     { id: 'off', when: '关着的', kw: '插图', to: 'deepseek@local', on: false },
   ];
-  const h = hintEnv({ dispatch: { text: '', alive: ['codex@local', 'antigravity@local'] }, settings: { dispatch: { seeded: 1, rules } } });
+  const h = hintEnv({ dispatch: { text: '', alive: ['codex@local', 'antigravity@local'] }, settings: { leads: [{ agent: 'claude' }], dispatch: { seeded: 1, rules } } });
   try {
     let out = h.run('帮我画一张登录页插图');
-    assert.match(out, /像是「生图、改图」（分派规则第 1 条）。请交给本机的 Codex，除非用户在这句话里明确说了不要/);
+    assert.match(out, /生图、改图.*请交给本机的 Codex.*用户明确指示优先/);
     assert.match(out, /pigeon:codex-delegation/);
     assert.match(out, /不要自己写脚本逐像素画/);
     assert.doesNotMatch(out, /关着的/);
     assert.doesNotMatch(out, /生图优先交给 Codex/, '加过默认规则后不再走旧的生图开关');
     out = h.run('听一下这段音频有没有爆音');
-    assert.match(out, /建议交给本机的 Antigravity，由你判断要不要交/);
+    assert.match(out, /建议交给本机的 Antigravity，由你判断/);
     assert.match(out, /pigeon new --agent antigravity/);
     // 复审交给 DSH，但 DSH 不在 alive 里：不提
     assert.equal(h.run('帮我复审一下这个改动'), '');
@@ -702,10 +706,10 @@ test('prompt-hint：交给指挥自己（Claude Code）的规则是自己做，�
     { id: 'seed-create', when: '创作', kw: '创作 文案', to: 'antigravity@local', fb: 'claude@local', on: true, mode: 'suggest' },
   ];
   // alive 里写了 claude@local 也不点名它自己
-  const h = hintEnv({ dispatch: { text: '', alive: ['claude@local', 'antigravity@local'] }, settings: { dispatch: { seeded: 2, rules } } });
+  const h = hintEnv({ dispatch: { text: '', alive: ['claude@local', 'antigravity@local'] }, settings: { leads: [{ agent: 'claude' }], dispatch: { seeded: 2, rules } } });
   try {
     assert.equal(h.run('帮我规划一下下周的活'), '');
-    assert.match(h.run('规划一下，再写一段宣传文案'), /像是「创作」（分派规则第 2 条）。建议交给本机的 Antigravity/);
+    assert.match(h.run('规划一下，再写一段宣传文案'), /创作.*建议交给本机的 Antigravity/);
   } finally { fs.rmSync(h.root, { recursive: true, force: true }); }
 });
 
@@ -713,7 +717,7 @@ test('ruleHits：self 是当前指挥，交给它的规则不算命中；leadKey
   const { ruleHits, leadKeyOf } = await import('../scripts/lib/hint.mjs');
   const rules = [{ id: 'a', kw: '规划', to: 'codex@local' }, { id: 'b', kw: '规划', to: 'deepseek@local' }];
   assert.deepEqual(ruleHits(rules, '规划', { self: 'codex@local' }).map(h => h.r.id), ['b']);
-  assert.equal(leadKeyOf(undefined), 'claude@local');
+  assert.equal(leadKeyOf(undefined), '');
   assert.equal(leadKeyOf({ kind: 'agent', agent: 'codex', loft: 'local' }), 'codex@local');
   assert.equal(leadKeyOf({ kind: 'you' }), '');
 });
