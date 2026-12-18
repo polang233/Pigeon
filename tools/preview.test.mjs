@@ -41,6 +41,15 @@ test('从打包后的模块读取三语、双指挥分支及全新安装', async
   const { LANGS, table, setLang } = await import('pigeon/src/i18n.js');
   const { SKINS } = await import('pigeon/src/core/labels.js');
   const { plainFace, preloadPets } = await import('pigeon/src/views/faces.js');
+  const { brand } = await import('pigeon/src/icons.js');
+  const { g } = await import('pigeon/src/views/parts.js');
+  for (const id of ['minimax', 'gemini', 'copilot', 'opencode', 'windsurf', 'cline', 'unknown']) {
+    const svg = String(brand(id));
+    assert.match(svg, /<svg .*agent-logo.*><path d="M/, id);
+    assert.doesNotMatch(svg, /<use|href=|url\(/, id);
+    assert.ok(String(g(id, 'bare')).includes(svg), id);
+    assert.ok(String(plainFace({ a: id }, 'happy', {})).includes(svg), id);
+  }
   preloadPets(assert.fail);
   assert.match(String(plainFace({ a: 'codex' }, 'happy', {})), /lgface.*<svg/);
   for (const a of ['claude', 'dsh']) {
@@ -85,5 +94,6 @@ test('内联美术脚本、动作图、插画和标志可独立使用', () => {
     assert.equal(Object.keys(images).filter(path => path.startsWith(prefix)).length, 10);
   }
   assert.ok(images['art/manor/hall-night.jpg'] && images['art/manor/hall-day.jpg']);
-  assert.ok(html.includes('<symbol id="minimax"') && source('pigeon/src/icons.js').includes('href="#${a}"'));
+  assert.ok(!html.includes('<symbol id="minimax"'));
+  assert.match(source('pigeon/src/icons.js'), /Copyright \(c\) 2023 LobeHub/);
 });

@@ -21,6 +21,9 @@ function selector(k, map, current) {
   </span>`;
 }
 
+const percent = share => share > 0 && share < 1 ? '<1%' : share > 99 && share < 100 ? '>99%' : Math.round(share) + '%';
+const bar = (a, width) => html`<span aria-hidden="true" class="usage-share"><i style="width:${width}%;--bar:${AG[a]?.c || 'var(--accent)'}"></i></span>`;
+
 function tokensHTML(st, conn) {
   const period = conn.up === 'today' ? 'today' : 'week', metric = conn.um === 'output' ? 'output' : 'all';
   const { total, rows, missing } = tokenUsage(st, period, metric);
@@ -29,15 +32,15 @@ function tokensHTML(st, conn) {
       <strong class="num" aria-live="polite" data-tip="${total == null ? '' : fmtNum(total)}">${total == null ? '—' : fmtTokens(total)}</strong>
     </div>
     <div class="usage-options">${selector('up', PERIOD, period)}${selector('um', METRIC, metric)}</div>
-    ${rows.length ? html`<ul class="usage-readings">${rows.map(r => {
+    ${rows.length ? html`<ul class="usage-readings" role="list">${rows.map(r => {
       const detail = UMETRICS.filter(([k]) => Number.isSafeInteger(r.t[k]) && r.t[k] >= 0)
         .map(([k, label]) => `${label} ${fmtNum(r.t[k])}`).join(t('common.sep'));
       const share = total > 0 ? 100 * r.n / total : 0;
       return html`<li data-tip="${detail}">
-        <span class="usage-person">${logo(r.a)}<span class="ell">${r.name}</span></span>
-        <span aria-hidden="true" class="usage-share"><i style="width:${share}%;--bar:${AG[r.a]?.c || 'var(--accent)'}"></i></span>
-        <small class="num">${total ? share > 0 && share < 1 ? '<1%' : Math.round(share) + '%' : '—'}</small>
+        <span class="usage-person">${logo(r.a)}<span>${r.name}</span></span>
+        <small class="num">${total ? percent(share) : '—'}</small>
         <b class="num">${fmtNum(r.n)}</b>
+        ${bar(r.a, share)}
         ${detail ? html`<span class="usage-sr">${detail}</span>` : ''}
       </li>`;
     })}</ul>` : html`<p class="usage-note">${t('usage.local.empty')}</p>`}
@@ -47,18 +50,52 @@ function tokensHTML(st, conn) {
 }
 
 const switches = lazy({ on: tk('usage.tasks.on'), off: tk('conn.dev.off'), na: tk('conn.notWired') });
+const taskGroups = lazy({
+  done: [tk('task.home'), 'var(--ok)'], run: [tk('flow.active'), 'var(--run)'],
+  ask: [tk('flow.attention'), 'var(--antigravity)'], held: [tk('ear.paused'), 'var(--claude)'],
+  error: [tk('flow.trouble'), 'var(--wait)'], stop: [tk('task.stopped'), 'var(--idle)'],
+  other: [tk('usage.family.other'), 'var(--mut)'],
+});
+
+function taskChart(total, counts) {
+  let end = 0;
+  const parts = Object.entries(counts).filter(([, n]) => n).map(([key, n]) => {
+    const [label, color] = taskGroups[key];
+    const start = end;
+    end += n;
+    return { label, color, n, stop: `${color} ${100 * start / total}% ${100 * end / total}%` };
+  });
+  const fill = parts.length === 1 ? parts[0].color : `conic-gradient(${parts.map(p => p.stop).join(',')})`;
+  return html`<div class="usage-summary num">
+    <div class="usage-ring">
+      <span aria-hidden="true" style="background:${fill}"></span>
+      <small>${t('tasks.title')}</small><strong class="${total >= 10000 ? 'compact' : ''}">${fmtNum(total)}</strong>
+    </div>
+    <ul class="usage-legend" role="list">${parts.map(p => html`<li>
+      <i aria-hidden="true" style="background:${p.color}"></i><span>${p.label}</span>
+      <b>${fmtNum(p.n)}</b> <small>${percent(100 * p.n / total)}</small>
+    </li>`)}</ul>
+  </div>`;
+}
+
 function tasksHTML(st) {
-  const { total, rows } = taskUsage(st);
+  const { total, counts, rows } = taskUsage(st);
+  // 两列共用峰值，横向、纵向都能比较收发次数。
+  const peak = rows.reduce((max, r) => Math.max(max, r.sent, r.received), 0);
+  const cell = (a, n) => html`<td>${fmtNum(n)}${bar(a, peak ? 100 * n / peak : 0)}</td>`;
   return html`<section class="usage-block" aria-labelledby="usage-tasks">
     <div class="usage-title"><h3 id="usage-tasks">${t('usage.tasks.title')}</h3>${demoTag(st.mode === 'demo')}
-      <strong class="num">${total == null ? '—' : fmtNum(total)}</strong>
+      ${total ? '' : html`<strong class="num">${total == null ? '—' : fmtNum(total)}</strong>`}
     </div>
-    <p class="usage-note">${t('usage.tasks.scope')}</p>
-    ${rows.length ? html`<table class="usage-tasks num" aria-labelledby="usage-tasks">
+    ${total ? taskChart(total, counts) : ''}
+    <p class="usage-note">${total === 0 ? t('flow.noTasks') : t('usage.tasks.scope')}</p>
+    ${total && rows.length ? html`<table class="usage-tasks num" aria-labelledby="usage-tasks">
       <thead><tr><th scope="col">${t('usage.tasks.agent')}</th><th scope="col">${t('usage.tasks.local')}</th>
         <th scope="col">${t('usage.tasks.sent')}</th><th scope="col">${t('usage.tasks.received')}</th></tr></thead>
-      <tbody>${rows.map(r => html`<tr><th scope="row"><span class="usage-person">${logo(r.a)}<span>${r.name}</span></span></th><td>${switches[r.status] || '—'}</td>
-        <td>${total == null ? '—' : fmtNum(r.sent)}</td><td>${total == null ? '—' : fmtNum(r.received)}</td></tr>`)}</tbody>
+      <tbody>${rows.map(r => html`<tr>
+        <th scope="row"><span class="usage-person">${logo(r.a)}<span>${r.name}</span></span></th>
+        <td>${switches[r.status] || '—'}</td>${cell(r.a, r.sent)}${cell(r.a, r.received)}
+      </tr>`)}</tbody>
     </table>` : ''}
   </section>`;
 }

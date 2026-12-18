@@ -2,8 +2,8 @@
 // 都返回 html``，插进去的数据已经转义。
 import { html, raw, bool } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
-import { svg, IC, icon, brand } from '../icons.js';
-import { AG, ST, TH, TS, LIVE, REASON } from '../core/labels.js';
+import { svg, IC, icon, brand, agentColor } from '../icons.js';
+import { ST, TH, TS, LIVE, REASON } from '../core/labels.js';
 import { shortDev, secsLeft, isCut, cutNote } from '../core/names.js';
 import { qc, qTip } from '../core/quota.js';
 import { splitSecrets, secretsIn, secretKind } from '../core/secrets.js';
@@ -36,8 +36,8 @@ export const LINK = lazy({
 // 图标有的要等 art/brand.js 加载完才画得出来，所以可以是函数
 export const icOf = x => (typeof x.ic === 'function' ? x.ic() : x.ic);
 
-// agent 的标记：一个小方块里放它的像素标志；state 有值时外面套一圈状态框
-export const g = (a, cls = '', state) => html`<span class="g ${cls} ${state ? 'ring ' + state : ''}" style="--c:${AG[a]?.c || 'var(--mut)'}${state ? `;--s:${ST[state][1]}` : ''}">${brand(a)}</span>`;
+// agent 的标记：一个小方块里放标志或缩写，state 有值时外面套一圈状态框
+export const g = (a, cls = '', state) => html`<span class="g ${cls} ${state ? 'ring ' + state : ''}" style="--c:${agentColor(a)}${state ? `;--s:${ST[state][1]}` : ''}">${brand(a)}</span>`;
 // 任务的状态：没发出的写原因，暂停中的标出来
 export const taskSt = task => {
   const [label, color] = TS[task.state] || TS.queued;

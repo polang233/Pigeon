@@ -132,9 +132,6 @@ function offlineJS(file, images) {
       edit("DEMO_IMG[baseOf(p)] || ''", "window.Pigeon.images[DEMO_IMG[baseOf(p)]] || ''");
       for (const [, path] of js.matchAll(/: '((?:art|assets)\/[^']+)'/g)) images[path] ??= image(path);
       break;
-    case 'src/icons.js':
-      edit('href="assets/agent-logos.svg#${a}"', 'href="#${a}"');
-      break;
   }
   // 不读写浏览器以前的偏好。外链只保留原来的文字，右键和中键也不会打开外站。
   js = js.replaceAll('localStorage.getItem(', 'window.Pigeon.memory.get(')
@@ -203,9 +200,7 @@ export function buildPreview() {
   edit('href="assets/favicon.png"', `href="${image('assets/favicon.png')}"`);
   edit('<link rel="stylesheet" href="app.css">', style('app.css'));
   html = html.replace(/<link rel="stylesheet" href="(src\/[\w-]+\.css)">/g, (_, file) => style(file));
-  const logos = once('assets/agent-logos.svg', svg('assets/agent-logos.svg'), '<svg ',
-    '<svg width="0" height="0" style="position:absolute" aria-hidden="true" ');
-  edit('<body>', `<body>\n${logos}\n<!-- clawd-tank\n${text('art/clawd-tank/LICENSE')}-->`);
+  edit('<body>', `<body>\n<!-- clawd-tank\n${text('art/clawd-tank/LICENSE')}-->`);
   for (const name of ['loft-art', 'brand', 'manor']) {
     const file = `art/${name}.js`, js = text(file);
     checkOffline(file, js);
