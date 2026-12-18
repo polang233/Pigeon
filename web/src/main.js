@@ -53,6 +53,7 @@ if (chrome) {
 const fresh = !live && new URLSearchParams(location.search).get('fresh') === '1';
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
 const workspace = !live && !fresh && new URLSearchParams(location.search).get('workspace') === '1';
+const demoLang = workspace && new URLSearchParams(location.search).get('lang');
 const P = workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
 const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp`, stageWidth: `${P}-stage-width` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
@@ -66,6 +67,7 @@ if (live) {
 } else {
   // 示例数据里的字跟着界面语言：先按存下的设置和浏览器的语言定好语言再建
   setLang(pickLang(load(KEY.settings)?.lang, navigator.languages));
+  if (['zh-Hans','zh-Hant','en'].includes(demoLang)) setLang(demoLang);
   data = createMock(Date.now(), { fresh, workspace });
 }
 // 演示：和 data 同一种语言的一份原样，换语言时拿来比哪些示例字没被动过（动过的照留）
@@ -88,6 +90,8 @@ function relabel(cur, old, fresh) {
   return cur;
 }
 const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) };
+// 演示截图可指定语言，不写入真实应用的偏好。
+if (['zh-Hans','zh-Hant','en'].includes(demoLang)) saved.settings = { ...saved.settings, lang:demoLang };
 saved.stageWidth = load(KEY.stageWidth);
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;

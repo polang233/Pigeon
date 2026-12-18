@@ -48,7 +48,7 @@ if [ ! -f "$PLIST" ]; then
   exit 1
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo '0.6.0')"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo '0.9.0')"
 DMG="$BUILD_DIR/Pigeon-$VERSION.dmg"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pigeon-dmg.XXXXXX")"
