@@ -30,15 +30,15 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-347d39"></a>
 </p>
 
-Suppose you’re building an expense tracker. You filtered 42 transactions down to 8, but the CSV still contains all 42. Ask Claude Code to define the fix, let Codex implement it and have Antigravity check the edge cases. Pigeon brings the results back to your original chat.
+Keep working in Claude Code or Codex. The overview shows assignments, replies and approvals across projects. Select a task to see who took each step and which replies are still pending.
 
 <p align="center">
-  <img src="docs/images/stage.en.png" width="860" alt="Claude Code assigns CSV export to Codex, which asks Antigravity for a review">
+  <img src="docs/images/stage.en.png" width="960" alt="Claude Code and Codex lead work across Cursor, DSH, Antigravity, MiniMax and a remote computer. The selected task branches into two reviews.">
 </p>
 
 **Try this in your lead’s chat**
 
-> Use Pigeon to have Codex fix CSV export so it matches the filtered table. Limit changes to export logic and tests. Ask Codex to pass the empty-list and reset cases to Antigravity for a read-only review, then report the results here.
+> The table shows 8 filtered transactions, but the CSV contains all 42. Use Pigeon to have Codex fix the export and its tests. Ask Codex to get two reviews in parallel, with Antigravity checking filter edge cases and DeepSeek checking CSV escaping. Summarize the results here.
 
 When Claude usage is limited, you can keep it focused on planning and review. Codex can also create illustrations if its image tool is enabled. Send the purpose, dimensions and style. Each tool uses its own permissions and quota.
 
@@ -82,9 +82,11 @@ Messages to another computer travel over Codex's own remote connection, so the o
 
 ## Follow a task from brief to review
 
-<img src="docs/images/channels.en.png" width="860" alt="Channel timeline showing task branches, replies and per-recipient assignment controls">
+<img src="docs/images/channels.en.png" width="960" alt="Two reviews return to Codex. The expanded reply shows two changed files and the next test is running below.">
 
-Codex reports that the CSV now contains the 8 visible rows. Antigravity confirms that clearing the filters restores all 42 and an empty list disables export. Select a reply to inspect the changed files, or open the original brief and steps individually. Use `@` to add recipients and choose a model and effort level where supported.
+Antigravity confirms that clearing the filters restores all 42 transactions. DeepSeek (DSH) reimports the 8 matching rows and checks that commas and quotes survive. Expand the Codex reply to inspect the files while the follow-up test runs.
+
+Use `@` to add recipients and choose a model and reasoning effort where supported.
 
 Open a task, check the reply, actual changes and tests, then choose **Mark as accepted**. You can undo acceptance. The change summary may include other people’s edits. If the original chat is closed, use **Copy retrieval command** to read the saved result in a new chat on this Mac.
 

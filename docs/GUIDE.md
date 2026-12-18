@@ -37,9 +37,9 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 
 **指挥台**。任务概况在标题旁边，底部切换设备。点头像后，右侧按任务显示完整交接路径。
 
-<img src="images/stage.png" width="800" alt="Claude Code 指挥 Codex 修复 CSV 导出，Antigravity 只读复查">
+<img src="images/stage.png" width="900" alt="两位指挥与本机接收方、远程设备，以及右侧并行任务路径">
 
-这张图只选了 Claude Code 当指挥。Codex 接活后通过 MCP 把复查交给反重力，普通 Agent 转派默认先问你。也可以选择多个指挥，或自己直接派活。
+图中 Claude Code 和 Codex 都是指挥。Claude Code 请 Codex 优化首次接入体验，Codex 再把设计与文案检查分给 Antigravity 和 DeepSeek Harness。右侧可以看到其中一方已交回，另一方还在进行。普通 Agent 经 MCP 转派时默认先问你。
 
 **展开另一台电脑，以及那台自己的一页。** 远程设备默认收成一张卡片，展开后能看到那台上的几个 agent；那台的 Claude Code、Cursor 是经那台的 Codex 带起来的。翻到那台自己的一页，指挥那台收成卡片放在最左边，等你确认的跨设备消息停在那一段线上。
 

@@ -52,7 +52,6 @@ const cdp = (method, params = {}) => new Promise((resolve,reject) => {
 const js = async (expr) => { const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true }); if (r.result?.exceptionDetails) throw new Error(expr + ': ' + JSON.stringify(r.result.exceptionDetails.exception?.description)); return r.result?.result?.value; };
 const click = sel => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error('没找到 ' + ${JSON.stringify(sel)}); e.click(); })()`);
 
-await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: false });
 await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
 // 演示页的设置是“跟随系统”，看的是 navigator.languages；日期、数字的格式看 Intl 的默认语言
 await cdp('Network.setUserAgentOverride', { userAgent: (await cdp('Browser.getVersion')).result.userAgent, acceptLanguage: lang });
@@ -60,8 +59,10 @@ await cdp('Emulation.setLocaleOverride', { locale: lang });
 // 紧凑的交接示例与完整工作区各有独立的本地偏好。截图之间不继承上一个画面的设置。
 const fresh = async name => {
   await cdp('Storage.clearDataForOrigin', { origin: address.origin, storageTypes: 'local_storage' });
+  // 交回详情展开时保留上方的并行分支和下方仍在执行的任务。
+  await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: name === 'channels' ? 992 : H, deviceScaleFactor: 2, mobile: false });
   const url = new URL(address);
-  if (['stage', 'channels', 'details', 'notch-overview', 'notch-bars', 'notch-aurora', 'notch-pixel', 'notch-off'].includes(name)) url.searchParams.set('example', 'export');
+  if (['channels', 'details', 'notch-overview', 'notch-bars', 'notch-aurora', 'notch-pixel', 'notch-off'].includes(name)) url.searchParams.set('example', 'export');
   await cdp('Page.navigate', { url: url.href }); await sleep(800);
   // 浏览器刚起来时第一页常常还没画出侧栏就截了，等到侧栏的导航出来再多等一会儿
   for (let i = 0; i < 50 && !(await js("!!document.querySelector('[data-action=nav]')")); i++) await sleep(200);
@@ -84,7 +85,15 @@ const hudBox = async () => JSON.parse(await js(`(() => { const h = document.quer
 // 快速派活：设置 → 外观 → 刘海里的“试一下”，再回到指挥台（鼠标移上去展开的总览，点侧栏时会收起，所以总览直接发一个鼠标移入）
 const notchDemo = async state => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click(`[data-action=hud-demo][data-state=${state}]`); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); };
 const steps = [
-  ['stage', async () => {}],
+  ['stage', async () => {
+    await click('.stage-options summary');
+    await js(`(() => {
+      const size = document.querySelector('[data-action=grid-setting][data-k=stageIcon]');
+      size.value = '72';
+      size.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await click('.stage-options summary'); await sleep(800);
+  }],
   ['layout', async () => { await click('.stage-options summary'); await sleep(400); }],
   ['channels', async () => {
     await click('[data-action=nav][data-v=tasks]');

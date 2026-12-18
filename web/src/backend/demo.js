@@ -819,7 +819,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 // 演示里的过程：几步读、跑、改，加一两句话。在做的停在中间某一步
 function demoTrail(task) {
   // 双指挥预览用路径对应的进度。文字评审和画面构思不会生成改文件、跑测试等无关记录。
-  if (task.id === 't-brief' || task.parent_id === 't-brief') {
+  if (task.id === 't-brief' || task.parent_id === 't-brief' || task.chain === 'csv' || task.id === 'csv-tests') {
     const live = LIVE.includes(task.state);
     const steps = [
       { k:'say', text:task.title, s:'ok' },

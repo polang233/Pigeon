@@ -45,7 +45,7 @@ test('默认两位指挥在左，收件人依次排在右列，窄窗滚动而�
   }
 });
 
-test('居左按两列实际宽度居中，指挥与接收方各自收紧行距',()=>{
+test('居左时两列保持居中，宽窗适当分散，窄窗保留紧凑间距',()=>{
   for (const [w,h] of [[870,680],[460,487]]) {
     const {G,boxes}=make('left',{},{},w,h);
     assert.deepEqual([G.W,G.H],[w,h]);
@@ -53,9 +53,16 @@ test('居左按两列实际宽度居中，指挥与接收方各自收紧行距',
     assert.equal(first.y+second.y,h);
     assert.equal(peer.y+boxes.at(-1).y,h);
     assert.equal(first.x-60,w-(peer.x+103));
-    assert.ok(second.y-first.y>=146 && second.y-first.y<=160);
-    assert.ok(boxes[3].y-peer.y>=90 && boxes[3].y-peer.y<=100);
-    assert.ok(peer.x-first.x>200 && peer.x-first.x<270);
+    const leadStep = second.y - first.y, peerStep = boxes[3].y - peer.y;
+    const distance = peer.x - first.x;
+    assert.ok(leadStep >= 146 && leadStep <= 178);
+    if (w === 870) {
+      assert.ok(distance >= 340 && distance <= 355);
+      assert.ok(peerStep > 108 && peerStep < 118);
+    } else {
+      assert.ok(distance > 200 && distance < 240);
+      assert.ok(peerStep >= 90 && peerStep <= 100);
+    }
   }
 });
 

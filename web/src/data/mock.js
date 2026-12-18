@@ -242,8 +242,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   return fresh ? freshOf(all) : all;
 }
 
-// 全新安装：只留这台 Mac 上的 Claude Code 和 Codex，规则只留交给它俩的，别的都是空的
-// README 的小项目只展示一次实现和一次只读复查。保留完整工作区用于压力测试和其他页面。
+// 频道示例：同一笔修复分两路复查，汇总后再补一项回归测试。其他项目只在频道列表出现。
 function exportExample(all) {
   const session = (agent, title, state, activity, note) => {
     const { model, think } = all.CONN.mac.find(c => c.a === agent);
@@ -253,22 +252,38 @@ function exportExample(all) {
   const plan = t('sample.export.plan'), code = t('sample.export.code'), review = t('sample.export.review');
   const result = t('sample.export.result'), reply = t('sample.export.reply');
   const S = [session('claude', plan, 'run', 'reading', t('sample.export.check')),
-    session('codex', code, 'done', '', result), session('antigravity', review, 'done', '', reply)];
+    session('codex', code, 'done', '', result), session('antigravity', review, 'done', '', reply),
+    session('dsh', t('sample.export.format'), 'done', '', t('sample.export.verified')),
+    { ...session('codex', t('sample.export.regression'), 'run', 'testing', t('sample.export.testing')), id: 'export-tests' },
+    ...all.S.filter(s => s.id === 's3' || s.id === 's5')];
   const task = { kind: t('common.assign'), chain: 'csv', state: 'home' };
   const T = [
-    { ...task, id: 'csv-review', parent_id: 'csv', time: '10:40', from: S[1].id, to: S[2].id,
-      title: review, body: t('sample.export.request'), dur: '0:34', reply },
-    { ...task, id: 'csv', time: '10:38', from: S[0].id, to: S[1].id, title: code,
+    { id: 'csv-tests', time: '10:42', from: 'export-claude', to: 'export-tests', kind: task.kind,
+      title: t('sample.export.regression'), state: 'flying', dur: '0:18', doing: t('sample.export.testing') },
+    // AGY 的显式回信在 DSH 复查之后到达，两条复查分支同时存在。
+    { ...task, id: 'csv-return', reply_to: 'csv-review', kind: '回信', time: '10:41',
+      from: 'export-antigravity', to: 'export-codex', title: reply, body: reply, dur: '0:34' },
+    { ...task, id: 'csv-format', parent_id: 'csv', time: '10:40', from: 'export-codex', to: 'export-dsh',
+      title: t('sample.export.format'), body: t('sample.export.verify'), dur: '0:21', reply: t('sample.export.verified') },
+    { ...task, id: 'csv-review', parent_id: 'csv', time: '10:40', from: 'export-codex', to: 'export-antigravity',
+      title: review, body: t('sample.export.request'), dur: '0:34' },
+    { ...task, id: 'csv', time: '10:38', from: 'export-claude', to: 'export-codex', title: code,
       body: t('sample.export.brief'), dur: '3:12', reply: result,
       changes: { state: 'ok', concurrent: [], truncated: false, files: [
         { path: 'src/export.ts', kind: 'modified' }, { path: 'tests/export.test.ts', kind: 'added' },
       ] } },
   ];
+  // 复用两个独立项目已有的任务，每个项目的收件对话都在上面的 S 中。
+  for (const item of all.T) {
+    if (item.id === 't-c0d5') T.push({ ...item, from: 'you' });
+    if (item.id === 't-5c11') T.push({ ...item, from: 'export-claude' });
+  }
   const mac = all.CONN.mac.filter(c => S.some(s => s.agent === c.a));
   return { ...all, DEV: { mac: all.DEV.mac }, CONN: { mac }, S, T, Q: [], NOTES: {},
     settings: { palette: 'classic', theme: 'light', lang: 'zh-Hans', stageLayout: 'top', stageIcon: 80 } };
 }
 
+// 全新安装：只留这台 Mac 上的 Claude Code 和 Codex，规则只留交给它俩的，别的都是空的
 function freshOf(all) {
   const home = all.home, here = a => all.CONN[home].find(c => c.a === a);
   const CONN = { [home]: [{ ...here('claude'), how: ['plugin'] }, { ...here('codex'), how: ['codexapp'], out: 'nope' }] };

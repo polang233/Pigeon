@@ -70,7 +70,7 @@ mac/scripts/build-app.sh && PIGEON_TEST_APP="$PWD/build/Pigeon.app" node --test 
 
 ### README 的截图
 
-README 和使用说明里的图都在 `docs/images/`，是演示页（上面的 `tools/serve.py`）用示例数据截的。打开 `http://127.0.0.1:5189/?workspace=1` 预览完整工作区，追加 `&example=export` 只看 CSV 实现与复查。追加 `&lang=en` 切换到英文。简体界面截的叫 `stage.png` 这样，给 `README.en.md` 用的英文界面截的叫 `stage.en.png`。界面改了以后重截：
+README 和使用说明里的图都在 `docs/images/`，是演示页（上面的 `tools/serve.py`）用示例数据截的。打开 `http://127.0.0.1:5189/?workspace=1` 预览多 Agent 指挥台，追加 `&example=export` 查看频道里的两路复查和后续回归测试。追加 `&lang=en` 切换到英文。简体界面截的叫 `stage.png` 这样，给 `README.en.md` 用的英文界面截的叫 `stage.en.png`。界面改了以后重截：
 
 ```bash
 python3 tools/serve.py 5189

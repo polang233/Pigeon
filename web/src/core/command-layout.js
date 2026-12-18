@@ -39,10 +39,17 @@ export function commandGrid(width, height, prefs, spec, nodes, layout) {
   const main = vertical ? H : W, cross = vertical ? W : H;
   const first = vertical ? cellHeight : leadWidth;
   const last = vertical ? cellHeight : cellWidth;
-  const gap = Math.min(main - first - last, Math.min(100, main * .15) * (1 - .5 * (vertical ? y : x)));
+  // 居左时，宽窗的部分留白留给两列之间的走线。窄窗和高密度网格保持紧凑。
+  const spare = Math.max(0, main - first - last - 180);
+  const extra = vertical ? 0 : Math.min(92, spare * .36) * (1 - x);
+  const gap = Math.min(main - first - last, Math.min(100, main * .15) * (1 - .5 * (vertical ? y : x)) + extra);
   const start = others ? (main - last - gap)/2 : main/2;
   const end = (main + first + gap)/2;
-  const step = (n, size) => Math.min(cross / Math.max(n,1), size + (vertical ? 16*(1-x) : 8*(1-y)));
+  const step = (n, size) => {
+    const space = cross / Math.max(n, 1);
+    const extraRow = Math.min(24, Math.max(0, space - size - 8) * .4);
+    return Math.min(space, size + (vertical ? 16 * (1-x) : (8 + extraRow) * (1-y)));
+  };
   const leadStep = step(leads, vertical ? cellWidth : leadHeight);
   const peerStep = step(others, vertical ? cellWidth : cellHeight);
   return { cols, rows, W, H, cw, ch, ox:cw/2, oy:ch/2, z:1, start, end, leadStep, peerStep };

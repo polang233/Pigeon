@@ -30,7 +30,7 @@ python3 tools/serve.py 5190      # 打开 http://127.0.0.1:5190
 
 用 `node tools/preview.mjs` 可生成 `.local/workspace-preview/Pigeon预览.html`。双击这个文件即可离线试用双指挥、交接路径、用量和设置。它只内联公开资源，不读取用户头像和本机存储，刷新会复原。源码里的 `web/index.html` 仍需要本机服务。
 
-地址后面加 `?workspace=1&example=export` 可以复现 README 里的 CSV 导出任务，只有一次转派和两次交回。加 `&lang=en` 切换为英文。
+地址后面加 `?workspace=1&example=export` 可以复现 README 里的 CSV 导出任务，包含两项并行复查、逐层交回和正在执行的回归测试。加 `&lang=en` 切换为英文。
 
 地址后面加 `?workspace=1` 可以预览双指挥。Claude Code 和 Codex 都有派发记录，点 MiniMax 可看单轮回信和工作目录。布局里的行列数和头像大小保存在当前浏览器。频道默认显示时间线，右侧频道列可拖动、收起或用方向键调宽。接入页支持搜索、推荐和模拟确认，演示不会写入客户端配置。
 

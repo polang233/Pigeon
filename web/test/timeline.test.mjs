@@ -408,17 +408,19 @@ test('频道还有独立任务时，双指挥示例的两个分支都连上父�
   assert.equal(graph.live.length,model.running);
 });
 
-test('导出演示只有一条实现与复查路径，回信原路交回，独立于完整工作区', () => {
+test('导出频道里两项复查并行交回，后续测试独立进行，其他项目不串入', () => {
   const st = createMock(NOW, { workspace: true, example: true });
   assert.equal(st.settings.palette, 'classic');
   assert.equal(st.Q.length, 0);
-  assert.equal(st.T.length, 2);
   const channels = channelsOf(st);
-  assert.equal(channels.length, 1);
+  assert.deepEqual(channels.map(c => c.name), ['ledger', 'site', 'pigeon']);
   const graph = timelineGraph(timelineOf(st, channels[0]));
   assert.deepEqual(graph.events.map(e => [e.row.id, e.from, e.to]), [
-    ['csv', 0, 1], ['csv-review', 1, 2], ['csv-review', 2, 1], ['csv', 1, 0],
+    ['csv', 0, 1], ['csv-review', 1, 2], ['csv-format', 1, 0],
+    ['csv-format', 0, 1], ['csv-return', 2, 1], ['csv', 1, 0], ['csv-tests', 0, 1],
   ]);
+  assert.equal(graph.live.length, 1);
+  assert.ok(graph.events.every(e => !e.detached));
   assert.equal(st.T.find(t => t.id === 'csv').changes.files.length, 2);
   assert.equal(createMock(NOW, { fresh: true, workspace: true, example: true }).T.length, 0);
   assert.equal(createMock(NOW, { example: true }).T.some(t => t.id === 'csv'), false);

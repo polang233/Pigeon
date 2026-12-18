@@ -1486,7 +1486,7 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .tl-route, .tl-party, .tl-device, .tl-meta, .tl-status { display: inline-flex; align-items: center; min-width: 0; white-space: nowrap; }
 .tl-route { flex: none; gap: 6px; font-size: 12px; }
 @container chmain (min-width: 621px) {
-  .tl-route { display: grid; grid-template-columns: 68px 30px 78px; gap: 3px; }
+  .tl-route { display: grid; grid-template-columns: 68px 30px 78px; gap: clamp(3px, 4cqi - 22px, 10px); }
   .tl-route:lang(en) { grid-template-columns: 68px 54px 78px; }
   .tl-route .tl-via { text-align: center; }
   .tl-party { display: grid; grid-template-columns: auto minmax(0, 1fr); }
