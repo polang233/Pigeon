@@ -5,8 +5,8 @@
 <h1 align="center">Pigeon（信鸽）</h1>
 
 <p align="center">
-  把任务交给擅长它的 Agent。<br>
-  让一个指挥整理必要信息，分给其他工具，带回改动和结果。
+  macOS 上的多 Agent 协作工具。<br>
+  让指挥整理必要信息，把任务交给擅长它的工具，再把结果带回来。
 </p>
 
 <p align="center">
@@ -24,18 +24,21 @@
 <p align="center">
   <a href="https://github.com/polang233/pigeon/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/polang233/pigeon?label=%E7%89%88%E6%9C%AC&color=e3262a"></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-242426">
+  <a href="#安装和第一次派活"><img alt="Node.js 22.15+" src="https://img.shields.io/badge/Node.js-22.15%2B-35734e?logo=nodedotjs&logoColor=white"></a>
+  <a href="https://github.com/polang233/Pigeon/releases"><img alt="GitHub 发布附件累计下载次数，含重复下载" src="https://img.shields.io/github/downloads/polang233/Pigeon/total?label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=167a68"></a>
+  <a href="https://github.com/polang233/Pigeon/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/polang233/Pigeon?style=flat&label=Stars&color=5262a6"></a>
   <a href="LICENSE"><img alt="MIT 许可" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-347d39"></a>
 </p>
 
-你可以一直留在熟悉的对话里。比如让 Claude Code 先把需求理清，交给 Codex 实现，再让另一位 Agent 复查。Pigeon 负责派发和收回结果，你不必挨个打开工具、重复粘贴聊天记录。
+假设你在做一个记账应用。页面从 42 笔账单筛到了 8 笔，导出的 CSV 却还是 42 笔。你可以留在 Claude Code 里说清问题，让 Codex 改代码，让反重力（Antigravity）复查边界情况。Pigeon 负责传递任务和回信。
 
 <p align="center">
-  <img src="docs/images/stage.png" width="860" alt="Claude Code 与 Codex 共同指挥，右侧按任务显示分支和交回">
+  <img src="docs/images/stage.png" width="860" alt="Claude Code 把导出问题交给 Codex，Codex 请反重力复查，右侧显示逐层交回">
 </p>
 
 **先试着这样说**
 
-> 帮我规划一个导出按钮。先明确交互和验收条件，再通过 Pigeon 把代码交给 Codex，告诉它只改导出页并跑测试。最后把改动、测试结果和需要我决定的地方汇总回来。
+> 请通过 Pigeon 把导出问题交给 Codex，只改导出逻辑和测试，确保 CSV 和筛选后的表格一致。让 Codex 请反重力只读复查空列表和清除筛选这两种情况，最后把结果汇总给我。
 
 如果 Claude 的额度有限，可以把它用在规划和验收上。配图也能委派给已启用图像工具的 Codex，指挥写清用途、尺寸和风格即可。实际用量取决于各家调用。接收方能操作哪些文件和工具，仍由各自的权限决定。
 
@@ -43,7 +46,7 @@
 
 [安装应用](#安装和第一次派活)后，在 **接入** 选择指挥和接收方。建议先用“验证第一单”跑通派出、回信和取回。验证会发起真实任务，可能消耗额度。[验证步骤与排错](docs/GUIDE.md#验证第一单)
 
-> 截图使用示例数据。跨设备任务经 Codex 转发，远端接收方目前限 Codex。
+> 截图采用经典主题和示例数据，模型以各客户端实际提供的选项为准。跨设备任务经 Codex 转发，远端接收方目前限 Codex。
 
 ## 分派规则：哪类活交给谁
 
@@ -57,7 +60,7 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 
 ## 接入各家 agent
 
-<img src="docs/images/connect.png" width="860" alt="接入页：顶上是“添加 agent”和选指挥，每个添加过的 agent 一张卡片，写着它怎么接进来，下面每台设备一行管模型和开关">
+<img src="docs/images/connect.png" width="860" alt="接入页显示已添加的工具、指挥和各客户端的连接状态">
 
 在“接入”点“添加 agent”，选择工具，核对将要修改的配置。**发件和收件可以分别开启。** 例如在 Antigravity 配好 Pigeon MCP 后，即使它不是指挥，也可以请它把编码任务交给 Codex。默认会先询问你。只想接一轮活的工具也可以只开 ACP。
 
@@ -77,24 +80,39 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 
 往别的电脑发，走的是 Codex 自己的远程连接：那台电脑在 Codex 里连好就行，不用装 Pigeon，也不用配 SSH。代价是要在本机 Codex 里建一条“中继站”对话，每次转发跑一轮模型；设置方法见[使用说明](docs/GUIDE.md#跨电脑设置中继站)。
 
-## 频道：看一场协作的现场
+## 在频道里核对一次交接
 
 <img src="docs/images/channels.png" width="860" alt="频道时间线分支、转派与交回，底部可选择收件人、模型和思考强度">
 
-按项目看派发、转派和交回。每件任务单独占线，点交回行直接读结果。过程、派单原文和文件清单默认收起，各自展开。要亲自派活，在输入框用 `@` 添加接收方，为支持的工具单独选择模型与思考强度。
+Codex 回报 CSV 与页面一样只有 8 笔。反重力确认清除筛选后恢复 42 笔，空列表时导出按钮已禁用。点交回行就能看改动文件，过程和派单原文可以单独展开。想亲自派活，在输入框用 `@` 添加接收方，按需选择模型与思考强度。
 
 点开任务核对回信、实际改动和测试结果，再点“标为已验收”，也可以撤销验收。变更摘要可能包含其他人的改动。原对话关了，点“复制接回指令”让这台 Mac 上的新对话读回留存的结果。
 
 ## 刘海面板：不开窗口也知道
 
 <p>
-  <img src="docs/images/notch-overview.png" width="49%" align="top" alt="刘海面板展开：3 件等你处理，正在进行的 8 件活">
+  <img src="docs/images/notch-overview.png" width="49%" align="top" alt="展开刘海查看导出任务的实现和复查结果">
   <img src="docs/images/notch-compose.png" width="49%" align="top" alt="刘海里的快速派活：选本机或远程的 agent、模型和思考强度">
 </p>
 
 鼠标移到刘海上即可查看进度，收到回信时有提示。没有刘海的屏幕也能从菜单栏打开。面板挡住其他应用时，在 **设置 → 外观 → 刘海 → 展开宽度** 选择“紧凑”。
 
 按 `⌥ 空格`（设置里能重录）呼出快速派活：选 agent、模型和思考强度，写一句话就发出去。不想要刘海就关掉，同一个面板改从菜单栏图标展开。
+
+在 **设置 → 外观 → 刘海** 里可以切换灯效。下面是同一件任务进行时的四种样式。
+
+<table>
+<tr>
+  <td width="50%" valign="top"><img src="docs/images/notch-bars.png" width="400" alt="分段横条"><br><b>分段横条</b><br>每个 Agent 占一段，颜色和顺序可以自己定。</td>
+  <td width="50%" valign="top"><img src="docs/images/notch-aurora.png" width="400" alt="流光"><br><b>流光</b><br>渐变光沿边缘流动，余光就能看到动静。</td>
+</tr>
+<tr>
+  <td width="50%" valign="top"><img src="docs/images/notch-pixel.png" width="400" alt="像素流光"><br><b>像素流光</b><br>像素块沿边缘逐格移动，节奏更明显。</td>
+  <td width="50%" valign="top"><img src="docs/images/notch-off.png" width="400" alt="关闭灯效"><br><b>关闭灯效</b><br>只留两侧的状态提示。</td>
+</tr>
+</table>
+
+想减少干扰，可以把“什么时候亮”设为“有动静才亮”。有事等你处理时，流光会加速并带上红色。
 
 ## 放行和拦下
 
@@ -118,7 +136,6 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 
 - **任务记录保存在本机。** 默认目录为 `~/.config/pigeon/`。派单时，任务内容会交给你选择的客户端，可能由它的模型服务处理。
 - **读别家的对话默认不行。** 打开了也只给最近 20 条你说的话和回答，不含工具输出，疑似密钥一律打码，每读一次都记下来。
-- **刘海的灯效能选。** 分段横条、流光、像素流光，或者关掉；哪些 agent 上灯、什么颜色、排第几都能改。都闲着时是一张不动的图。
 - **三种语言。** 简体中文、繁體中文（台湾用语）、English，默认跟随系统，在设置里选了马上换，不用重开。
 
 ## 安装和第一次派活
@@ -128,7 +145,7 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 1. 从[发布页](https://github.com/polang233/pigeon/releases/latest)下载 `Pigeon-<版本>.dmg`，把 Pigeon 拖进“应用程序”。
 2. 第一次打开会被拦，因为安装包没有经过 Apple 公证。弹框里点“完成”（不要移到废纸篓），再到 **系统设置 → 隐私与安全性**，在“安全性”下面 Pigeon 那一行点 **仍要打开**，输入开机密码。只要一次。dmg 里的《打不开时看这里 Read Me First》写了每一步；会用终端的，第一次打开前运行 `xattr -dr com.apple.quarantine /Applications/Pigeon.app` 也行。
 3. 在“接入”选择本机指挥和另一家接收方。指挥用 MCP 或 [Claude Code 插件](docs/GUIDE.md#接入-claude-code)。只在用到相应工具时才需要装插件或登录 Codex。
-4. 把“验证第一单”的提示交给指挥。以上面的 Codex → Cursor 为例，先用 `pigeon_whoami` 核对身份，再调用 `pigeon_verify`（`{"agent":"cursor"}`），用返回的 `band` 在**同一 MCP 连接**调用 `pigeon_wait`。重连后仍能读旧回信，验证新连接要另发一单。通过后就可以让指挥派实际任务了。
+4. 把“验证第一单”的提示交给指挥。以 Codex → Cursor 为例，先用 `pigeon_whoami` 核对身份，再调用 `pigeon_verify`（`{"agent":"cursor"}`），用返回的 `band` 在**同一 MCP 连接**调用 `pigeon_wait`。重连后仍能读旧回信，验证新连接要另发一单。通过后就可以让指挥派实际任务了。
 
 排查本机环境可在仓库根目录运行 `node plugin/scripts/pigeon.mjs doctor`。应用装在“应用程序”时也可运行下面的命令。只看所选工具，入口自测和环境检查都不能代替首单验证。
 

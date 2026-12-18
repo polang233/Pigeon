@@ -5,8 +5,8 @@
 <h1 align="center">Pigeon</h1>
 
 <p align="center">
-  Delegate work to the agent best suited for it.<br>
-  One lead writes a focused brief, assigns the work and brings the results back.
+  Bring your coding agents together on macOS.<br>
+  Give Claude Code, Codex and Antigravity a shared task timeline.
 </p>
 
 <p align="center">
@@ -24,18 +24,21 @@
 <p align="center">
   <a href="https://github.com/polang233/pigeon/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/polang233/pigeon?color=e3262a"></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-242426">
+  <a href="#install"><img alt="Node.js 22.15+" src="https://img.shields.io/badge/Node.js-22.15%2B-35734e?logo=nodedotjs&logoColor=white"></a>
+  <a href="https://github.com/polang233/Pigeon/releases"><img alt="GitHub release downloads, including repeat downloads" src="https://img.shields.io/github/downloads/polang233/Pigeon/total?label=Downloads&color=167a68"></a>
+  <a href="https://github.com/polang233/Pigeon/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/polang233/Pigeon?style=flat&label=Stars&color=5262a6"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-347d39"></a>
 </p>
 
-Stay in the conversation you already use. Ask Claude Code to plan a change, Codex to implement it and another agent to review it. Pigeon carries the assignments and replies between tools so you can skip copying chat histories from one app to another.
+Suppose you’re building an expense tracker. You filtered 42 transactions down to 8, but the CSV still contains all 42. Ask Claude Code to define the fix, let Codex implement it and have Antigravity check the edge cases. Pigeon brings the results back to your original chat.
 
 <p align="center">
-  <img src="docs/images/stage.en.png" width="860" alt="Claude Code and Codex as leads with parallel tasks and replies in the activity timeline">
+  <img src="docs/images/stage.en.png" width="860" alt="Claude Code assigns CSV export to Codex, which asks Antigravity for a review">
 </p>
 
 **Try this in your lead’s chat**
 
-> Plan an export button. Define the interaction and acceptance criteria, then use Pigeon to have Codex implement it. Limit changes to the export page and run its tests. Bring back the changes, test results and any open questions.
+> Use Pigeon to have Codex fix CSV export so it matches the filtered table. Limit changes to export logic and tests. Ask Codex to pass the empty-list and reset cases to Antigravity for a read-only review, then report the results here.
 
 When Claude usage is limited, you can keep it focused on planning and review. Codex can also create illustrations if its image tool is enabled. Send the purpose, dimensions and style. Each tool uses its own permissions and quota.
 
@@ -43,7 +46,7 @@ When Claude usage is limited, you can keep it focused on planning and review. Co
 
 After [installing](#install), choose a lead and a recipient in **Connections**. Use **Verify the first task** to check delivery and retrieval. Verification sends a real task and may use quota. [Setup and troubleshooting in Chinese](docs/GUIDE.md#验证第一单)
 
-> Screenshots use sample data. Remote tasks currently go to Codex over its own remote connection.
+> Screenshots use the Classic theme and sample data. The model picker reflects what your clients offer. Remote tasks currently go to Codex over its own remote connection.
 
 ## Routing rules: which work goes where
 
@@ -57,7 +60,7 @@ Set a fallback if quota runs low. **Connections → Usage** shows task status, m
 
 ## Connections
 
-<img src="docs/images/connect.en.png" width="860" alt="Connections: Add agent and the lead picker at the top, then a card per added agent explaining how it's connected, with one row per device for model and on/off">
+<img src="docs/images/connect.en.png" width="860" alt="Connections showing installed agents, active leads and each client’s status">
 
 Choose **Add agent** in Connections and review the configuration changes. **Sending and receiving are independent.** Once Antigravity has Pigeon MCP, it can delegate coding to Codex even if it isn't a lead. Pigeon asks you first by default. A tool that only needs to receive one-off tasks can use ACP alone.
 
@@ -77,24 +80,39 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 
 Messages to another computer travel over Codex's own remote connection, so the other machine only needs to be connected in Codex. It doesn't need Pigeon, and you don't set up SSH. The cost: you create a relay session in Codex on this Mac, and forwarding messages uses model quota. Setup is covered in the [guide](docs/GUIDE.md#跨电脑设置中继站) (Chinese).
 
-## Channels: watch the work happen
+## Follow a task from brief to review
 
 <img src="docs/images/channels.en.png" width="860" alt="Channel timeline showing task branches, replies and per-recipient assignment controls">
 
-Follow each task from assignment to reply in a project channel. Select a return row to read the result, or expand the steps, original brief and file list separately. Use `@` to add recipients and choose a model and reasoning effort where supported.
+Codex reports that the CSV now contains the 8 visible rows. Antigravity confirms that clearing the filters restores all 42 and an empty list disables export. Select a reply to inspect the changed files, or open the original brief and steps individually. Use `@` to add recipients and choose a model and effort level where supported.
 
 Open a task, check the reply, actual changes and tests, then choose **Mark as accepted**. You can undo acceptance. The change summary may include other people’s edits. If the original chat is closed, use **Copy retrieval command** to read the saved result in a new chat on this Mac.
 
 ## Notch panel: no window needed
 
 <p>
-  <img src="docs/images/notch-overview.en.png" width="49%" align="top" alt="Expanded notch panel: three items waiting on you and eight tasks in progress">
+  <img src="docs/images/notch-overview.en.png" width="49%" align="top" alt="The notch shows implementation and review results for CSV export">
   <img src="docs/images/notch-compose.en.png" width="49%" align="top" alt="Quick assign in the notch: pick a local or remote agent, a model and an effort level">
 </p>
 
 Hover over the notch to see progress. On displays without a notch, open the panel from the menu bar. To leave more room for other apps, select **Compact** under **Settings → Appearance → Notch → Expanded width**.
 
 Press `⌥ Space` (you can record a different shortcut in Settings) for Quick assign: pick an agent, a model and an effort level, type one line, send. If you'd rather not use the notch, turn it off and the same panel opens from the menu bar icon.
+
+Choose a light effect in **Settings → Appearance → Notch**. The previews show the same task in all four modes.
+
+<table>
+<tr>
+  <td width="50%" valign="top"><img src="docs/images/notch-bars.png" width="400" alt="Segments"><br><b>Segments</b><br>Each agent has its own color and position.</td>
+  <td width="50%" valign="top"><img src="docs/images/notch-aurora.png" width="400" alt="Glow"><br><b>Glow</b><br>A soft gradient moves around the edge.</td>
+</tr>
+<tr>
+  <td width="50%" valign="top"><img src="docs/images/notch-pixel.png" width="400" alt="Pixel glow"><br><b>Pixel glow</b><br>Small blocks move one step at a time.</td>
+  <td width="50%" valign="top"><img src="docs/images/notch-off.png" width="400" alt="Off"><br><b>Off</b><br>Keep status indicators without the light effect.</td>
+</tr>
+</table>
+
+To reduce distractions, show lights only while an agent is busy or needs you. When something needs your attention, the glow speeds up and turns red.
 
 ## Allow or block
 
@@ -118,7 +136,6 @@ Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Un
 
 - **Local records.** Pigeon stores task records under `~/.config/pigeon/` by default. The client you choose receives the task and may send its contents to its model provider.
 - **Agents can't read each other's sessions by default.** Turned on, an agent gets only the last 20 messages between you and the other agent, without tool output, with anything that looks like a secret masked, and every read is logged.
-- **You choose the notch light.** Segments, Glow, Pixel glow, or off. You decide which agents appear in it, in what color and in what order. When every agent is idle it's a still image.
 - **Three languages.** English, Simplified Chinese and Traditional Chinese (Taiwan). The app follows your system language, and a change in Settings applies right away, no restart needed.
 
 ## Install

@@ -65,7 +65,7 @@ const CONTAINER = { copilot: 'servers' };
 export const FILES = {
   get '~/.cursor/mcp.json'() { return `{\n  // ${t('sample.agents.file.mine')}\n  "mcpServers": {\n    "figma": { "command": "npx", "args": ["figma-mcp"] }\n  }\n}\n`; },
   '~/Library/Application Support/Code/User/mcp.json': '{\n\t"servers": {},\n\t"inputs": []\n}\n',
-  get '~/.codex/config.toml'() { return `model = "gpt-5.5"\n\n# ${t('sample.agents.file.myServers')}\n[mcp_servers.node_repl]\ncommand = "node"\n`; },
+  get '~/.codex/config.toml'() { return `model = "gpt-6.2-sol"\n\n# ${t('sample.agents.file.myServers')}\n[mcp_servers.node_repl]\ncommand = "node"\n`; },
   '~/Library/Application Support/Claude/claude_desktop_config.json': '{\n  "preferences": {\n    "quickEntryShortcut": "off"\n  }\n}\n',
 };
 

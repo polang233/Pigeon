@@ -295,10 +295,10 @@ test('一键接入能撤回', () => {
 test('换模型时原来那档思考强度没有，落到中间那档', () => {
   const s = fresh(), st = s.state;
   s.setTarget('codex@win');
-  assert.deepEqual(s.pickOf('codex@win'), { m: 'GPT-5.5', t: 'high' });
-  s.pickModel('GPT-5.5 mini');
-  assert.deepEqual(s.pickOf('codex@win'), { m: 'GPT-5.5 mini', t: 'high' });
-  s.setTarget('dsh@mac'); s.pickModel('DeepSeek V4 Flash');
+  assert.deepEqual(s.pickOf('codex@win'), { m: 'GPT-6.2-Sol', t: 'high' });
+  s.pickModel('GPT-6.2-Astra');
+  assert.deepEqual(s.pickOf('codex@win'), { m: 'GPT-6.2-Astra', t: 'high' });
+  s.setTarget('dsh@mac'); s.pickModel('DeepSeek V4.1 Flash');
   assert.equal(st.ui.hud.pick['dsh@mac'].t, 'high');
   const c = s.setConnModel('mac', 'cursor', 'Sonnet 5.5'); // Composer 2 不分档，换成分三档的
   assert.equal(c.think, 'medium');

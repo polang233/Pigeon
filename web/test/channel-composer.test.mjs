@@ -22,8 +22,8 @@ test('频道选择器区分新会话、续聊和设备，按接收能力显示�
   const html = render([session, codex]);
   assert.equal(html.match(/data-action="chan-agent"/g).length, 2);
   assert.equal(html.match(/data-action="chan-model"/g).length, 1);
-  assert.match(html, /type="range"[^>]+max="3"[^>]+value="1"[^>]+aria-valuetext=/);
-  assert.equal(html.match(/<i title=/g).length, 4);
+  assert.match(html, /type="range"[^>]+max="5"[^>]+value="1"[^>]+aria-valuetext=/);
+  assert.equal(html.match(/<i title=/g).length, 6);
   const remote = all.find(m => m.fresh && m.k === 'codex@win');
   assert.match(render([remote]), /local\/qwen3-coder/);
   assert.doesNotMatch(render([codex]), /local\/qwen3-coder/);
@@ -38,9 +38,9 @@ test('切换模型、拖动滑块、改为续聊和恢复默认，只改变指�
   const session = list.find(m => m.session === 's2');
   const edit = (picks, action, value) => editRecipient(st, ch, picks, 0, action, value);
   const start = edit([], 'chan-agent', recipientId(local));
-  const changed = edit([...start, remote], 'chan-model', 'm:GPT-5.5 mini');
+  const changed = edit([...start, remote], 'chan-model', 'm:GPT-6.2-Astra');
   const tuned = edit(changed, 'chan-effort', '3');
-  assert.deepEqual(channelParams(st, tuned[0]), { model: 'GPT-5.5 mini', effort: 'high' });
+  assert.deepEqual(channelParams(st, tuned[0]), { model: 'GPT-6.2-Astra', effort: 'high' });
   assert.equal(tuned[1], remote);
   assert.equal(start[0].order, undefined);
   assert.equal(edit(tuned, 'chan-agent', recipientId(remote)), null);
@@ -49,14 +49,14 @@ test('切换模型、拖动滑块、改为续聊和恢复默认，只改变指�
   assert.deepEqual(channelParams(st, resumed[0]), {});
   const manual = edit(edit(tuned, 'chan-model', 'custom'), 'chan-custom', 'my-model');
   assert.deepEqual(channelParams(st, manual[0]), { model: 'my-model' });
-  assert.deepEqual(channelParams(st, edit(manual, 'chan-reset')[0]), { model: 'GPT-5.5', effort: 'medium' });
+  assert.deepEqual(channelParams(st, edit(manual, 'chan-reset')[0]), { model: 'GPT-6.2-Sol', effort: 'medium' });
   st.CONN = {};
   assert.match(String(recipientsHTML(st, ch, [], false)), /data-action="chan-agent"[^>]+disabled/);
 });
 
 test('只接受该模型声明的档位，无档位和不支持的接收端不带力度', () => {
   const st = freshState();
-  const order = { model: 'GPT-5.5 mini', effort: 'xhigh' };
+  const order = { model: 'GPT-6.2-Astra', effort: 'minimal' };
   for (const agent of ['claude', 'cursor', 'dsh', 'gemini', 'copilot', 'opencode', 'minimax']) {
     st.CONN.mac = st.CONN.mac.filter(c => c.a !== agent);
     st.CONN.mac.push({ a: agent, inn: 'yes', on: true, model: 'old', think: 'high', singleTurn: agent !== 'dsh' });
@@ -64,7 +64,7 @@ test('只接受该模型声明的档位，无档位和不支持的接收端不�
     assert.deepEqual(channelParams(st, m), agent === 'minimax' ? { model: 'M4' } : {});
   }
   const m = target('codex', 'mac', order);
-  assert.deepEqual(channelParams(st, m), { model: 'GPT-5.5 mini' });
+  assert.deepEqual(channelParams(st, m), { model: 'GPT-6.2-Astra' });
   assert.deepEqual(channelParams(st, { ...m, fresh: false, session: 's2' }), {});
   assert.deepEqual(channelParams(st, target('codex', 'mac', { model: 'group/smart', effort: 'low' })), { model: 'group/smart' });
   assert.deepEqual(channelOrder(st, target('codex', 'mac', { model: 'unlisted' })).steps, []);
@@ -74,8 +74,8 @@ test('只接受该模型声明的档位，无档位和不支持的接收端不�
 test('部分失败后仅未发出的对象留在原频道，演示发单不读写快速派活或接入偏好', () => {
   const s = createStore(createMock(NOW)), st = s.state;
   const conn = structuredClone(st.CONN);
-  const a = target('codex', 'mac', { model: 'GPT-5.5 mini', effort: 'low' });
-  const b = target('codex', 'win', { model: 'GPT-5.5', effort: 'xhigh' });
+  const a = target('codex', 'mac', { model: 'GPT-6.2-Astra', effort: 'low' });
+  const b = target('codex', 'win', { model: 'GPT-6.2-Sol', effort: 'xhigh' });
   s.chanDraft('draft', ch.id);
   s.setPicks([a, b], ch.id);
   const result = afterSend(s.picksOf(ch.id), [a, b], [{ result: 'flying' }, { result: 'failed' }]);
@@ -90,8 +90,8 @@ test('部分失败后仅未发出的对象留在原频道，演示发单不读�
     const to = st.S.find(v => v.id === task.to);
     return [to.model, to.think];
   };
-  assert.deepEqual(send(a), ['GPT-5.5 mini', 'low']);
-  assert.deepEqual(send(target('codex')), ['GPT-5.5', 'medium']);
+  assert.deepEqual(send(a), ['GPT-6.2-Astra', 'low']);
+  assert.deepEqual(send(target('codex')), ['GPT-6.2-Sol', 'medium']);
   assert.deepEqual(st.CONN, conn);
   assert.deepEqual(st.ui.hud.pick, {});
   const text = '## 调整通知文字\n第二行是约束条件，保留在正文，不要放进标题。';

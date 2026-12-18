@@ -2,7 +2,7 @@
 // 用法（在仓库根目录）：node tools/shots.mjs [演示地址，默认 http://localhost:5189/] [输出目录，默认 docs/images] [只截哪几张，逗号分隔] [--lang=zh-Hans|zh-Hant|en]
 // --lang 让演示页以为系统是这种语言（默认简体）；不是简体时文件名后面加上语言，比如 stage.en.png。
 import { spawn, execFileSync } from 'node:child_process';
-import { writeFileSync, mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { accessSync, constants, writeFileSync, mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const flags = process.argv.slice(2).filter(a => a.startsWith('--')), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
@@ -15,12 +15,14 @@ if (address.protocol !== 'http:' || !['localhost','127.0.0.1'].includes(address.
 }
 address.searchParams.set('workspace','1');
 address.searchParams.set('lang',lang);
-const url = address.href, out = args[1] || 'docs/images';
+const out = args[1] || 'docs/images';
 mkdirSync(out, { recursive: true });
 const W = 1320, H = 850;
+const browser = process.env.PIGEON_SHOTS_BROWSER || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+accessSync(browser, constants.X_OK);
 const prof = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'pigeon-shots-'));
-const edge = spawn('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', [
-  '--headless=new', '--remote-debugging-port=0', '--disable-background-networking', '--disable-sync', '--no-default-browser-check', `--user-data-dir=${prof}`, '--no-first-run',
+const child = spawn(browser, [
+  '--headless', '--remote-debugging-port=0', '--disable-background-networking', '--disable-sync', '--no-default-browser-check', `--user-data-dir=${prof}`, '--no-first-run',
   '--hide-scrollbars', `--window-size=${W},${H}`, 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -55,10 +57,17 @@ await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-sche
 // 演示页的设置是“跟随系统”，看的是 navigator.languages；日期、数字的格式看 Intl 的默认语言
 await cdp('Network.setUserAgentOverride', { userAgent: (await cdp('Browser.getVersion')).result.userAgent, acceptLanguage: lang });
 await cdp('Emulation.setLocaleOverride', { locale: lang });
-const fresh = async () => { await cdp('Page.navigate', { url }); await sleep(800);
+// 紧凑的交接示例与完整工作区各有独立的本地偏好。截图之间不继承上一个画面的设置。
+const fresh = async name => {
+  await cdp('Storage.clearDataForOrigin', { origin: address.origin, storageTypes: 'local_storage' });
+  const url = new URL(address);
+  if (['stage', 'channels', 'details', 'notch-overview', 'notch-bars', 'notch-aurora', 'notch-pixel', 'notch-off'].includes(name)) url.searchParams.set('example', 'export');
+  await cdp('Page.navigate', { url: url.href }); await sleep(800);
   // 浏览器刚起来时第一页常常还没画出侧栏就截了，等到侧栏的导航出来再多等一会儿
   for (let i = 0; i < 50 && !(await js("!!document.querySelector('[data-action=nav]')")); i++) await sleep(200);
-  await sleep(2500); };
+  if (!await js("!!document.querySelector('[data-action=nav]')")) throw Error('演示页未就绪');
+  await sleep(1000);
+};
 const shot = async (name, clip) => {
   // 刘海的图只要面板：把后面的窗口藏起来，圆角外面不漏出指挥台上的字
   if (clip === 'hud') { await js("document.querySelector('.win').style.visibility = 'hidden'"); await sleep(150); clip = await hudBox(); }
@@ -71,31 +80,56 @@ const shot = async (name, clip) => {
 // 刘海的几张只截面板本身（连着下沿的横条），不带后面的指挥台；高度按展开后实际多高，英文常比中文高
 const hudBox = async () => JSON.parse(await js(`(() => { const h = document.querySelector('#hud'), r = h.getBoundingClientRect();
   const bottom = Math.max(r.bottom, ...[...h.querySelectorAll('*')].map(e => e.getBoundingClientRect()).filter(b => b.width && b.height).map(b => b.bottom));
-  return JSON.stringify({ x: Math.floor(r.left), y: 0, width: Math.ceil(r.width), height: Math.ceil(bottom) + 6 }); })()`));
+  return JSON.stringify({ x: Math.floor(r.left) - 14, y: 0, width: Math.ceil(r.width) + 28, height: Math.ceil(bottom) + 10 }); })()`));
 // 快速派活：设置 → 外观 → 刘海里的“试一下”，再回到指挥台（鼠标移上去展开的总览，点侧栏时会收起，所以总览直接发一个鼠标移入）
 const notchDemo = async state => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click(`[data-action=hud-demo][data-state=${state}]`); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); };
 const steps = [
   ['stage', async () => {}],
+  ['layout', async () => { await click('.stage-options summary'); await sleep(400); }],
   ['channels', async () => {
     await click('[data-action=nav][data-v=tasks]');
     await sleep(300);
     await click('[data-action=chan-view][data-view=timeline]');
-    await sleep(1200);
+    await sleep(500);
+    await click('.tl-back[data-id=csv]'); await sleep(250);
+    await click('[data-action=msg-section][data-k="csv:files"]');
+    await js(`(() => {
+      const select = document.querySelector('#co-agent-0');
+      select.value = JSON.stringify(['codex@mac', '']);
+      if (!select.value) throw Error('找不到 Codex');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(750);
   }],
   ['details', async () => {
     await click('[data-action=nav][data-v=tasks]'); await sleep(450);
-    await click('#tl-t-brief-review .tl-entry'); await sleep(650);
+    await click('[data-action=chan-view][data-view=timeline]'); await sleep(450);
+    await click('.tl-card[data-id=csv]'); await sleep(650);
   }],
   ['usage', async () => {
     await click('[data-action=nav][data-v=conn]'); await sleep(600);
     await click('[data-action=refresh-agy-quota]'); await sleep(300);
-    await js("document.querySelector('#usage-tasks').closest('section').scrollIntoView({block:'center'})");
-    await sleep(700);
+    await js("document.querySelector('.usage').scrollIntoView({block:'start'})");
+    await sleep(3500);
   }],
   ['rules', async () => { await click('[data-action=nav][data-v=route]'); await sleep(1500); }],
   ['connect', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
-  ['changes', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1200); await click('[data-action=chg-open]'); await sleep(800); await js("(() => { const e = document.querySelector('.panel.chgs').parentElement; e.scrollIntoView({ block: 'start' }); document.querySelector('#main').scrollTop -= 44; })()"); await sleep(600); }],
+  ['changes', async () => {
+    await click('[data-action=nav][data-v=conn]'); await sleep(700);
+    await js("document.querySelector('[data-action=chg-toggle][aria-expanded=false]')?.click()");
+    await sleep(450); await click('[data-action=chg-open]'); await sleep(800);
+    await js("document.querySelector('#sec-chg').scrollIntoView({ block: 'start' })");
+    await sleep(600);
+  }],
   ['relay', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(800); await click('[data-action=dev-card-toggle][data-dev=win]'); await sleep(500); await click('[data-action=dev-panel][data-dev=win]'); await sleep(500); await js("document.querySelector('.devpanel').closest('.dcard').scrollIntoView({ block: 'start' })"); await sleep(600); }],
+  ...['bars', 'aurora', 'pixel', 'off'].map(light => ['notch-' + light, async () => {
+    await click('#settings'); await sleep(500);
+    await click('[data-action=set-cat][data-cat=look]'); await sleep(250);
+    await click('[data-action=set-tab][data-tab=notch]'); await sleep(300);
+    await click(`[data-action=set][data-k=light][data-v=${light}]`);
+    await sleep(300);
+    await click('[data-action=nav][data-v=stage]'); await sleep(650);
+  }, 'hud']),
   ['notch-overview', async () => { await js("document.querySelector('.hud-top').dispatchEvent(new MouseEvent('mouseenter'))"); await sleep(1200); }, 'hud'],
   ['notch-approve', async () => { await click('#ear-r .need'); await sleep(1200); }, 'hud'],
   ['notch-compose', async () => { await notchDemo('compose'); }, 'hud'],
@@ -103,14 +137,14 @@ const steps = [
 const only = args[2]?.split(',');
 for (const [name, run, clip] of steps) {
   if (only && !only.includes(name)) continue;
-  await fresh();
+  await fresh(name);
   try { await run(); await shot(name, clip); } catch (e) { failed=true; console.log('失败', name, e.message); }
 }
 ws.close();
 } finally {
-  if (edge.exitCode === null && !edge.signalCode) {
-    const closed = new Promise(resolve=>edge.once('close',resolve));
-    edge.kill(); await closed;
+  if (child.exitCode === null && !child.signalCode) {
+    const closed = new Promise(resolve=>child.once('close',resolve));
+    child.kill(); await closed;
   }
   rmSync(prof,{recursive:true,force:true,maxRetries:3});
 }

@@ -30,7 +30,7 @@ mac/scripts/build-dmg.sh
 python3 tools/serve.py 5190
 ```
 
-再用浏览器打开它打印的地址（`http://127.0.0.1:5190`）。页面读不到应用，会进入演示模式：用示例数据，页面里画一个假的菜单栏和刘海，侧栏底下标"演示"。本机装了 magpie 时，额度会读真的。直接双击 `web/index.html`（`file://`）不再能用。想不开 Mac 应用看真数据那一套的界面，可以用 `node tools/fake-hub.mjs 47421`，它是一个假的本机服务（数据是编的），见 [web/README.md](../web/README.md)。
+再用浏览器打开它打印的地址（`http://127.0.0.1:5190`）。页面读不到应用，会进入演示模式：用示例数据，页面里画一个假的菜单栏和刘海，侧栏底下标"演示"。示例中的订阅额度来自模拟数据，演示服务不读取本机 Magpie。直接双击 `web/index.html`（`file://`）不再能用。想不开 Mac 应用看真数据那一套的界面，可以用 `node tools/fake-hub.mjs 47421`，它是一个假的本机服务（数据是编的），见 [web/README.md](../web/README.md)。
 
 开发时也可以不打包，直接跑：
 
@@ -70,7 +70,7 @@ mac/scripts/build-app.sh && PIGEON_TEST_APP="$PWD/build/Pigeon.app" node --test 
 
 ### README 的截图
 
-README 和使用说明里的图都在 `docs/images/`，是演示页（上面的 `tools/serve.py`）用示例数据截的。打开 `http://127.0.0.1:5189/?workspace=1` 可直接拍摄协作示例，追加 `&lang=en` 切换到英文。简体界面截的叫 `stage.png` 这样，给 `README.en.md` 用的英文界面截的叫 `stage.en.png`。界面改了以后重截：
+README 和使用说明里的图都在 `docs/images/`，是演示页（上面的 `tools/serve.py`）用示例数据截的。打开 `http://127.0.0.1:5189/?workspace=1` 预览完整工作区，追加 `&example=export` 只看 CSV 实现与复查。追加 `&lang=en` 切换到英文。简体界面截的叫 `stage.png` 这样，给 `README.en.md` 用的英文界面截的叫 `stage.en.png`。界面改了以后重截：
 
 ```bash
 python3 tools/serve.py 5189
@@ -84,7 +84,7 @@ node tools/shots.mjs http://localhost:5189/
 node tools/shots.mjs http://localhost:5189/ docs/images stage,channels,rules,connect,usage,changes,notch-overview,notch-approve,notch-compose --lang=en
 ```
 
-`tools/shots.mjs` 用无界面的 Microsoft Edge 打开演示页、点几下、存成 PNG（窗口截图缩到 1600 宽），默认写进 `docs/images/`；第三个参数能只截其中几张，比如 `node tools/shots.mjs http://localhost:5189/ docs/images stage,rules`；`--lang=en`（或 `zh-Hant`）让演示页以为系统是这种语言，文件名后面带上语言。`relay` 只用在中文的使用说明里，英文不用截。布局菜单可在指挥台打开“布局”后单独截图，保存为 `layout.png`。提交前检查图片中的文字、裁切和隐私信息。
+`tools/shots.mjs` 默认用无界面的 Microsoft Edge（可用 `PIGEON_SHOTS_BROWSER` 指向已安装的 Chromium 或 Headless Shell 可执行文件） 打开演示页、点几下、存成 PNG（窗口截图缩到 1600 宽），默认写进 `docs/images/`；第三个参数能只截其中几张，比如 `node tools/shots.mjs http://localhost:5189/ docs/images stage,rules`；`--lang=en`（或 `zh-Hant`）让演示页以为系统是这种语言，文件名后面带上语言。`relay` 只用在中文的使用说明里，英文不用截。`layout` 截取布局菜单，`notch-bars,notch-aurora,notch-pixel,notch-off` 生成两份 README 共用的四种灯效图。提交前检查图片中的文字、裁切和隐私信息。
 
 预览服务只提供公开素材和示例数据。运行 `node tools/preview.mjs` 可打包离线单文件，`node --test tools/preview.test.mjs` 验证资源和模块。截图仍需检查敏感信息，不把本机环境证据放进仓库。
 

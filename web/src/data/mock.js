@@ -8,7 +8,7 @@
 import { t } from '../i18n.js';
 
 // 示例里的字（对话标题、任务内容、回信……）也跟着界面语言走，取自词表的 sample.*；换语言时 main.js 用新语言再建一份，把没动过的字换掉
-export function createMock(now = Date.now(), { fresh = false, workspace = false } = {}) {
+export function createMock(now = Date.now(), { fresh = false, workspace = false, example = false } = {}) {
   const home = 'mac';
 
   // 设备。link：别的电脑是怎么连上的。codex = 用 Codex 应用自带的远程，ssh = 经 SSH，magpie = 经 magpie（两台都装 magpie，经它的 MCP 路由交给那台的 Pigeon 小助手）
@@ -22,13 +22,13 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false 
   const CONN = {
     mac: [
       { a: 'claude', how: ['plugin', 'hook'], out: 'yes', inn: 'part', on: true, model: 'Opus 5.5', think: 'high' },
-      { a: 'codex', how: ['mcp', 'hook'], out: 'yes', inn: 'yes', on: true, model: 'GPT-5.5', think: 'medium' },
+      { a: 'codex', how: ['mcp', 'hook'], out: 'yes', inn: 'yes', on: true, model: 'GPT-6.2-Sol', think: 'medium' },
       { a: 'cursor', how: ['mcp'], out: 'yes', inn: 'nope', on: true, model: '', think: '' },
       { a: 'dsh', how: ['plugin', 'ui'], out: 'part', inn: 'part', on: true, model: 'DeepSeek V4 Pro', think: 'high' },
       { a: 'antigravity', how: ['agentapi', 'mcp'], out: 'yes', inn: 'yes', on: true, model: 'gemini-4-neon', think: 'high' },
     ],
     win: [
-      { a: 'codex', role: 'gate', how: ['inapp'], out: 'nope', inn: 'yes', on: true, model: 'GPT-5.5', think: 'high' },
+      { a: 'codex', role: 'gate', how: ['inapp'], out: 'nope', inn: 'yes', on: true, model: 'GPT-6.2-Sol', think: 'high' },
       { a: 'claude', role: 'via', how: ['viacodex'], out: 'nope', inn: 'part', on: true, model: 'Sonnet 5.5', think: 'medium' },
       { a: 'cursor', role: 'via', how: ['viacodex'], out: 'nope', inn: 'nope', on: true, model: '', think: '' },
     ],
@@ -45,13 +45,15 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false 
     'codex@win': { plan: 'ChatGPT Plus', left: 16, win: t('sample.sub.win'), reset: t('sample.sub.reset4'), more: t('sample.sub.more3') },
   };
   // 新加的 agent 默认用什么模型、思考强度
-  const DEF_MODEL = { claude: ['Sonnet 5.5', 'medium'], codex: ['GPT-5.5', 'medium'], cursor: ['Composer 2', ''], dsh: ['DeepSeek V4 Flash', 'low'], antigravity: ['gemini-4-neon', 'high'] };
-  // 发起对话时能选的模型，和每个模型分哪几档思考强度（空的不分）
+  const DEF_MODEL = { claude: ['Sonnet 5.5', 'medium'], codex: ['GPT-6.2-Sol', 'medium'], cursor: ['Composer 2', ''], dsh: ['DeepSeek V4.1 Flash', 'low'], antigravity: ['gemini-4-neon', 'high'] };
+  // 演示模型以本机客户端公布的名称和思考档位为准。新开对话和单次派活共用同一份 Codex 示例。
+  const codexEfforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  const CODEXM = ['GPT-6.2-Sol', 'GPT-6.2-Astra'].map(name => ({ slug: name.toLowerCase(), name, efforts: [...codexEfforts] }));
   const MODELS = {
     claude: [['Opus 5.5', 'low medium high xhigh'], ['Sonnet 5.5', 'low medium high xhigh'], ['Haiku 5.5', 'low medium high']],
-    codex: [['GPT-5.5', 'low medium high xhigh'], ['GPT-5.5 mini', 'low medium high']],
-    cursor: [['Composer 2', ''], ['Sonnet 5.5', 'low medium high'], ['GPT-5.5', 'low medium high']],
-    dsh: [['DeepSeek V4 Pro', 'low high'], ['DeepSeek V4 Flash', 'low high']],
+    codex: CODEXM.map(m => [m.name, m.efforts.join(' ')]),
+    cursor: [['Composer 2', ''], ['Sonnet 5.5', 'low medium high'], ['GPT-6.2-Sol', 'low medium high']],
+    dsh: [['DeepSeek V4 Pro', 'low high'], ['DeepSeek V4.1 Flash', 'low high']],
     antigravity: [['gemini-4-neon', 'low medium high xhigh', 'Gemini 4 Neon'], ['gemini-4-hydrogen', 'low medium high xhigh', 'Gemini 4 Hydrogen'], ['gemini-4-carbon', 'low medium high', 'Gemini 4 Carbon'], ['claude-opus-5-5', 'low medium high', 'Claude Opus 5.5']],
   };
 
@@ -59,19 +61,19 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false 
   // via 表示这个对话要经那台设备上的 Codex 带起；parent 是它从哪个对话拆出来的；cwd 是它的项目目录，频道按目录名把对话归成一个项目（子对话跟着父对话）
   const S = [
     { id: 's1', cwd: '/Users/demo/Code/pigeon', agent: 'claude', dev: 'mac', title: t('sample.s.s1.title'), state: 'run', activity: 'delegating', model: 'Opus 5.5', think: 'high', note: t('sample.s.s1.note') },
-    { id: 's2', cwd: '/Users/demo/Code/pigeon', agent: 'codex', dev: 'mac', title: t('sample.s.s2.title'), state: 'run', activity: 'typing', model: 'GPT-5.5', think: 'medium', note: t('sample.s.s2.note') },
-    { id: 's3', cwd: '/Users/demo/Code/pigeon', agent: 'codex', dev: 'mac', title: t('sample.s.s3.title'), state: 'done', model: 'GPT-5.5', think: 'high', note: t('sample.s.s3.note') },
+    { id: 's2', cwd: '/Users/demo/Code/pigeon', agent: 'codex', dev: 'mac', title: t('sample.s.s2.title'), state: 'run', activity: 'typing', model: 'GPT-6.2-Sol', think: 'medium', note: t('sample.s.s2.note') },
+    { id: 's3', cwd: '/Users/demo/Code/pigeon', agent: 'codex', dev: 'mac', title: t('sample.s.s3.title'), state: 'done', model: 'GPT-6.2-Sol', think: 'high', note: t('sample.s.s3.note') },
     { id: 's4', cwd: '/Users/demo/Code/pigeon', agent: 'cursor', dev: 'mac', title: t('sample.s.s4.title'), state: 'run', activity: 'typing', model: 'Composer 2', think: '', note: t('sample.s.s4.note') },
-    { id: 's5', cwd: '/Users/demo/Code/site', agent: 'dsh', dev: 'mac', title: t('sample.s.s5.title'), state: 'run', activity: 'building', model: 'DeepSeek V4 Flash', think: 'low', note: t('sample.s.s5.note') },
-    { id: 's6', cwd: 'F:\\Code\\pigeon', agent: 'codex', dev: 'win', title: t('sample.s.s6.title'), state: 'run', activity: 'building', model: 'GPT-5.5', think: 'high', note: t('sample.s.s6.note') },
-    { id: 's7', cwd: 'F:\\Code\\pigeon', agent: 'codex', dev: 'win', title: t('sample.s.s7.title'), state: 'idle', model: 'GPT-5.5', think: 'low', note: t('sample.s.s7.note') },
+    { id: 's5', cwd: '/Users/demo/Code/site', agent: 'dsh', dev: 'mac', title: t('sample.s.s5.title'), state: 'run', activity: 'building', model: 'DeepSeek V4.1 Flash', think: 'low', note: t('sample.s.s5.note') },
+    { id: 's6', cwd: 'F:\\Code\\pigeon', agent: 'codex', dev: 'win', title: t('sample.s.s6.title'), state: 'run', activity: 'building', model: 'GPT-6.2-Sol', think: 'high', note: t('sample.s.s6.note') },
+    { id: 's7', cwd: 'F:\\Code\\pigeon', agent: 'codex', dev: 'win', title: t('sample.s.s7.title'), state: 'idle', model: 'GPT-6.2-Sol', think: 'low', note: t('sample.s.s7.note') },
     { id: 's8', cwd: 'F:\\Code\\pigeon', agent: 'claude', dev: 'win', via: 'codex', title: t('sample.s.s8.title'), state: 'wait', activity: 'waiting', model: 'Sonnet 5.5', think: 'medium', note: t('sample.s.s8.note') },
     { id: 's9', cwd: 'F:\\Code\\pigeon-installer', agent: 'cursor', dev: 'win', via: 'codex', title: t('sample.s.s9.title'), state: 'error', error: t('sample.s.s9.error'), model: 'Composer 2', think: '', note: t('sample.s.s9.note') },
     { id: 's-agy-timeline', cwd: '/Users/demo/Code/pigeon', agent: 'antigravity', dev: 'mac', title: t('sample.timeline.redraw'), state: 'done', model: 'gemini-4-neon', think: 'high' },
-    { id: 's-dsh-timeline', cwd: '/Users/demo/Code/pigeon', agent: 'dsh', dev: 'mac', title: t('sample.timeline.failed'), state: 'idle', model: 'DeepSeek V4 Flash', think: 'low' },
+    { id: 's-dsh-timeline', cwd: '/Users/demo/Code/pigeon', agent: 'dsh', dev: 'mac', title: t('sample.timeline.failed'), state: 'idle', model: 'DeepSeek V4.1 Flash', think: 'low' },
     { id: 's1a', agent: 'claude', dev: 'mac', parent: 's1', title: t('sample.s.s1a.title'), state: 'run', activity: 'reading', model: 'Haiku 5.5', think: 'low', note: t('sample.s.s1a.note') },
-    { id: 's6a', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6a.title'), state: 'run', activity: 'testing', model: 'GPT-5.5 mini', think: 'low', note: t('sample.s.s6a.note') },
-    { id: 's6b', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6b.title'), state: 'done', model: 'GPT-5.5 mini', think: 'low', note: t('sample.s.s6b.note') },
+    { id: 's6a', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6a.title'), state: 'run', activity: 'testing', model: 'GPT-6.2-Astra', think: 'low', note: t('sample.s.s6a.note') },
+    { id: 's6b', agent: 'codex', dev: 'win', parent: 's6', title: t('sample.s.s6b.title'), state: 'done', model: 'GPT-6.2-Astra', think: 'low', note: t('sample.s.s6b.note') },
   ];
   // 生图产出的示例路径：复制进项目的放在项目的 .local/generated，Pigeon 自己留的在数据目录的 outputs/<任务编号>
   const PROJ = '/Users/demo/Code/pigeon/.local/generated', BOX = '/Users/demo/.config/pigeon/outputs';
@@ -187,21 +189,19 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false 
   // 中继站（接入页远程设备的设置里看）：共用的那条上下文已经很大，另有一条归档了的旧的
   const hrsAgo = h => Date.now() - h * 3600000;
   const RELAY = { shared: 'rl-1', byHost: {}, warnAt: 150000, relays: [
-    { id: 'rl-1', title: t('sample.relay.rl1.title'), model: 'GPT-5.5', effort: 'xhigh', context: 262000, window: 400000, tokensUsed: 39800000, updated: hrsAgo(2), shared: true, hosts: [], archived: false, missing: false },
-    { id: 'rl-2', title: t('sample.relay.rl2.title'), model: 'GPT-5.5 mini', effort: 'low', context: 18000, window: 400000, tokensUsed: 260000, updated: hrsAgo(30), shared: false, hosts: [], archived: false, missing: false },
-    { id: 'rl-0', title: t('sample.relay.rl0.title'), model: 'GPT-5.5', effort: 'high', context: 410000, window: 400000, tokensUsed: 61000000, updated: hrsAgo(240), shared: false, hosts: [], archived: true, missing: false },
+    { id: 'rl-1', title: t('sample.relay.rl1.title'), model: 'GPT-6.2-Sol', effort: 'xhigh', context: 262000, window: 400000, tokensUsed: 39800000, updated: hrsAgo(2), shared: true, hosts: [], archived: false, missing: false },
+    { id: 'rl-2', title: t('sample.relay.rl2.title'), model: 'GPT-6.2-Astra', effort: 'low', context: 18000, window: 400000, tokensUsed: 260000, updated: hrsAgo(30), shared: false, hosts: [], archived: false, missing: false },
+    { id: 'rl-0', title: t('sample.relay.rl0.title'), model: 'GPT-6.2-Sol', effort: 'high', context: 410000, window: 400000, tokensUsed: 61000000, updated: hrsAgo(240), shared: false, hosts: [], archived: true, missing: false },
   ] };
   // 用量（契约里的 GET /api/usage）：今天和近 7 天，按 agent 记 token，model 是它最近用的那个
   const USAGE = { day: '2026-11-13', agents: {
     claude: { model: 'claude-opus-5-5', today: { input: 3100, output: 182000, cacheRead: 21400000, cacheWrite: 640000, messages: 164 }, week: { input: 15800, output: 912000, cacheRead: 98200000, cacheWrite: 3010000, messages: 811 } },
     subagent: { model: 'claude-haiku-5-5', today: { input: 900, output: 26000, cacheRead: 2100000, cacheWrite: 90000, messages: 38 }, week: { input: 4200, output: 141000, cacheRead: 11600000, cacheWrite: 430000, messages: 205 } },
-    codex: { model: 'gpt-5.5', today: { input: 2240000, output: 61000, cacheRead: 9800000, cacheWrite: 0, messages: 21 }, week: { input: 9100000, output: 288000, cacheRead: 47300000, cacheWrite: 0, messages: 96 } },
+    codex: { model: 'gpt-6.2-sol', today: { input: 2240000, output: 61000, cacheRead: 9800000, cacheWrite: 0, messages: 21 }, week: { input: 9100000, output: 288000, cacheRead: 47300000, cacheWrite: 0, messages: 96 } },
   } };
   // 接入页 agent 卡片里的开关：Codex 的回调、统一 MCP 装没装
   const HOOKS = { installed: true, working: true, detail: t('sample.hooks.detail') };
   const MCP = { nodeOk: true, wrapper: '~/.config/pigeon/pigeon-mcp', clients: { codex: { installed: true }, antigravity: { installed: true }, cursor: { installed: true } } };
-  // 经 pigeon run 交给 Codex 的活能选的模型
-  const CODEXM = [{ slug: 'gpt-5.5', name: 'GPT-5.5', efforts: ['low', 'medium', 'high', 'xhigh'] }, { slug: 'gpt-5.5-mini', name: 'GPT-5.5 mini', efforts: ['low', 'medium', 'high'] }];
   // 自己填的模型名：那台电脑上自定义的模型
   const CUSTOMM = { 'codex@win': ['local/qwen3-coder'] };
 
@@ -215,6 +215,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false 
   };
 
   const all = { mode: 'demo', home, DEV, CONN, lead, SUB, DEF_MODEL, MODELS, S, T, RULES, LOW: 20, RULES2, Q, NOTES, FOUND, MP_FOUND, MAGPIE, PLAN, DEMO, RELAY, CUSTOMM, USAGE, HOOKS, MCP, CODEXM, SETUP };
+  if (workspace && !fresh && example) return exportExample(all);
   if (workspace && !fresh) {
     // 宽窄窗口下预览两位指挥和仅接收文本的客户端，不改变原来的演示与全新安装。
     S.push({ id: 's-mini', dev: home, agent: 'minimax', title: t('sample.grid.title'), cwd: '/Users/demo/Code/pigeon',
@@ -226,9 +227,9 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false 
     all.USAGE.agents.antigravity = { today: { totalTokens: 148000 }, week: { totalTokens: 1324000 } };
     // 同一件工作里，一支已交回、一支仍在做。只根据明确的 parent_id 画分支。
     S.push({ id:'s-brief', dev:home, agent:'codex', cwd:'/Users/demo/Code/pigeon',
-      title:t('sample.flow.brief'), state:'run', model:'GPT-5.5', think:'medium', activity:'delegating', note:t('sample.flow.collect') });
+      title:t('sample.flow.brief'), state:'run', model:'GPT-6.2-Sol', think:'medium', activity:'delegating', note:t('sample.flow.collect') });
     S.push({ id:'s-brief-review', dev:home, agent:'dsh', cwd:'/Users/demo/Code/pigeon',
-      title:t('sample.flow.review'), state:'done', model:'DeepSeek V4 Flash', note:t('sample.flow.result') });
+      title:t('sample.flow.review'), state:'done', model:'DeepSeek V4.1 Flash', note:t('sample.flow.result') });
     S.push({ id:'s-visual', dev:home, agent:'antigravity', cwd:'/Users/demo/Code/pigeon',
       title:t('sample.flow.visual'), state:'run', model:'gemini-4-neon', think:'medium', activity:'reading', note:t('sample.flow.visualDoing') });
     T.unshift(
@@ -236,12 +237,38 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false 
       { id:'t-brief-visual', parent_id:'t-brief', time:'10:42', from:'s-brief', to:'s-visual', kind:t('common.assign'), title:t('sample.flow.visual'), state:'flying', dur:'0:45', doing:t('sample.flow.visualDoing') },
       { id:'t-brief', time:'10:41', from:'s1', to:'s-brief', kind:t('common.assign'), title:t('sample.flow.brief'), state:'delivered', dur:'1:20', doing:t('sample.flow.collect') });
     all.leads = [{ agent: 'claude', dev: home }, { agent: 'codex', dev: home }];
-    all.settings = { palette: 'pigeon', theme: 'light', lang: 'zh-Hans' };
+    all.settings = { palette: 'classic', theme: 'light', lang: 'zh-Hans' };
   }
   return fresh ? freshOf(all) : all;
 }
 
 // 全新安装：只留这台 Mac 上的 Claude Code 和 Codex，规则只留交给它俩的，别的都是空的
+// README 的小项目只展示一次实现和一次只读复查。保留完整工作区用于压力测试和其他页面。
+function exportExample(all) {
+  const session = (agent, title, state, activity, note) => {
+    const { model, think } = all.CONN.mac.find(c => c.a === agent);
+    return { id: 'export-' + agent, cwd: '/Users/demo/Code/ledger', dev: all.home, agent,
+      title, state, activity, model, think, note };
+  };
+  const plan = t('sample.export.plan'), code = t('sample.export.code'), review = t('sample.export.review');
+  const result = t('sample.export.result'), reply = t('sample.export.reply');
+  const S = [session('claude', plan, 'run', 'reading', t('sample.export.check')),
+    session('codex', code, 'done', '', result), session('antigravity', review, 'done', '', reply)];
+  const task = { kind: t('common.assign'), chain: 'csv', state: 'home' };
+  const T = [
+    { ...task, id: 'csv-review', parent_id: 'csv', time: '10:40', from: S[1].id, to: S[2].id,
+      title: review, body: t('sample.export.request'), dur: '0:34', reply },
+    { ...task, id: 'csv', time: '10:38', from: S[0].id, to: S[1].id, title: code,
+      body: t('sample.export.brief'), dur: '3:12', reply: result,
+      changes: { state: 'ok', concurrent: [], truncated: false, files: [
+        { path: 'src/export.ts', kind: 'modified' }, { path: 'tests/export.test.ts', kind: 'added' },
+      ] } },
+  ];
+  const mac = all.CONN.mac.filter(c => S.some(s => s.agent === c.a));
+  return { ...all, DEV: { mac: all.DEV.mac }, CONN: { mac }, S, T, Q: [], NOTES: {},
+    settings: { palette: 'classic', theme: 'light', lang: 'zh-Hans', stageLayout: 'top', stageIcon: 80 } };
+}
+
 function freshOf(all) {
   const home = all.home, here = a => all.CONN[home].find(c => c.a === a);
   const CONN = { [home]: [{ ...here('claude'), how: ['plugin'] }, { ...here('codex'), how: ['codexapp'], out: 'nope' }] };

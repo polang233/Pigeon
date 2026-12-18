@@ -53,8 +53,9 @@ if (chrome) {
 const fresh = !live && new URLSearchParams(location.search).get('fresh') === '1';
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
 const workspace = !live && !fresh && new URLSearchParams(location.search).get('workspace') === '1';
+const example = workspace && new URLSearchParams(location.search).get('example') === 'export';
 const demoLang = workspace && new URLSearchParams(location.search).get('lang');
-const P = workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
+const P = example ? 'pigeon-export' : workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
 const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp`, stageWidth: `${P}-stage-width` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };
@@ -68,10 +69,10 @@ if (live) {
   // 示例数据里的字跟着界面语言：先按存下的设置和浏览器的语言定好语言再建
   setLang(pickLang(load(KEY.settings)?.lang, navigator.languages));
   if (['zh-Hans','zh-Hant','en'].includes(demoLang)) setLang(demoLang);
-  data = createMock(Date.now(), { fresh, workspace });
+  data = createMock(Date.now(), { fresh, workspace, example });
 }
 // 演示：和 data 同一种语言的一份原样，换语言时拿来比哪些示例字没被动过（动过的照留）
-let sample = live ? null : createMock(Date.now(), { fresh, workspace });
+let sample = live ? null : createMock(Date.now(), { fresh, workspace, example });
 // 把 cur 里还和 old 一样的字换成 fresh 里的：对象按键、有 id 的数组按 id、别的数组按位置
 function relabel(cur, old, fresh) {
   if (typeof old === 'string') return cur === old && typeof fresh === 'string' ? fresh : cur;
@@ -95,7 +96,7 @@ if (['zh-Hans','zh-Hant','en'].includes(demoLang)) saved.settings = { ...saved.s
 saved.stageWidth = load(KEY.stageWidth);
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;
-if (workspace) {
+if (workspace && !example) {
   // 只在独立演示中打开三种接收端，便于同时查看双向指挥和单轮文本派发。
   store.addAgent({ agent: 'minimax' });
   store.addAgent({ agent: 'claude', places: ['cli'] });
@@ -121,7 +122,7 @@ function applyLang() {
   if (!setLang(pickLang(st.settings.lang, sysLangs))) return;
   applyStatic();
   if (sample) {
-    try { const next = createMock(Date.now(), { fresh, workspace }); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], next[k]); sample = next; }
+    try { const next = createMock(Date.now(), { fresh, workspace, example }); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], next[k]); sample = next; }
     catch (e) { console.error('示例数据没换成新语言', e); }
   }
   store.relang?.();
