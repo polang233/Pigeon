@@ -190,3 +190,37 @@
 }
 #chan .co-new-model:hover { background:var(--sel); color:var(--accent); }
 #chan .co-new-model svg { width:12px; height:12px; }
+
+/* 卡片中的资料按需展开。确认操作与错误提示始终在折叠区外。 */
+#chan .mdetail { background:var(--card); padding:4px 12px 9px; gap:3px 10px; }
+#chan .mdetail:empty { display:none; }
+#chan .mdetail > .msg-section { grid-column:1 / -1; min-width:0; }
+#chan .msg-section + .msg-section { border-top:1px solid var(--line); }
+#chan .msg-toggle { display:flex; border:0; background:transparent; cursor:pointer; font-family:inherit; align-items:center; width:100%; padding:9px 0; gap:12px; text-align:left; font-size:12px; color:var(--mut); }
+#chan .msg-toggle b { min-width:86px; flex:none; color:var(--text); font-weight:550; }
+#chan .msg-toggle .ell { flex:1; min-width:0; }
+#chan .msg-toggle-end { display:inline-flex; flex:none; align-items:center; gap:4px; font-size:11.5px; color:var(--accent); }
+#chan .msg-toggle-end svg { width:13px; height:13px; transition:transform .15s; }
+#chan .msg-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
+#chan .msg-toggle:hover { background:var(--sel); border-radius:5px; }
+#chan .msg-toggle:hover b { color:var(--accent); }
+#chan .msg-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:4px; }
+#chan .msg-section-body { padding:0 0 8px; overflow-wrap:anywhere; max-height:min(44vh,370px); overflow:auto; }
+#chan .msg-section-body h4 { font-size:12px; margin:6px 0; }
+#chan .msg-section-body > :is(.trail,.md) { margin:0; max-height:none; }
+#chan .msg-section-body .task-changes { font-size:12px; }
+#chan .mdetail > :is(.task-review,.task-changes) { padding:5px 0; }
+#chan .mdetail > h4 { padding-top:7px; }
+#chan .mdetail > .note { grid-column:1/-1; }
+#chan .rbody.fold { max-height:4.65em; line-height:1.55; }
+#chan .rbody.fold::after { height:1.15em; }
+#chan .rbody:not(.fold) { max-height:52vh; overflow:auto; }
+#chan .co-uncertain { display:flex; flex-wrap:wrap; gap:6px; align-items:center; color:var(--wait); font-size:12px; }
+@container card (max-width: 430px) {
+  #chan .msg-toggle { display:grid; grid-template-columns:1fr auto; gap:4px; }
+  #chan .msg-toggle .ell { grid-column:1/-1; grid-row:2; }
+  #chan .msg-toggle[aria-expanded=true] .ell { display:none; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #chan .msg-section-body { animation:pageInDown .15s var(--ease); }
+}

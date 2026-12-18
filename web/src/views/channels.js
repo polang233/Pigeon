@@ -10,6 +10,7 @@ import { html, raw, fill } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon, brand } from '../icons.js';
 import { $, part, patch, mpart, reduce } from '../dom.js';
+import { sectionHTML, followBottom } from './channel-details.js';
 import { mdPreview } from '../core/md.js';
 import { AG, LIVE, isAcp } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, leadsOf, canTake } from '../core/names.js';
@@ -24,10 +25,9 @@ import { toast, after } from './toast.js';
 
 let store, st, ui, root = null, unTasks = null, CH = [], cur = null;
 const opened = new Set(); // 消息流里展开了详情的任务
-const trailAll = new Set(); // 过程看全部的（默认只看最后几步）
+const expandedSections = new Set(); // 每一件任务独立记住打开的区块
 const replyFull = new Set(); // 回信展开了全文的（太长的默认收着）
 let nowPin = false; // 点击或键盘明确展开，选定任务后即使鼠标仍在面板上也能收起。
-const TRAIL_TAIL = 6;
 let poll = null;
 // 正在发的频道 → 停止等待：双击、按住 ⌘↩ 不会再发一次；“交给”也改不了（结果要和点发出那一刻的对上）。只锁正在发的那个频道
 const sending = new Map();
@@ -265,7 +265,7 @@ const hasTrail = t => !(t.state === 'asking' || (t.state === 'refused' && !t.end
 const STEP_IC = { tool: '›', say: '“', think: '…' };
 // 过程不求细：一步一行，长的截断，悬停看全的
 function stepHTML(x) {
-  return html`<li class="tstep k-${x.k} s-${x.s}"><i class="sic" aria-hidden="true">${x.s === 'run' ? '' : STEP_IC[x.k] || '›'}</i><span class="stx" ${x.text.length > 60 ? raw('tabindex="0"') : ''} data-tip="${x.text.length > 60 ? x.text.slice(0, 400) : ''}">${x.text.replace(/\s+/g, ' ')}</span>${x.out ? html`<small class="sout">${x.out}</small>` : ''}</li>`;
+  return html`<li class="tstep k-${x.k} s-${x.s}"><i class="sic" aria-hidden="true">${x.s === 'run' ? '' : STEP_IC[x.k] || '›'}</i><span class="stx" ${x.text.length > 60 ? raw('tabindex="0"') : ''} data-tip="${x.text.length > 60 ? x.text.slice(0, 400) : ''}">${x.k === 'say' ? mdPreview(x.text,400) : x.text.replace(/\s+/g, ' ')}</span>${x.out ? html`<small class="sout">${x.out}</small>` : ''}</li>`;
 }
 // 卡片上的进度条：一条彩条看出走到哪一段（放行、排队、在做、交回），在做那段一步一小格，旁边一行写现在怎样
 const TRACK = lazy([['asking', tk('queue.btn.release')], ['queued', tk('task.queued')], ['run', tk('chan.phase.run')], ['home', tk('chan.track.return')]]);
@@ -299,20 +299,35 @@ function trackHTML(task, x) {
   const label = segs.map(([, phase], i) => cls(i) ? t('chan.track.phaseStatus', { phase, status: TRACK_WORD[cls(i)] }) : phase).join(t('common.sep'));
   return html`<div class="mtrack ${live && !task.paused ? 'live' : ''} ${task.paused ? 'paused' : ''} ${badAt ? 'bad' : ''} ${task.state === 'stopped' ? 'stopped' : ''}"><span class="tbar" role="img" aria-label="${label}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
 }
-// 详情里的“过程”：默认最后几步，可以看全部
-function trailBody(task) {
+const sectionFor = task => (...args) => sectionHTML(expandedSections, task.id, ...args);
+function trailBody(task, section) {
   if (!hasTrail(task)) return '';
-  const T = (st.TRAIL || {})[task.id], live = LIVE.includes(task.state);
-  const steps = T?.steps || [], n = T ? T.total || steps.length : 0;
-  const all = trailAll.has(task.id), from = all ? 0 : Math.max(0, steps.length - TRAIL_TAIL), hidden = from + (n - steps.length);
-  const body = !T || (T.busy && !steps.length) ? html`<p class="mut">${t('data.loading')}</p>`
-    : T.err && !steps.length ? html`<p class="note">${T.err}</p>`
-    : !steps.length ? html`<p class="mut">${T.note || (live ? t('chan.trail.notStarted') : t('chan.trail.noRecord'))}</p>`
-    : html`<ol class="tsteps">${steps.slice(from).map(stepHTML)}</ol>${hidden > 0 ? html`<button type="button" class="linkbtn more" data-action="trail-all" data-id="${task.id}">${t('chan.trail.showAll', { n: hidden })}</button>` : ''}${T.note ? html`<p class="mut">${T.note}</p>` : ''}`;
-  const heading = n
-    ? fill(t('chan.trail.heading', { n }), { countStart: html`<span class="num">`, countEnd: html`</span>` })
-    : t('chan.trail');
-  return html`<h4>${heading}</h4><div class="trail ${live ? 'live' : ''}" id="tr-${task.id}">${body}</div>`;
+  const T = st.TRAIL?.[task.id], live = LIVE.includes(task.state);
+  const steps = T?.steps || [], n = T?.total || steps.length;
+  const fallback = task.steps || [];
+  if (!n && !fallback.length) {
+    const tip = T?.err || T?.note || (!T || T.busy ? t('data.loading') : live ? t('chan.trail.notStarted') : '');
+    return tip ? html`<h4>${t('chan.trail')}</h4><span class="mut ell">${tip}</span>` : '';
+  }
+  const heading = fill(t('chan.trail.heading'), { n:n || fallback.length, countStart:html`<span class="num">`, countEnd:html`</span>` });
+  const last = steps.at(-1) || fallback.at(-1);
+  return section('trail',heading,last?.text,()=>html`<div class="trail ${live ? 'live' : ''}" id="tr-${task.id}">
+    ${steps.length ? html`<ol class="tsteps">${steps.map(stepHTML)}</ol>` : lastStepsHTML(task)}
+    ${n > steps.length ? html`<p class="mut">${t('chan.trail.partial',{n:steps.length})}</p>` : ''}
+    ${T?.note ? html`<p class="mut">${T.note}</p>` : ''}</div>`);
+}
+
+function messageDetails(task, showReply) {
+  const section = sectionFor(task), asking = task.state === 'asking';
+  const info = task.why || task.ctx;
+  const why = info ? section('context', t('chan.handoff'),task.why?.reason || t('tasks.ctx.title'),
+    () => html`${whyHTML(task)}${ctxHTML(task)}`) : '';
+  return html`<div class="mdetail">
+    ${task.error && ['refused','lost','failed','stopped'].includes(task.state) ? html`<p class="note">${task.error}</p>` : ''}
+    ${trailBody(task,section)}
+    ${asking ? '' : fullHTML(task,{reply:showReply, section})}
+    ${why}${taskResultHTML(task,{compact:true,section})}
+  </div>`;
 }
 
 /* ---------- 左边：消息流。一件派活一张卡片：谁交给谁、要做什么、过程、回信 ---------- */
@@ -324,7 +339,7 @@ const devTag = s => s.dev !== st.home ? html`<span class="badge">${devIc(st, s.d
 const PILL = { asking: 'wait', queued: 'queue', flying: 'run', delivered: 'run', home: 'ok', refused: 'bad', lost: 'bad', failed: 'bad', stopped: 'stop' };
 const pill = t => html`<span class="spill p-${PILL[t.state] || 'queue'}">${taskSt(t)}</span>`;
 // 回信太长时收着，点了才看全的
-const LONG = 600; // 大致宽度：汉字算 2、其余算 1；约 6 行多，超过 9em 才折
+const LONG = 210; // 短回信直接读，长回信先给摘要。
 const wide = s => { let n = 0; for (const c of String(s)) n += c.charCodeAt(0) > 0x2e7f ? 2 : 1; return n; };
 function replyBlock(task, s, text, own) {
   const F = fullOf(task.id), whole = own ? F?.body || F?.answer : F?.answer;
@@ -332,10 +347,10 @@ function replyBlock(task, s, text, own) {
   const preview = !whole && st.mode === 'live';
   const cut = preview && !own;
   if (preview) text = mdPreview(text);
-  const key = own ? task.id : `${task.id}:r`, long = wide(text) > LONG || String(text).split('\n').length > 6, full = replyFull.has(key);
+  const key = own ? task.id : `${task.id}:r`, long = wide(text) > LONG || String(text).split('\n').length > 3, full = replyFull.has(key);
   return html`<section class="mreply" id="r-${key}">
     <header>${who(s, own)}<span class="rtag">${t('notch.over.reply')}</span>${modelTag(mdlOf(task, s))}${devTag(s)}<span class="sp"></span>${own ? html`<time class="num">${task.time}</time>` : ''}</header>
-    <div class="rbody ${long && !full ? 'fold' : ''}">${preview ? text : mdBlock(text)}</div>
+    <div class="rbody ${long && !full ? 'fold' : ''}">${preview ? text : long && !full ? mdPreview(text,180) : mdBlock(text)}</div>
     <footer class="mbar">${long ? html`<button type="button" class="act tog" data-action="reply-more" data-k="${key}" aria-expanded="${full ? 'true' : 'false'}">${t(full ? 'common.collapse' : 'chan.reply.expandAll')}</button>` : ''}
       ${own ? html`<button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${opened.has(task.id) ? 'true' : 'false'}">${t('chan.details')}</button>` : ''}
       ${cut ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('common.readFullBusy') : F?.err ? t('chan.retryRead', { error: F.err }) : t('chan.reply.readFull')}</button>` : ''}
@@ -360,7 +375,7 @@ function taskMsg(m) {
     ${trackHTML(task, x)}${outputsHTML(task)}
     <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
       ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${stopBtn(task, 'act')}${canRetry(task) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}</footer>
-    ${more ? html`<div class="mdetail">${task.error && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${task.error}</p>` : ''}${trailBody(task)}${lastStepsHTML(task)}${asking ? '' : fullHTML(task, { reply: !R })}${taskResultHTML(task)}${whyHTML(task)}${ctxHTML(task)}</div>` : ''}
+    ${more ? messageDetails(task,!R) : ''}
     ${R ? replyBlock(task, R, F?.answer || task.reply, false) : ''}
   </article>`;
 }
@@ -371,7 +386,7 @@ function replyMsg(m) {
   const F = fullOf(t.id);
   const text = F?.body || F?.answer || t.preview || t.reply || t.title;
   return html`<article class="msg card solo" id="m-${m.id}">${replyBlock(t, s, text, true)}
-    ${opened.has(t.id) ? html`<div class="mdetail">${fullHTML(t, { body: false, reply: !!F?.body })}${taskResultHTML(t)}</div>` : ''}</article>`;
+    ${opened.has(t.id) ? html`<div class="mdetail">${fullHTML(t, { body: false, reply: !!F?.body })}${taskResultHTML(t,{compact:true,section:sectionFor(t)})}</div>` : ''}</article>`;
 }
 const noteMsg = m => html`<article class="msg card note" id="m-${m.id}"><header class="mh">${who({ id: 'you' }, false)}<span class="rtag">${t('chan.note')}</span><span class="sp"></span><time class="num">${m.time}</time></header><div class="mtext">${mdBlock(m.text)}</div></article>`;
 
@@ -469,7 +484,7 @@ function timelineContent(row, back) {
     const answer = fullOf(task.id)?.answer || task.reply || '';
     return html`<article class="msg card solo" id="m-${task.id}">
       ${replyBlock(task, row.to, answer, false)}
-      <div class="mdetail">${taskResultHTML(task, { compact:true })}</div>
+      <div class="mdetail">${taskResultHTML(task, { compact:true,section:sectionFor(task) })}</div>
     </article>`;
   }
   if (row.kind === 'reply') return replyMsg({ id:row.id, t:task, from:task.from });
@@ -536,7 +551,7 @@ function draw(changed) {
       if (!ui.chan.focus) toBottom(true);
     } else {
       updateStream(main, c);
-      if (near && sv.scrollHeight !== h) sv.scrollTop = sv.scrollHeight;
+      if (followBottom(near,h,sv.scrollHeight,changed)) sv.scrollTop = sv.scrollHeight;
     }
     updatePicks(c);
   }
@@ -601,7 +616,7 @@ function flashFocus() {
 // 展开、收起这些只留还在任务列表里的那几件（键是任务编号，或者“编号:第几步”“编号:r”）
 function prune() {
   const ids = new Set(st.T.map(t => t.id)), keep = k => ids.has(k) || ids.has(String(k).slice(0, String(k).lastIndexOf(':')));
-  for (const xs of [opened, trailAll, replyFull]) for (const k of [...xs.keys()]) if (!keep(k)) xs.delete(k);
+  for (const xs of [opened, expandedSections, replyFull]) for (const k of [...xs.keys()]) if (!keep(k)) xs.delete(k);
 }
 // 输入框跟着字数长高，最多 160；空着时回到两行。宽度还是 0（刚挂上、换页动画里）时量不准，留到下一帧再量；已经不在页面上了就不量
 const autosize = ta => {
@@ -724,6 +739,12 @@ function send() {
   // 抄一份：发的这段时间“交给”变了，结果也和这一份对上
   const picked = [...store.picksOf(cid)];
   const targets = targetsOf(st, c, picked);
+  const blocked = targets.findIndex(m => m.uncertain);
+  if (blocked >= 0) {
+    toast(t('chan.order.checkFirst'));
+    $(`[data-action="chan-checked"][data-i="${blocked}"]`,root)?.focus();
+    return;
+  }
   const invalid = targets.findIndex(m => {
     if (!m.order?.custom || !channelOrder(st, m)) return false;
     const id = m.order.model.trim();
@@ -757,7 +778,7 @@ function send() {
       bad.length ? t('chan.send.notSent', { reasons: bad.map(why).join(sep) }) : '',
       unsure.length ? t('chan.send.checkTasks', { reasons: unsure.map(why).join(sep) }) : '',
     ].filter(Boolean).join(t('chan.send.sentenceSeparator'));
-    toast(bad.length ? t('chan.send.keepForRetry', { msg }) : unsure.length ? t('chan.send.keepDraft', { msg }) : msg || t('chan.send.noTargets'));
+    toast(unsure.length ? t('chan.send.keepDraft', { msg }) : bad.length ? t('chan.send.keepForRetry', { msg }) : msg || t('chan.send.noTargets'));
     if (asking) store.hud('confirm');
   };
   // 点“停止等待”：不再等，还没回的记成不确定（不当发出了），字留着
@@ -851,6 +872,14 @@ export function initChannels(s) {
       $('#chan-input', root)?.focus();
     },
     'chan-pick': ({ d }) => choose(+d.i),
+    'chan-checked': ({ d }) => {
+      const c=current();
+      if (!c || locked()) return;
+      const picks=store.picksOf(c.id).slice(), i=Number(d.i);
+      if (!picks[i]?.uncertain) return;
+      picks[i]={...picks[i],uncertain:false};
+      store.setPicks(picks,c.id);
+    },
     'chan-send': () => send(),
     'chan-stop': () => sending.get(current()?.id)?.(),
     // 按钮直接打开候选，取消时不在草稿里留一个 @。
@@ -898,7 +927,10 @@ export function initChannels(s) {
     // 回信看全文：读完 FULL 话题会重画
     'msg-full': ({ d }) => { const t = st.T.find(x => x.id === d.id); if (t && store.loadFull) store.loadFull(t.id); },
     // 过程：看全部。只重画消息流，滚动位置不动
-    'trail-all': ({ d }) => { trailAll.add(d.id); redrawStream(); },
+    'msg-section': ({d}) => {
+      if (expandedSections.has(d.k)) expandedSections.delete(d.k); else expandedSections.add(d.k);
+      redrawStream();
+    },
     'reply-more': ({ d }) => { if (replyFull.has(d.k)) replyFull.delete(d.k); else replyFull.add(d.k); redrawStream(); },
     // “现在”：点按钮钉住展开，再点收起
     'now-pin': () => { nowPin = !nowPin; const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); if (!nowPin) document.activeElement?.blur(); },

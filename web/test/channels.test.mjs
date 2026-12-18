@@ -217,7 +217,8 @@ test('太久没回的：不算发出了，也不算没发出；留在“交给�
   const r = afterSend([a, b], [a, b], [{ result: 'flying' }, { result: 'unknown', error: '还没回音，不确定有没有发出去' }]);
   assert.deepEqual(r.bad, []);
   assert.deepEqual(r.unsure, [b]);
-  assert.deepEqual(r.picks, [b]);
+  assert.deepEqual(r.picks, [{...b,uncertain:true}]);
+  assert.equal(afterSend([], [b], [{result:'unknown'}]).picks[0].uncertain,true);
   assert.equal(r.clear, false);
 });
 

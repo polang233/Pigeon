@@ -90,7 +90,9 @@ export function recipientsHTML(st, c, picks, locked) {
         </select>
         ${explicit ? html`<button type="button" class="px" data-action="chan-unpick" data-i="${i}" aria-label="${t('chan.pick.remove', { name: m.label })}" ${disabled(locked)}>${icon('x')}</button>` : ''}
       </span>
-      ${freshTarget ? html`<button type="button" class="co-new-model" data-action="chan-fresh-model" data-i="${i}"
+      ${m?.uncertain ? html`<span class="co-uncertain" role="status">${t('chan.order.unknown')}
+        <button type="button" class="linkbtn" data-action="chan-checked" data-i="${i}" ${disabled(locked)}>${t('chan.order.checked')}</button>
+      </span>` : freshTarget ? html`<button type="button" class="co-new-model" data-action="chan-fresh-model" data-i="${i}"
         data-value="${recipientId(freshTarget)}" data-tip="${t('chan.order.resume')}" ${disabled(locked)}>${icon('plus')}${t('chan.order.chooseModel')}</button>`
         : available ? modelHTML(st, m, i, locked) : ''}
     </div>`;

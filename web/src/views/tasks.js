@@ -135,7 +135,7 @@ export function readCommand(id, script) {
 }
 
 const changeKind = lazy({ added: tk('tasks.changes.added'), modified: tk('tasks.changes.modified'), deleted: tk('tasks.changes.deleted') });
-function changesHTML(task) {
+function changesHTML(task, section) {
   if (task.verification) {
     const v = task.verification, ready = task.state === 'home';
     const result = ready ? !v.retrieved ? 'check.waiting' : v.matched ? 'check.matched' : 'check.state.mismatch' : 'check.isolated';
@@ -164,18 +164,21 @@ function changesHTML(task) {
   const summary = !recorded ? t('tasks.changes.unavailable') : files.length ? t('tasks.changes.count', { n: files.length })
     : partial || c.truncated ? '' : t('tasks.changes.none');
   const warning = c?.truncated ? t('tasks.changes.truncated') : partial ? t('tasks.changes.partial') : '';
-  return html`<h4>${t('tasks.changes.title')}</h4><div class="task-changes">
+  const list = () => html`<div class="task-changes">
     ${summary ? html`<span class="mut">${summary}</span>` : ''}
     ${warning ? html`<p>${warning}</p>` : ''}
-    ${ids.size ? html`<p>${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}
+    ${ids.size && !(section && files.length) ? html`<p>${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}
     ${files.length ? html`<ul>${files.map(f => html`<li><span>${changeKind[f.kind]}</span><div><code>${f.path}</code>
       ${f.preexisting ? html`<small>${t('tasks.changes.preexisting')}</small>` : ''}
       ${overlaps.has(f.path) ? html`<small>${t('tasks.changes.overlap', { ids: overlaps.get(f.path).join(sep) })}</small>` : ''}</div></li>`)}</ul>` : ''}
   </div>`;
+  if (section && files.length) return html`${section('files',t('tasks.changes.title'),[summary,warning].filter(Boolean).join(' · '),list)}
+    ${ids.size ? html`<p class="note">${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}`;
+  return html`<h4>${t('tasks.changes.title')}</h4>${list()}`;
 }
 // 频道、任务抽屉共用。验收不改变“已回信”状态，也不触发派活或握手。
-export function taskResultHTML(task, { compact = false } = {}) {
-  const changes = compact && !task.changes && !task.verification ? '' : changesHTML(task), accepted = task.review?.accepted === true;
+export function taskResultHTML(task, { compact = false, section } = {}) {
+  const changes = compact && !task.changes && !task.verification ? '' : changesHTML(task, section), accepted = task.review?.accepted === true;
   const answer = fullOf(task.id)?.answer || (st.mode !== 'live' ? task.reply : '');
   const reply = (answer || task.reply || '').trim();
   if (task.state !== 'home' || (!reply && !accepted)) return changes;
@@ -201,10 +204,12 @@ export function wantFull(t) {
   if (!f || (!f.busy && !f.err && f.state !== t.state)) store.loadFull(t.id);
 }
 // 发出去的内容和回信的全文；还在读时先用预览
-export function fullHTML(task, { body = true, reply = true } = {}) {
+export function fullHTML(task, { body = true, reply = true, section } = {}) {
   const F = fullOf(task.id);
   const original = F?.body || (st.mode === 'demo' && task.state !== 'asking' && task.body !== task.title ? task.body : '');
-  const sent = body ? (original ? html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(original)}` : F && F.busy ? html`<p class="note mut">${t('common.readFullBusy')}</p>`
+  const sent = body ? (original ? section
+    ? section('body', t('tasks.full.sent'), original, () => mdBlock(original))
+    : html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(original)}` : F && F.busy ? html`<p class="note mut">${t('common.readFullBusy')}</p>`
     : F && !F.err ? html`<h4>${t('tasks.full.sent')}</h4>${task.preview ? mdPreview(task.preview) : ''}<p class="note mut">${t('tasks.full.previewOnly')}</p>` : '') : '';
   const answer = F?.answer || task.reply;
   const ans = reply && answer ? html`<h4>${t(task.state === 'failed' ? 'tasks.full.failure' : task.state === 'stopped' ? 'tasks.full.stopped' : 'notch.over.reply')}</h4>${F?.answer || st.mode !== 'live' ? mdBlock(answer) : mdPreview(answer)}` : '';

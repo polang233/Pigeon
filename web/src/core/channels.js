@@ -391,5 +391,8 @@ const NOT_SENT = ['failed', 'offline', 'no_target'];
 export function afterSend(picks, targets, results) {
   const bad = targets.filter((m, i) => !results[i] || NOT_SENT.includes(results[i].result));
   const unsure = targets.filter((m, i) => results[i]?.result === 'unknown');
-  return { bad, unsure, picks: picks.filter(p => !targets.includes(p) || bad.includes(p) || unsure.includes(p)), clear: !bad.length && !unsure.length };
+  // 停止等待并不撤销发单。显式保留目标（包括默认指挥），核对前不能再次发出。
+  const remaining = picks.filter(p => !targets.includes(p) || bad.includes(p));
+  for (const p of unsure) remaining.push({ ...p, uncertain:true });
+  return { bad, unsure, picks: remaining, clear: !bad.length && !unsure.length };
 }
