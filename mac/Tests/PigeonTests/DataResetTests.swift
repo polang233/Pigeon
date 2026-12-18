@@ -3,6 +3,73 @@ import Testing
 @testable import Pigeon
 
 extension HubHTTPTests {
+    private func writeResetConfig(_ file: URL, _ text: String) throws {
+        try #require(file.path.hasPrefix(TestEnv.root.path + "/") && !DataReset.realHome)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+    }
+
+    @Test func resetWithoutNodeKeepsForeignMCP() throws {
+        let wrapper = MCPInstall.wrapperURL.path
+        let configs: [MCPInstall.Client: String] = [
+            .codex: """
+            [mcp_servers.pigeon]
+            command = "/other/pigeon-mcp"
+            args = ["\(wrapper)"]
+            [mcp_servers.pigeon.env]
+            command = "\(wrapper)"
+            """,
+            .cursor: #"{"mcpServers":{"pigeon":{"command":"\#(wrapper)-custom"}}}"#,
+            .antigravity: #"{"mcpServers":{"pigeon":{"url":"https://example.invalid"}}}"#,
+        ]
+        for (client, text) in configs {
+            try writeResetConfig(client.configFile, text)
+            #expect(!MCPInstall.isInstalled(client: client))
+            #expect(try MCPInstall.uninstall(client: client) == false)
+            #expect(!DataReset.exists(client.configFile.appendingPathExtension("pigeon-bak")))
+        }
+        let reset = DataReset.perform(.init(), node: nil)
+        #expect(reset.after != nil)
+        #expect(!reset.results.contains { ($0["id"] as? String)?.hasPrefix("mcp-") == true })
+        for (client, text) in configs {
+            #expect(try Data(contentsOf: client.configFile) == Data(text.utf8))
+        }
+    }
+
+    @Test func resetWithoutNodeRespectsCodexTableBoundaries() throws {
+        let file = MCPInstall.Client.codex.configFile
+        let command = "command = \"\(MCPInstall.wrapperURL.path)\""
+        let header = "[mcp_servers.pigeon]\n"
+        let user = "[projects.demo]\ntrust_level = \"trusted\"\n"
+        try writeResetConfig(file, header + "note = '''\n\(command)\n'''\n" + user)
+        #expect(try MCPInstall.uninstall(client: .codex) == false)
+        try writeResetConfig(file, header + command + " # \"\"\"\n" + user)
+        #expect(DataReset.perform(.init(), node: nil).after != nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == user)
+    }
+
+    @Test func resetWithoutNodeOnlyDropsShellsItEmptied() throws {
+        let codex = MCPInstall.Client.codex.configFile, cursor = MCPInstall.Client.cursor.configFile
+        let agy = MCPInstall.Client.antigravity.configFile
+        try writeResetConfig(codex, " \n")
+        try writeResetConfig(cursor, #"{"mcpServers":{}}"#)
+        try writeResetConfig(agy, "{}")
+        try writeResetConfig(CodexHooks.hooksFile, "{}")
+        #expect(DataReset.perform(.init(), node: nil).after != nil)
+        #expect(try String(contentsOf: codex, encoding: .utf8) == " \n")
+        #expect(try String(contentsOf: cursor, encoding: .utf8) == #"{"mcpServers":{}}"#)
+        #expect(DataReset.exists(agy) && DataReset.exists(CodexHooks.hooksFile))
+
+        let wrapper = MCPInstall.wrapperURL.path
+        try writeResetConfig(codex, "[mcp_servers.\"pigeon\"]\ncommand = '\(wrapper)' # Pigeon\n")
+        try writeResetConfig(cursor, #"{"mcpServers":{"pigeon":{"command":"\#(wrapper)"}}}"#)
+        try writeResetConfig(agy, #"{"mcpServers":{"pigeon":{"command":"\#(wrapper)"},"other":{}}}"#)
+        #expect(DataReset.perform(.init(), node: nil).after != nil)
+        #expect(!DataReset.exists(codex) && !DataReset.exists(cursor))
+        let servers = try #require(DataReset.readJSON(agy)?["mcpServers"] as? [String: Any])
+        #expect(servers["other"] != nil && servers["pigeon"] == nil)
+    }
+
     /// 设置 → 数据：只删 HOME 里面的；清单里该有的都有。真清理的流程在 tests/e2e/data-reset.test.mjs 里跑
     @Test func dataResetOnlyDeletesInsideHome() {
         let home = TestEnv.root

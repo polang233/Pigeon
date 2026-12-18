@@ -21,7 +21,7 @@ import {
   HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome,
   pigeonDir, entryDir, runsDir, runningDir, outputsDir, codexAppRunning, withLockSync, LockBusy,
   TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir,
-  readMovingMarker, pidAlive, procStartTimeMs, OUTPUTS_DEFAULTS,
+  readMovingMarker, localHostname, isSameHost, pidAlive, procStartTimeMs, OUTPUTS_DEFAULTS,
   sender, delegationContext, childAgentEnv,
 } from './common.mjs';
 
@@ -103,6 +103,12 @@ function runnerAlive(pid, started) {
   return self || isPigeonProc(pid);
 }
 
+// 旧版本没有 host 字段。显式写了却为空或不可辨认时，保留记录，避免把异机进程当作本机。
+function localRun(meta) {
+  return !Object.hasOwn(meta, 'host') ||
+    (typeof meta.host === 'string' && !!meta.host.trim() && isSameHost(meta.host));
+}
+
 export function liveRuns(dir = runningDir()) {
   const moving = !!readMovingMarker();
   if (!moving) fs.mkdirSync(dir, { recursive: true });
@@ -111,6 +117,9 @@ export function liveRuns(dir = runningDir()) {
   return names.filter(f => {
     if (!/^\d+\./.test(f)) return false;
     const pid = Number(f.split('.')[0]);
+    const id = f.slice(f.indexOf('.') + 1), records = path.join(path.dirname(dir), 'runs');
+    const meta = readRunMeta(id, records);
+    if (meta && !localRun(meta)) return false;
     // 排队时也留一个同名文件，供应用识别活着的任务、供 _reap 清理；拿到名额才改写成时间戳。
     let slot = '';
     try { slot = fs.readFileSync(path.join(dir, f), 'utf8'); } catch {}
@@ -118,7 +127,7 @@ export function liveRuns(dir = runningDir()) {
     if (runnerAlive(pid, waiting ? slot.slice(8) : slot)) return !waiting;
     if (!moving) {
       // 占位的 pigeon run 已经不在了（被 SIGKILL 之类，来不及收拾）：它起的 Codex 自成一组，可能还在改文件，一起停掉
-      try { reapOrphanRun(f.slice(f.indexOf('.') + 1), path.join(path.dirname(dir), 'runs')); } catch {}
+      try { reapOrphanRun(id, records); } catch {}
       try { fs.rmSync(path.join(dir, f), { force: true }); } catch {}
     }
     return false;
@@ -129,7 +138,7 @@ export function liveRuns(dir = runningDir()) {
 export function reapOrphanRun(taskId, dir = runsDir()) {
   if (!isRunId(taskId)) return false;
   const meta = readRunMeta(taskId, dir);
-  if (!meta || meta.status !== 'running') return false;
+  if (!meta || !localRun(meta) || meta.status !== 'running') return false;
   if (meta.pid && runnerAlive(meta.pid, meta.started)) return false;
   if (ownsGroup(meta)) killGroupSync(meta.pgid);
   const steps = Array.isArray(meta.last_steps) ? meta.last_steps : [];
@@ -339,6 +348,7 @@ export async function run(args) {
     copied: [],
     raw: [],
     out_dir: '',
+    host: localHostname(),
     pid: process.pid,
     pgid: 0,
     last_steps: [],
@@ -434,7 +444,7 @@ export async function run(args) {
     // PIGEON_TASK_ID 给 Codex 自己的 hook 认任务
     // detached：Codex 自成一个进程组（组号就是它的 pid），停的时候连它起的孙进程（vite 之类）一起停
     child = spawn(bin, cliArgs, { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: childAgentEnv('codex', taskId) });
-    if (child.pid) saveMeta({ pgid: child.pid });
+    if (child.pid) saveMeta({ pgid: child.pid, spawnedAt: Date.now() });
     if (stopSig && child.pid) killGroup(child.pid).catch(() => {});
     const killer = setTimeout(() => { timedOut = true; if (child.pid) killGroup(child.pid, { graceMs: 5000 }).catch(() => {}); }, timeoutMs);
 
@@ -540,6 +550,7 @@ export async function run(args) {
 export async function stopRun(id, { waitMs = 10000 } = {}) {
   const meta = readRunMeta(id);
   if (!meta) return { ok: false, code: 'not_found', error: t('cli.stop.noRun', { id }) };
+  if (!localRun(meta)) return { ok: false, code: 'elsewhere', error: t('cli.stop.elsewhere', { id, host: String(meta.host || '?') }) };
   if (meta.status !== 'running') return { ok: false, code: 'ended', status: meta.status, error: t('cli.stop.runEnded', { id, status: meta.status }) };
   if (runnerAlive(meta.pid, meta.started) && signalPigeon(meta.pid, 'SIGTERM')) {
     for (const t0 = Date.now(); Date.now() - t0 < waitMs;) {

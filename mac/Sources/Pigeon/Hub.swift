@@ -648,16 +648,25 @@ final class Hub: @unchecked Sendable {
         return String(String.UnicodeScalarView(s.unicodeScalars.prefix(limit)))
     }
 
+    /// 旧记录没有主机名，沿用原来的占位判断。其他主机的 PID 和占位不能在本机处理。
+    private static func isLocalRun(_ meta: [String: Any]) -> Bool {
+        guard let host = meta["host"] else { return true }
+        guard let name = host as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return Paths.isSameHost(name)
+    }
+
     /// 扫描数据目录的 `running/` 得到当前确实还活着的 `pigeon run` task_id（顺手清掉已经退出的残留锁文件）。
     private static func aliveRunTaskIDs(allowCleanup: Bool = true) -> Set<String> {
         let fm = FileManager.default
         let dir = Paths.runningDir
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
+        let runs = Paths.runsDir
         var alive: Set<String> = []
         for name in names {
             guard let dot = name.firstIndex(of: ".") else { continue }
             let pidStr = String(name[..<dot]), taskID = String(name[name.index(after: dot)...])
             guard let pid = Int32(pidStr), pid > 0, !taskID.isEmpty else { continue }
+            guard let meta = readJSONObject(runs.appendingPathComponent("\(taskID).meta.json")), isLocalRun(meta) else { continue }
             if Paths.pidAlive(pid) {
                 alive.insert(taskID)
             } else if allowCleanup {
@@ -667,8 +676,8 @@ final class Hub: @unchecked Sendable {
         return alive
     }
 
-    /// `{ "runs": [...] }`：读数据目录的 `runs/*.meta.json`。已经没人占位的孤儿 `running`（命令被强行停掉、来不及收拾的）
-    /// 记成 `stopped`（已停止，不算失败），它记下的进程组（`pgid`）还在的话一起停掉，免得 Codex 在后台接着改文件。
+    /// `{ "runs": [...] }`：读数据目录的 `runs/*.meta.json`。本机已无占位的派活命令记为 `stopped`。
+    /// 历史记录里的 pgid 可能已被复用，读记录时不向进程组发信号。
     /// 留着派活原文（`runs/<编号>.order.json`）的加 `retryable: true`。
     static func runsBody() -> Data {
         let fm = FileManager.default
@@ -691,8 +700,7 @@ final class Hub: @unchecked Sendable {
             guard var obj = readJSONObject(url),
                   let id = obj["id"] as? String ?? obj["task_id"] as? String, !id.isEmpty else { continue }
             obj["id"] = id
-            if (obj["status"] as? String) == "running" && !alive.contains(id) {
-                if !moving, let pgid = (obj["pgid"] as? NSNumber)?.int32Value { stopGroup(pgid) }
+            if (obj["status"] as? String) == "running" && isLocalRun(obj) && !alive.contains(id) {
                 obj["status"] = "stopped"
                 if (obj["ended"] as? NSNumber) == nil { obj["ended"] = nowMs }
                 obj["updated"] = nowMs
@@ -721,15 +729,6 @@ final class Hub: @unchecked Sendable {
         }
         let out: [String: Any] = ["runs": recent]
         return (try? JSONSerialization.data(withJSONObject: out, options: [.withoutEscapingSlashes])) ?? Data(#"{"runs":[]}"#.utf8)
-    }
-
-    /// 停掉一件 run 留下的进程组：先 SIGTERM，3 秒后还在就 SIGKILL。组号就是插件 detached 起的 Codex 的 pid
-    static func stopGroup(_ pgid: Int32) {
-        guard pgid > 1, pgid != getpid(), kill(-pgid, 0) == 0 || errno == EPERM else { return }
-        kill(-pgid, SIGTERM)
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
-            if kill(-pgid, 0) == 0 { kill(-pgid, SIGKILL) }
-        }
     }
 
     private func handleAutostart(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {

@@ -18,8 +18,11 @@ export function groupAlive(pgid) {
   try { process.kill(-n, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }
 }
 // 只对照本任务登记时的进程组。编号被其他进程复用时不发送停止信号。
-export function ownsGroup({ pgid, updated }) {
-  return !!pgid && groupAlive(pgid) && !(updated > 0 && procStartTimeMs(pgid) > Number(updated) + 5000);
+export function ownsGroup({ pgid, spawnedAt, updated }) {
+  const registered = Number(spawnedAt ?? updated);
+  if (!Number.isFinite(registered) || registered <= 0 || !groupAlive(pgid)) return false;
+  const start = procStartTimeMs(pgid);
+  return start > 0 && start <= registered + 5000 && (spawnedAt == null || start >= registered - 5000);
 }
 function signalGroup(pgid, sig) {
   const n = Number(pgid);

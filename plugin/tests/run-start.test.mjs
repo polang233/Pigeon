@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { makeEnv, fakeApp, pigeon, until } from './helpers.mjs';
-import { createReportQueue } from '../scripts/lib/run.mjs';
+import { createReportQueue, liveRuns } from '../scripts/lib/run.mjs';
 
 async function setup(t, { ask = 'release', settings = {} } = {}) {
   const e = makeEnv({ settings });
@@ -200,4 +200,23 @@ test('旧槽位的 pid 被复用：回收旧记录，不向仍活着的无关进
   assert.equal(r.code, 0);
   assert.equal(e.meta(id).status, 'stopped');
   assert.deepEqual(fs.readdirSync(e.running), []);
+});
+
+test('异机或主机信息无效的记录不占本地并发位，清理和停止都保留原记录', async t => {
+  const e = await setup(t);
+  fs.mkdirSync(e.runs, { recursive: true });
+  fs.mkdirSync(e.running, { recursive: true });
+  for (const [index, host] of ['elsewhere.invalid', '', null].entries()) {
+    const id = 'pg-foreign' + index;
+    const slot = path.join(e.running, '2147483647.' + id);
+    const meta = { id, pid: 2147483647, pgid: 0, host, started: 1, status: 'running' };
+    fs.writeFileSync(slot, '1');
+    fs.writeFileSync(e.file(id, 'meta.json'), JSON.stringify(meta));
+    assert.deepEqual(liveRuns(e.running), []);
+    assert.equal((await pigeon(['_reap'], e.env)).code, 0);
+    const result = await pigeon(['stop', id, '--json'], e.env);
+    assert.equal(JSON.parse(result.stdout).code, 'elsewhere');
+    assert.deepEqual(e.meta(id), meta);
+    assert.ok(fs.existsSync(slot));
+  }
 });
