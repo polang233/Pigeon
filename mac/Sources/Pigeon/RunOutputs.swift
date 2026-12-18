@@ -18,7 +18,8 @@ extension Hub {
     ]
 
     static func isRunID(_ s: String) -> Bool {
-        runIdPattern.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+        let range = NSRange(s.startIndex..., in: s)
+        return runIdPattern.firstMatch(in: s, range: range)?.range == range
     }
 
     /// runs 目录里这件的 meta；编号要先校验过。没有、坏了都是 nil

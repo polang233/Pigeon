@@ -1,0 +1,370 @@
+// cd mac && swift build 后由 node --test tests/e2e 收录。单独验包只需本文件和 Node：
+// PIGEON_TEST_APP="/路径/Pigeon.app" node --test tests/e2e/verified-handoff.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const app = process.env.PIGEON_TEST_APP;
+if (app !== undefined) assert.match(app, /\.app\/?$/, 'PIGEON_TEST_APP 必须指向构建好的 .app');
+const root = app ? path.join(fs.realpathSync(app), 'Contents') : fileURLToPath(new URL('../../', import.meta.url));
+const binary = app ? path.join(root, 'MacOS/Pigeon') : process.env.PIGEON_TEST_BIN || path.join(root, 'mac/.build/debug/Pigeon');
+const resources = app ? path.join(root, 'Resources') : root;
+const skip = !app && !fs.existsSync(binary) && '先在 mac 目录执行 swift build';
+const read = file => fs.readFileSync(file, 'utf8');
+
+// 只会通过 ACP 回显口令。记录实际收到的内容，避免仅靠 Pigeon 自己报告的匹配结果判断。
+const cursor = String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const { createInterface } = require('node:readline');
+// 验证任务应在本轮临时目录中另建空目录，不能直接使用指挥的工作目录。
+if (process.argv.length !== 3 || process.argv[2] !== 'acp') process.exit(1);
+if (!process.cwd().startsWith(process.env.TMPDIR + '/pigeon-check-') || fs.readdirSync('.').length) process.exit(1);
+setTimeout(() => process.exit(1), 10000).unref();
+const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
+const sessionId = 'offline';
+createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
+  if (method === 'session/new') send({ id, result: { sessionId } });
+  if (method === 'session/prompt' && params.sessionId === sessionId) {
+    const body = params.prompt[0].text;
+    const [text] = body.match(/PIGEON-[A-F0-9]{12}\b/);
+    fs.writeFileSync(__dirname + '/prompt', body, { flag: 'wx' });
+    send({ method: 'session/update', params: { sessionId, update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }
+    } } });
+    send({ id, result: { stopReason: 'end_turn' } });
+  }
+});
+`;
+
+async function freePort() {
+  const server = net.createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  return port === 47321 ? freePort() : port;
+}
+
+// 应用和 MCP 各自占一个进程组，超时或断言失败也收走随它们启动的命令。
+async function withProcess(command, args, env, run) {
+  const child = spawn(command, args, { cwd: env.HOME, env, detached: true });
+  const closed = new Promise(resolve => child.once('close', resolve));
+  await once(child, 'spawn');
+  try {
+    return await run(child);
+  } finally {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+    await closed;
+  }
+}
+
+// 直接连接回环地址，不读取调用者的代理设置，也不跟随重定向。
+function localApi(origin) {
+  return async (route, method = 'GET', body, { status = 200, fromPage = true } = {}) => {
+    const data = body && Buffer.from(JSON.stringify(body));
+    const req = http.request(origin + route, {
+      method, agent: false, signal: AbortSignal.timeout(15000),
+      headers: {
+        ...(fromPage && { origin }),
+        ...(data && { 'content-type': 'application/json', 'content-length': data.length }),
+      },
+    });
+    const response = once(req, 'response');
+    req.end(data);
+    const [res] = await response;
+    let text = '';
+    for await (const chunk of res.setEncoding('utf8')) text += chunk;
+    assert.equal(res.statusCode, status, `${method} ${route} 应返回 ${status}，实际返回 ${res.statusCode}`);
+    return route === '/' ? text : JSON.parse(text);
+  };
+}
+
+async function withHub(baseEnv, run) {
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const env = { ...baseEnv, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1' };
+  return withProcess(binary, [], env, async child => {
+    // 等自己的进程确认监听成功，端口被抢占时不能向别的服务写数据。
+    child.stdout.resume();
+    const timer = setTimeout(() => child.kill('SIGKILL'), 15000);
+    let log = '';
+    try {
+      for await (const chunk of child.stderr.iterator({ destroyOnReturn: false })) {
+        log += chunk;
+        if (log.includes(origin + '/')) break;
+      }
+    } finally { clearTimeout(timer); }
+    child.stderr.resume();
+    assert.ok(log.includes(origin + '/'), '应用启动失败或超时：' + log);
+    const api = localApi(origin);
+    assert.ok(await api('/') === read(path.join(resources, 'web/index.html')), '网页应来自本次构建');
+    return run(api, env);
+  });
+}
+
+async function mcpClient(child) {
+  child.stderr.resume();
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let seq = 0;
+  const send = msg => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
+  async function rpc(method, params) {
+    const id = ++seq;
+    send({ id, method, params });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 20000);
+    try {
+      while (true) {
+        const { value, done } = await lines.next();
+        assert.ok(!done, `MCP 提前退出或超时：${params.name || method}`);
+        const message = JSON.parse(value);
+        assert.equal(message.jsonrpc, '2.0');
+        if (message.method && message.id === undefined) continue;
+        assert.equal(message.id, id);
+        assert.ifError(message.error);
+        return message.result;
+      }
+    } finally { clearTimeout(timer); }
+  }
+  const init = await rpc('initialize', {
+    protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'codex', version: '1' },
+  });
+  assert.equal(init.serverInfo.name, 'pigeon');
+  assert.equal(init.protocolVersion, '2025-03-26');
+  send({ method: 'notifications/initialized' });
+  return async (name, args = {}) => {
+    const result = await rpc('tools/call', { name, arguments: args });
+    const text = result.content[0].text;
+    assert.ok(!result.isError, `${name}：${text}`);
+    return JSON.parse(text);
+  };
+}
+
+// 只解析新配置里 Pigeon 写出的两个 JSON 格式的 TOML 值，不借用源码中的解析器。
+function codexEntry(config, wrapper) {
+  const section = read(config).split(/^\[mcp_servers\.pigeon\]$/m)[1]?.split(/^\[/m)[0];
+  assert.ok(section, '缺少 [mcp_servers.pigeon]');
+  const command = JSON.parse(section.match(/^command\s*=\s*(.+)$/m)[1]);
+  const args = JSON.parse(section.match(/^args\s*=\s*(.+)$/m)[1]);
+  assert.equal(command, wrapper);
+  assert.deepEqual(args, ['--client', 'codex', '--place', 'config']);
+  const script = path.join(resources, 'plugin/scripts/mcp.mjs');
+  assert.ok(read(command).includes("SCRIPT='" + script.replaceAll("'", "'\\''") + "'"), '入口必须指向本次构建的插件');
+  return { command, args };
+}
+
+test('全新安装：Codex 指挥经 MCP 验证 Cursor ACP，人工验收后重启仍能查看全文', { skip }, async t => {
+  for (const file of ['plugin/scripts/pigeon.mjs', 'plugin/scripts/mcp.mjs', 'web/index.html']) {
+    assert.ok(fs.statSync(path.join(resources, file)).isFile(), file);
+  }
+  const dir = fs.mkdtempSync('/private/tmp/pigeon-e2e-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const home = path.join(dir, '新用户 Home'), bin = path.join(dir, 'bin');
+  fs.mkdirSync(home);
+  fs.mkdirSync(bin);
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  fs.writeFileSync(path.join(bin, 'cursor-agent'), cursor, { mode: 0o755 });
+  // 环境从空白开始。让应用、插件和配置入口各自按默认值找设置、数据和 Codex 目录。
+  const baseEnv = {
+    HOME: home, CFFIXED_USER_HOME: home, TMPDIR: dir, PATH: bin + ':/usr/bin:/bin',
+    PIGEON_SYSTEM_LANGS: 'zh-Hans',
+    PIGEON_BIN_DIRS: bin, PIGEON_APPS_DIRS: path.join(home, 'Applications'),
+    PIGEON_APPLICATIONS_DIR: path.join(home, 'Applications'),
+    PIGEON_CONFIRM_BIN: '/usr/bin/false', PIGEON_CODEX_BIN: '/usr/bin/false', PIGEON_APP_RUNNING: '0',
+    ...(!app && { PIGEON_PLUGIN_ROOT: path.join(root, 'plugin'), PIGEON_WEB_ROOT: path.join(root, 'web') }),
+  };
+  const config = path.join(home, '.codex/config.toml');
+  const settings = path.join(home, 'Library/Application Support/Pigeon/settings.json');
+  const wrapper = path.join(home, '.config/pigeon/pigeon-mcp');
+  const leads = [{ agent: 'codex', loft: 'local' }];
+  let band, body, answer, verification, review;
+  async function note(api) {
+    const { notes } = await api('/api/notes');
+    assert.equal(notes.length, 1);
+    const [n] = notes;
+    assert.equal(n.band, band);
+    assert.equal(n.from.agent, 'codex');
+    assert.equal(n.to.agent, 'cursor');
+    assert.equal(n.state, 'home', n.error);
+    assert.equal(n.verification.matched, true);
+    assert.ok(Number.isSafeInteger(n.verification.retrieved) && n.verification.retrieved >= n.created);
+    assert.deepEqual(n.verification, verification);
+    return n;
+  }
+
+  await withHub(baseEnv, async (api, env) => {
+    // 写入前核对原生端和插件各自解析出的路径。失败时避免把已有设置或历史全文打到日志里。
+    const paths = await api('/api/mcp');
+    assert.equal(paths.clients.codex.configPath, config);
+    assert.equal(paths.clients.cursor.configPath, path.join(home, '.cursor/mcp.json'));
+    assert.equal(paths.wrapper, wrapper);
+    assert.equal(paths.script, path.join(resources, 'plugin/scripts/mcp.mjs'));
+    assert.equal(Object.keys(await api('/api/settings')).length, 0);
+    assert.equal((await api('/api/notes')).notes.length, 0);
+    const initial = await api('/api/agents');
+    assert.deepEqual(initial.agents.filter(a => a.added).map(a => a.id), []);
+    assert.deepEqual(initial.leads, []);
+    assert.equal(initial.wrapper, wrapper);
+    assert.equal(initial.wrapperOk, false);
+    assert.equal(fs.existsSync(config), false);
+    await api('/api/agents/add', 'POST', { agent: 'cursor', places: 'acp' }, { status: 400 });
+    assert.equal(fs.existsSync(wrapper), false, '格式错误的 places 不能触发默认 MCP 安装');
+    assert.equal(fs.existsSync(paths.clients.cursor.configPath), false);
+    for (const [agent, place] of [['codex', 'config'], ['cursor', 'acp']]) {
+      const added = await api('/api/agents/add', 'POST', { agent, places: [place] });
+      assert.equal(added.ok, true);
+      assert.equal(added.settings, true);
+    }
+    const { agents } = await api('/api/agents');
+    assert.equal(agents.find(a => a.id === 'codex').status.config.configured, true);
+    const receiver = agents.find(a => a.id === 'cursor');
+    assert.deepEqual(receiver.added.places, ['acp']);
+    assert.equal(receiver.acp.enabled, true);
+    assert.equal(receiver.acp.available, true);
+    assert.equal(fs.existsSync(paths.clients.cursor.configPath), false);
+    const saved = await api('/api/settings', 'PATCH', { leads });
+    assert.deepEqual(saved.leads, leads);
+    assert.deepEqual(saved.agents.codex.added.places, ['config']);
+    assert.deepEqual(saved.agents.cursor.added.places, ['acp']);
+    assert.deepEqual(JSON.parse(read(settings)), saved);
+
+    const { command, args } = codexEntry(config, wrapper);
+    await withProcess(command, args, env, async child => {
+      const tool = await mcpClient(child);
+      const me = await tool('pigeon_whoami');
+      assert.equal(me.you.agent, 'codex');
+      assert.equal(me.you.place, 'config');
+      assert.equal(me.youAreLead, true);
+      assert.equal(me.dispatch, 'direct');
+      ({ band } = await tool('pigeon_verify', { agent: 'cursor' }));
+      assert.match(band, /^b-[a-f0-9]{10}$/);
+      const waited = await tool('pigeon_wait', { band });
+      assert.equal(waited.state, 'home', waited.error);
+      body = read(path.join(bin, 'prompt'));
+      answer = waited.answer;
+      assert.match(answer, /^PIGEON-[A-F0-9]{12}$/);
+      assert.ok(body.includes(answer), '回信必须原样带回发给 Cursor 的口令');
+      verification = waited.verification;
+      assert.equal(verification.via, 'mcp');
+      assert.equal(verification.place, 'config');
+      assert.equal(verification.matched, true);
+      const full = await tool('pigeon_read', { band });
+      for (const result of [waited, full]) {
+        assert.equal(result.band, band);
+        assert.equal(result.body, body);
+        assert.equal(result.answer, answer);
+        assert.deepEqual(result.verification, verification);
+      }
+    });
+
+    const route = `/api/tasks/${band}/review`;
+    await api(route, 'POST', { accepted: true }, { status: 403, fromPage: false });
+    assert.equal((await note(api)).review, undefined, '验证成功不能替代人工验收');
+    ({ review } = await api(route, 'POST', { accepted: true }));
+    assert.equal(review.accepted, true);
+    assert.ok(review.updated > 0);
+    assert.deepEqual((await note(api)).review, review);
+  });
+
+  await withHub(baseEnv, async api => {
+    const saved = await api('/api/settings');
+    assert.deepEqual(saved.leads, leads);
+    assert.equal(saved.agents.codex.lastVerified.at, verification.retrieved);
+    assert.equal(saved.agents.codex.lastVerified.agent, 'cursor');
+    assert.deepEqual((await note(api)).review, review);
+    const full = await api('/api/notes/' + band);
+    assert.equal(full.band, band);
+    assert.equal(full.body, body);
+    assert.equal(full.answer, answer);
+  });
+});
+
+// 使用真实 Hub、插件、MCP 和命令行参数。接收程序只模拟官方 CLI 输出，不使用本机登录。
+test('Claude Code 只启用命令行接收，登录前拒收，登录后完成 MCP 往返，关闭后恢复拒收', { skip }, async t => {
+  const dir = fs.mkdtempSync('/private/tmp/pigeon-claude-e2e-');
+  t.after(() => fs.rmSync(dir,{ recursive:true, force:true }));
+  const home = path.join(dir,'test home'), bin = path.join(home,'.local/bin');
+  fs.mkdirSync(bin,{ recursive:true });
+  fs.symlinkSync(process.execPath,path.join(bin,'node'));
+  const auth = path.join(home,'logged-in'), calls = path.join(home,'calls');
+  const mock = String.raw`
+    const fs=require('node:fs'), path=require('node:path');
+    const home=process.env.HOME, args=process.argv.slice(2), login=fs.existsSync(path.join(home,'logged-in'));
+    if (args.join(' ')==='auth status --json') {
+      console.log(JSON.stringify({loggedIn:login, email:'PRIVATE_MARKER'})); process.exit(login?0:1);
+    }
+    const body=fs.readFileSync(0,'utf8');
+    if (!login || !args.includes('-p') || args[args.indexOf('--tools')+1]!=='' || !args.includes('--strict-mcp-config') ||
+        !args.includes('--no-session-persistence') || !args.includes('--safe-mode') || fs.readdirSync('.').length) process.exit(1);
+    const token=body.match(/PIGEON-[A-F0-9]{12}/)?.[0];
+    if (/Private-Channel/.test(JSON.stringify([args,body,process.env,process.cwd()]))) process.exit(1);
+    const result=token || (body.includes('只读评审') ? '**通过**\n- 没有写文件' : '');
+    fs.appendFileSync(path.join(home,'calls'),JSON.stringify({empty:true,token:!!token})+'\n');
+    console.log(JSON.stringify({type:'result', subtype:'success',result,is_error:false,stop_reason:'end_turn',num_turns:1}));
+  `;
+  fs.writeFileSync(path.join(bin,'claude'), '#!'+process.execPath+'\n'+mock, { mode:0o755 });
+  const base = {
+    HOME:home, CFFIXED_USER_HOME:home, TMPDIR:dir, PATH:bin+':/usr/bin:/bin', PIGEON_BIN_DIRS:bin,
+    PIGEON_SYSTEM_LANGS:'zh-Hans', PIGEON_APPS_DIRS:path.join(home,'Applications'), PIGEON_CONFIRM_BIN:'/usr/bin/false',
+    PIGEON_CODEX_BIN:'/usr/bin/false', PIGEON_APP_RUNNING:'0',
+    ...(!app && { PIGEON_PLUGIN_ROOT:path.join(root,'plugin'), PIGEON_WEB_ROOT:path.join(root,'web') }),
+  };
+  await withHub(base,async (api,env) => {
+    const config = path.join(home,'.codex/config.toml'), wrapper=path.join(home,'.config/pigeon/pigeon-mcp');
+    const readClaude=async () => (await api('/api/agents')).agents.find(a=>a.id==='claude');
+    const req={agent:'claude',places:['cli']};
+    const initial=await readClaude();
+    assert.equal(initial.claudeCode.enabled,false);
+    assert.equal((await api('/api/agents/add','POST',req)).ok,true);
+    assert.equal(fs.existsSync(wrapper),false);
+    const first=await readClaude();
+    assert.equal(first.claudeCode.login,'loggedOut');
+    assert.doesNotMatch(JSON.stringify(first),/PRIVATE_MARKER/);
+    await api('/api/send','POST',{to:{loft:'local',agent:'claude'},text:'never delivered'}, {status:409});
+    assert.equal(fs.existsSync(calls),false);
+    fs.writeFileSync(auth,'1');
+    await api('/api/agents/add','POST',{agent:'codex',places:['config']});
+    await api('/api/settings','PATCH',{leads:[{agent:'codex',loft:'local'}]});
+    const ready = await readClaude();
+    assert.equal(ready.claudeCode.login,'ok');
+    const {command,args}=codexEntry(config,wrapper);
+    await withProcess(command,args,env,async child => {
+      const tool=await mcpClient(child);
+      assert.equal((await tool('pigeon_whoami')).youAreLead,true);
+      const info=(await tool('pigeon_agents',{agent:'claude'})).agents[0];
+      assert.equal(info.canTakeWork,true);
+      assert.equal(info.available,true);
+      assert.match(info.handoff,/Claude Code CLI/);
+      const {band}=await tool('pigeon_verify',{agent:'claude'});
+      const result=await tool('pigeon_wait',{band,timeout_min:1});
+      assert.equal(result.from.agent,'codex');
+      assert.equal(result.to.agent,'claude');
+      assert.equal(result.verification.matched,true);
+      assert.equal(result.state,'home');
+      assert.deepEqual(JSON.parse(read(calls)),{empty:true,token:true});
+      // 频道名仅存放在本机发件端点。接收方只能看到原文，不能获得频道名或目录。
+      const msg=await api('/api/send','POST',{to:{loft:'local',agent:'claude'},channel:'Private-Channel',
+        text:'只读评审\n按 Markdown 格式给结论，不需要工具。',title:'只读评审',cwd:'/Private-Channel'});
+      assert.ok(msg.band);
+      const ack=await tool('pigeon_wait',{band:msg.band,timeout_min:1});
+      assert.equal(ack.state,'home');
+      assert.equal(ack.from.agent,'you');
+      assert.equal(ack.from.channel,'Private-Channel');
+      assert.equal(ack.to.cwd,undefined);
+      assert.equal(ack.to.title,'只读评审');
+      assert.equal((await api('/api/notes')).notes.find(n=>n.band===msg.band)?.from.channel,'Private-Channel');
+      assert.deepEqual(read(calls).trim().split('\n').map(s=>JSON.parse(s).token),[true,false]);
+      await api('/api/agents/remove','POST',req);
+      const after=await readClaude();
+      assert.equal(after.claudeCode.enabled,false);
+      assert.equal(after.claudeCode.login,'unknown');
+    });
+    assert.equal(fs.existsSync(path.join(home,'Library/Application Support/Claude/claude_desktop_config.json')),false);
+  });
+});

@@ -95,7 +95,7 @@ extension Hub {
     static let sendTimeout: TimeInterval = 300
     static let refreshTimeout: TimeInterval = 180
     /// 能收活的 agent（线上的名字）
-    static let receivers: Set<String> = ["codex", "deepseek", "antigravity", "minimax"]
+    static let receivers: Set<String> = Set(["claude", "codex", "deepseek", "antigravity", "minimax"] + ACPAgent.allCases.map(\.rawValue))
 
     /// 子进程的端口和数据目录照本应用的，补上 GUI 应用缺的 PATH
     func childEnvironment(nodePath: String) -> [String: String] {
@@ -117,11 +117,11 @@ extension Hub {
         return env
     }
 
-    /// 只有应用主动派活、重发时才替换身份。不要把启动应用的终端所属对话、MCP 权限或上游任务带过去。
+    /// 应用派活、重发、查看全文时都用用户身份，不继承启动终端的对话、MCP 验证标记或上游任务。
     private func sendEnvironment(nodePath: String) -> [String: String] {
         var env = childEnvironment(nodePath: nodePath)
         for key in env.keys where key.hasPrefix("PIGEON_FROM_") { env[key] = nil }
-        for key in ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "PIGEON_WORKER_AGENT", "PIGEON_VIA_MCP", "PIGEON_SEND_ID",
+        for key in ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "PIGEON_WORKER_AGENT", "PIGEON_VIA_MCP", "PIGEON_CHECK_CLIENT", "PIGEON_SEND_ID",
                     "PIGEON_TASK_ID", "PIGEON_BAND", "PIGEON_CHAIN", "PIGEON_PARENT_ID",
                     "PIGEON_COUNT", "PIGEON_REPLY_TO", "PIGEON_RETRY_OF"] {
             env[key] = nil
@@ -175,13 +175,30 @@ extension Hub {
         let text = req["text"] as? String ?? ""
         guard !agent.isEmpty else { return completion(400, fail(400, "没有写发给哪个 agent").1) }
         guard Self.receivers.contains(agent) else {
-            return completion(501, fail(501, tr("send.err.unsupported", ["name": Self.agentLabel(agent)])).1)
+            return completion(501, fail(501, tr("compose.notConnected", ["name": Self.agentLabel(agent)])).1)
         }
         guard agent == "codex" || loft == "local" else {
             return completion(400, fail(400, tr("send.err.localOnly", ["name": Self.agentLabel(agent)])).1)
         }
         if agent == "minimax", !session.isEmpty {
             return completion(400, fail(400, tr("agents.minimax.blurb")).1)
+        }
+        if agent == "claude" || ACPAgent(rawValue: agent) != nil {
+            let options = [to["session"], req["model"], req["effort"]]
+            guard options.allSatisfy({ $0 == nil || $0 is NSNull || $0 as? String == "" }),
+                  to["loft"] == nil || to["loft"] is NSNull || to["loft"] is String else {
+                return completion(400, fail(400, tr(agent == "claude" ? "send.err.claudeSingleTurn" : "send.err.acpSingleTurn")).1)
+            }
+            guard Dispatch.Roster(Settings.object()).canReceive(agent, loft: loft) else {
+                let name = Self.agentLabel(agent) + (agent == "claude" ? "" : " ACP")
+                return completion(501, fail(501, tr("compose.notConnected", ["name": name])).1)
+            }
+            if agent == "claude", !dispatchInput.claude.ready {
+                return completion(409, fail(409, tr("send.err.claudeNotReady")).1)
+            }
+            if let acp = ACPAgent(rawValue: agent), !acp.available() {
+                return completion(409, fail(409, tr("detect.notFound", ["name": acp.executable])).1)
+            }
         }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return completion(400, fail(400, tr("send.err.empty")).1) }
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
@@ -194,8 +211,16 @@ extension Hub {
             // 值一律写成 --名字=值：值以 - 开头时（标题取自消息第一行，可能是“--verbose 不管用”）不会被命令行当成另一个参数
             args += ["new", "--loft=\(loft)", "--title=\(title)"]
             if agent != "codex" { args += ["--agent=\(agent)"] }
-            if let p = req["project"] as? String, !p.isEmpty { args += ["--project=\(p)"] }
-            if loft == "local", let cwd = req["cwd"] as? String, !cwd.isEmpty { args += ["--cwd=\(cwd)"] }
+            // 频道可能自带目录，Claude Code 只收正文，空临时目录由插件创建。
+            if agent != "claude" {
+                if let p = req["project"] as? String, !p.isEmpty { args += ["--project=\(p)"] }
+                if loft == "local", let cwd = req["cwd"] as? String, !cwd.isEmpty { args += ["--cwd=\(cwd)"] }
+            } else if let channel = req["channel"] as? String, !channel.isEmpty,
+                      channel != ".", channel != "..", channel.utf16.count <= 255,
+                      channel.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\").union(.controlCharacters)) == nil {
+                // 仅供 Pigeon 在发件人一侧归档，不能拿来设置收件人的运行目录。
+                args += ["--channel=\(channel)"]
+            }
             if let m = req["model"] as? String, !m.isEmpty { args += ["--model=\(m)"] }
             if let e = req["effort"] as? String, !e.isEmpty { args += ["--effort=\(e)"] }
         } else {
@@ -219,6 +244,11 @@ extension Hub {
             let (status, out) = Self.interpretSend(r)
             queue.async { [weak self] in
                 guard let self else { return }
+                // 两次刷新之间退出登录或移除了命令，插件的最终检查优先。
+                if arguments.contains("--agent=claude"), let reply = self.bodyObject(out),
+                   reply["reason"] as? String == "offline" {
+                    self.clearClaudeReceiver()
+                }
                 // 已经在排进等你的一队时回过话了，就不再回第二次；结果看任务的状态
                 if let pending = self.pendingSends.removeValue(forKey: sendID) { pending(status, out) }
             }
@@ -271,7 +301,7 @@ extension Hub {
         switch agent {
         case "codex":
             return (session.isEmpty ? ["-b", Detector.codexBundleID] : ["codex://threads/\(session)"], "")
-        case "claude": return (["-b", Detector.claudeBundleID], "")
+        case "claude": return (nil, tr("send.err.claudeNoJump"))
         case "cursor": return (["-b", Detector.cursorBundleID], "")
         case "deepseek": return (["-b", Detector.deepseekBundleID], "")
         case "antigravity": return (["-b", Detector.antigravityBundleID], "")
@@ -386,13 +416,14 @@ extension Hub {
     // MARK: 一张纸条的全文
 
     static let bandPattern = try! NSRegularExpression(pattern: #"^[a-z]-[0-9a-f]{6,16}$"#)
-    /// GET /api/notes/<编号>：`pigeon read <编号> --json`，发出去的正文和完整回信（原样的 Markdown），任务详情和频道里看全文用
+    /// GET /api/notes/<编号>：`pigeon read <编号> --json --passive`，任务详情和频道查看原始正文和回信
     func performNoteFull(band: String, completion: @escaping @Sendable (Int, Data) -> Void) {
         guard Self.bandPattern.firstMatch(in: band, range: NSRange(band.startIndex..., in: band)) != nil else { return completion(400, fail(400, tr("send.err.badBand")).1) }
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
         guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
-        let env = childEnvironment(nodePath: node), queue = self.queue
-        let full = [scripts.appendingPathComponent("pigeon.mjs").path, "read", band, "--json"]
+        // 页面查看全文不能算指挥取回了首单回信。
+        let env = sendEnvironment(nodePath: node), queue = self.queue
+        let full = [scripts.appendingPathComponent("pigeon.mjs").path, "read", band, "--json", "--passive"]
         DispatchQueue.global(qos: .userInitiated).async {
             let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: 30)
             let (status, out) = Self.interpretRelay(r)

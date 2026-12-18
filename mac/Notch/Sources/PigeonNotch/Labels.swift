@@ -9,6 +9,9 @@ extension AgentKind {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .cursor: "Cursor"
+        case .gemini: "Gemini CLI"
+        case .copilot: "GitHub Copilot"
+        case .opencode: "OpenCode"
         case .deepseek: "DeepSeek Harness"
         case .antigravity: "Antigravity"
         case .minimax: "MiniMax"
@@ -23,6 +26,9 @@ extension AgentKind {
         case .claude: "Claude"
         case .codex: "Codex"
         case .cursor: "Cursor"
+        case .gemini: "Gemini"
+        case .copilot: "Copilot"
+        case .opencode: "OpenCode"
         case .deepseek: "DSH"
         case .antigravity: "AGY"
         case .minimax, .unknown: displayName
@@ -36,6 +42,9 @@ extension AgentKind {
         case .claude: 0xe07d58
         case .codex: 0x3ec79a
         case .cursor: 0xd9d5cc
+        case .gemini: 0x4f8df5
+        case .copilot: 0xa371f7
+        case .opencode: 0x928bd7
         case .deepseek: 0x6f8bff
         case .antigravity: 0x8ab4f8
         case .minimax: 0xec5265

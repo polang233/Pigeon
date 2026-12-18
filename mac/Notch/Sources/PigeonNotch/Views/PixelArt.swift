@@ -106,7 +106,7 @@ struct AgentLogo: View {
                     PixelArt.draw(s.grid, palette: s.palette, in: &ctx, cell: sz.width / 16)
                 }
             } else {
-                let letter = agent == .you ? tr("avatar.you") : agent == .minimax ? "M" : "?"
+                let letter = agent == .you ? tr("avatar.you") : agent == .unknown ? "?" : String(agent.shortName.prefix(1))
                 Circle().fill(Theme.chipOn)
                     .overlay(Text(letter).font(.system(size: size * (letter.count > 1 ? 0.4 : 0.55), weight: .semibold)).foregroundStyle(Theme.text))
             }

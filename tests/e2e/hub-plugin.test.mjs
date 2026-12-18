@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { makeEnv, pigeon, T, until } from '../../plugin/tests/helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const BIN = path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
+const BIN = process.env.PIGEON_TEST_BIN || path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
 const skip = fs.existsSync(BIN) ? false : '没有 mac/.build/debug/Pigeon，先 cd mac && swift build';
 // 每次起应用前向系统要一个空闲端口（固定的端口号会撞上本机开着的别的服务，比如演示页、假后端）
 const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); }); });
@@ -156,7 +156,7 @@ test('全部暂停：应用派的活先排着，继续后自己送出', { skip }
 
 test('分派规则：网页交给应用的建议，命令行发消息时拿来打标签', { skip }, async () => {
   const rules = [{ id: 'r1', when: '生图、改图', kw: '图 画 icon', to: 'codex@local', fb: '', ask: false, on: true }];
-  const a = await start({ settings: { dispatch: { rules }, quota: { low: 20 } } });
+  const a = await start({ settings: { leads: [{ agent: 'claude', loft: 'local' }], dispatch: { rules }, quota: { low: 20 } } });
   try {
     const put = await a.call('PUT', '/api/dispatch', { text: '派活建议：生图交给 Codex', low: 20, quota: { 'codex@local': 60 }, alive: ['codex@local'] });
     assert.equal(put.status, 200);

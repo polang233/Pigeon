@@ -55,6 +55,7 @@ import Testing
     #expect(model.agents.map(\.agent) == [.deepseek])
     #expect(model.compose.devices.first?.agents.map(\.agent) == [.deepseek])
     #expect(model.compose.defaultTarget == nil)
+    #expect(model.lead == .you && NotchModel.empty.lead == .you)
 }
 
 @Suite struct DispatchTests {
@@ -143,7 +144,7 @@ import Testing
             ["id": "p", "when": "规划、拆解", "kw": "规划", "to": "claude@local", "fb": "", "ask": true, "on": true, "mode": "suggest"],
             ["id": "c", "when": "创作", "kw": "创作", "to": "antigravity@local", "fb": "claude@local", "ask": false, "on": true, "mode": "suggest"],
         ]
-        let settings: [String: Any] = ["dispatch": ["rules": rules]]  // 没写 lead：本机的 Claude Code
+        let settings: [String: Any] = ["leads": [["agent": "claude"]], "dispatch": ["rules": rules]]
         let prompt = Dispatch.promptText(settings: settings, alive: ["antigravity@local"])
         #expect(prompt.contains("- 规划、拆解 → 你自己做，不用交出去\n"))
         #expect(prompt.contains("- 创作 → Antigravity（本机）。它额度不够时你自己做\n"))
@@ -165,6 +166,16 @@ import Testing
 
     @Test func defaultSettingsHasNoImplicitMcpLeads() {
         #expect(Dispatch.leadsJSON(settings: [:]).isEmpty)
+        #expect(Dispatch.leadKeys(settings: [:]).isEmpty)
+        #expect(Dispatch.leadKey(settings: [:]) == nil)
+        let settings: [String: Any] = [
+            "agents": ["claude": ["added": ["places": ["plugin"]]]],
+            "dispatch": ["rules": [["id": "plan", "when": "规划", "kw": "规划", "to": "claude@local"]]]
+        ]
+        let ctx = Dispatch.context(settings: settings, input: Dispatch.Input())
+        #expect(ctx.leads.isEmpty)
+        #expect(Dispatch.suggest(text: "规划", to: nil, ctx).suggested.isEmpty)
+        #expect(Dispatch.promptText(settings: settings, alive: ["claude@local"]).isEmpty)
         let explicit = Dispatch.leadsJSON(settings: ["leads": [["agent": "codex", "loft": "local", "place": "config"]]])
         #expect(explicit.count == 1)
         #expect(explicit[0]["agent"] == "codex")
@@ -181,8 +192,8 @@ import Testing
         for c in cases {
             let name = c["name"] as? String ?? ""
             let settings = c["settings"] as? [String: Any] ?? [:]
-            let wantLeads = c["expectLeads"] as? [[String: String]] ?? []
-            let wantKeys = c["expectLeadKeys"] as? [String] ?? []
+            let wantLeads = try #require(c["expectLeads"] as? [[String: String]])
+            let wantKeys = try #require(c["expectLeadKeys"] as? [String])
             #expect(Dispatch.leadsJSON(settings: settings) == wantLeads, "\(name): leadsJSON")
             #expect(Dispatch.leadKeys(settings: settings) == wantKeys, "\(name): leadKeys")
         }
@@ -190,6 +201,9 @@ import Testing
 }
 
 @Suite struct StoragePathTests {
+    // 即使显式传入 home，defaultDataDir 也会读取并缓存 Paths.home。这里只初始化，不清目录。
+    init() { _ = TestEnv.root }
+
     static let fixtureURL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("tests/fixtures/storage-path-cases.json")
@@ -229,7 +243,7 @@ import Testing
     /// 旧默认目录 ~/.pigeon 还有没有没迁走的东西；新默认目录算不算已经有东西。和 common.mjs 的 legacyDirState / defaultDirOccupied 同一套规则
     @Test func legacyDirStateAndOccupied() throws {
         let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("pigeon-legacy-state-\(UUID().uuidString)")
+        let base = TestEnv.temporaryDirectory.appendingPathComponent("pigeon-legacy-state-\(UUID().uuidString)")
         try fm.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: base) }
         func stub(_ name: String) -> Data { Data("#!/bin/sh\n\(Paths.forwardStubTag)\nexec \"/new/\(name)\" \"$@\"\n".utf8) }
@@ -279,7 +293,6 @@ import Testing
 
     /// 设了 PIGEON_HOME（测试里一直设着）时什么都不迁：不看旧目录，也不起 node
     @Test func migrationSkippedUnderPigeonHome() {
-        TestEnv.prepare()
         #expect(Paths.envValue("PIGEON_HOME") != nil)
         #expect(!Paths.usesLegacyDefault)
         #expect(Paths.activeDefaultDir.path == Paths.defaultDataDir.path)
@@ -289,7 +302,7 @@ import Testing
 
     @Test func diskContentValidation() throws {
         let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("pigeon-path-check-\(UUID().uuidString)")
+        let base = TestEnv.temporaryDirectory.appendingPathComponent("pigeon-path-check-\(UUID().uuidString)")
         try fm.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: base) }
 
@@ -409,7 +422,7 @@ import Testing
 
 @Suite struct DetectorAndWatchTests {
     @Test func extraBinDirsAndNodeVersion() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("det-\(UUID().uuidString)")
+        let root = TestEnv.temporaryDirectory.appendingPathComponent("det-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".nvm/versions/node/v20.11.0/bin"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".nvm/versions/node/v22.16.0/bin"), withIntermediateDirectories: true)
@@ -439,7 +452,7 @@ import Testing
 
     // Codex 登没登录：照插件的 codexLoggedIn。有 key 或 auth.json 不跑命令；都没有时看 codex login status 说什么
     @Test func codexLoginStatus() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cx-\(UUID().uuidString)")
+        let root = TestEnv.temporaryDirectory.appendingPathComponent("cx-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appendingPathComponent(".codex")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -534,7 +547,7 @@ import Testing
         #expect(Hub.isBand("b-0123abcdef"))
         #expect(!Hub.isBand("b-../../etc1"))
         #expect(!Hub.isBand("b-0123ABCDEF"))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pg-ans-\(UUID().uuidString)")
+        let dir = TestEnv.temporaryDirectory.appendingPathComponent("pg-ans-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let f = dir.appendingPathComponent("a.md")
@@ -644,7 +657,8 @@ import Testing
     }
 
     @Test func portResolution() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("mp-\(UUID().uuidString)")
+        let home = TestEnv.temporaryDirectory.appendingPathComponent("mp-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".config/magpie"), withIntermediateDirectories: true)
         #expect(Magpie.port(env: [:], home: home) == 3425)
         try Data(#"{"port": 4555}"#.utf8).write(to: home.appendingPathComponent(".config/magpie/settings.json"))
@@ -786,7 +800,7 @@ import Testing
 
     @Test func 写配置保留链接和权限并留备份() throws {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("pigeon-safewrite-\(UUID().uuidString)")
+        let dir = TestEnv.temporaryDirectory.appendingPathComponent("pigeon-safewrite-\(UUID().uuidString)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
         let real = dir.appendingPathComponent("real.toml"), link = dir.appendingPathComponent("config.toml")

@@ -8,12 +8,12 @@ import Foundation
 
 /// 哪一家 agent。you 是你自己：指挥可以是你，你在 Pigeon 里派的活发件人也是你。
 public enum AgentKind: String, Sendable, Hashable, CaseIterable, Codable {
-    case claude, codex, cursor, deepseek, antigravity, minimax, unknown, you
+    case claude, codex, cursor, deepseek, antigravity, gemini, copilot, opencode, minimax, unknown, you
 
     /// 只有能打开对话的角色参与刘海的会话列表和光带。
     public var supportsSessions: Bool {
         switch self {
-        case .minimax, .unknown, .you: false
+        case .gemini, .copilot, .opencode, .minimax, .unknown, .you: false
         default: true
         }
     }
@@ -325,6 +325,8 @@ public struct ProjectRef: Sendable, Hashable, Identifiable, Codable {
 /// 派活对象里的一家 agent
 public struct ComposeAgent: Sendable, Hashable, Codable {
     public var agent: AgentKind
+    /// 本机 ACP 只接一次新任务。Cursor 的桌面入口仍然独立。
+    public var viaACP: Bool
     public var enabled: Bool
     /// 不能选时的原因，悬停看（比如“还没接上”）
     public var disabledReason: String
@@ -334,9 +336,10 @@ public struct ComposeAgent: Sendable, Hashable, Codable {
     public var defaultEffort: Effort?
     public var sessions: [SessionRef]
 
-    public init(agent: AgentKind, enabled: Bool = true, disabledReason: String = "", models: [ModelOption] = [],
+    public init(agent: AgentKind, viaACP: Bool = false, enabled: Bool = true, disabledReason: String = "", models: [ModelOption] = [],
                 defaultModel: String = "", defaultEffort: Effort? = nil, sessions: [SessionRef] = []) {
         self.agent = agent
+        self.viaACP = viaACP
         self.enabled = enabled
         self.disabledReason = disabledReason
         self.models = models
@@ -456,7 +459,7 @@ public struct NotchModel: Sendable, Hashable, Codable {
     public var compose: ComposeData
     public var settings: NotchSettings
 
-    public init(paused: Bool = false, lead: Lead = .agent(.claude, device: "local"), agents: [LocalAgent] = [],
+    public init(paused: Bool = false, lead: Lead = .you, agents: [LocalAgent] = [],
                 sessions: [SessionInfo] = [], queue: [QueueItem] = [], prompts: [WaitingPrompt] = [],
                 notes: [NoteInFlight] = [], replies: [Reply] = [], compose: ComposeData = ComposeData(),
                 settings: NotchSettings = NotchSettings()) {

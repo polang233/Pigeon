@@ -23,6 +23,8 @@ extension Hub {
         if let roster = dispatchInput.roster, roster != Dispatch.Roster(Settings.object()) {
             syncDispatchFileIfNeeded()
             onSettings?(Settings.load())
+        } else if dispatchInput.alive?.contains("claude@local") == true, !dispatchInput.claude.canSuggest {
+            syncDispatchFileIfNeeded()
         }
         let now = Date()
         var changed = false
@@ -215,11 +217,21 @@ extension Hub {
         let roster = Dispatch.Roster(settings)
         var checked = input
         checked.roster = roster
+        checked.claude = dispatchInput.claude
+        if !roster.canReceive("claude") { checked.claude = ClaudeReceiver() }
         checked.alive = input.alive?.filter { key in
-            roster.allowsKey(key) && (key != "minimax@local" || lastAgents?.minimax.installed == true)
+            guard let (agent, loft) = Dispatch.splitKey(key), roster.canReceive(agent, loft: loft) else { return false }
+            if agent == "claude" { return checked.claude.canSuggest }
+            if agent == "minimax" { return lastAgents?.minimax.installed == true }
+            // 网页可能刚重读过 /api/agents，本机 30 秒一次的安装检测还没更新。
+            if let acp = ACPAgent(rawValue: agent) { return acp.available() }
+            return true
         }
         // 网页可能还拿着移除前的名单，提示正文里的旧规则也要一起去掉。
-        if checked.alive != input.alive || input.texts.keys.contains(where: { !roster.allowsKey($0) || $0.hasPrefix("minimax@") }) {
+        let leads = Set(Dispatch.leadKeys(settings: settings))
+        if checked.alive != input.alive || !leads.isSuperset(of: input.texts.keys)
+            || (settings["leads"] == nil && settings["lead"] == nil && !input.text.isEmpty)
+            || checked.needsClaudeRebuild(settings: settings) {
             checked.rebuildPrompts(settings: settings)
         }
         let data = dispatchData(checked, settings: settings)
@@ -249,8 +261,8 @@ extension Hub {
         var out: [String: Any] = ["text": input.text, "quota": input.quota,
                                   "updated": Int64(Date().timeIntervalSince1970 * 1000),
                                   "leads": leadsJSON]
-        if let first = leadsJSON.first {
-            var compat: [String: Any] = ["kind": "agent", "agent": first["agent"] ?? "claude", "loft": first["loft"] ?? "local"]
+        if let first = leadsJSON.first, let agent = first["agent"] {
+            var compat: [String: Any] = ["kind": "agent", "agent": agent, "loft": first["loft"] ?? "local"]
             if let place = first["place"], !place.isEmpty { compat["place"] = place }
             out["lead"] = compat
         } else if curSettings["leads"] != nil || curSettings["lead"] != nil {
@@ -262,9 +274,39 @@ extension Hub {
         return Self.jsonData(out)
     }
 
-    // MARK: magpie
+    // MARK: 本机额度
+
+    /// 只合并同时发来的点击。进程和解析在后台跑，等候列表和连接只在 Hub 的队列上碰。
+    func handleAntigravityUsage(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
+        guard let host = req.header("host")?.lowercased(),
+              req.header("origin")?.lowercased() == "http://" + host else {
+            return respondStatus(conn, 403, AntigravityQuota.Failure.invalid.body, keepAlive: keepAlive)
+        }
+        guard req.target == req.path, req.body.isEmpty ||
+            (req.body.count <= 256 && (try? JSONSerialization.jsonObject(with: req.body) as? [String: Any])?.isEmpty == true) else {
+            return respondStatus(conn, 400, AntigravityQuota.Failure.invalid.body, keepAlive: keepAlive)
+        }
+        antigravityUsageWaiters.append { [weak self, weak conn] body in
+            guard let conn else { return }
+            self?.respondStatus(conn, 200, body, keepAlive: keepAlive)
+        }
+        guard antigravityUsageWaiters.count == 1 else { return }
+        let run = antigravityUsageRun, queue = self.queue
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let body = AntigravityQuota.response(run())
+            queue.async { [weak self] in
+                guard let self else { return }
+                let waiters = self.antigravityUsageWaiters
+                self.antigravityUsageWaiters.removeAll()
+                for reply in waiters { reply(body) }
+            }
+        }
+    }
 
     func handleMagpie(_ route: Magpie.Route, conn: HTTPConnection, keepAlive: Bool) {
+        guard Magpie.enabled(in: Settings.object()) else {
+            return respondStatus(conn, 403, Self.jsonData(["code": "disabled", "error": tr("magpie.disabled")]), keepAlive: keepAlive)
+        }
         let fetch = magpieFetch
         let queue = self.queue
         Task { [weak self] in
@@ -402,14 +444,17 @@ extension Hub {
         let seeded = (d["seeded"] as? NSNumber)?.intValue ?? 0
         let roster = Dispatch.Roster(settings)
         dispatchInput.roster = roster
+        if !roster.canReceive("claude") { dispatchInput.claude = ClaudeReceiver() }
         guard !rules.isEmpty || seeded != 0 || dispatchInput.alive != nil else { return }
 
         var alive = Set<String>()
+        if dispatchInput.claude.canSuggest { alive.insert("claude@local") }
         if let a = lastAgents {
             if a.codex.installed { alive.insert("codex@local") }
             if a.deepseek.installed { alive.insert("deepseek@local") }
             if a.antigravity.installed { alive.insert("antigravity@local") }
             if a.minimax.installed { alive.insert("minimax@local") }
+            for agent in a.acpAvailable { alive.insert("\(agent)@local") }
         } else {
             alive.insert("codex@local")
         }
@@ -424,7 +469,7 @@ extension Hub {
             }
         }
 
-        dispatchInput.alive = alive.filter(roster.allowsKey)
+        dispatchInput.alive = alive.filter(roster.canReceiveKey)
         dispatchInput.rebuildPrompts(settings: settings, loftNames: loftNames)
         let data = dispatchData(dispatchInput, settings: settings)
         if let dir = try? Paths.ensureDataDir() {

@@ -27,7 +27,7 @@ final class Hub: @unchecked Sendable {
     private var watch = Watch()
     private var notify = NotifyPrefs.load()
     private var watching = false
-    private let usage = Usage()
+    private let usage = Usage(journal: { Paths.journalFile })
     private var lastUsage: Usage.Summary?
     private var usagePending = false
     var lastCodexHookAt: Date?
@@ -70,6 +70,8 @@ final class Hub: @unchecked Sendable {
     var pluginScriptsOverride: URL?
     var opener: @Sendable ([String]) -> (Bool, String) = Hub.defaultOpener
     var magpieFetch: @Sendable (String) async throws -> Data = Magpie.liveFetch
+    var antigravityUsageRun: AntigravityQuota.Run = { AntigravityQuota.run(executable: Hub.agyPath()) }
+    var antigravityUsageWaiters: [@Sendable (Data) -> Void] = []
     /// 清理数据后退出（设置 → 数据）。测试里换成不退出的，免得把测试进程退掉
     var quitter: @Sendable ([URL]) -> Void = DataReset.quitAfterReset
 
@@ -98,6 +100,9 @@ final class Hub: @unchecked Sendable {
         // 只读有活进程占位的任务，启动时不改写 meta，也不触发孤儿进程清理。
         let liveRuns = Self.aliveRunTaskIDs(allowCleanup: false).compactMap(Self.runMeta)
         watch.seed(journal: Self.readJournal(), liveRuns: liveRuns)
+        usage.onNewReceipts = { [weak self] in
+            self?.queue.async { [weak self] in self?.scheduleUsageBroadcast() }
+        }
         asks.onChange = { [weak self] in self?.queueChanged() }
     }
 
@@ -232,21 +237,23 @@ final class Hub: @unchecked Sendable {
     // MARK: 路由
 
     func handle(_ req: HTTPRequest, on conn: HTTPConnection, keepAlive: Bool) {
+        let path = req.path
+        func forbidden(_ reason: String) {
+            if path == AntigravityQuota.path {
+                return respondStatus(conn, 403, AntigravityQuota.Failure.invalid.body, keepAlive: false)
+            }
+            conn.respond(status: 403, body: Data(reason.utf8), contentType: "text/plain; charset=utf-8", keepAlive: false)
+        }
         let hosts: Set<String> = ["127.0.0.1:\(port)", "localhost:\(port)", "[::1]:\(port)"]
         if let host = req.header("host"), !hosts.contains(host.lowercased()) {
-            conn.respond(status: 403, body: Data("Forbidden host".utf8), contentType: "text/plain; charset=utf-8",
-                         keepAlive: false)
-            return
+            return forbidden("Forbidden host")
         }
         // 浏览器里别的网站的页面也能往 127.0.0.1 发请求（Host 是对的，上面那条拦不住），
         // 不拦的话它能读到等你确认的原文、替你点放行、替你派活、改设置。浏览器发这类请求会带 Origin：
         // 带了而且不是本页面自己的，一律拒绝。curl、插件、应用自己的窗口（同源的 GET）不带 Origin，不受影响。
         if let origin = req.header("origin"), !Self.allowedOrigins(port: port).contains(origin.lowercased()) {
-            conn.respond(status: 403, body: Data("Forbidden origin".utf8), contentType: "text/plain; charset=utf-8",
-                         keepAlive: false)
-            return
+            return forbidden("Forbidden origin")
         }
-        let path = req.path
         switch (req.method, path) {
         case ("OPTIONS", _):
             // 同源的请求不需要预检；别的来源在上面已经拒了
@@ -291,6 +298,12 @@ final class Hub: @unchecked Sendable {
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/notes"):
             respondJSON(conn, Self.notesBody(), keepAlive: keepAlive)
+        case (_, _) where path.hasPrefix("/api/tasks/") && path.hasSuffix("/review"):
+            guard req.method == "POST" else { return methodNotAllowed(conn, keepAlive: keepAlive) }
+            let id = String(path.dropFirst("/api/tasks/".count).dropLast("/review".count))
+            let (status, body) = Self.reviewTask(id, request: req, port: port)
+            if status == 200 { broadcast(Self.envelope(type: "taskReview", key: "result", json: body)) }
+            respondStatus(conn, status, body, keepAlive: keepAlive)
         case ("POST", _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
             let band = String(path.dropFirst("/api/notes/".count).dropLast("/stop".count))
             guard Self.isBand(band) else { return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("send.err.badBand")]), keepAlive: keepAlive) }
@@ -415,6 +428,10 @@ final class Hub: @unchecked Sendable {
             respondStatus(conn, status, body, keepAlive: keepAlive)
         case (_, "/api/dispatch"), (_, "/api/dispatch/suggest"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("POST", AntigravityQuota.path):
+            handleAntigravityUsage(req, conn: conn, keepAlive: keepAlive)
+        case (_, AntigravityQuota.path):
+            respondStatus(conn, 405, AntigravityQuota.Failure.invalid.body, keepAlive: keepAlive)
         case ("GET", "/api/magpie/hello"):
             handleMagpie(.hello, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/magpie/quotas"):
@@ -600,6 +617,10 @@ final class Hub: @unchecked Sendable {
     static func notesBody() -> Data {
         func updated(_ n: [String: Any]) -> Double { (n["updated"] as? NSNumber)?.doubleValue ?? 0 }
         var notes = Array(readJournal().sorted { updated($0) > updated($1) }.prefix(100))
+        let bodies = Paths.dataDir.appendingPathComponent("bodies")
+        for i in notes.indices {
+            notes[i]["review"] = taskReview(notes[i]["band"] as? String ?? "", in: bodies)
+        }
         for i in notes.indices where hasOrder(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }
         // 任务记录里不放正文；回信存在 answers/ 里，带上开头一小段，页面刷新、应用重启后频道卡片上照样看得到回信
         for i in notes.indices where notes[i]["state"] as? String == "home" && (notes[i]["answer_preview"] as? String ?? "").isEmpty {
@@ -693,7 +714,12 @@ final class Hub: @unchecked Sendable {
                 ?? 0
         }
         runs.sort { sortTime($0) > sortTime($1) }
-        let out: [String: Any] = ["runs": Array(runs.prefix(100))]
+        // 验收只附在响应上，不能随孤儿任务的修复写回 meta。
+        var recent = Array(runs.prefix(100))
+        for i in recent.indices {
+            recent[i]["review"] = taskReview(recent[i]["id"] as? String ?? "", in: dir)
+        }
+        let out: [String: Any] = ["runs": recent]
         return (try? JSONSerialization.data(withJSONObject: out, options: [.withoutEscapingSlashes])) ?? Data(#"{"runs":[]}"#.utf8)
     }
 
@@ -806,7 +832,11 @@ final class Hub: @unchecked Sendable {
             let fromCodex = (p["source"] as? String) == "codex"
             let force = event == "Stop" || event == "SubagentStop"
             var changed = false
-            if event == "PigeonRun", p["phase"] as? String == "end" {
+            if event == "PigeonNote" {
+                if p["state"] as? String == "home", (p["to"] as? [String: Any])?["agent"] as? String == "antigravity" {
+                    self.usage.refreshAntigravity()
+                }
+            } else if event == "PigeonRun", p["phase"] as? String == "end" {
                 // 包装层任务：优先读它的会话记录（和 Codex hook 读到的是同一份，不会重复计）；临时任务没有记录，用它报的总量
                 if let thread = p["thread_id"] as? String, let path = Usage.codexRollout(thread: thread) {
                     changed = self.usage.scan(path: path, agent: "codex", kind: .codex, force: true)

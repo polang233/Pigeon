@@ -15,6 +15,31 @@ struct Agents: Codable, Equatable, Sendable {
     var deepseek: AgentStatus
     var antigravity: AgentStatus
     var minimax: AgentStatus
+
+    /// 只供本机路由和刘海用。/api/detect 保留应用状态，网页从 /api/agents 读插件的 acp 字段。
+    var acpAvailable: Set<String> = []
+    private enum CodingKeys: String, CodingKey {
+        case claude, codex, cursor, deepseek, antigravity, minimax
+    }
+}
+
+/// 与插件 acp-agents.mjs 的固定名单一致。原生只检查文件，命令参数和握手由插件负责。
+enum ACPAgent: String, CaseIterable, Sendable {
+    case cursor, gemini, copilot, opencode
+
+    var executable: String { self == .cursor ? "cursor-agent" : rawValue }
+
+    func available(env: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        let home = env["HOME"] ?? Paths.home.path
+        let dirs = env["PIGEON_BIN_DIRS"]?.split(separator: ":").map(String.init)
+            ?? ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.opencode/bin"]
+        return dirs.contains { dir in
+            guard dir.hasPrefix("/") else { return false }
+            let file = URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent(executable).standardizedFileURL
+            return FileManager.default.isExecutableFile(atPath: file.path)
+                && (try? file.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }
+    }
 }
 
 enum Detector {
@@ -37,7 +62,8 @@ enum Detector {
             cursor: detectCursor(runningIDs: runningIDs),
             deepseek: detectDeepSeek(runningIDs: runningIDs),
             antigravity: detectAntigravity(runningIDs: runningIDs),
-            minimax: detectMiniMax()
+            minimax: detectMiniMax(),
+            acpAvailable: Set(ACPAgent.allCases.filter { $0.available() }.map(\.rawValue))
         )
     }
 

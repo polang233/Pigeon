@@ -55,18 +55,26 @@ struct ComposeView: View {
                         }
                     }
                     let pick = ComposeLogic.pick(s, for: t, in: data)
-                    GridRow {
-                        label(tr("compose.model"))
-                        FlowChips(spacing: 5) {
-                            ForEach(agent.models) { m in
-                                ModelChip(model: m, selected: pick?.model == m.id) {
-                                    ComposeLogic.selectModel(&vm.compose, m.id, in: data)
+                    if agent.viaACP {
+                        GridRow {
+                            label("ACP")
+                            Text(tr("compose.acpHint")).font(.system(size: 11)).foregroundStyle(Theme.soft)
+                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 310, alignment: .leading)
+                        }
+                    } else {
+                        GridRow {
+                            label(tr("compose.model"))
+                            FlowChips(spacing: 5) {
+                                ForEach(agent.models) { m in
+                                    ModelChip(model: m, selected: pick?.model == m.id) {
+                                        ComposeLogic.selectModel(&vm.compose, m.id, in: data)
+                                    }
                                 }
                             }
                         }
                     }
                     // magpie 的路由组自己定思考强度，这一行就不出现
-                    if !ComposeLogic.isRouted(agent, model: pick?.model ?? "") {
+                    if !agent.viaACP && !ComposeLogic.isRouted(agent, model: pick?.model ?? "") {
                         GridRow {
                             label(tr("compose.effort"))
                             EffortPicker(levels: ComposeLogic.levels(agent, model: pick?.model ?? ""), current: pick?.effort) {

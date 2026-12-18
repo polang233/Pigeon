@@ -151,11 +151,8 @@ final class NotchBridge {
 
     private func jump(_ target: Endpoint) {
         guard target.agent.supportsSessions else { return }
-        // Claude Code 没有“打开某个对话”的地址，切到它所在的应用
-        if target.agent == .claude {
-            Notifier.focusClaude(fallback: { [showWindow] in showWindow("") })
-            return
-        }
+        // Claude Code 没有对话链接，不能用桌面聊天代替。
+        guard target.agent != .claude else { return }
         var body: [String: Any] = ["loft": target.device, "agent": target.agent.rawValue, "session": target.session]
         if target.agent == .antigravity, let meta = sessionMeta["\(target.device)|\(target.session)"], meta.via == "cli" {
             body["via"] = "cli"
@@ -166,7 +163,8 @@ final class NotchBridge {
 
     private func send(_ request: SendRequest) async -> SendOutcome {
         // 派活面板打开后，插件可能已经移除了原来选中的对象。
-        guard request.to.agent.supportsSessions, Dispatch.Roster(Settings.object()).allowsKey(request.to.description) else {
+        guard request.to.agent != .claude, Hub.receivers.contains(request.to.agent.rawValue),
+              Dispatch.Roster(Settings.object()).canReceiveKey(request.to.description) else {
             return .failed(tr("compose.notConnected", ["name": request.to.agent.displayName]))
         }
         var body: [String: Any] = [
@@ -188,11 +186,12 @@ final class NotchBridge {
 
     private func suggest(_ text: String) async -> TargetKey? {
         let hub = self.hub
-        let payload = Self.data(["text": text])
+        let payload = Self.data(["text": text, "from": "you"])
         let out: Data = await withCheckedContinuation { c in hub.suggest(payload) { c.resume(returning: $0) } }
         let reply = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] ?? [:]
         guard let key = TargetKey(reply["suggested"] as? String ?? ""),
-              key.agent.supportsSessions, Hub.receivers.contains(key.agent.rawValue) else { return nil }
+              key.agent != .claude, Hub.receivers.contains(key.agent.rawValue),
+              Dispatch.Roster(settings).canReceiveKey(key.description) else { return nil }
         return key
     }
 
@@ -253,6 +252,14 @@ final class NotchBridge {
             }
         }
 
+        // ACP 只接新任务，单独列进派活面板。Cursor 应用在不在、开没开都不能代替 cursor-agent。
+        let acp = ACPAgent.allCases.compactMap { item -> ComposeAgent? in
+            let id = item.rawValue
+            guard agents?.acpAvailable.contains(id) == true, roster.canReceive(id),
+                  let kind = AgentKind(rawValue: id) else { return nil }
+            return ComposeAgent(agent: kind, viaACP: true)
+        }
+
         // 本机接着哪几家：两耳和光带用
         let installed: [(AgentKind, Bool)] = agents.map {
             [(.claude, $0.claude.installed), (.codex, $0.codex.installed), (.cursor, $0.cursor.installed), (.deepseek, $0.deepseek.installed),
@@ -260,7 +267,7 @@ final class NotchBridge {
         } ?? [(.claude, true), (.codex, true)]
         let present = installed.filter { $0.1 && roster.allows($0.0.rawValue) }.map(\.0)
         let local = present.map { agent -> LocalAgent in
-            guard agent != .cursor else { return LocalAgent(agent: agent, state: .off) } // 还没接上
+            if agent == .cursor, !acp.contains(where: { $0.agent == .cursor }) { return LocalAgent(agent: agent, state: .off) }
             let states = sessions.filter { $0.isLocal && $0.agent == agent }.map(\.state)
             let worst: RunState = [.wait, .error, .run, .done].first(where: states.contains) ?? .idle
             return LocalAgent(agent: agent, state: worst)
@@ -280,7 +287,7 @@ final class NotchBridge {
                              project: q["project"] as? String ?? "", ruleLabel: Self.text(rule?["when"]) ?? "",
                              created: Self.date(q["created"]) ?? Date(), deadline: Self.date(q["deadline"]),
                              secrets: q["secrets"] as? [String] ?? [], parts: parts,
-                             canJump: from.agent.supportsSessions)
+                             canJump: from.agent.supportsSessions && from.agent != .claude)
         }
 
         // 等你批准或回答的对话
@@ -289,7 +296,7 @@ final class NotchBridge {
             let sid = codex ? String(w.session.dropFirst("codex:".count)) : w.session
             let who = Endpoint(agent: codex ? .codex : .claude, session: sid,
                                sessionTitle: sessions.first { $0.id == sid }?.title ?? w.folder)
-            return WaitingPrompt(id: w.session, who: who, title: w.title, message: w.message, since: w.since)
+            return WaitingPrompt(id: w.session, who: who, title: w.title, message: w.message, since: w.since, canJump: codex)
         }
 
         // 在路上的消息和最近的回信
@@ -316,15 +323,14 @@ final class NotchBridge {
         for loft in shown {
             let id = loft["id"] as? String ?? ""
             if id == "local" {
-                let list = present.map { agent -> ComposeAgent in
+                // 刘海不能表达无项目、无模型的 Claude 单轮收件，保留原来的对话和指挥展示。
+                let list = present.filter { $0 != .cursor && $0 != .claude }.map { agent -> ComposeAgent in
                     switch agent {
                     case .codex:
                         let saved = defaults["codex@local"] ?? [:]
                         let model = Self.text(saved["model"]) ?? Self.text(codexDefault["model"]) ?? modelOptions.first?.id ?? ""
                         let effort = Effort(rawValue: Self.text(saved["effort"]) ?? Self.text(codexDefault["effort"]) ?? "")
                         return ComposeAgent(agent: .codex, models: modelOptions, defaultModel: model, defaultEffort: effort, sessions: refs("local"))
-                    case .claude:
-                        return ComposeAgent(agent: .claude, enabled: false, disabledReason: tr("compose.claudeSendOnly"))
                     case .deepseek:
                         // DSH 用它自己配的模型
                         return ComposeAgent(agent: .deepseek, sessions: refs("local", .deepseek))
@@ -339,7 +345,7 @@ final class NotchBridge {
                         return ComposeAgent(agent: agent, enabled: false, disabledReason: tr("compose.notConnected", ["name": agent.displayName]))
                     }
                 }
-                compose.append(ComposeDevice(id: id, name: deviceName(id), isLocal: true, agents: list))
+                compose.append(ComposeDevice(id: id, name: deviceName(id), isLocal: true, agents: list + acp))
             } else {
                 guard !Set(off[id] ?? []).contains("codex") else { continue }
                 let saved = defaults["codex@\(id)"] ?? [:]

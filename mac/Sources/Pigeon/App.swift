@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var window: NSWindow!
     /// 主窗口里的网页。窗口关掉或最小化一阵子后整个丢掉（连同 WebContent 进程占的内存），再打开时重建
     private var webView: ChromeWebView?
+    private let claudeLogin = ClaudeLogin()
     private var releaseTask: Task<Void, Never>?
     /// 网页还没加载好时要翻到的那一页，加载完再翻
     private var pendingPage: String?
@@ -153,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             MCPInstall.refreshWrapperIfPresent(scriptsDir: PluginScripts.locate())
         }
         hub.performLocalLoftsRefresh()
-        webView?.load(URLRequest(url: URL(string: Hub.origin + "/")!))
+        if let webView { loadHub(in: webView) }
         if let dir = Paths.envValue("PIGEON_SNAPSHOT_DIR") {
             let delay = Double(Paths.envValue("PIGEON_SNAPSHOT_DELAY") ?? "") ?? 5
             Task { @MainActor [weak self] in
@@ -206,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     private func serverDidFail(_ message: String) {
+        claudeLogin.detach()
         log("Pigeon 无法启动：\(message)")
         let alert = NSAlert()
         alert.alertStyle = .critical
@@ -250,11 +252,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         view.uiDelegate = self
         webView = view
         window.contentView = view
-        if serverReady { view.load(URLRequest(url: URL(string: Hub.origin + "/")!)) }
+        if serverReady { loadHub(in: view) }
+    }
+
+    private func loadHub(in view: ChromeWebView) {
+        if Paths.envValue("PIGEON_SNAPSHOT_DIR") == nil {
+            claudeLogin.attach(to: view, in: window, hub: hub)
+        }
+        view.load(URLRequest(url: URL(string: Hub.origin + "/")!))
     }
 
     /// 窗口关了或最小化了：过一阵子还没回来就丢掉网页。页面里的连接（/events）跟着断，重建时页面自己重新连、重新读
     private func scheduleRelease() {
+        claudeLogin.cancelConfirmation()
         releaseTask?.cancel()
         releaseTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.releaseDelay)
@@ -267,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func releaseWebView() {
         guard let view = webView else { return }
+        claudeLogin.detach()
         webView = nil
         pendingPage = nil
         view.navigationDelegate = nil
@@ -284,6 +295,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func windowDidMiniaturize(_ notification: Notification) { scheduleRelease() }
     func windowDidDeminiaturize(_ notification: Notification) { ensureWebView() }
     func windowDidBecomeKey(_ notification: Notification) { ensureWebView() }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if webView === self.webView { claudeLogin.cancelConfirmation() }
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let page = pendingPage else { return }
