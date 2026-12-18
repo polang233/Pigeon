@@ -11,6 +11,13 @@ struct Watch {
         var session: String
         var agentID: String?
         var since: Date
+        /// 包装层任务同时有派活双方。菜单栏仍只算一件，刘海按在途任务展示。
+        var run: Note?
+
+        var label: String {
+            if let run { return "\(run.from.label) → \(run.to.name)" }
+            return kind == .codex ? "Codex" : tr("notify.subagent")
+        }
     }
     struct Waiting: Sendable {
         var title: String
@@ -27,6 +34,7 @@ struct Watch {
         var agent = ""
         var session = ""
         var title = ""
+        var cwd = ""
 
         init() {}
         init(_ raw: Any?) {
@@ -36,6 +44,7 @@ struct Watch {
             agent = d["agent"] as? String ?? ""
             session = d["session"] as? String ?? ""
             title = d["title"] as? String ?? ""
+            cwd = d["cwd"] as? String ?? ""
         }
 
         var isRemote: Bool { loft != "local" }
@@ -77,6 +86,24 @@ struct Watch {
             if !other.agent.isEmpty { agent = other.agent }
             if !other.session.isEmpty { session = other.session }
             if !other.title.isEmpty { title = other.title }
+            if !other.cwd.isEmpty { cwd = other.cwd }
+        }
+    }
+
+    /// 父任务、回复对象和重发原件可能不同。后续进度事件经常只带其中几个字段。
+    struct Links: Sendable {
+        var chain = ""
+        var parentID = ""
+        var count: Int?
+        var replyTo = ""
+        var retryOf = ""
+
+        mutating func merge(_ raw: [String: Any]) {
+            if let id = raw["chain"] as? String, !id.isEmpty { chain = id }
+            if let id = raw["parent_id"] as? String, !id.isEmpty { parentID = id }
+            if let n = raw["count"] as? Int { count = n }
+            if let id = raw["reply_to"] as? String, !id.isEmpty { replyTo = id }
+            if let id = raw["retry_of"] as? String, !id.isEmpty { retryOf = id }
         }
     }
     /// 还在路上的消息（等你确认、排队、进行中、已送达）
@@ -88,6 +115,7 @@ struct Watch {
         var since: Date
         var updated: Date
         var preview: String
+        var links = Links()
 
         var stateText: String { Watch.noteStateText(state) }
         /// 点这一行时打开哪里：优先对方的 Codex 对话，其次发件的 Codex 对话
@@ -107,6 +135,7 @@ struct Watch {
         var answer: String
         var at: Date
         var took: TimeInterval
+        var links: Links
     }
 
     struct Snapshot: Sendable {
@@ -114,12 +143,17 @@ struct Watch {
         var waiting: [Waiting] = []
         var notes: [Note] = []
         var replies: [Reply] = []
+
+        var inFlight: [Note] {
+            (notes + running.compactMap(\.run)).sorted { $0.since < $1.since }
+        }
     }
     struct Alert: Sendable {
         var title: String
         var body: String
-        /// 点通知时打开的地址（比如 Codex 对话）；没有时切到 Claude
+        /// 没有可跳转的对话时打开 Pigeon，只有来自本机 Claude 的才切到 Claude。
         var url: URL? = nil
+        var focusClaude = false
     }
 
     private var running: [String: Running] = [:]
@@ -130,9 +164,8 @@ struct Watch {
     /// 最近的回信，新的在前
     private var replies: [Reply] = []
     static let keepReplies = 10
-    /// 已经收尾的编号，防止乱序到达的旧事件把消息"复活"，也防止重复提醒
-    /// 收过尾的编号：什么时候、收在哪个状态（没回音的之后补取到回信，还要能再收一次“已回信”）
-    private var endedBands: [String: (at: Date, state: String, since: Date)] = [:]
+    /// 收过尾的编号防止重复提醒。没回音的保留双方和链，方便补取回信。
+    private var endedBands: [String: (at: Date, lost: Note?)] = [:]
 
     var snapshot: Snapshot {
         Snapshot(running: running.values.sorted { $0.since < $1.since },
@@ -176,13 +209,13 @@ struct Watch {
             waiting[session] = Waiting(title: Self.waitTitle(kind), session: session, folder: folder, message: message, kind: kind, since: now)
             // 刚提醒过"说完了"，紧跟着的空闲提醒就不再重复
             if kind == .idle, lastTurnAlert[session] != nil { return nil }
-            alert = notify.waiting ? Alert(title: Self.waitTitle(kind), body: Self.join(folder, Self.waitBody(kind, message))) : nil
+            alert = notify.waiting ? Alert(title: Self.waitTitle(kind), body: Self.join(folder, Self.waitBody(kind, message)), focusClaude: true) : nil
         case "Stop":
             waiting[session] = nil
             guard let start = turnStart.removeValue(forKey: session) else { return nil }
             let took = now.timeIntervalSince(start)
             guard notify.turnEnd, took >= Double(notify.turnMinSec) else { return nil }
-            alert = Alert(title: tr("notify.turnEnd.title"), body: Self.join(folder, tr("notify.turnEnd.body", ["took": Self.duration(took)])))
+            alert = Alert(title: tr("notify.turnEnd.title"), body: Self.join(folder, tr("notify.turnEnd.body", ["took": Self.duration(took)])), focusClaude: true)
             if !watching { lastTurnAlert[session] = now }
         case "PreToolUse":
             if fromMain { waiting[session] = nil }
@@ -215,15 +248,22 @@ struct Watch {
             running[task.id] = nil
             alert = finished(task, ok: true, folder: folder, notify: notify)
         case "PigeonRun":
-            guard let id = p["task_id"] as? String else { return nil }
+            guard let id = p["task_id"] as? String, !id.isEmpty else { return nil }
             switch p["phase"] as? String {
             case "start":
-                let title = (p["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("notify.codexTask")
-                running[id] = Running(id: id, title: title, kind: .codex, session: session, since: now)
+                startRun(id: id, raw: p, since: Self.date(p["ts"]) ?? now)
+                alert = nil
+            case "thread":
+                if let thread = p["thread_id"] as? String, !thread.isEmpty { running[id]?.run?.to.session = thread }
                 alert = nil
             case "end":
-                guard let task = running.removeValue(forKey: id) else { return nil }
-                alert = finished(task, ok: (p["status"] as? String) == "done", folder: folder, notify: notify)
+                guard var task = running.removeValue(forKey: id), task.run != nil else { return nil }
+                if let thread = p["thread_id"] as? String, !thread.isEmpty { task.run?.to.session = thread }
+                if p["status"] as? String == "done", let run = task.run {
+                    addReply(run, answer: String((p["summary"] as? String ?? "").prefix(160)), now: now)
+                }
+                // 停下（stopped）是有人让它停的，不是失败，不提醒
+                alert = (p["status"] as? String) == "stopped" ? nil : finished(task, ok: (p["status"] as? String) == "done", folder: folder, notify: notify)
             default:
                 alert = nil
             }
@@ -268,60 +308,88 @@ struct Watch {
 
     // MARK: 消息
 
+    /// start 事件和启动时读到的 meta 共用同一套来源、链和接收方映射。
+    private mutating func startRun(id: String, raw: [String: Any], since: Date) {
+        let title = (raw["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("notify.codexTask")
+        let from = Party(raw["from"])
+        var to = Party()
+        to.agent = "codex"
+        to.session = raw["thread"] as? String ?? ""
+        to.title = title
+        to.cwd = raw["cwd"] as? String ?? ""
+        var run = running[id]?.run ?? Note(band: id, state: "flying", from: from, to: to,
+                                          since: since, updated: since, preview: title)
+        run.from.merge(from)
+        run.to.merge(to)
+        run.links.merge(raw)
+        running[id] = Running(id: id, title: run.preview, kind: .codex, session: run.from.session, since: run.since, run: run)
+    }
+
+    private mutating func addReply(_ n: Note, answer: String, now: Date) {
+        replies.insert(Reply(band: n.band, from: n.from, to: n.to, preview: n.preview, answer: answer,
+                             at: now, took: now.timeIntervalSince(n.since), links: n.links), at: 0)
+        if replies.count > Self.keepReplies { replies.removeLast(replies.count - Self.keepReplies) }
+    }
+
     static let inFlightStates: Set<String> = ["asking", "queued", "flying", "delivered"]
 
     /// 处理一条 PigeonNote：在路上的记下来，收尾的（已回信、没发出、没回音）拿掉并按设置提醒。
     private mutating func note(_ p: [String: Any], notify: NotifyPrefs, now: Date) -> Alert? {
         guard let band = p["band"] as? String, !band.isEmpty else { return nil }
         let state = p["state"] as? String ?? ""
-        let from = Party(p["from"]), to = Party(p["to"])
-        if Self.inFlightStates.contains(state) {
-            guard endedBands[band] == nil else { return nil }
-            var n = notes[band] ?? Note(band: band, state: state, from: from, to: to,
-                                        since: Self.date(p["ts"]) ?? now, updated: now, preview: "")
-            n.state = state
-            n.updated = now
-            n.from.merge(from)
-            n.to.merge(to)
-            if let preview = p["preview"] as? String, !preview.isEmpty { n.preview = preview }
+        let inFlight = Self.inFlightStates.contains(state)
+        guard inFlight || ["home", "refused", "lost", "stopped"].contains(state) else { return nil }
+        let ended = endedBands[band]
+        if let ended, ended.lost == nil || state != "home" { return nil }
+        var n = notes[band] ?? ended?.lost
+            ?? Note(band: band, state: state, from: Party(), to: Party(),
+                    since: Self.date(p["created"]) ?? Self.date(p["ts"]) ?? now, updated: now, preview: "")
+        n.state = state
+        n.updated = now
+        n.from.merge(Party(p["from"]))
+        n.to.merge(Party(p["to"]))
+        n.links.merge(p)
+        if let preview = p["preview"] as? String, !preview.isEmpty { n.preview = preview }
+        if inFlight {
             notes[band] = n
             return nil
         }
-        guard ["home", "refused", "lost"].contains(state) else { return nil }
-        var n = notes.removeValue(forKey: band)
-            ?? Note(band: band, state: state, from: from, to: to, since: now, updated: now, preview: "")
-        n.from.merge(from)
-        n.to.merge(to)
-        if let ended = endedBands[band] {
-            guard ended.state == "lost" && state == "home" else { return nil }
-            n.since = ended.since // 补取到的回信：用时从最初发出算，不是 0 秒
-        }
-        endedBands[band] = (now, state, n.since)
+        notes[band] = nil
+        endedBands[band] = (now, state == "lost" ? n : nil)
         let route = "\(n.from.label) → \(n.to.label)"
         let took = now.timeIntervalSince(n.since)
+        func messageAlert(_ title: String, _ detail: String) -> Alert {
+            Alert(title: title, body: "\(route) · \(detail)", url: n.url, focusClaude: n.from.agent == "claude" && !n.from.isRemote)
+        }
         switch state {
+        case "stopped":
+            // 你（或者派活的那边）让它停的，不用再提醒
+            return nil
         case "home":
             let answer = (p["answer_preview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            replies.insert(Reply(band: band, from: n.from, to: n.to, preview: n.preview, answer: answer, at: now, took: took), at: 0)
-            if replies.count > Self.keepReplies { replies.removeLast(replies.count - Self.keepReplies) }
+            addReply(n, answer: answer, now: now)
             guard notify.noteHome else { return nil }
             let tail = answer.isEmpty ? tr("notify.took", ["took": Self.duration(took)]) : answer
-            return Alert(title: tr("hud.state.reply"), body: "\(route) · \(tail)", url: n.url)
+            return messageAlert(tr("hud.state.reply"), tail)
         case "refused":
             // 你自己点的拦下不用再提醒一遍
             let reason = p["reason"] as? String ?? ""
             guard notify.noteLost, reason != "blocked" else { return nil }
             let error = (p["error"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let why = Self.refusedText(reason) ?? (error.isEmpty ? tr("notify.refused.unknown") : error)
-            return Alert(title: tr("notify.refused.title"), body: "\(route) · \(why)", url: n.url)
+            return messageAlert(tr("notify.refused.title"), why)
         default:
             guard notify.noteLost else { return nil }
-            return Alert(title: tr("notify.lost.title"), body: "\(route) · \(tr("notify.lost.body"))", url: n.url)
+            return messageAlert(tr("notify.lost.title"), tr("notify.lost.body", ["took": Self.duration(took)]))
         }
     }
 
     /// 应用启动时从任务记录里接上还在路上的消息（不发通知）。只认两小时内更新过的。
-    mutating func seed(journal: [[String: Any]], now: Date = Date()) {
+    mutating func seed(journal: [[String: Any]], liveRuns: [[String: Any]] = [], now: Date = Date()) {
+        for raw in liveRuns where raw["status"] as? String == "running" {
+            guard let id = raw["id"] as? String ?? raw["task_id"] as? String, !id.isEmpty else { continue }
+            startRun(id: id, raw: raw, since: Self.date(raw["started"]) ?? now)
+        }
         for raw in journal {
             guard let band = raw["band"] as? String, !band.isEmpty,
                   let state = raw["state"] as? String, Self.inFlightStates.contains(state),
@@ -329,7 +397,8 @@ struct Watch {
             let updated = Self.date(raw["updated"]) ?? now
             guard now.timeIntervalSince(updated) < Self.noteStaleAfter else { continue }
             notes[band] = Note(band: band, state: state, from: Party(raw["from"]), to: Party(raw["to"]),
-                               since: Self.date(raw["created"]) ?? updated, updated: updated, preview: "")
+                               since: Self.date(raw["created"]) ?? updated, updated: updated, preview: raw["preview"] as? String ?? "")
+            notes[band]?.links.merge(raw)
         }
     }
 
@@ -346,7 +415,7 @@ struct Watch {
 
     static func noteStateText(_ state: String) -> String {
         switch state {
-        case "asking", "queued", "flying", "delivered", "home", "refused", "lost": tr("task.\(state)")
+        case "asking", "queued", "flying", "delivered", "home", "refused", "lost", "stopped": tr("task.\(state)")
         default: state
         }
     }
@@ -373,9 +442,10 @@ struct Watch {
 
     private func finished(_ task: Running, ok: Bool, folder: String, notify: NotifyPrefs) -> Alert? {
         guard ok ? notify.done : notify.failed else { return nil }
-        let who = task.kind == .codex ? "Codex" : tr("notify.subagent")
         let took = Self.duration(Date().timeIntervalSince(task.since))
-        return Alert(title: tr(ok ? "notify.finished" : "notify.failed", ["who": who]), body: Self.join(folder, "\(task.title) · \(took)"))
+        let claude = task.run.map { $0.from.agent == "claude" && !$0.from.isRemote } ?? !task.id.hasPrefix("codex:")
+        return Alert(title: tr(ok ? "notify.finished" : "notify.failed", ["who": task.label]),
+                     body: Self.join(folder, "\(task.title) · \(took)"), url: task.run?.url, focusClaude: claude)
     }
 
     /// 两小时还没收尾的任务多半是丢了结束事件（会话被关掉等），不再算在跑。

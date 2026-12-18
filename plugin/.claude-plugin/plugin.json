@@ -1,7 +1,7 @@
 {
   "name": "pigeon",
-  "version": "0.6.0",
-  "description": "Pigeon（信鸽）：多 agent 协作工具。把你的分派规则带进 Claude Code，让它规划、拆活，再经 Pigeon 把任务交给 Codex 等其他 agent，跨工具也跨电脑；派活过程实时显示在 Pigeon 应用里。",
+  "version": "0.9.0",
+  "description": "让 Claude Code 组织任务，把必要的背景和验收要求交给擅长的 Agent。经 Pigeon 委派编码、配图或复核，追踪进度并取回结果。",
   "author": { "name": "polang233" },
   "license": "MIT",
   "keywords": ["pigeon", "codex", "delegation", "messaging", "subagent", "visualization"]

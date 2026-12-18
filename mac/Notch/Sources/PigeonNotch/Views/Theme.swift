@@ -164,16 +164,16 @@ struct Quote: View {
 
 /// 谁 → 谁
 struct RouteLine: View {
-    var from: AgentKind
-    var to: AgentKind
+    var from: Endpoint
+    var to: Endpoint
     var device: String?
 
     var body: some View {
         HStack(spacing: 7) {
-            AgentLogo(agent: from, size: 16)
+            AgentLogo(agent: from.agent, size: 16)
             Text(from.displayName).fontWeight(.semibold)
             Text("→").foregroundStyle(Theme.arrow)
-            AgentLogo(agent: to, size: 16)
+            AgentLogo(agent: to.agent, size: 16)
             Text(to.displayName).fontWeight(.semibold)
             if let device {
                 Text(device).font(.system(size: 11)).foregroundStyle(Theme.mut)

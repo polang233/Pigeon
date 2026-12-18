@@ -11,14 +11,19 @@ extension Hub {
     /// 跑 `pigeon <args> --json`，回它打印的 JSON。退出码 0 → 200，64（用法不对）→ 400，别的非 0 → 409（照样把 JSON 回去，里面有 error）
     func performPigeonJSON(_ args: [String], timeout: TimeInterval = Hub.agentsTimeout, broadcastAfter: Bool = false,
                            completion: @escaping @Sendable (Int, Data) -> Void) {
+        let listing = args == ["agents", "list"]
+        let testingClaude = args.starts(with: ["agents", "test", "claude", "--places"])
+            && args.dropFirst(4).first?.split(separator: ",").contains("cli") == true
+        let check = listing || testingClaude ? dispatchInput.claude.beginCheck() : nil
         guard let node = Detector.which("node") else {
+            if check != nil { clearClaudeReceiver() }
             return completion(500, Self.jsonData(["ok": false, "error": tr("agentsApi.noNode")]))
         }
         guard let scripts = pluginScriptsOverride ?? PluginScripts.locate() else {
+            if check != nil { clearClaudeReceiver() }
             return completion(500, Self.jsonData(["ok": false, "error": tr("send.err.noScriptsBundled")]))
         }
-        var env = childEnvironment(nodePath: node)
-        env["PIGEON_CHANGE_BY"] = "app"
+        let env = childEnvironment(nodePath: node).merging(["PIGEON_CHANGE_BY": "app"]) { _, value in value }
         let full = [scripts.appendingPathComponent("pigeon.mjs").path] + args + ["--json"]
         let q = queue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -34,12 +39,23 @@ extension Hub {
                 status = 500
                 body = Self.jsonData(["ok": false, "error": said.isEmpty ? tr("agentsApi.noResult", ["code": "\(r.status)"]) : said])
             }
-            if status == 200, args.first == "agents", args.dropFirst().first == "list" { AgentNames.learn(from: body) }
-            q.async {
+            if status == 200, listing { AgentNames.learn(from: body) }
+            q.async { [weak self] in
+                if let self, let check {
+                    let before = self.dispatchInput.claude.canSuggest
+                    self.dispatchInput.claude.update(status == 200 && !r.timedOut ? body : Data(), started: check)
+                    if before != self.dispatchInput.claude.canSuggest { self.syncDispatchFileIfNeeded() }
+                }
                 completion(status, body)
                 if broadcastAfter, status == 200 { self?.broadcast(Self.envelope(type: "agents", key: "agents", json: Data("{}".utf8))) }
             }
         }
+    }
+
+    func clearClaudeReceiver() {
+        let hadStatus = dispatchInput.claude.ready
+        dispatchInput.claude = ClaudeReceiver()
+        if hadStatus { syncDispatchFileIfNeeded() }
     }
 
     /// 输出里最后一个能读成 JSON 对象的：整段先试，不行再一行一行从后往前找
@@ -52,9 +68,6 @@ extension Hub {
         return nil
     }
 
-    private static func strings(_ v: Any?) -> [String] {
-        (v as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty && !$0.hasPrefix("-") && !$0.contains(",") }
-    }
     /// agent 的 id：catalog 里的（字母）、自己接的 x-名字、other。不收奇怪的字，免得拼进命令行参数
     static func agentArg(_ v: Any?) -> String? {
         guard let s = v as? String, !s.isEmpty, s.count <= 40,
@@ -72,17 +85,28 @@ extension Hub {
             return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": "要写 agent（比如 codex、cursor、other）"]), keepAlive: keepAlive)
         }
         var args = ["agents", verb, agent]
-        let places = Self.strings(obj["places"])
+        // 不把写错的 places 静默丢掉：回退到默认位置可能意外改写 MCP 配置。
+        guard let places = (obj["places"] ?? []) as? [String], places.allSatisfy({ Self.agentArg($0) != nil }),
+              !places.contains("cli") || agent == "claude" else {
+            return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("agentsApi.badPlaces")]), keepAlive: keepAlive)
+        }
         if !places.isEmpty { args += ["--places", places.joined(separator: ",")] }
         if let name = obj["name"] as? String {
             let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
             if !clean.isEmpty, !clean.hasPrefix("-") { args += ["--name", clean] }
         }
-        for k in ["send", "read"] {
+        // 单独接收不动 MCP 的入口脚本和既有读写权限。
+        let claudeManual = agent == "claude" && places.contains("cli") && !places.contains("desktop")
+        for k in ["send", "read"] where !claudeManual {
             if let v = obj[k] as? String, ["ask", "yes", "no", "off", "masked"].contains(v) { args += ["--\(k)", v] }
         }
-        let respond: @Sendable (Int, Data) -> Void = { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
-        if verb == "add", agent != "other", !agent.hasPrefix("x-") {
+        let respond: @Sendable (Int, Data) -> Void = { [weak self] status, body in
+            if agent == "claude", verb == "add" || verb == "remove" { self?.clearClaudeReceiver() }
+            self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+        }
+        // 只选 ACP 时不碰 MCP 入口。前三家未指定位置时仍默认添加 config，OpenCode 只接收。
+        let acpOnly = agent == "opencode" || Set(places) == ["acp"]
+        if verb == "add", !acpOnly, !claudeManual, agent != "minimax", agent != "other", !agent.hasPrefix("x-") {
             // 先写好入口脚本：指向这个应用（或“应用程序”里那份）的 mcp.mjs，不让命令行自己挑
             if let err = MCPInstall.prepareWrapper(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()) {
                 return respondStatus(conn, 409, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)
@@ -208,7 +232,7 @@ extension Hub {
                 body = Self.jsonData(["ok": false, "error": said.isEmpty ? tr("agentsApi.noResult", ["code": "\(r.status)"]) : said])
             }
             let endMs = Int64(Date().timeIntervalSince1970 * 1000)
-            q.async {
+            q.async { [weak self] in
                 guard let self else { return }
                 self.storageMove.running = false
                 self.storageMove.finishedAt = endMs
@@ -364,7 +388,9 @@ enum AgentNames {
     }
 
     static func name(_ id: String) -> String? {
+        if id == "minimax" { return "MiniMax" }
         lock.lock(); defer { lock.unlock() }
-        return names[id]
+        if let name = names[id] { return name }
+        return ACPAgent(rawValue: id) == nil ? nil : AgentKind(rawValue: id)?.displayName
     }
 }

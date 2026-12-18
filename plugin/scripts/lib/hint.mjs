@@ -1,60 +1,96 @@
-// 分派规则的关键词命中：用户这句话里出现了某条规则的关键词，就在这一轮的提示里点名“这条像是哪类活、交给谁、怎么交”。
-// 规则来自设置里的 dispatch.rules（线上的样子：to 是 agent@设备，agent 用线上的名字 codex / deepseek / antigravity）。
-// mode 是 must（照做）时口气是“请交给”，否则是“建议交给，由你判断”。纯函数，不读文件。
+// Claude hook 与 MCP 共用规则匹配，分别给出各自可用的入口。
+import { disabledAgent, leadsFromSettings } from './common.mjs';
+import { claudeCodeEnabled } from './claude.mjs';
+import { acpEnabled, isAcp } from './acp-agents.mjs';
+import { familyOf } from './catalog.mjs';
+import { receiverId, viaAgyCli } from './handoff.mjs';
 
-const NAME = { codex: 'Codex', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity', claude: 'Claude Code', cursor: 'Cursor' };
-
-// 关键词按空格、顿号、逗号分开，任意一个出现在这句话里就算命中，不分大小写（和应用里的 Dispatch.suggest 一样）
-export const kwList = kw => String(kw || '').split(/[\s,，、]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+export const kwList = kw => String(kw || '').split(/[\s,，、;；]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
 export const hitsRule = (rule, text) => {
   const t = String(text || '').toLowerCase();
   return kwList(rule.kw).some(k => t.includes(k));
 };
 
-// 命中的规则（开着的、有关键词的、交给的那家还在的），按规则的先后。
-// self 是当前指挥（agent@设备）：交给它自己的规则是“自己做”，不用点名交给谁，不算命中
-export function ruleHits(rules, text, { alive = null, self = '' } = {}) {
-  return (Array.isArray(rules) ? rules : []).map((r, i) => ({ r, i }))
-    .filter(({ r }) => r && r.on !== false && r.to && r.to !== self && kwList(r.kw).length && hitsRule(r, text) && (!alive || alive.includes(r.to)));
-}
-// 设置里的 lead / leads 换成 agent@设备 列表：没写就是本机的 Claude Code，没有 agent 指挥时是空数组
 export function leadKeysOf(raw) {
-  if (Array.isArray(raw?.leads)) {
-    return [...new Set(raw.leads.filter(x => x && x.agent).map(x => `${x.agent === 'dsh' ? 'deepseek' : x.agent}@${x.loft || 'local'}`))];
-  }
-  const lead = raw && ('lead' in raw ? raw.lead : raw);
-  if (lead && lead.kind === 'you') return [];
-  return [`${(lead && lead.agent) || 'claude'}@${(lead && lead.loft) || 'local'}`];
+  return [...new Set(leadsFromSettings(raw).filter(l => l.agent !== 'claude' || !l.place || l.place === 'plugin').map(leadKeyOf))];
 }
-export const leadKeyOf = lead => (lead && lead.kind === 'you' ? '' : `${(lead && lead.agent) || 'claude'}@${(lead && lead.loft) || 'local'}`);
+export const leadKeyOf = lead => !lead?.agent || lead.kind === 'you' ? '' : `${lead.agent}@${lead.loft || 'local'}`;
 
-const split = key => { const k = String(key || ''), at = k.lastIndexOf('@'); return at > 0 ? [k.slice(0, at), k.slice(at + 1)] : [k, 'local']; };
+const split = key => String(key).split('@');
 export function targetName(key, names = {}) {
   const [a, d] = split(key);
   const where = d === 'local' ? '本机' : (names[d] || d);
-  return `${where}的 ${NAME[a] || a}`;
+  return `${where}的 ${familyOf(a)?.name || a}`;
 }
 
-// 交给它具体怎么做
-// agyCli：装了 Antigravity 命令行 agy、也没在设置里改成走应用
-export function howTo(key, { image = false, agyCli = false } = {}) {
+// 与 Dispatch.suggest 一样，先排除失效目标，再按额度和备用目标判断。缓存不能授权。
+export function ruleHits(rules, text, { raw = {}, self = '', alive = null, quota, low, includeSelf = false } = {}) {
+  function available(key) {
+    if (!key) return false;
+    if (key === self) return true;
+    const [a, d] = split(key);
+    const family = familyOf(a);
+    if (!d || !family || family.receive === 'none' || disabledAgent(raw, a, d)) return false;
+    if (d !== 'local' && a !== 'codex') return false;
+    if (a === 'claude' && (!claudeCodeEnabled(raw) || !Array.isArray(alive))) return false;
+    if (isAcp(a) && !acpEnabled(raw, a)) return false;
+    if (a === 'minimax' && !raw.agents?.minimax?.added) return false;
+    return Array.isArray(alive) ? alive.includes(key) : !isAcp(a) && a !== 'minimax';
+  }
+  const hits = [];
+  for (const [i, rule] of (Array.isArray(rules) ? rules : []).entries()) {
+    if (!rule || rule.on === false || !hitsRule(rule, text) || !available(rule.to)) continue;
+    const left = quota?.[rule.to];
+    const fallback = Number.isFinite(left) && left < (low ?? raw.quota?.low ?? 20) && available(rule.fb);
+    const to = fallback ? rule.fb : rule.to;
+    if (includeSelf || to !== self) hits.push({ r: fallback ? { ...rule, to } : rule, i, fallback, self: to === self });
+  }
+  return hits;
+}
+
+// 用户明确不希望分工时，不从后文的任务关键词给出相反建议。这里仅控制提示，不代替授权检查。
+export const stayLocal = text => /(?:请|这次|本次|你)?(?:不要|不用|禁止|别|不允许)(?:再|去|向外|继续)?(?:派活|派单|转派|外派|委派|分派|分工|转交|调用其他|调用其它|调用别的|交给其他|交给别的)|(?:只由你|你自己)(?:来)?(?:完成|处理|做)|\b(?:do not|don't|never)\s+(?:delegate|dispatch)\b/i.test(text);
+
+// 首条优先。多件事同轮提出时，最多再提醒一个不同的接收方。
+export function matchingRules(raw, cache, text, self) {
+  if (stayLocal(text)) return [];
+  const seen = new Set();
+  const hits = ruleHits(raw.dispatch?.rules, text, { raw, self, includeSelf: true,
+    alive: cache.alive, quota: cache.quota, low: cache.low });
+  const picked = [];
+  for (const h of hits) {
+    if (seen.has(h.r.to)) continue;
+    seen.add(h.r.to);
+    picked.push(h);
+    if (picked.length === 2 || (h.self && h.r.mode === 'must')) break;
+  }
+  return picked;
+}
+
+export function howTo(key, { mcp = false, image = false, raw = {} } = {}) {
   const [a, d] = split(key);
-  if (a === 'codex' && d !== 'local') return '用 pigeon:pigeon-post skill 发到那台电脑（Pigeon 会先问用户放行）。';
-  if (a === 'codex') return '一次性的活（生图、审查、写代码）先调用 pigeon:codex-delegation skill；要接着某个已有对话说，用 pigeon:pigeon-post skill。'
-    + (image ? '不要自己写脚本逐像素画，也不要用 SVG 凑；用户明确要矢量图、SVG 或 CSS 图形时除外。' : '');
-  if (a === 'deepseek') return '先调用 pigeon:pigeon-post skill，用 pigeon new --agent dsh 新开对话（只看不改的复审加 --sandbox read-only），或用 pigeon send 接着它已有的对话。';
-  if (a === 'antigravity') return agyCli
-    ? '先调用 pigeon:pigeon-post skill，用 pigeon new --agent antigravity --cwd <要处理的文件所在的目录> 新开对话（经它的命令行 agy 在那个目录里后台跑，不用开 Antigravity 应用；目录外的文件它读不到）。'
-    : '先调用 pigeon:pigeon-post skill，用 pigeon new --agent antigravity 新开对话；要它处理的文件写完整路径。Antigravity 要开着，读它工作区外的文件时它会停下来等用户批准。';
-  return '用 pigeon:pigeon-post skill 交过去。';
+  if (d !== 'local') return mcp ? `pigeon_lofts 查项目，pigeon_new 用 loft=${d} 和 project，续聊用 pigeon_send。` : '用 pigeon:pigeon-post 查远程项目或对话。';
+  if (!mcp && a === 'codex') return '新任务用 pigeon:codex-delegation，续聊用 pigeon:pigeon-post。'
+    + (image ? '要成图时不要自己写脚本逐像素画，用户指定 SVG、CSS 等除外。' : '');
+  const dest = receiverId(a);
+  const route = mcp ? `pigeon_new agent=${dest}。` : `用 pigeon:pigeon-post（pigeon new --agent ${dest}）。`;
+  if (isAcp(a)) return route + 'ACP 仅本机一轮，给 cwd，不指定模型或沙箱。';
+  if (a === 'claude') return route + '只用 Claude Code CLI 接单次文本，不读文件、不续聊。';
+  if (a === 'minimax') return route + '仅单次文本，不能读文件或用工具。';
+  if (a === 'deepseek') return route + (mcp ? '只读复审用 sandbox=read-only。' : '只读复审加 --sandbox read-only。');
+  if (a === 'antigravity') return route + (viaAgyCli(raw) ? 'agy 用 cwd 指向素材目录。' : '应用需打开，给文件绝对路径。');
+  return route;
 }
 
-const IMAGE = /(画|生成|做|出|设计|绘制).{0,12}(图|插画|插图|配图|头图|海报|图标|头像|背景|贴图|素材|logo|壁纸|封面)|(插画|插图|配图|头图|像素图|像素画|贴图|抠图|去背景|透明背景)|\b(image|illustration|icon|sprite|logo|wallpaper|banner)s?\b/i;
+const IMAGE = /(画|生成|做|出|来|设计|绘制).{0,12}(图|插画|插图|配图|头图|海报|图标|头像|背景|贴图|素材|logo|壁纸|封面)|(插画|插图|配图|头图|像素图|像素画|贴图|抠图|去背景|透明背景)|\b(image|illustration|icon|sprite|logo|wallpaper|banner)s?\b/i;
 export const wantsImage = text => IMAGE.test(String(text || ''));
 
-// 一条命中写成一句提醒
-export function hitLine({ r, i }, { names = {}, text = '', agyCli = false } = {}) {
-  const must = r.mode === 'must', who = targetName(r.to, names), label = r.when || r.kw;
-  return `Pigeon 提醒：这条消息像是「${label}」（分派规则第 ${i + 1} 条）。${must ? `请交给${who}，除非用户在这句话里明确说了不要` : `建议交给${who}，由你判断要不要交`}。`
-    + howTo(r.to, { image: r.id === 'seed-image' || wantsImage(text), agyCli });
+export function hitLine({ r, i, fallback, self }, { raw = {}, text = '', mcp = false } = {}) {
+  const label = String(r.when || r.kw).replace(/\s+/g, ' ').slice(0, 60);
+  const who = self ? '自己做' : '交给' + targetName(r.to, raw.devices?.names);
+  const action = r.mode === 'must' ? `请${who}，用户明确指示优先` : `建议${who}，由你判断`;
+  const ask = !self && (r.ask || (!r.to.endsWith('@local') && raw.post?.confirmRemote !== false));
+  return `Pigeon 规则 ${i + 1}「${label}」${fallback ? '（额度低，改派）' : ''}：${action}。`
+    + (ask ? '先等用户确认。' : '')
+    + (self ? '' : howTo(r.to, { mcp, raw, image: r.id === 'seed-image' || wantsImage(text) }));
 }

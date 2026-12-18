@@ -145,7 +145,7 @@ enum MCPInstall {
         case .antigravity, .cursor:
             guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let servers = root["mcpServers"] as? [String: Any] else { return false }
-            return servers["pigeon"] != nil
+            return ownsJSONEntry(servers)
         }
     }
 
@@ -169,7 +169,9 @@ enum MCPInstall {
         }
     }
 
-    static func uninstall(client: Client) throws(Failure) {
+    /// 用即将改写的内容重新核对入口。只有实际移除过，重置时才能继续清理空文件。
+    @discardableResult
+    static func uninstall(client: Client) throws(Failure) -> Bool {
         switch client {
         case .codex:
             try uninstallCodex()
@@ -266,32 +268,56 @@ enum MCPInstall {
         return rest.isEmpty || rest.hasPrefix("#") ? keys : nil
     }
 
-    /// 这一行是“键 = 值”就返回键名各段
-    private static func tomlAssignKeys(_ line: String) -> [String]? {
+    private static func tomlAssignment(_ line: String) -> (keys: [String], value: String)? {
         var s = Substring(line.trimmingCharacters(in: .whitespaces))
         guard let keys = readDottedKeys(&s), s.first == "=" else { return nil }
-        return keys
+        return (keys, s.dropFirst().trimmingCharacters(in: .whitespaces))
     }
 
     private struct TomlLine {
         let text: String
         let header: [String]?
         let table: [String]
+        let inString: Bool
+    }
+
+    /// 注释或普通字符串中的三个引号不能遮住下一张表，否则移除时会把它一起删掉。
+    private static func multilineEnd(_ line: String, previous: String?) -> String? {
+        guard line.contains("\"\"\"") || line.contains("'''") else { return previous }
+        var rest = line[...], end = previous
+        while let ch = rest.first {
+            if let delimiter = end {
+                if rest.hasPrefix(delimiter) {
+                    rest = rest.dropFirst(delimiter.count)
+                    end = nil
+                } else {
+                    rest = rest.dropFirst(ch == "\\" && delimiter.first == "\"" ? 2 : 1)
+                }
+            } else if ch == "#" {
+                break
+            } else if ch == "\"" || ch == "'" {
+                let triple = String(repeating: ch, count: 3)
+                let delimiter = rest.hasPrefix(triple) ? triple : String(ch)
+                end = delimiter
+                rest = rest.dropFirst(delimiter.count)
+            } else {
+                rest = rest.dropFirst()
+            }
+        }
+        return end?.count == 3 ? end : nil
     }
 
     /// 逐行扫一遍：是不是表头、属于哪张表。多行字符串（三个引号）里的行不当表头
     private static func codexLines(_ content: String) -> [TomlLine] {
         var out: [TomlLine] = []
         var table: [String] = []
-        var inBasic = false, inLiteral = false
-        let basicQuote = String(repeating: "\"", count: 3), literalQuote = String(repeating: "'", count: 3)
+        var multiline: String?
         for raw in content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-            let wasInString = inBasic || inLiteral
-            if !inLiteral && (raw.components(separatedBy: basicQuote).count - 1) % 2 == 1 { inBasic.toggle() }
-            if !inBasic && (raw.components(separatedBy: literalQuote).count - 1) % 2 == 1 { inLiteral.toggle() }
+            let wasInString = multiline != nil
+            multiline = multilineEnd(raw, previous: multiline)
             let header = wasInString ? nil : tomlHeaderKeys(raw)
             if let header { table = header }
-            out.append(TomlLine(text: raw, header: header, table: table))
+            out.append(TomlLine(text: raw, header: header, table: table, inString: wasInString))
         }
         return out
     }
@@ -301,23 +327,41 @@ enum MCPInstall {
     }
 
     /// tables：[mcp_servers.pigeon] 这张表出现几次；other：有没有用别的写法写 pigeon
-    static func scanCodex(_ content: String) -> (tables: Int, other: Bool) {
+    static func scanCodex(_ content: String) -> (tables: Int, other: Bool, command: String?) {
         var tables = 0, other = false
-        for l in codexLines(content) {
+        var command: String?
+        for l in codexLines(content) where !l.inString {
             if let h = l.header {
-                if h == ["mcp_servers", "pigeon"] { tables += 1 }
+                if h == ["mcp_servers", "pigeon"] {
+                    tables += 1
+                    if tables > 1 || l.text.trimmingCharacters(in: .whitespaces).hasPrefix("[[") { other = true }
+                }
                 continue
             }
-            if isPigeonTable(l.table) { continue }
-            guard let k = tomlAssignKeys(l.text) else { continue }
-            if isPigeonTable(l.table + k) { other = true }
+            guard let a = tomlAssignment(l.text) else { continue }
+            if l.table == ["mcp_servers", "pigeon"], a.keys == ["command"] {
+                if command != nil { other = true }
+                command = a.value
+            } else if !isPigeonTable(l.table), isPigeonTable(l.table + a.keys) { other = true }
         }
-        return (tables, other)
+        return (tables, other, command)
+    }
+
+    /// 只认当前入口的完整路径，允许引号后的注释。子表、参数或注释里的路径都不算。
+    private static func ownsCodexCommand(_ value: String?) -> Bool {
+        guard let value else { return false }
+        let path = wrapperURL.path
+        for literal in ["\"\(tomlEscape(path))\"", "'\(path)'"] where value.hasPrefix(literal) {
+            let rest = value.dropFirst(literal.count).trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty || rest.hasPrefix("#")
+        }
+        return false
     }
 
     static func isCodexInstalled(_ content: String) -> Bool {
         let s = scanCodex(content)
-        return s.tables > 0 || s.other
+        // 其他写法仍交给卸载流程报错，避免删掉它可能引用的入口脚本。
+        return s.other || ownsCodexCommand(s.command)
     }
 
     static func stripCodexSection(_ content: String) -> String {
@@ -372,9 +416,9 @@ enum MCPInstall {
         try safeWrite(Data(next.utf8), to: file)
     }
 
-    private static func uninstallCodex() throws(Failure) {
+    private static func uninstallCodex() throws(Failure) -> Bool {
         let file = Client.codex.configFile
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
         let old: String
         do {
             old = try String(contentsOf: file, encoding: .utf8)
@@ -383,8 +427,9 @@ enum MCPInstall {
         }
         let scan = scanCodex(old)
         if scan.other { throw otherFormError(file) }
-        guard scan.tables > 0 else { return }
+        guard ownsCodexCommand(scan.command) else { return false }
         try safeWrite(Data(stripCodexSection(old).utf8), to: file)
+        return true
     }
 
     // MARK: 写配置文件
@@ -456,17 +501,21 @@ enum MCPInstall {
         try writeJSONConfig(root, to: file)
     }
 
-    private static func uninstallJSON(client: Client) throws(Failure) {
+    private static func ownsJSONEntry(_ servers: [String: Any]) -> Bool {
+        (servers["pigeon"] as? [String: Any])?["command"] as? String == wrapperURL.path
+    }
+
+    private static func uninstallJSON(client: Client) throws(Failure) -> Bool {
         let file = client.configFile
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
         var root = try readJSONConfig(at: file)
-        guard let existing = root["mcpServers"] else { return }
+        guard let existing = root["mcpServers"] else { return false }
         guard var servers = existing as? [String: Any] else {
             throw .io(tr("mcp.err.serversNotObject", ["path": file.path]))
         }
-        guard servers["pigeon"] != nil else { return }
+        guard ownsJSONEntry(servers) else { return false }
         servers.removeValue(forKey: "pigeon")
         root["mcpServers"] = servers
         try writeJSONConfig(root, to: file)
+        return true
     }
 }

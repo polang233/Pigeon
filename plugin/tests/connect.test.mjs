@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { makeEnv, PIGEON } from './helpers.mjs';
+import { makeEnv, deadPort, PIGEON } from './helpers.mjs';
 
 function env0(settings = {}) {
   const e = makeEnv({ settings });
@@ -161,16 +161,24 @@ test('旧版的 .pigeon-bak 挪进台账，只能确认后整份换回', () => {
   } finally { e.cleanup(); }
 });
 
-test('旧开关的用户：已经在用的自动算已添加，原来的设置不动', () => {
+test('旧开关的用户：已经在用的自动算已添加，原来的设置不动', async () => {
   const e = env0({ devices: { off: { local: ['deepseek'] } }, agents: { deepseek: { timeoutMin: 7 } } });
   try {
+    e.env.PIGEON_PORT = String(await deadPort());
+    delete e.env.PIGEON_CLAUDE_BIN;
+    fs.mkdirSync(e.env.PIGEON_BIN_DIRS);
+    fs.writeFileSync(e.file('bin/claude'), '#!/bin/sh\ntouch "$HOME/unexpected-login"\n', { mode: 0o755 });
     for (const a of ['ChatGPT.app', 'DeepSeek Harness.app']) fs.mkdirSync(path.join(e.env.PIGEON_APPS_DIRS, a));
     fs.mkdirSync(e.file('.cursor'));
     fs.writeFileSync(e.file('.cursor/mcp.json'), '{"mcpServers":{"pigeon":{"command":"/x/.pigeon/pigeon-mcp","args":["--client","cursor"]}}}');
     const r = e.cli('agents', 'list', '--json').json;
     const s = e.settings();
     assert.equal(s.connect.v, 1);
-    assert.deepEqual(Object.keys(s.agents).filter(k => s.agents[k].added).sort(), ['codex', 'cursor', 'deepseek']);
+    assert.deepEqual(Object.keys(s.agents).filter(k => s.agents[k].added).sort(), ['claude', 'codex', 'cursor', 'deepseek']);
+    assert.deepEqual(s.agents.claude.added.places, ['plugin']);
+    assert.deepEqual(r.agents.find(a => a.id === 'claude').claudeCode,
+      { enabled: false, available: true, login: 'unknown', source: 'cli' });
+    assert.ok(!fs.existsSync(e.file('unexpected-login')));
     assert.deepEqual(s.agents.cursor.added.places, ['config']);
     assert.equal(s.agents.deepseek.timeoutMin, 7);
     assert.deepEqual(s.devices.off.local, ['deepseek']);
@@ -290,5 +298,67 @@ test('别的客户端：不写文件，只给那几行；起名字后记成已�
     e.cli('agents', 'add', 'other', '--name', 'Zed Editor', '--json');
     assert.equal(e.settings().agents['x-zed-editor'].name, 'Zed Editor');
     assert.ok(!fs.existsSync(path.join(e.pigeonHome, 'changes')), '没改任何文件');
+  } finally { e.cleanup(); }
+});
+
+test('同名外部 MCP：预览提示冲突，直接添加、移除都保留原文', () => {
+  const e = env0();
+  try {
+    fs.mkdirSync(e.file('.cursor'));
+    const file = e.file('.cursor/mcp.json'), before = '{"mcpServers":{"pigeon":{"command":"/other/tool"}}}';
+    fs.writeFileSync(file, before);
+    const preview = e.cli('agents', 'plan', 'cursor', '--json').json;
+    assert.ok(preview.files[0].error);
+    assert.equal(e.cli('agents', 'add', 'cursor', '--json').json.ok, false);
+    assert.equal(e.cli('agents', 'remove', 'cursor', '--json').json.ok, true);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  } finally { e.cleanup(); }
+});
+
+test('重加已有 Codex 入口只补位置，撤销这一步不会删掉整张表或覆盖用户后来的改动', () => {
+  const e = env0();
+  try {
+    const file = path.join(e.codexHome, 'config.toml');
+    const before = '[mcp_servers.pigeon]\ncommand = ' + JSON.stringify(path.join(e.pigeonHome, 'pigeon-mcp')) +
+      '\nargs = ["--client", "codex"] # 留着\ndisabled_tools = ["pigeon_send"]\n[mcp_servers.pigeon.env]\nSAMPLE = "test"\n';
+    fs.writeFileSync(file, before);
+    const result = e.cli('agents', 'add', 'codex', '--json').json;
+    assert.equal(result.ok, true);
+    const id = result.results[0].change, actual = fs.readFileSync(file, 'utf8');
+    assert.equal(actual, before.replace('"codex"]', '"codex", "--place", "config"]'));
+    fs.appendFileSync(file, '# later\n');
+    const conflict = e.cli('changes', 'restore', id, '--json').json;
+    assert.equal(conflict.needForce, true);
+    assert.equal(fs.readFileSync(file, 'utf8'), actual + '# later\n');
+    fs.writeFileSync(file, actual);
+    assert.equal(e.cli('changes', 'restore', id, '--json').json.how, 'whole');
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  } finally { e.cleanup(); }
+});
+
+test('撤销添加会识别被换掉的同名服务', () => {
+  const e = env0();
+  try {
+    const id = e.cli('agents', 'add', 'cursor', '--json').json.results[0].change;
+    const file = e.file('.cursor/mcp.json');
+    const external = '{"mcpServers":{"pigeon":{"command":"/another-command"}}}';
+    fs.writeFileSync(file, external);
+    assert.ok(e.cli('changes', 'restore', id, '--json').json.needForce);
+    assert.equal(fs.readFileSync(file, 'utf8'), external);
+  } finally { e.cleanup(); }
+});
+
+test('只补接 ACP 不改初次添加时间，重复添加不让刚通过的验证过期', () => {
+  const e = env0({ agents: { cursor: { added: { at: 1, places: ['config'] } } } });
+  try {
+    const place = verb => e.cli('agents', verb, 'cursor', '--places', 'acp', '--json').json;
+    assert.equal(place('add').ok, true);
+    const { at, changedAt } = e.settings().agents.cursor.added;
+    assert.equal(at, 1);
+    assert.ok(changedAt > at);
+    assert.equal(place('add').ok, true);
+    assert.equal(e.settings().agents.cursor.added.changedAt, changedAt);
+    assert.equal(place('remove').ok, true);
+    assert.ok(e.settings().agents.cursor.added.changedAt > changedAt);
   } finally { e.cleanup(); }
 });

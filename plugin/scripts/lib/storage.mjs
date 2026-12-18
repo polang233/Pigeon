@@ -1228,6 +1228,9 @@ export async function autoMigrateDefaultDir({ moveFile = defaultMoveFile, quiet 
 export function transportOf(id, raw = readSettingsFile().raw) {
   const cid = canonId(id) || (isCustomId(id) ? id : '');
   const wrapper = tilde(path.join(entryDir(), 'pigeon-mcp'));
+  if (cid === 'minimax') {
+    return { agent: cid, outbound: t('conn.how.minimax.out'), inbound: t('conn.how.minimax.in'), configs: [] };
+  }
   if (cid === 'claude') {
     return {
       agent: 'claude',
@@ -1269,8 +1272,8 @@ export function transportOf(id, raw = readSettingsFile().raw) {
   const configs = f ? f.places.filter(p => p.file).map(p => tilde(expand(p.file))) : [];
   return {
     agent: cid || id,
-    outbound: t('conn.how.other.out', { wrapper }),
-    inbound: t('conn.how.other.in'),
+    outbound: t(cid === 'opencode' ? 'cli.acp.receiveOnly' : 'conn.how.other.out', { wrapper }),
+    inbound: t(f?.receive === 'acp' ? 'cli.acp.inbound' : 'conn.how.other.in'),
     configs,
   };
 }

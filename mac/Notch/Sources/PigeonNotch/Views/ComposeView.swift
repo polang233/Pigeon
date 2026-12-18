@@ -4,17 +4,21 @@ import SwiftUI
 struct ComposeView: View {
     @Bindable var vm: NotchViewModel
     @FocusState private var fieldFocused: Bool
+    private let labelWidth: CGFloat = 72
+    private let columnGap: CGFloat = 10
 
     var body: some View {
         let data = vm.model.compose
         let s = vm.compose
+        // 给左右内边距、设备名和列间距留位置，长标题和模型列表留在第二列内。
+        let fieldWidth = min(310, vm.expandedWidth - 2 * NotchGeometry.contentInset - labelWidth - columnGap)
         VStack(alignment: .leading, spacing: 0) {
             HudHeader(title: ComposeLogic.title(s, in: data)) { EmptyView() }
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 7) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: columnGap, verticalSpacing: 7) {
                 ForEach(data.devices) { d in
                     GridRow {
                         label(d.online ? d.name : tr("compose.nameOffline", ["name": d.name]))
-                        FlowChips(spacing: 6) {
+                        FlowChips(spacing: 6, maxWidth: fieldWidth) {
                             ForEach(d.agents, id: \.agent) { a in
                                 TargetChip(agent: a, selected: s.target == TargetKey(agent: a.agent, device: d.id)) {
                                     ComposeLogic.selectTarget(&vm.compose, TargetKey(agent: a.agent, device: d.id), in: data)
@@ -36,7 +40,7 @@ struct ComposeView: View {
                                     Text(tr("compose.existing", ["title": r.title.count > 22 ? String(r.title.prefix(22)) + "…" : r.title])).tag(r.id)
                                 }
                             }
-                            .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize().frame(maxWidth: 310, alignment: .leading)
+                            .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(maxWidth: fieldWidth, alignment: .leading)
                             .accessibilityLabel(tr("compose.sendTo.aria"))
                         }
                     }
@@ -50,23 +54,32 @@ struct ComposeView: View {
                                     Text(p.name.count > 26 ? String(p.name.prefix(26)) + "…" : p.name).tag(p.path)
                                 }
                             }
-                            .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize().frame(maxWidth: 310, alignment: .leading)
+                            .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(maxWidth: fieldWidth, alignment: .leading)
                             .accessibilityLabel(tr("compose.folder.aria"))
                         }
                     }
                     let pick = ComposeLogic.pick(s, for: t, in: data)
-                    GridRow {
-                        label(tr("compose.model"))
-                        FlowChips(spacing: 5) {
-                            ForEach(agent.models) { m in
-                                ModelChip(model: m, selected: pick?.model == m.id) {
-                                    ComposeLogic.selectModel(&vm.compose, m.id, in: data)
+                    if agent.viaACP {
+                        GridRow {
+                            label("ACP")
+                            Text(tr("compose.acpHint")).font(.system(size: 11)).foregroundStyle(Theme.soft)
+                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: fieldWidth, alignment: .leading)
+                        }
+                    } else {
+                        GridRow {
+                            label(tr("compose.model"))
+                            FlowChips(spacing: 5, maxWidth: fieldWidth) {
+                                ForEach(agent.models) { m in
+                                    ModelChip(model: m, selected: pick?.model == m.id) {
+                                        ComposeLogic.selectModel(&vm.compose, m.id, in: data)
+                                    }
+                                    .frame(maxWidth: fieldWidth, alignment: .leading)
                                 }
                             }
                         }
                     }
                     // magpie 的路由组自己定思考强度，这一行就不出现
-                    if !ComposeLogic.isRouted(agent, model: pick?.model ?? "") {
+                    if !agent.viaACP && !ComposeLogic.isRouted(agent, model: pick?.model ?? "") {
                         GridRow {
                             label(tr("compose.effort"))
                             EffortPicker(levels: ComposeLogic.levels(agent, model: pick?.model ?? ""), current: pick?.effort) {
@@ -110,6 +123,7 @@ struct ComposeView: View {
 
     private func label(_ t: String) -> some View {
         Text(t).font(.system(size: 11)).foregroundStyle(Color(hex: 0x7d7f88)).lineLimit(1)
+            .frame(maxWidth: labelWidth, alignment: .trailing)
             .gridColumnAlignment(.trailing)
     }
 
@@ -166,6 +180,7 @@ struct ModelChip: View {
         Button(action: action) {
             Text(model.id)
                 .font(.system(size: 11.5, design: .monospaced))
+                .lineLimit(1).truncationMode(.middle)
                 .foregroundStyle(selected ? Color(hex: 0x0b0b0d) : Theme.mut)
                 .padding(.horizontal, 8).padding(.vertical, 2)
                 .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Theme.text : .white.opacity(hover ? 0.08 : 0)))
@@ -217,7 +232,7 @@ struct EffortPicker: View {
 struct FlowChips: Layout {
     var spacing: CGFloat = 6
     /// 最宽占多少。面板的宽度是按内容量出来的，不设上限的话，模型一多就排成一长行，把面板撑得比屏幕上那块还宽
-    var maxWidth: CGFloat = 310
+    var maxWidth: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxW = min(proposal.width ?? .infinity, maxWidth)

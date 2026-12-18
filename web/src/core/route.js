@@ -1,10 +1,10 @@
-// 分派规则怎么判、写进指挥提示里的原文。纯函数，不碰 DOM（测试见 test/route.test.mjs）。
+// 分派规则怎么判、指挥按需查询的完整预览。纯函数，不碰 DOM（测试见 test/route.test.mjs）。
 // 规则是给指挥看的建议：从上到下找第一条命中的；交给的那家额度低于 st.LOW 时，按“额度不够时”那一栏改派。
 // 交给的正好是指挥自己：这条的意思是“指挥自己做”，不派出去，也不问用户（提示里写成“你自己做”）。
 import { agOf, dvOf, isYou, askOn, nameOf, promptName, canTake, leadKeys, isLeadKey } from './names.js';
 import { t } from '../i18n.js';
 
-// 预置的七条规则（backend/adapt.js 的 seedRules 写进设置的）在设置里存的是简体原文，写进指挥提示的也是它。
+// 预置的七条规则（backend/adapt.js 的 seedRules 写进设置的）在设置里存的是简体原文，按需生成的规则文本也使用原文。
 // 显示时：规则还是预置那句话就按界面语言显示（rule.seed.*），用户改过的就照用户写的
 export const SEED_WHEN = {
   'seed-image': '生图、改图（插画、图标、头图、像素图、抠图）',
@@ -73,7 +73,7 @@ export function suggest(st, text, to, from = '') {
   return out;
 }
 
-// 写进指挥提示里的原文。指挥每开新一轮时更新一次，额度变了、规矩改了也跟着变。
+// 完整规则预览。普通对话不附带全文。
 // 没有 agent 指挥时没有提示可写，返回 null；没有一条开着、能交出去的规则时返回空串（不往提示里写）。
 // forLead 指定写给哪一个指挥（agent@设备）：多个指挥时每个指挥各自的“你自己做”不同
 export function promptText(st, forLead = '') {

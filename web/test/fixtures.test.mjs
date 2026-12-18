@@ -56,13 +56,6 @@ test('指挥解析共用用例（网页）：与 Node/Swift 对齐别名、未�
       loft: l.dev,
       ...(l.place ? { place: l.place } : {}),
     }));
-    // 空设置（既无 leads 也无 lead）时，网页默认 ALL_LEADS 为 claude@local（对应 expectLeadKeys）
-    const hasLeads = Object.hasOwn(c.settings, 'leads');
-    const hasLead = Object.hasOwn(c.settings, 'lead');
-    if (!hasLeads && !hasLead) {
-      assert.deepEqual(got, [{ agent: 'claude', loft: 'local' }], c.name);
-    } else {
-      assert.deepEqual(got, c.expectLeads, c.name);
-    }
+    assert.deepEqual(got, c.expectLeads, c.name);
   }
 });

@@ -1,0 +1,187 @@
+/* 共享的 agent 图标也叫 px，不能套用移除按钮的内边距、圆角和悬停样式。 */
+svg.px:not(.wires), #ch-people svg.px {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+/* 自定义客户端的颜色可能与底色相同，仅用作底纹。 */
+.agmono[aria-hidden] { color: inherit; }
+
+/* 接入页和添加弹窗。此文件在 app.css 基础样式之后引入。 */
+.conn .access-check {
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.conn .access-check.todo { color: var(--text); }
+.conn .access-check.todo > b { color: var(--run); }
+.conn .access-end { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.conn .access-optional summary { cursor: pointer; padding-bottom: 10px; border-top: 1px solid var(--line); }
+.conn .access-optional summary:hover { color: var(--text); }
+.conn #setup-h, .conn .access .acard { scroll-margin-top: 64px; }
+.conn .setup-card, .access { container-type: inline-size; }
+.conn .access .access-head { margin: 16px 0 10px; gap: 8px; }
+.conn .access .access-head h2 { color: var(--text); font-weight: 650; font-size: 16px; letter-spacing: normal; }
+.access-head h2 .num, .access-sheet h3 .num { color: var(--mut); font-weight: 450; font-size: 12px; margin-inline-start: 4px; }
+.access .access-head input { width: clamp(148px, 30%, 264px); }
+.access-head input.field2, .access-find input.field2 { min-width: 0; font: inherit; font-size: 13px; border-radius: 8px; padding: 7px 10px; }
+.access-head button, .access-find button { flex-shrink: 0; min-height: 31px; }
+.access .access-quick { display: flex; gap: 5px 8px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; font-size: 12px; }
+.access-quick > span { margin-right: 4px; }
+.access-quick button, .access-leads button[data-action="access-leads"], .access-sheet button.access-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  padding: 5px 7px;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+.access-quick button { border: 1px solid var(--line2); padding-inline-end: 9px; }
+.access-quick button > svg, .access-leads button > svg, .access-sheet .access-option > svg,
+.access-sheet :is(h3, .access-source, .access-result b) > svg {
+  flex: none; width: 15px; height: 15px; color: var(--mut);
+}
+.access .acards {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  background: var(--card);
+  border-radius: 13px;
+  border: 1px solid var(--line);
+}
+.access .acards .acard { background: transparent; border: none; border-radius: 0; min-width: 0; }
+.access .acards > :is(.acard, .access-leads) + :is(.acard, .agempty) { border-top: 1px solid var(--line); }
+.access .acard > header { padding: 9px 13px; gap: 12px; }
+.access .acard .acard-id { flex-wrap: wrap; gap: 3px 8px; }
+.access .acard > header h3 { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.access .acard .ag-stat { flex-basis: 100%; line-height: 1.45; }
+.access .acard .acard-main { gap: 12px; }
+.access .acard .acard-main:hover { background: transparent; }
+.access .acard.open > header, .access .acard > header:has(.acard-main:hover) { background: color-mix(in srgb, var(--sel) 60%, transparent); }
+.access .acard .acard-body { padding-top: 10px; }
+.access .acard .acard-acts { gap: 7px; }
+.access .acard .acard-acts button { min-height: 28px; }
+.access .acard [data-action="ag-rm"] { margin-inline-start: auto; color: var(--mut); }
+.access .acard [data-action="ag-rm"]:hover { color: var(--wait); }
+.access .acard [data-action="ag-panel"][aria-expanded="true"] { color: var(--accent-ink); background: var(--accent); }
+.access .access-leads { padding: 6px 10px; min-width: 0; font-size: 12.5px; }
+.access .access-leads > button { width: 100%; min-height: 32px; }
+.access .access-leads > button span { flex: 1; color: var(--mut); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.access .access-leads > p { margin: 5px 7px; line-height: 1.55; }
+.access .access-leads > .leadchips { margin: 4px 7px 7px; }
+.access .cpanel, .access .mpanel { overflow-wrap: anywhere; }
+.access .cpanel > *, .access .mpanel > * { min-width: 0; }
+.access .cpanel .access-policy { grid-column: 1/-1; }
+.access .access-quick button:hover, .access .access-leads > button:hover,
+.access-sheet button.access-option:hover, .access-sheet .agplace:hover { background: var(--sel); }
+.access .access-quick button:hover > svg, .access-sheet button.access-option:hover > svg { color: var(--text); }
+.access .access-quick button:hover { border-color: var(--mut); }
+
+/* 对话框只滚动正文，保持操作区和关闭按钮可见。 */
+.sheet.agsheet.access-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(626px, calc(100vw - 24px));
+  max-height: min(760px, calc(100dvh - 32px));
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.55;
+  box-shadow: var(--shadow), 0 0 0 1px var(--line2);
+}
+/* 演示窗口上方还有菜单栏和刘海，留出完整的标题与关闭区域。 */
+:root[data-mode="demo"] .sheet.agsheet.access-sheet { top: calc(50% + 16px); max-height: min(760px, calc(100dvh - 72px)); }
+.access-sheet .sheet-head, .access-sheet .sheet-foot { flex: none; padding: 14px 20px; flex-wrap: wrap; }
+.access-sheet .sheet-foot { border-top: 1px solid var(--line); }
+.access-sheet .sheet-foot button { min-height: 34px; white-space: normal; }
+.access-sheet .sheet-body { overflow: auto; overscroll-behavior: contain; padding: 0 20px 18px; overflow-wrap: anywhere; }
+.access-sheet .sheet-body h3 { margin-top: 16px; color: var(--text); font-size: 12.5px; }
+.access-sheet .sheet-body p { margin: 8px 0; }
+.access-sheet .sheet-body small { font-size: 12px; }
+.access-sheet .access-find { display: flex; gap: 10px; align-items: center; position: sticky; top: 0; padding: 2px 0 4px; background: var(--win); z-index: 1; }
+.access-sheet .access-find input { height: 36px; }
+.access-sheet .access-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; }
+.access-sheet .access-options button.access-option, .access-sheet button.access-other { padding: 9px; gap: 10px; }
+.access-sheet .access-option > span:nth-child(2) { display: grid; flex: 1; min-width: 0; }
+.access-sheet .access-option > span small { line-height: 1.45; }
+.access-sheet .access-option b { font-weight: 600; }
+.access-sheet button.access-other { width: 100%; border-block: 1px solid var(--line); margin-top: 12px; }
+.access-sheet .agsum div { min-width: 0; }
+.access-sheet .agsum b { font-size: 16px; }
+.access-sheet .access-source, .access-sheet .access-result > b { display: flex; align-items: center; gap: 6px; }
+.access-sheet .access-result > b { font-size: 15px; margin-block: 6px; }
+.access-sheet .access-source > svg, .access-sheet .access-result > b > svg { color: var(--ok); }
+.access-sheet .access-rec { margin-inline-start: 8px; font-weight: 500; color: var(--ok); }
+.access-sheet .agplaces .agplace { align-items: center; cursor: pointer; gap: 12px; }
+.access-sheet .agplace input { margin: 0; flex: none; width: 16px; height: 16px; cursor: inherit; }
+.access-sheet .agplace span { min-width: 0; }
+.access-sheet .agplace:has(:checked) { border-color: color-mix(in srgb, var(--accent) 48%, var(--line)); }
+.access-sheet .agplace:has(:disabled) { cursor: default; }
+.access-sheet .access-perms { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; justify-items: start; }
+.access-sheet .access-perms .seg { flex-wrap: wrap; }
+.access-sheet .access-perms button { font-size: 12px; min-height: 27px; }
+.access-sheet .access-diff { margin: 12px 0 6px; border-top: 1px solid var(--line); }
+.access-sheet .access-diff summary { padding: 10px 0; cursor: pointer; font-weight: 550; }
+.access-sheet .access-diff summary span { margin-left: 6px; font-size: 12px; color: var(--mut); font-weight: 400; }
+.access-sheet .agfile { grid-template-columns: minmax(0, 1fr); }
+.access-sheet .agf-head { flex-wrap: wrap; }
+.access-sheet .agf-head small { white-space: normal; }
+.access-sheet .snip, .access-sheet .cmdbox { min-width: 0; }
+.access-sheet .snip pre { overflow: auto; }
+:is(.access, .access-sheet, .conn [data-part="setup"]) :is(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.access-sheet .access-find input:focus-visible { outline-offset: -2px; }
+
+@container (max-width: 560px) {
+  .conn .access .access-head input { order: 1; width: 100%; }
+  .access .acard > header { padding-inline: 7px; gap: 7px; }
+  .access .acard .acard-id .ag-stat { white-space: normal; overflow-wrap: anywhere; }
+  .access .acard .cpanel, .access .acard .mpanel { grid-template-columns: minmax(0, 1fr); margin-inline: 12px; gap: 6px; padding-inline: 0; }
+  .access .acard .cpanel .lb, .access .acard .mpanel .lb { text-align: start; white-space: normal; margin-top: 4px; }
+  .access .acard .cpanel :is(select, input, .seg) { max-width: 100%; flex-wrap: wrap; }
+  .access .acard .arow.drow { display: flex; flex-wrap: wrap; gap: 8px; }
+  .access .acard .drow .chips { order: 1; width: 100%; padding-inline-start: 32px; }
+  .access .acard .drow .caps { margin-inline-start: auto; }
+  .conn .setup-card .setup-row .smeta { min-width: 0; flex-basis: calc(100% - 42px); }
+  .conn .setup-card .check-person .pick { max-width: 100%; }
+  .conn .setup-card .access-end { display: grid; }
+}
+@media (max-width: 530px) {
+  .access-sheet .access-options, .access-sheet .access-perms { grid-template-columns: minmax(0, 1fr); }
+  .access-sheet .sheet-body, .access-sheet .sheet-head, .access-sheet .sheet-foot { padding-inline: 13px; }
+  .access-sheet .sheet-foot button { flex-shrink: 1; }
+  .access-sheet .access-perms button { padding-inline: 8px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.access, .access-sheet) button:not(.sw), .access-sheet .agplace, .access .acard > header {
+    transition: background-color .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease), scale .16s var(--ease);
+  }
+  :is(.access, .access-sheet) button:not(:disabled, .sw, .acard-main):active { scale: .975; }
+  .access .access-enter .acard-body, .access-sheet details[open] .agfile,
+  .access-sheet .access-result { animation: access-enter .2s var(--ease); }
+  .access-scan:disabled > svg { animation: access-scan 1s linear infinite; }
+  @keyframes access-enter { from { opacity: .4; translate: 0 -4px; } }
+  @keyframes access-scan { to { rotate: -360deg; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .access-sheet.sheet, [data-part="agsheet"] .scrim, .access-sheet *, .access *, .conn [data-part="setup"] * {
+    animation: none !important; transition: none !important;
+  }
+}
+.access .access-lead-switch { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; min-height: 29px; }
+.head.access-top .cjump { max-width: 100%; overflow-x: auto; }
+.head.access-top .cjump button { flex: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.access, .access-sheet, .conn [data-part="setup"]) button:active { transform: none; }
+}
+
+/* 演示刘海沿用原来的设备列表。Claude Code 命令行自行选择模型和思考强度。 */
+.hud .tgrid:has([data-k^="claude@"][aria-pressed="true"]) > :is(.lb:has(+ .mpick), .mpick, .mpick ~ *) {
+  display: none;
+}

@@ -1,26 +1,46 @@
 // 全部任务（频道页里的“全部”，见 views/channels.js）：agent 之间发出的每一件事，谁给谁、什么状态、走到哪一步、回信、为什么给它、交出去多少上下文。
 // 跨设备的任务在这里放行或拦下；没回音、没人理、连不上的可以重发。几块：head 页头和筛选、list 列表、drawer 展开的那件。
-// 状态和原因照契约：asking / queued / flying / delivered / home / refused（reason）/ lost，暂停是 paused 叠在上面。
-import { whenOf } from '../core/route.js';
+// 状态和原因照契约：asking / queued / flying / delivered / home / refused（reason）/ lost / stopped，暂停是 paused 叠在上面。
+// 还没结束的能停下（先点一下“停止”，再点一下“确认停止”才停）。
+import { whenOf, takes } from '../core/route.js';
 import { html, fill } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
-import { AG, REASON, TS, LIVE } from '../core/labels.js';
+import { AG, REASON, TS, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
 import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
-import { mdToHtml, looksMd } from '../core/md.js';
+import { mdToHtml, looksMd, mdPreview } from '../core/md.js';
 import { outputsHTML } from './outputs.js';
 
 let store, st, ui, shown = '';
 
 const FILTERS = lazy([['all', tk('common.all'), () => true], ['mine', tk('tasks.filter.mine'), t => t.state === 'asking'], ['cross', tk('queue.kind.cross'), t => cross(st, t)]]);
 const listOf = () => st.T.filter(FILTERS.find(f => f[0] === ui.tasks.filter)[2]);
-// 能重发的：没回音、没人理、连不上。应用模式下只有应用自己发的（retryable，应用留着原文）
-export const canRetry = t => (st.mode !== 'live' || t.retryable) && (t.state === 'lost' || (t.state === 'refused' && ['timeout', 'offline'].includes(t.reason)));
+// 能重发的：没回音、没人理、连不上、停下了、跑失败了。应用模式下要有存下的派活原文（retryable：插件存在数据目录里，命令行派的、重启以前派的都算）
+export function canRetry(task) {
+  if (!task || (st.mode === 'live' && !task.retryable)) return false;
+  const to = by(st, task.to);
+  if (to?.agent === 'claude' && (to.dev !== st.home || cross(st, task) || !takes(st, keyOf(to)))) return false;
+  return ['lost', 'stopped', 'failed'].includes(task.state) || (task.state === 'refused' && ['timeout', 'offline'].includes(task.reason));
+}
+// 能停下的：排队、进行中、已送达
+export const canStop = t => STOPPABLE.includes(t.state);
+// 停止按钮：点一下先变成“确认停止”（几秒内再点才停），免得误点。armed 是等确认的那件
+let armed = '', armTimer = 0;
+export const stopArmed = id => armed === id;
+export function stopBtn(task, cls = 'ghost') {
+  if (!canStop(task)) return '';
+  const on = armed === task.id;
+  return html`<button class="${cls} stopbtn ${on ? 'armed' : ''}" type="button" data-action="stop-task" data-id="${task.id}" data-tip="${t('tasks.stop.tip')}">${icon('x')}${t(on ? 'tasks.stop.confirm' : 'tasks.stop')}</button>`;
+}
+// 最后几步：pigeon run 的活记下的最后几条命令、改了哪些文件（超时、停下时看做到哪了）
+const STEP_KIND = lazy({ cmd: tk('tasks.steps.cmd'), edit: tk('tasks.steps.edit') });
+export const lastStepsHTML = task => (task.steps && task.steps.length
+  ? html`<h4>${t('tasks.steps.title')}</h4><ol class="laststeps">${task.steps.map(s => html`<li><b>${STEP_KIND[s.k] || STEP_KIND.cmd}</b><code>${s.text}</code></li>`)}</ol>` : '');
 // 用了多久：应用模式下还在路上的按现在算
 const durOf = t => (st.mode === 'live' && t.created && (LIVE.includes(t.state) || t.state === 'asking') ? durZh(store.clock() - t.created) : t.dur);
 const isReply = t => !t.why && t.kind === '回信';
@@ -79,7 +99,7 @@ function listHTML(list) {
   const row = t => { const a = by(st, t.from), b = by(st, t.to);
     return html`<button type="button" class="trow ${t.id === shown ? 'hl' : ''}" data-action="open-task" data-id="${t.id}"><span class="num mut">${t.time}</span>
       <span class="who2">${g(a.agent, 'sm')}<span class="arrowto">→</span>${g(b.agent, 'sm')}<span class="ell"><b>${AG[b.agent].name}</b>${cross(st, t) ? html` <small style="display:inline">@ ${st.DEV[b.dev].name}</small>` : ''}</span></span>
-      <span class="tcell"><span class="ell">${t.title}</span>${whyChip(t)}</span>${taskSt(t)}<span class="num mut">${durOf(t)}</span></button>`; };
+      <span class="tcell"><span class="ell">${mdPreview(t.title)}</span>${whyChip(t)}</span>${taskSt(t)}<span class="num mut">${durOf(t)}</span></button>`; };
   // 筛选后没有：说一句，给回到全部的按钮
   const empty = ui.tasks.filter === 'all'
     ? html`<div class="empty pad"><p>${t('tasks.empty.all')}</p><button class="ghost" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button></div>`
@@ -97,7 +117,7 @@ const STEPS = lazy({
 export function stepsHTML(task, x) {
   const order = [...(x ? ['asking'] : []), 'queued', 'flying', 'delivered', 'home'];
   // 没发出停在哪一步：拦下、没人理停在“你确认”，其余停在“排队”；没回音停在“送达”
-  const bad = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && x ? 0 : order.indexOf('queued')) : task.state === 'lost' || task.state === 'failed' ? order.indexOf('delivered') : -1;
+  const bad = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && x ? 0 : order.indexOf('queued')) : ['lost', 'failed', 'stopped'].includes(task.state) ? order.indexOf('delivered') : -1;
   const at = bad >= 0 ? bad : order.indexOf(task.state);
   const failure = task.state === 'refused' && REASON[task.reason] ? REASON[task.reason] : TS[task.state]?.[0];
   return html`<div class="steps">${order.map((k, i) => html`<div class="${i === bad ? 'bad' : i < at || task.state === 'home' ? 'done' : i === at ? 'now' : ''}"><b>${STEPS[k][0]}</b>${i === bad ? failure : i === at && task.paused ? t('tasks.step.paused') : STEPS[k][1]}</div>`)}</div>`;
@@ -105,6 +125,78 @@ export function stepsHTML(task, x) {
 // 全文：像 Markdown 的按 Markdown 画，不像的照原样（保留换行）
 export const mdBlock = s => html`<div class="md ${looksMd(s) ? '' : 'plain'}">${looksMd(s) ? mdToHtml(s) : s}</div>`;
 export const fullOf = id => (st.FULL || {})[id];
+
+// 只复制本机能执行的读回指令。路径可能含空格、单引号和 shell 元字符。
+export function readCommand(id, script) {
+  if (!/^(?:b-[a-f0-9]{10}|pg-[a-z0-9]{6,24})$/.test(id)) return '';
+  const local = typeof script === 'string' && script.startsWith('/') && !/[\0\r\n]/.test(script);
+  const cli = local ? `node '${script.replaceAll("'", "'\\''")}'` : 'pigeon';
+  return `${cli} read ${id}`;
+}
+
+const changeKind = lazy({ added: tk('tasks.changes.added'), modified: tk('tasks.changes.modified'), deleted: tk('tasks.changes.deleted') });
+function changesHTML(task, section) {
+  if (task.verification) {
+    const v = task.verification, ready = task.state === 'home';
+    const result = ready ? !v.retrieved ? 'check.waiting' : v.matched ? 'check.matched' : 'check.state.mismatch' : 'check.isolated';
+    return html`<h4>${t('check.title')}</h4><div class="task-changes"><b>${v.via === 'mcp' ? 'MCP' : 'CLI'}</b>
+      <span class="mut">${t(result)}</span></div>`;
+  }
+  const c = task.changes;
+  if (!c && task.state !== 'home') return '';
+  const recorded = c && c.state !== 'unavailable';
+  const files = recorded ? c.files.filter(f => f && typeof f.path === 'string' && f.path && typeof f.kind === 'string' && Object.hasOwn(changeKind, f.kind)) : [];
+  const partial = recorded && (c.state === 'partial' || files.length !== c.files.length);
+  // 对方可能仍在运行，或已不在最近任务里。只有双方都有记录才指出具体重叠文件。
+  const ids = new Set(Array.isArray(c?.concurrent) ? c.concurrent.filter(id => typeof id === 'string' && id !== task.id) : []);
+  const overlaps = new Map();
+  for (const other of st.T) {
+    if (other.id === task.id || !other.changes) continue;
+    if (Array.isArray(other.changes.concurrent) && other.changes.concurrent.includes(task.id)) ids.add(other.id);
+    if (!ids.has(other.id) || other.changes.state === 'unavailable') continue;
+    for (const f of other.changes.files) {
+      if (!f?.path) continue;
+      if (!overlaps.has(f.path)) overlaps.set(f.path, []);
+      overlaps.get(f.path).push(other.id);
+    }
+  }
+  const sep = t('common.listSeparator');
+  const summary = !recorded ? t('tasks.changes.unavailable') : files.length ? t('tasks.changes.count', { n: files.length })
+    : partial || c.truncated ? '' : t('tasks.changes.none');
+  const warning = c?.truncated ? t('tasks.changes.truncated') : partial ? t('tasks.changes.partial') : '';
+  const list = () => html`<div class="task-changes">
+    ${summary ? html`<span class="mut">${summary}</span>` : ''}
+    ${warning ? html`<p>${warning}</p>` : ''}
+    ${ids.size && !(section && files.length) ? html`<p>${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}
+    ${files.length ? html`<ul>${files.map(f => html`<li><span>${changeKind[f.kind]}</span><div><code>${f.path}</code>
+      ${f.preexisting ? html`<small>${t('tasks.changes.preexisting')}</small>` : ''}
+      ${overlaps.has(f.path) ? html`<small>${t('tasks.changes.overlap', { ids: overlaps.get(f.path).join(sep) })}</small>` : ''}</div></li>`)}</ul>` : ''}
+  </div>`;
+  if (section && files.length) return html`${section('files',t('tasks.changes.title'),[summary,warning].filter(Boolean).join(' · '),list)}
+    ${ids.size ? html`<p class="note">${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}`;
+  return html`<h4>${t('tasks.changes.title')}</h4>${list()}`;
+}
+// 频道、任务抽屉共用。验收不改变“已回信”状态，也不触发派活或握手。
+export function taskResultHTML(task, { compact = false, section } = {}) {
+  const changes = compact && !task.changes && !task.verification ? '' : changesHTML(task, section), accepted = task.review?.accepted === true;
+  const answer = fullOf(task.id)?.answer || (st.mode !== 'live' ? task.reply : '');
+  const reply = (answer || task.reply || '').trim();
+  if (task.state !== 'home' || (!reply && !accepted)) return changes;
+  const cmd = readCommand(task.id, st.SETUP?.pigeonScript);
+  return html`${changes}<h4>${t('tasks.review.title')}</h4><div class="task-review">
+    ${accepted ? html`<strong>${icon('check')}${t('tasks.review.accepted')}</strong>` : ''}
+    <button type="button" class="ghost sm" data-action="review-task" data-id="${task.id}" data-accept="${accepted ? 'no' : 'yes'}">${t(accepted ? 'tasks.review.undo' : 'tasks.review.accept')}</button>
+    ${cmd ? html`<button type="button" class="ghost sm" data-action="copy-read" data-id="${task.id}" data-tip="${t('tasks.review.readTip')}">${t('tasks.review.copyRead')}</button>` : ''}
+    ${reply ? html`<button type="button" class="ghost sm" data-action="copy-reply" data-id="${task.id}">${t(answer ? 'tasks.review.copyReply' : 'tasks.review.copyPreview')}</button>` : ''}
+  </div>`;
+}
+
+async function copyResult(text, message) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t(message));
+  } catch { toast(t('common.cantCopy')); }
+}
 // 没读过、或者读的时候任务还是别的状态（比如那时还没回信），就去读一次
 export function wantFull(t) {
   if (!t || !store.loadFull) return;
@@ -112,12 +204,15 @@ export function wantFull(t) {
   if (!f || (!f.busy && !f.err && f.state !== t.state)) store.loadFull(t.id);
 }
 // 发出去的内容和回信的全文；还在读时先用预览
-export function fullHTML(task, { body = true, reply = true } = {}) {
+export function fullHTML(task, { body = true, reply = true, section } = {}) {
   const F = fullOf(task.id);
-  const sent = body ? (F && F.body ? html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(F.body)}` : F && F.busy ? html`<p class="note mut">${t('common.readFullBusy')}</p>`
-    : F && !F.err ? html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(task.title)}<p class="note mut">${t('tasks.full.previewOnly')}</p>` : '') : '';
+  const original = F?.body || (st.mode === 'demo' && task.state !== 'asking' && task.body !== task.title ? task.body : '');
+  const sent = body ? (original ? section
+    ? section('body', t('tasks.full.sent'), original, () => mdBlock(original))
+    : html`<h4>${t('tasks.full.sent')}</h4>${mdBlock(original)}` : F && F.busy ? html`<p class="note mut">${t('common.readFullBusy')}</p>`
+    : F && !F.err ? html`<h4>${t('tasks.full.sent')}</h4>${task.preview ? mdPreview(task.preview) : ''}<p class="note mut">${t('tasks.full.previewOnly')}</p>` : '') : '';
   const answer = F?.answer || task.reply;
-  const ans = reply && answer ? html`<h4>${t(task.state === 'failed' ? 'tasks.full.failure' : 'notch.over.reply')}</h4>${mdBlock(answer)}` : '';
+  const ans = reply && answer ? html`<h4>${t(task.state === 'failed' ? 'tasks.full.failure' : task.state === 'stopped' ? 'tasks.full.stopped' : 'notch.over.reply')}</h4>${F?.answer || st.mode !== 'live' ? mdBlock(answer) : mdPreview(answer)}` : '';
   return html`${sent}${F && F.err ? html`<p class="note">${F.err}</p>` : ''}${ans}`;
 }
 function drawerHTML(task) {
@@ -126,17 +221,19 @@ function drawerHTML(task) {
   const ask = decideHTML(st, task, q);
   const body = task.body || (q && q.text) || '';
   const from = a.id === 'you' ? AG[a.agent].name : t('tasks.meta.session', { agent: AG[a.agent].name, title: a.title });
-  const to = t('tasks.meta.session', { agent: AG[b.agent].name, title: b.title });
-  return html`<div class="panel drawer" data-part="drawer"><h3>${task.title}</h3><p class="meta"><span class="mono">${task.id}</span> · ${from} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
+  const to = b.agent === 'claude' && b.stub && b.dev === st.home ? `Claude Code · ${t('agents.claude.once')}` : t('tasks.meta.session', { agent: AG[b.agent].name, title: b.title });
+  return html`<div class="panel drawer" data-part="drawer"><h3>${mdPreview(task.title)}</h3><p class="meta"><span class="mono">${task.id}</span> · ${from} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
     ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
     ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}
-    ${task.error && ['refused', 'lost', 'failed'].includes(task.state) ? html`<p class="note">${task.error}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
-    ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: task.doing })}</p>` : ''}
-    ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdBlock(task.reply)}` : '') : fullHTML(task)}
+    ${task.error && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${task.error}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
+    ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: mdPreview(task.doing) })}</p>` : ''}
+    ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdPreview(task.reply)}` : '') : fullHTML(task)}
+    ${taskResultHTML(task)}
+    ${lastStepsHTML(task)}
     ${(o => (o ? html`<h4>${t('outputs.title')}</h4>${o}` : ''))(outputsHTML(task))}
     ${whyHTML(task)}${ctxHTML(task)}
-    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
+    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
 }
 
@@ -165,9 +262,29 @@ export function initTasks(s) {
   });
   registerAll({
     // 点开一件任务：在看“全部”就展开它，在看某个频道就翻到它所在的频道、滚过去
-    'open-task': ({ d }) => { store.openTask(d.id); store.chanFocus(d.id); if (ui.view !== 'tasks') store.setView('tasks'); },
+    'open-task': ({ d }) => { store.openTask(d.id); store.chanFocus(d.id, d.step); if (ui.view !== 'tasks') store.setView('tasks'); },
     'task-filter': ({ d }) => store.setTaskFilter(d.f),
-    'retry-task': ({ d }) => after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
+    'review-task': ({ d }) => after(store.reviewTask(d.id, d.accept === 'yes')),
+    'copy-read': ({ d }) => {
+      const cmd = readCommand(d.id, st.SETUP?.pigeonScript);
+      if (cmd) copyResult(cmd, 'tasks.review.readCopied');
+    },
+    'copy-reply': ({ d }) => {
+      const text = fullOf(d.id)?.answer || tById(st, d.id)?.reply;
+      if (text) copyResult(`${d.id}\n${text}`, 'tasks.review.copied');
+    },
+    'retry-task': ({ d }) => canRetry(tById(st, d.id)) && after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
+    // 停下：第一下只是“确认停止”，几秒内再点一下才真停
+    'stop-task': ({ d }) => {
+      clearTimeout(armTimer);
+      if (armed !== d.id) {
+        armed = d.id; store.emit('T');
+        armTimer = setTimeout(() => { if (armed === d.id) { armed = ''; store.emit('T'); } }, 4000);
+        return;
+      }
+      armed = ''; store.emit('T');
+      after(store.stopTask(d.id), r => { if (r) toast(r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done')); });
+    },
     // 在分派规则里看：把这件的标题填进试算框
     'see-rule': ({ d }) => { store.setTry(tById(st, d.id).title); store.setView('route'); },
     // 照这件加一条规则：交给的就是这件交给的那家，接着去写“当任务是”和关键词

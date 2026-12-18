@@ -2,18 +2,17 @@
 // 等你的一队，光带上飞的信鸽。设置里关掉刘海后，同一个面板从菜单栏的鸽子图标展开。
 // 等你的一队照 docs/DESIGN.md 的“重构前定下的事”：键盘只在面板展开、且鼠标在面板上或焦点在面板里时算数；
 // 回车放行选中的那条，焦点在某个按钮上时回车就是按那个按钮；跨设备的倒计时到点就不发；暂停中放行的先排着。
-import { whenOf } from '../core/route.js';
+import { whenOf, takes } from '../core/route.js';
 import { html, raw, bool, fill } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon, Brand } from '../icons.js';
 import { $, $$, patch, part, reduce } from '../dom.js';
-import { AGENTS, AG, ST, TH, QK, SHORT } from '../core/labels.js';
-import { by, agOf, dvOf, keyOf, worst, shortDev, nameOf, levelsOf, qInfo, ruleById, tById, askOn, online, secsLeft, isCut, cutNote } from '../core/names.js';
+import { AG, ST, TH, QK, SHORT, isAcp } from '../core/labels.js';
+import { by, agOf, dvOf, keyOf, worst, shortDev, nameOf, levelsOf, qInfo, ruleById, tById, askOn, online, secsLeft, isCut, cutNote, canTake } from '../core/names.js';
 import { g, devIc, thinkPick, secretBody, secretNote } from './parts.js';
 import { secretsIn } from '../core/secrets.js';
 import { registerAll, onKey } from '../actions.js';
 import { toast } from './toast.js';
-import { whileVisible } from '../visible.js';
 import { DEVICES, geometry, earPlan, centerWidth, ringPlan, barsVisible, notchInfo, barList } from '../core/notch.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { doQ as doQueue, setFly } from './shared.js';
@@ -47,9 +46,11 @@ function replyHTML() {
 function cgridHTML() {
   const target = store.target(), a = agOf(target), p = store.pickOf(target), lv = levelsOf(st, a, p.m);
   const rows = Object.keys(st.DEV).map(d => {
-    const on = (st.CONN[d] || []).filter(c => c.on);
+    const on = (st.CONN[d] || []).filter(canTake);
     return on.length ? html`<span class="lb">${shortDev(st, d)}</span><span class="chips">${on.map(c => { const k = `${c.a}@${d}`; return html`<button class="chip" type="button" data-action="target" data-k="${k}" aria-pressed="${bool(k === target)}">${g(c.a, 'sm')}${SHORT[c.a]}</button>`; })}</span>` : '';
   });
+  if (isAcp(a) || a === 'minimax') return html`<div class="tgrid" data-part="cgrid">${rows}
+    <span class="lb">${isAcp(a) ? 'ACP' : 'mmx'}</span><span class="none" data-tip="${t(isAcp(a) ? 'agents.acp.scope' : 'agents.minimax.blurb')}">${t(!takes(st, target) ? 'chan.pick.unavailable' : isAcp(a) ? 'agents.acp.once' : 'chan.singleText')}</span></div>`;
   const models = [...st.MODELS[a].map(([m]) => html`<button class="mchip" type="button" data-action="pick-model" data-m="${m}" aria-pressed="${bool(m === p.m)}">${m}</button>`),
     ...(st.MAGPIE.on ? st.MAGPIE.groups.map(([m, tip]) => html`<button class="mchip mg" type="button" data-action="pick-model" data-m="${m}" aria-pressed="${bool(m === p.m)}" data-tip="${t('hud.compose.magpieTip', { tip })}">${m}</button>`) : [])];
   const think = p.m.startsWith('group/') ? html`<span class="none">${t('hud.compose.magpieEffort')}</span>` : thinkPick(lv, p.t, 'pick-think');
@@ -66,7 +67,7 @@ function csugHTML() {
 function cfootHTML() {
   const target = store.target(), d = dvOf(target), away = d !== st.home, msg = ui.hud.mode === 'msg' && by(st, ui.hud.session);
   const base = t(msg ? 'compose.toSession' : away ? 'compose.crossNew' : 'compose.localNew');
-  const where = !online(st, d) ? t('compose.offline', { name: st.DEV[d].name })
+  const where = !takes(st, target) ? t('chan.pick.unavailable') : !online(st, d) ? t('compose.offline', { name: st.DEV[d].name })
     : away && askOn(st, 'cross') ? t('compose.confirmLater', { base }) : base;
   // 发到哪、要不要先确认，照原生放在“发出”的悬停提示里
   return html`<div class="acts hfoot" data-part="cfoot"><span></span><span><button class="hbtn" type="button" data-action="hud" data-state="idle">${t('common.cancel')}</button> <button class="hbtn go" type="button" data-action="send" data-tip="${where}">${icon('send')}${t('compose.send')}</button></span></div>`;
@@ -134,6 +135,7 @@ function queueHTML() {
 function drawBody() {
   const s = ui.hud.state;
   hudEl().dataset.state = s;
+  hudEl().style.setProperty('--open-width', st.SRV?.perch?.expandedWidth === 'compact' ? '360px' : '440px');
   const body = { idle: () => '', overview: overviewHTML, confirm: queueHTML, reply: replyHTML, compose: composeHTML }[s]();
   patch($('#hud-body'), html`<div>${body ? html`<div class="hud-pad">${body}</div>` : ''}</div>`);
 }
@@ -192,10 +194,7 @@ function trail(bar, x, y, color) {
   const d = document.createElement('i'); d.className = 'ntrail'; d.style.cssText = `left:${x}px;top:${y}px;background:${color}`;
   bar.append(d); setTimeout(() => d.remove(), 700);
 }
-// 轮流把正在送和刚回来的信飞一遍
-const notchRoutes = () => st.T.filter(t => ['flying', 'delivered', 'home'].includes(t.state))
-  .map(t => t.state === 'home' ? [by(st, t.to).agent, by(st, t.from).agent] : [by(st, t.from).agent, by(st, t.to).agent]).filter(([a, b]) => a !== b && a !== 'you' && b !== 'you');
-
+// 飞行动画只响应当前演示中的发送与放行，不轮播历史任务遮挡页面。
 // 放行或拦下等你的第 i 件，顺带提示、放行时在刘海上飞一只（见 shared.js 的 setFly）
 const doQ = (i, ok, opt) => doQueue(store, i, ok, opt);
 // 快速派活发出后怎么说
@@ -204,7 +203,7 @@ const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline
 export function mountHud(s) {
   store = s; st = s.state; ui = st.ui;
   setFly(flyNotch);
-  store.on(['ui.hud', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets', 'lang'], drawBody);
+  store.on(['ui.hud', 'SRV', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets', 'lang'], drawBody);
   store.on(['S', 'Q', 'T', 'paused', 'ui.hud', 'ui.set.dev', 'settings.light', 'settings.lightWhen', 'settings.ears', 'settings.shape', 'settings.bars', 'lang'], drawEars);
   // 打字时：规则自动换了对象就重画对象那几块；建议那一行跟着字走
   store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });
@@ -217,10 +216,6 @@ export function mountHud(s) {
   hudEl().addEventListener('mouseenter', () => { over = true; });
   hudEl().addEventListener('mouseleave', () => { over = false; if (!ui.hud.pinned) store.hud('idle'); });
   const inPanel = () => over || hudEl().contains(document.activeElement);
-
-  let nI = 0;
-  whileVisible(() => { const r = notchRoutes(); if (r.length) flyNotch(...r[nI++ % r.length]); }, 4200);
-  setTimeout(() => { const r = notchRoutes(); if (r.length) flyNotch(...r[0]); }, 900);
 
   registerAll({
     hud: ({ d }) => store.hud(d.state),
@@ -237,7 +232,9 @@ export function mountHud(s) {
     'pick-think': ({ d }) => { store.pickThink(d.t); store.hud('compose'); },
     draft: [({ value }) => store.setDraft(value), 'input'],
     send: () => {
-      const k = store.target(), p = store.pickOf(k), model = p.t ? t('common.modelThinking', { model: p.m, effort: TH[p.t][0] }) : p.m, r = store.send();
+      const k = store.target();
+      if (!takes(st, k)) return toast(t('chan.pick.unavailable'));
+      const p = store.pickOf(k), model = p.t ? t('common.modelThinking', { model: p.m, effort: TH[p.t][0] }) : p.m || SHORT[agOf(k)], r = store.send();
       if (r.empty) return toast(t('compose.needText'));
       if (r.result === 'flying') return toast(r.fresh ? t('hud.sent.fresh', { model, title: r.task.title.slice(0, 18) }) : t('hud.sent.existing', { title: by(st, r.task.to).title }));
       toast(r.result === 'asking' ? t('hud.sent.asking', { model }) : SENT[r.result]);

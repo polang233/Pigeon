@@ -143,9 +143,10 @@ export function mcpItems() {
     const files = f.places.filter(p => p.kind !== 'manual');
     for (const p of files) {
       const st = placeStatus(f, p);
-      if (!st.present && !st.other && !['codex', 'antigravity', 'cursor'].includes(f.id)) continue;
+      // 同名的自定义服务不归 Pigeon 管，清单也不能把它当作待移除的入口。
+      if (!st.ours && !st.other && !['codex', 'antigravity', 'cursor'].includes(f.id)) continue;
       out.push({ id: files.length === 1 ? `mcp-${f.id}` : `mcp-${f.id}-${p.id}`, group: 'others', title: t('cli.agents.footprint.title', { label: placeLabel(f, p) }), paths: [expand(p.file)], action: 'strip',
-        exists: !!st.present || !!st.other, detail: st.error || (p.kind === 'toml' ? t('cli.agents.footprint.toml', { table: 'mcp_servers.pigeon' }) : t('cli.agents.footprint.json', { key: `${p.container.join('.')}.pigeon` })) });
+        exists: !!st.ours || !!st.other, detail: st.error || (p.kind === 'toml' ? t('cli.agents.footprint.toml', { table: 'mcp_servers.pigeon' }) : t('cli.agents.footprint.json', { key: `${p.container.join('.')}.pigeon` })) });
     }
   }
   return out;

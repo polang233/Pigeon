@@ -20,7 +20,7 @@ const task = (s, id) => s.state.T.find(t => t.id === id);
 test('同一轮里的几次改动只通知一次；订阅前缀能收到子话题', async () => {
   const s = fresh(), got = [];
   s.on(['settings'], ch => got.push([...ch].sort().join(',')));
-  s.setSetting('theme', 'dark'); s.setSetting('lines', 'arc');
+  s.setSetting('theme', 'dark'); s.setSetting('lines', 'direct');
   await Promise.resolve();
   assert.deepEqual(got, ['settings.lines,settings.theme']);
   s.setRule('r1', 'when', '生图');
@@ -99,7 +99,7 @@ test('读进来的设置、设备名、指挥；默认场景样式是简洁；�
   assert.ok(!('face' in s.state.settings));
   assert.equal(s.state.DEV.win.name, '书房');
   assert.deepEqual(s.state.lead, { kind: 'you' });
-  assert.deepEqual(s.state.ui.stage.sel, { t: 'you' });
+  assert.deepEqual(s.state.ui.stage.sel, { t: 'overview' });
   const bad = fresh({ lead: { kind: 'agent', agent: 'codex', dev: 'win' } });
   assert.deepEqual(bad.state.lead, { kind: 'agent', agent: 'claude', dev: 'mac' });
 });
@@ -116,19 +116,27 @@ test('跨设备那件 90 秒没人点：没发出，reason=timeout，和拦下�
   assert.equal(qi(s, 'cross'), -1);
 });
 
+// 用可接收的远程 Codex 测放行，原样例的远程 Claude 只保留历史。
+function withRemoteCodex() {
+  const s = fresh();
+  s.state.Q[qi(s, 'cross')].to = { dev: 'win', agent: 'codex', session: 's7' };
+  task(s, 't-3a07').to = 's7';
+  return s;
+}
+
 test('拦下：reason=blocked；放行：进行中、对方开始干活、刘海飞一只', () => {
   const s = fresh();
   s.qDo(qi(s, 'cross'), false);
   assert.equal(task(s, 't-3a07').reason, 'blocked');
-  const s2 = fresh(), r = s2.qDo(qi(s2, 'cross'), true);
+  const s2 = withRemoteCodex(), r = s2.qDo(qi(s2, 'cross'), true);
   assert.match(r.msg, /^已放行，正在送往 CHEN-Y9000P2023/);
-  assert.deepEqual(r.fly, ['claude', 'claude']);
+  assert.deepEqual(r.fly, ['claude', 'codex']);
   assert.equal(task(s2, 't-3a07').state, 'flying');
-  assert.equal(s2.state.S.find(x => x.id === 's8').state, 'run');
+  assert.equal(s2.state.S.find(x => x.id === 's7').state, 'run');
 });
 
 test('暂停中点放行：留在队里标 paused，不超时；继续后送出', () => {
-  const s = fresh(); s.togglePause();
+  const s = withRemoteCodex(); s.togglePause();
   const i = qi(s, 'cross'), r = s.qDo(i, true);
   assert.match(r.msg, /暂停中/);
   assert.equal(s.state.Q[i].paused, true);
@@ -143,7 +151,7 @@ test('暂停中点放行：留在队里标 paused，不超时；继续后送出'
 });
 
 test('只暂停那一台也一样：放行往那台的先排着', () => {
-  const s = fresh(); s.togglePauseDev('win');
+  const s = withRemoteCodex(); s.togglePauseDev('win');
   s.qDo(qi(s, 'cross'), true);
   assert.equal(task(s, 't-3a07').state, 'queued');
   assert.equal(s.togglePauseDev('win').sent, 1);
@@ -248,13 +256,13 @@ test('出错的对话重试：连得上就接着干活，连不上还是出错',
   assert.equal(st.S.find(x => x.id === 's9').state, 'run');
 });
 
-test('换指挥：只有能发出的 agent 或你自己；你当指挥时选中的是“你”', () => {
+test('换指挥：只有能发出的 agent 或你自己；切换后回到总览', () => {
   const s = fresh(), st = s.state;
   assert.equal(s.setLead({ kind: 'agent', agent: 'codex', dev: 'win' }), false);
   assert.equal(s.setLead({ kind: 'agent', agent: 'codex', dev: 'mac' }), true);
-  assert.deepEqual(st.ui.stage.sel, { t: 'session', id: 's2' });
+  assert.deepEqual(st.ui.stage.sel, { t: 'overview' });
   assert.equal(s.setLead({ kind: 'you' }), true);
-  assert.deepEqual(st.ui.stage.sel, { t: 'you' });
+  assert.deepEqual(st.ui.stage.sel, { t: 'overview' });
 });
 
 test('移除设备：先算清会去掉多少；指挥在那台上不让删', () => {
@@ -265,7 +273,7 @@ test('移除设备：先算清会去掉多少；指挥在那台上不让删', ()
   assert.equal(s.removeDevice('win'), 'CHEN-Y9000P2023');
   assert.ok(!st.S.some(x => x.dev === 'win'));
   assert.ok(!st.Q.some(q => q.band === 't-3a07'));
-  assert.deepEqual(st.ui.stage.sel, { t: 'session', id: 's1' });
+  assert.deepEqual(st.ui.stage.sel, { t: 'overview' });
   assert.equal(st.FOUND.find(f => f.name === 'CHEN-Y9000P2023').added, false);
   const s2 = fresh();
   s2.state.CONN.win[0].out = 'yes';
@@ -286,10 +294,10 @@ test('一键接入能撤回', () => {
 
 test('换模型时原来那档思考强度没有，落到中间那档', () => {
   const s = fresh(), st = s.state;
-  s.setTarget('claude@mac');
-  assert.deepEqual(s.pickOf('claude@mac'), { m: 'Opus 5.5', t: 'high' });
-  s.pickModel('Haiku 5.5');
-  assert.deepEqual(s.pickOf('claude@mac'), { m: 'Haiku 5.5', t: 'high' });
+  s.setTarget('codex@win');
+  assert.deepEqual(s.pickOf('codex@win'), { m: 'GPT-5.5', t: 'high' });
+  s.pickModel('GPT-5.5 mini');
+  assert.deepEqual(s.pickOf('codex@win'), { m: 'GPT-5.5 mini', t: 'high' });
   s.setTarget('dsh@mac'); s.pickModel('DeepSeek V4 Flash');
   assert.equal(st.ui.hud.pick['dsh@mac'].t, 'high');
   const c = s.setConnModel('mac', 'cursor', 'Sonnet 5.5'); // Composer 2 不分档，换成分三档的
@@ -302,8 +310,8 @@ test('添加经 Codex 的设备：Codex 是入口，别的由它带起', () => {
   const name = s.addDevice(), id = st.ui.conn.fresh;
   assert.equal(name, '书房');
   assert.equal(st.DEV[id].online, true);
-  assert.deepEqual(st.CONN[id].map(c => [c.a, c.role]), [['codex', 'gate'], ['claude', 'via'], ['cursor', 'via']]);
-  assert.equal(st.CONN[id][1].model, 'Sonnet 5.5');
+  assert.deepEqual(st.CONN[id].map(c => [c.a, c.role]), [['codex', 'gate'], ['cursor', 'via']]);
+  assert.equal(st.CONN[id][1].model, 'Composer 2');
   assert.equal(st.FOUND.find(f => f.name === 'LIN-MBP16').added, true);
 });
 
@@ -410,4 +418,33 @@ test('接入页卡片接活能力：按 catalog.mjs 的 receive 字段决定', (
   assert.equal(canReceiveAgent('codex', [], fam('codex')), true);
   assert.equal(canReceiveAgent('dsh', [], fam('deepseek')), true);
   assert.equal(canReceiveAgent('antigravity', [], fam('antigravity')), true);
+});
+
+test('从指挥台定位回信可离开全部任务，切换频道后不沿用旧的回程选择', () => {
+  const s = fresh(), st = s.state, { chan } = st.ui;
+  const t = st.T.find(t => t.state === 'home');
+  s.setChan('all');
+  s.chanFocus(t.id);
+  assert.equal(chan.id,'all');
+  s.chanFocus(t.id,'back');
+  assert.notEqual(chan.id,'all');
+  assert.deepEqual([chan.focus,chan.focusKind],[t.id,'back']);
+  s.setChan('all');
+  assert.deepEqual([chan.focus,chan.focusKind],['','']);
+});
+
+test('双指挥示例每个分支有自己的对话与进度，文字复核不展示无关操作', () => {
+  const s = createStore(createMock(NOW, {workspace:true}), {}, {clock:()=>NOW}), st = s.state;
+  const parent = st.T.find(t => t.id === 't-brief');
+  const children = st.T.filter(t => t.parent_id === parent.id);
+  assert.equal(children.length,2);
+  for (const t of [parent,...children]) {
+    if (t !== parent) assert.equal(t.from,parent.to);
+    assert.equal(st.S.find(x=>x.id === t.to).title,t.title);
+    s.loadTrail(t.id);
+    const timeline = st.TRAIL[t.id];
+    assert.equal(timeline.steps.length,2);
+    assert.equal(timeline.steps.at(-1).text,t.reply || t.doing);
+    assert.equal(timeline.steps.some(n=>n.k === 'tool'),false);
+  }
 });

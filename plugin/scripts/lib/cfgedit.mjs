@@ -232,6 +232,24 @@ export function jsonUpdateHookCommands(text, oldScript, newScript) {
   return { text: out, changed: out !== text, count: nodes.length };
 }
 
+// 更新已有入口只补旧版缺的 --place。预览与写入之间文件可能变过，按本次读到的
+// 原文再核对一遍。路径迁移走单独的 SetString，不能靠重新添加接管同名项。
+function needsPlace(current, wanted) {
+  const invalid = () => new Error(t('cli.agents.list.invalid'));
+  if (!wanted?.command || current.command !== wanted.command || Object.hasOwn(current, 'url') ||
+      Object.hasOwn(current, 'serverUrl') || (current.type !== undefined && current.type !== 'stdio')) throw invalid();
+  if ((current.enabled !== undefined && current.enabled !== true) ||
+      (current.disabled !== undefined && current.disabled !== false)) throw new Error(t('cli.agents.list.disabled'));
+  const args = current.args, next = wanted.args;
+  if (!Array.isArray(args) || !Array.isArray(next) || next.length !== 4 ||
+      next[0] !== '--client' || next[2] !== '--place' || !next.every(s => typeof s === 'string' && s)) throw invalid();
+  if (args.length === 2 && args[0] === '--client' && args[1] === next[1]) return true;
+  // 两对参数的顺序不影响身份，不为排序或格式变化写入台账。
+  if (args.length === 4 && (args.every((s, i) => s === next[i]) ||
+      args.every((s, i) => s === next[(i + 2) % 4]))) return false;
+  throw invalid();
+}
+
 export function jsonAdd(text, containerPath, name, value) {
   // 没有文件或只有空白：写一份最小的。原来的空白文件由调用方从备份里还原（移除时 dropEmptyFile 返回 null）
   if (blankJson(text)) {
@@ -245,11 +263,18 @@ export function jsonAdd(text, containerPath, name, value) {
   const style = jsonStyle(text, objects);
   const member = container?.entries.get(name);
   if (member) {
-    const { start, end } = member.node;
-    const multiline = /[\r\n]/.test(text.slice(container.start, container.end));
-    const indent = multiline ? jsonIndent(text, member.keyStart) : undefined;
+    const entry = member.node;
+    if (!entry.members) throw notObject([...containerPath, name].join('.'));
+    if (needsPlace(entry.value, value)) {
+      // 插在最后一个参数的引号后面，原来的尾逗号、行尾注释仍然有效。
+      const end = entry.entries.get('args').node.entries.at(-1).end;
+      text = splice(text, end, end, ', "--place", ' + JSON.stringify(value.args[3]));
+    }
+    if (value.type === 'stdio' && !entry.entries.has('type')) {
+      text = jsonAdd(text, [...containerPath, name], 'type', value.type).text;
+    }
     return {
-      text: splice(text, start, end, jsonRendered(value, style, indent)),
+      text,
       createdFile: false, createdContainer: false, replaced: true,
     };
   }
@@ -443,7 +468,7 @@ function tomlValueEnd(text, start) {
   return text.length;
 }
 
-function tomlStringArray(text) {
+function tomlStringArray(text, span) {
   const values = [];
   let pos = 1;
   function skipTrivia() {
@@ -461,6 +486,7 @@ function tomlStringArray(text) {
     if (value === undefined) return undefined;
     values.push(value);
     pos = token.end;
+    span.lastItemEnd = span.start + pos;
     skipTrivia();
     if (text[pos] !== ',') break;
     pos++;
@@ -469,9 +495,8 @@ function tomlStringArray(text) {
   return pos === text.length - 1 && text[pos] === ']' ? values : undefined;
 }
 
-function tomlSimpleValue(raw) {
-  const text = raw.trim();
-  if (text[0] === '[') return tomlStringArray(text);
+function tomlSimpleValue(text, span) {
+  if (text[0] === '[') return tomlStringArray(text, span);
   if (text[0] === '"' || text[0] === "'") {
     const token = tomlString(text, 0);
     return token.end === text.length ? decodeTomlString(text, token) : undefined;
@@ -487,6 +512,7 @@ function tomlSimpleValue(raw) {
 }
 
 const startsWithKeys = (path, prefix) => prefix.length <= path.length && prefix.every((key, i) => key === path[i]);
+const entryKeys = new Set(['command', 'args', 'enabled', 'disabled', 'type', 'url', 'serverUrl']);
 
 function scanToml(text, keys) {
   const headers = [];
@@ -506,6 +532,7 @@ function scanToml(text, keys) {
       section = { ...header, start, end, leadingComments: leadingComments ?? start, target };
       headers.push(section);
       if (header.array && startsWithKeys(keys, header.keys)) other = true;
+      if (target && !exact && entryKeys.has(header.keys[keys.length])) other = true;
       if (exact && !header.array) {
         if (table) other = true;
         else table = section;
@@ -521,18 +548,23 @@ function scanToml(text, keys) {
         const valueEnd = tomlValueEnd(text, valueStart);
         end = valueEnd === text.length ? valueEnd : tomlLineEnd(text, valueEnd);
         if (section.target) {
+          const key = dotted.keys[0];
           if (section === table && dotted.keys.length === 1) {
-            const value = tomlSimpleValue(text.slice(valueStart, valueEnd));
-            if (value !== undefined) {
-              values.set(dotted.keys[0], value);
-              spans.set(dotted.keys[0], { start: valueStart, end: valueEnd });
-            }
+            const raw = text.slice(valueStart, valueEnd);
+            const span = { start: valueEnd - raw.trimStart().length, end: valueStart + raw.trimEnd().length };
+            const value = tomlSimpleValue(raw.trim(), span);
+            // 不能把读不懂的 enabled、args 等当成缺省值，重复键也不能只认最后一个。
+            if (spans.has(key) || (value === undefined && entryKeys.has(key))) other = true;
+            spans.set(key, span);
+            if (value !== undefined) values.set(key, value);
+          } else if (section === table && entryKeys.has(key)) {
+            other = true;
           }
         } else {
           const path = [...section.keys, ...dotted.keys];
           if (startsWithKeys(path, keys) || startsWithKeys(keys, path)) other = true;
         }
-      }
+      } else other = true;
     }
     leadingComments = undefined;
     start = end;
@@ -551,9 +583,7 @@ export function tomlSetString(text, keys, key, value) {
   const { table, values, spans } = editableToml(original, keys);
   const span = table ? spans.get(key) : undefined;
   if (!span || typeof values[key] !== 'string' || values[key] === value) return { text, changed: false };
-  const raw = original.slice(span.start, span.end);
-  const lead = raw.match(/^[ \t]*/)[0], trail = raw.match(/[ \t\r]*$/)[0];
-  return { text: splice(original, span.start, span.end, lead + tomlQuoted(value) + trail), changed: true };
+  return { text: splice(original, span.start, span.end, tomlQuoted(value)), changed: true };
 }
 
 function editableToml(text, keys) {
@@ -593,50 +623,35 @@ function previousTomlBlank(text, start) {
   return /^[ \t]*\r?\n$/.test(text.slice(previous, start)) ? previous : start;
 }
 
-function tomlRanges(headers, length, table) {
+function tomlRanges(headers, length) {
   const ranges = [];
   for (let i = 0; i < headers.length; i++) {
     if (!headers[i].target) continue;
     const start = headers[i].start;
-    let includesTable = false;
-    while (headers[i]?.target) {
-      if (headers[i] === table) includesTable = true;
-      i++;
-    }
-    ranges.push({ start, end: headers[i]?.leadingComments ?? length, includesTable });
+    while (headers[i]?.target) i++;
+    ranges.push({ start, end: headers[i]?.leadingComments ?? length });
   }
   return ranges.reverse();
 }
 
 export function tomlAdd(text, keys, values) {
   const original = text ?? '';
-  const { table, headers } = editableToml(original, keys);
+  const { table, headers, values: current, spans } = editableToml(original, keys);
+  if (table) {
+    let result = original;
+    if (needsPlace(current, values)) {
+      const end = spans.get('args').lastItemEnd;
+      result = splice(original, end, end, ', "--place", ' + tomlQuoted(values.args[3]));
+    }
+    return { text: result, createdFile: false, replaced: true };
+  }
+  // 只有子表也已经占用了这个名字，不能把它的环境变量接到新命令上。
+  if (headers.some(h => h.target)) throw new Error(t('cli.agents.cfg.tomlOther'));
   const eol = original.match(/\r?\n/)?.[0] ?? '\n';
   const body = Object.entries(values).map(([key, value]) => tomlKey(key) + ' = ' + renderTomlValue(value) + eol).join('');
-  if (!table) {
-    const separator = original ? (original.endsWith('\n') ? eol : eol + eol) : '';
-    const header = '[' + keys.map(tomlKey).join('.') + ']' + eol;
-    return { text: original + separator + header + body, createdFile: text === null, replaced: false };
-  }
-
-  let result = original;
-  for (const { start, end, includesTable } of tomlRanges(headers, original.length, table)) {
-    if (includesTable) {
-      let header = original.slice(table.start, table.end);
-      if (body && !header.endsWith('\n')) header += eol;
-      // 保留下一张表之前原有的空行。
-      let bodyEnd = end;
-      for (;;) {
-        const previous = previousTomlBlank(original, bodyEnd);
-        if (previous === bodyEnd || previous < table.end) break;
-        bodyEnd = previous;
-      }
-      result = splice(result, start, end, header + body + original.slice(bodyEnd, end));
-    } else {
-      result = splice(result, previousTomlBlank(original, start), end);
-    }
-  }
-  return { text: result, createdFile: false, replaced: true };
+  const separator = original ? (original.endsWith('\n') ? eol : eol + eol) : '';
+  const header = '[' + keys.map(tomlKey).join('.') + ']' + eol;
+  return { text: original + separator + header + body, createdFile: text === null, replaced: false };
 }
 
 export function tomlRemove(text, keys, { dropEmptyFile = false } = {}) {

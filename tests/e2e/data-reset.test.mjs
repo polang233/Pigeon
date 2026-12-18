@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { makeEnv, until, PIGEON } from '../../plugin/tests/helpers.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const BIN = path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
+const BIN = process.env.PIGEON_TEST_BIN || path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
 const skip = fs.existsSync(BIN) ? false : '没有 mac/.build/debug/Pigeon，先 cd mac && swift build';
 // 每次起应用前向系统要一个空闲端口（固定的端口号会撞上本机开着的别的服务，比如演示页、假后端）
 const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); }); });

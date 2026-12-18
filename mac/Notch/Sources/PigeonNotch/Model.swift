@@ -2,13 +2,21 @@ import Foundation
 
 // 刘海面板吃的数据。全是值类型，由应用按本机服务的数据拼好后整份喂进来（NotchController.model）。
 // 字段名尽量照 docs/CONTRACT.md 的“新界面要的数据”和“第一版重构补充的接口”：设备 id 就是 lofts.json 里的 id（本机是 local），
-// agent 的 id 是 claude、codex、cursor、deepseek、antigravity，另有 you（你自己）。
+// 任务和审批里还会出现只收文本的 MiniMax、未知发件人和 you（你自己）。
 
 // MARK: - 基本单位
 
 /// 哪一家 agent。you 是你自己：指挥可以是你，你在 Pigeon 里派的活发件人也是你。
 public enum AgentKind: String, Sendable, Hashable, CaseIterable, Codable {
-    case claude, codex, cursor, deepseek, antigravity, you
+    case claude, codex, cursor, deepseek, antigravity, gemini, copilot, opencode, minimax, unknown, you
+
+    /// 只有能打开对话的角色参与刘海的会话列表和光带。
+    public var supportsSessions: Bool {
+        switch self {
+        case .gemini, .copilot, .opencode, .minimax, .unknown, .you: false
+        default: true
+        }
+    }
 }
 
 /// 对话或 agent 此刻的状态。off 是这台上关掉了或还没接上的 agent（光带上那一段压暗）。
@@ -47,6 +55,8 @@ public struct TargetKey: Sendable, Hashable, Codable, CustomStringConvertible {
 /// 跳回对话（`NotchActions.jump`）也用它，对应 `POST /api/open` 的 `{ loft, agent, session }`。
 public struct Endpoint: Sendable, Hashable, Codable {
     public var agent: AgentKind
+    /// 刘海没有专门图标的客户端也要保留原始身份。
+    public var otherAgentID: String?
     public var device: String
     public var deviceName: String
     public var isLocal: Bool
@@ -54,8 +64,9 @@ public struct Endpoint: Sendable, Hashable, Codable {
     public var sessionTitle: String
 
     public init(agent: AgentKind, device: String = "local", deviceName: String = tr("device.here"), isLocal: Bool = true,
-                session: String = "", sessionTitle: String = "") {
+                session: String = "", sessionTitle: String = "", otherAgentID: String? = nil) {
         self.agent = agent
+        self.otherAgentID = otherAgentID
         self.device = device
         self.deviceName = deviceName
         self.isLocal = isLocal
@@ -314,6 +325,8 @@ public struct ProjectRef: Sendable, Hashable, Identifiable, Codable {
 /// 派活对象里的一家 agent
 public struct ComposeAgent: Sendable, Hashable, Codable {
     public var agent: AgentKind
+    /// 本机 ACP 只接一次新任务。Cursor 的桌面入口仍然独立。
+    public var viaACP: Bool
     public var enabled: Bool
     /// 不能选时的原因，悬停看（比如“还没接上”）
     public var disabledReason: String
@@ -323,9 +336,10 @@ public struct ComposeAgent: Sendable, Hashable, Codable {
     public var defaultEffort: Effort?
     public var sessions: [SessionRef]
 
-    public init(agent: AgentKind, enabled: Bool = true, disabledReason: String = "", models: [ModelOption] = [],
+    public init(agent: AgentKind, viaACP: Bool = false, enabled: Bool = true, disabledReason: String = "", models: [ModelOption] = [],
                 defaultModel: String = "", defaultEffort: Effort? = nil, sessions: [SessionRef] = []) {
         self.agent = agent
+        self.viaACP = viaACP
         self.enabled = enabled
         self.disabledReason = disabledReason
         self.models = models
@@ -445,7 +459,7 @@ public struct NotchModel: Sendable, Hashable, Codable {
     public var compose: ComposeData
     public var settings: NotchSettings
 
-    public init(paused: Bool = false, lead: Lead = .agent(.claude, device: "local"), agents: [LocalAgent] = [],
+    public init(paused: Bool = false, lead: Lead = .you, agents: [LocalAgent] = [],
                 sessions: [SessionInfo] = [], queue: [QueueItem] = [], prompts: [WaitingPrompt] = [],
                 notes: [NoteInFlight] = [], replies: [Reply] = [], compose: ComposeData = ComposeData(),
                 settings: NotchSettings = NotchSettings()) {

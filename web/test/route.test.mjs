@@ -17,10 +17,12 @@ test('命中第一条：生图交给本机 Codex', () => {
 test('交给的那家额度低于阈值：按“额度不够时”改派', () => {
   const st = freshState(); // codex@win 剩 16%，阈值 20%
   assert.ok(lowQ(st, 'codex@win'));
+  assert.equal(routeOf(st, '在 Windows 上跑一遍测试').to, 'codex@win', '不改派给远程 Claude');
+  st.RULES.find(r => r.id === 'r3').fb = 'dsh@mac';
   const res = routeOf(st, '在 Windows 上跑一遍测试');
   assert.equal(res.r.id, 'r3');
   assert.equal(res.fb, true);
-  assert.equal(res.to, 'claude@win');
+  assert.equal(res.to, 'dsh@mac');
   assert.equal(steps(res), 'r1:miss r2:miss r3:fb');
 });
 
@@ -63,9 +65,11 @@ test('关键词里的正则符号按字面算，不分大小写；空关键词�
 });
 
 test('写进提示里的原文：额度不够写明先交给谁，跨设备写明要确认', () => {
-  const text = promptText(freshState());
+  const st = freshState();
+  st.RULES.find(r => r.id === 'r3').fb = 'dsh@mac';
+  const text = promptText(st);
   assert.match(text, /- 生图、改图 → Codex（本机）\n/);
-  assert.match(text, /要在 Windows 上跑的构建和测试 → Codex（CHEN-Y9000P2023）。它的额度现在只剩 16%，先交给 Claude Code（CHEN-Y9000P2023）。发之前要用户确认/);
+  assert.match(text, /要在 Windows 上跑的构建和测试 → Codex（CHEN-Y9000P2023）。它的额度现在只剩 16%，先交给 DeepSeek Harness（本机）。发之前要用户确认/);
   assert.match(text, /派活时附一句理由/);
 });
 
@@ -81,7 +85,7 @@ test('本机 id 不叫 mac 也一样：本机显示“本机”，规则照常�
 test('协作的规矩关掉“跨设备先问我”：没写 ask 的跨设备规则不再要确认，提示原文跟着变', () => {
   const st = freshState();
   st.RULES.find(r => r.id === 'r3').ask = false;
-  assert.match(promptText(st), /先交给 Claude Code（CHEN-Y9000P2023）。发之前要用户确认/);
+  assert.match(promptText(st), /Codex（CHEN-Y9000P2023）。它的额度现在只剩 16%。发之前要用户确认/);
   assert.match(promptText(st), /往别的电脑派活，Pigeon 会先问用户，90 秒没人点就不发/);
   st.RULES2.find(r => r.id === 'cross').on = false;
   assert.doesNotMatch(promptText(st), /发之前要用户确认/);
@@ -109,6 +113,7 @@ test('交给的正好是指挥：算指挥自己做，提示里写“你自己�
 
 test('换了指挥：原来“自己做”的规则照常交给 Claude Code；它接不了活就跳过，不写进提示', () => {
   const st = freshState(); st.lead = { kind: 'agent', agent: 'codex', dev: 'mac' };
+  st.CONN.mac.find(c => c.a === 'claude').inn = 'yes';
   assert.match(promptText(st), /- 规划、统筹、拆解任务 → Claude Code（本机）\n/);
   assert.match(promptText(st), /- 生图、改图 → 你自己做，不用交出去\n/);
   st.CONN.mac.find(c => c.a === 'claude').inn = 'nope';
@@ -133,6 +138,7 @@ test('多个指挥时：promptTexts 为每个指挥生成各自的提示原文',
   const st = freshState();
   st.leads = [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }];
   st.lead = { kind: 'agent', agent: 'claude', dev: 'mac' };
+  st.CONN.mac.find(c => c.a === 'claude').inn = 'yes';
   const ts = promptTexts(st);
   assert.match(ts['claude@mac'], /规划、统筹、拆解任务 → 你自己做/);
   assert.match(ts['claude@mac'], /生图、改图 → Codex（本机）/);

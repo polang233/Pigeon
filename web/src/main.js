@@ -32,7 +32,6 @@ import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
 import { initRoute, mountRoute } from './views/route.js';
 import { initConn, mountConn } from './views/conn.js';
-import { initLivebar } from './views/livebar.js';
 
 /* ---------- 谁打开的页面 ---------- */
 const lofts = await probeLive();
@@ -44,7 +43,7 @@ if (live) { $('.menubar')?.remove(); $('.traffic')?.remove(); }
 const chrome = window.webkit?.messageHandlers?.pigeonWindow;
 if (chrome) {
   document.documentElement.dataset.chrome = 'native';
-  const dragZone = t => t instanceof Element && t.closest('[data-drag], .head') && !t.closest('button, a, input, select, textarea, label, [data-action], [contenteditable], [role="switch"]');
+  const dragZone = t => t instanceof Element && t.closest('[data-drag], .head') && !t.closest('button, a, input, select, textarea, label, summary, [data-action], [contenteditable], [role="switch"]');
   document.addEventListener('mousedown', e => { if (e.button === 0 && e.detail === 1 && dragZone(e.target)) chrome.postMessage('drag'); });
   document.addEventListener('dblclick', e => { if (dragZone(e.target)) chrome.postMessage('zoom'); });
 }
@@ -53,8 +52,10 @@ if (chrome) {
 // 演示页加 ?fresh=1：看全新安装、还有几步没做时的样子（示例数据换成 data/mock.js 的 fresh），记的东西和平常的演示分开放
 const fresh = !live && new URLSearchParams(location.search).get('fresh') === '1';
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
-const P = live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
-const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp` };
+const workspace = !live && !fresh && new URLSearchParams(location.search).get('workspace') === '1';
+const demoLang = workspace && new URLSearchParams(location.search).get('lang');
+const P = workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
+const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp`, stageWidth: `${P}-stage-width` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };
 const looks = s => Object.fromEntries(Object.entries(s || {}).filter(([k]) => LOOKS.includes(k)));
@@ -66,10 +67,11 @@ if (live) {
 } else {
   // 示例数据里的字跟着界面语言：先按存下的设置和浏览器的语言定好语言再建
   setLang(pickLang(load(KEY.settings)?.lang, navigator.languages));
-  data = createMock(Date.now(), { fresh });
+  if (['zh-Hans','zh-Hant','en'].includes(demoLang)) setLang(demoLang);
+  data = createMock(Date.now(), { fresh, workspace });
 }
 // 演示：和 data 同一种语言的一份原样，换语言时拿来比哪些示例字没被动过（动过的照留）
-let sample = live ? null : createMock(Date.now(), { fresh });
+let sample = live ? null : createMock(Date.now(), { fresh, workspace });
 // 把 cur 里还和 old 一样的字换成 fresh 里的：对象按键、有 id 的数组按 id、别的数组按位置
 function relabel(cur, old, fresh) {
   if (typeof old === 'string') return cur === old && typeof fresh === 'string' ? fresh : cur;
@@ -88,8 +90,17 @@ function relabel(cur, old, fresh) {
   return cur;
 }
 const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) };
+// 演示截图可指定语言，不写入真实应用的偏好。
+if (['zh-Hans','zh-Hant','en'].includes(demoLang)) saved.settings = { ...saved.settings, lang:demoLang };
+saved.stageWidth = load(KEY.stageWidth);
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;
+if (workspace) {
+  // 只在独立演示中打开三种接收端，便于同时查看双向指挥和单轮文本派发。
+  store.addAgent({ agent: 'minimax' });
+  store.addAgent({ agent: 'claude', places: ['cli'] });
+  store.addAgent({ agent: 'cursor', places: ['acp'] });
+}
 if (live) st.MPQ.state = 'wait';
 
 /* ---------- 界面语言 ---------- */
@@ -110,7 +121,7 @@ function applyLang() {
   if (!setLang(pickLang(st.settings.lang, sysLangs))) return;
   applyStatic();
   if (sample) {
-    try { const next = createMock(Date.now(), { fresh }); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], next[k]); sample = next; }
+    try { const next = createMock(Date.now(), { fresh, workspace }); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], next[k]); sample = next; }
     catch (e) { console.error('示例数据没换成新语言', e); }
   }
   store.relang?.();
@@ -138,6 +149,7 @@ if (!live) {
 store.on(['ui.open'], () => save(KEY.open, st.ui.open));
 store.on(['ui.conn.open'], () => save(KEY.connOpen, st.ui.conn.open));
 store.on(['ui.stage.insp'], () => save(KEY.stageInsp, st.ui.stage.insp));
+store.on(['ui.stage.width'], () => save(KEY.stageWidth, st.ui.stage.width));
 // 跟随系统时，系统明暗变了也要重画指挥台（场景、连线颜色）
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (st.settings.theme === 'system') store.emit('settings.theme'); });
 
@@ -156,7 +168,7 @@ onKey(e => {
 
 /* ---------- 各页 ---------- */
 const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, settings: mountSettings };
-[initStage, initTasks, initChannels, initRoute, initConn, initSettings, initLivebar].forEach(f => f(store));
+[initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
 mountTooltip();
 mountNav(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的
@@ -170,10 +182,10 @@ const quiet = matchMedia('(prefers-reduced-motion: reduce)');
 function show() {
   const swap = () => { unmount?.(); unmount = PAGES[st.ui.view](main) || null; main.scrollTop = 0; };
   const from = shown; shown = st.ui.view;
-  if (!from || from === shown || quiet.matches) return swap();
+  // WKWebView 隐藏时动画帧会暂停，给新页加淡入效果可能让内容一直停在透明的第一帧。
+  if (!from || from === shown || quiet.matches || document.hidden) return swap();
   document.documentElement.dataset.nav = ORDER.indexOf(shown) > ORDER.indexOf(from) ? 'down' : 'up';
-  // 页面看不见时（窗口最小化、被盖住）浏览器会放弃这次过渡，直接换
-  if (document.startViewTransition && !document.hidden) { document.startViewTransition(swap).ready.catch(() => {}); return; }
+  if (document.startViewTransition) { document.startViewTransition(swap).ready.catch(() => {}); return; }
   swap();
   main.classList.remove('page-in'); void main.offsetWidth; main.classList.add('page-in');
 }

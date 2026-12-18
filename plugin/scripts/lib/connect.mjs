@@ -14,6 +14,10 @@ import { CATALOG, OTHER, familyOf, canonId, isCustomId, customId, expand, tilde,
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
 import { writeTracked, setLegacyFiles, listChanges } from './ledger.mjs';
 import { t, catText } from './i18n.mjs';
+import { mmxBin } from './minimax.mjs';
+import { claudeCommand, claudeCodeStatus, claudeCodeError } from './claude.mjs';
+import { mmxLogin } from './login.mjs';
+import { acpStatus, acpCommand, acpEnabled } from './acp-agents.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const wrapperPath = () => path.join(entryDir(), 'pigeon-mcp');
@@ -52,10 +56,10 @@ function hasBin(name) {
   return false;
 }
 const appDirs = () => (process.env.PIGEON_APPS_DIRS ? process.env.PIGEON_APPS_DIRS.split(':') : ['/Applications', path.join(os.homedir(), 'Applications')]);
-export function detect(f) {
+export function detect(f, mmx = f.id === 'minimax' && mmxBin(), claude = f.id === 'claude' && claudeCommand()) {
   const d = f.detect || {}, why = [];
   for (const a of d.apps || []) if (appDirs().some(dir => exists(path.join(dir, a)))) why.push(a);
-  for (const b of d.bins || []) if (hasBin(b)) why.push(t('cli.agents.detect.bin', { bin: b }));
+  for (const b of d.bins || []) if (b === 'mmx' ? mmx : b === 'claude' ? claude : hasBin(b)) why.push(t('cli.agents.detect.bin', { bin: b }));
   for (const p of [...(d.dirs || []), ...(d.files || [])]) if (exists(expand(p))) why.push(tilde(expand(p)));
   return { found: why.length > 0, why };
 }
@@ -95,30 +99,39 @@ function findIn(place, text) {
   }
   return { present: false };
 }
-// present 有没有 pigeon 这一项；ours 是不是指向 Pigeon 的入口；identity 写的是不是这一家
+// present 仅表示同名项存在。配置检查不启动配置里的命令，也不推断客户端是否真的连过。
+function executable(file) {
+  try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
+}
 export function placeStatus(f, place) {
   if (place.kind === 'manual') return { kind: 'manual' };
   const file = expand(place.file);
   try {
     const text = readText(file);
     const r = findIn(place, text);
-    const args = Array.isArray(r.value?.args) ? r.value.args.map(String) : [];
-    const ours = r.present && /pigeon/i.test(String(r.value?.command || '')) ;
-    const ci = args.indexOf('--client');
+    const v = r.value || {}, args = Array.isArray(v.args) ? v.args : [];
+    const ours = r.present && v.command === wrapperPath();
+    const ci = args.indexOf('--client'), pi = args.indexOf('--place');
+    const identity = ci >= 0 && args[ci + 1] === f.id ? f.id : '';
+    const disabled = (v.enabled !== undefined && v.enabled !== true) || (v.disabled !== undefined && v.disabled !== false);
+    const configured = ours && executable(v.command) && !disabled && !v.url && !v.serverUrl &&
+      (v.type === undefined || v.type === 'stdio') && args.length === 4 && !!identity &&
+      ((ci === 0 && pi === 2) || (ci === 2 && pi === 0)) && args[pi + 1] === place.id;
     return { kind: place.kind, file: tilde(file), fileExists: text != null, present: r.present, ours,
-      identity: ci >= 0 ? args[ci + 1] || '' : '', old: r.present && !args.includes('--place') };
+      identity, disabled, configured, old: r.present && pi < 0 };
   } catch (e) {
-    return { kind: place.kind, file: tilde(file), error: t('cli.agents.fileError', { file: tilde(file), error: e.message || e }), ...(e.other ? { other: true } : {}) };
+    return { kind: place.kind, file: tilde(file), configured: false, error: t('cli.agents.fileError', { file: tilde(file), error: e.message || e }), ...(e.other ? { other: true } : {}) };
   }
 }
 
 /* ---------- 改之前看一眼：会改哪个文件、加哪几行 ---------- */
-function editFor(place, text, value, remove) {
+function editFor(place, text, value) {
+  // 计划预览和实际落盘各检查一次。只接管指向当前 Pigeon 入口的配置，不能覆盖同名的自定义服务。
+  const current = findIn(place, text);
+  if (current.present && current.value?.command !== value.command) throw new Error(t('cli.agents.err.foreign'));
   if (place.kind === 'json') {
-    if (remove) return jsonRemove(text, place.container, serverName, remove);
     return jsonAdd(text, place.container, serverName, value);
   }
-  if (remove) return tomlRemove(text, place.table, remove);
   return tomlAdd(text, place.table, value);
 }
 const pickPlaces = (f, want) => {
@@ -147,6 +160,8 @@ export function plan(id0, { places, name } = {}) {
   }
   const id = canonId(id0), f = familyOf(id);
   if (!f) return { ok: false, error: t('cli.agents.err.unknown', { id: id0 }) };
+  if (places?.length && places.some(key => !f.places.some(p => p.id === key)))
+    return { ok: false, error: t('cli.agents.err.place') };
   const files = [], manual = [];
   for (const p of pickPlaces(f, places)) {
     const file = expand(p.file);
@@ -160,7 +175,8 @@ export function plan(id0, { places, name } = {}) {
       files.push({ place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, error: e.message || String(e) });
     }
   }
-  for (const p of f.places.filter(p => p.kind === 'manual' && (!places || !places.length || places.includes(p.id) || !p.optional))) {
+  for (const p of f.places.filter(p => p.kind === 'manual' &&
+    (places?.length ? places.includes(p.id) : !p.optional || p.id === 'mcp'))) {
     manual.push({ id: p.id, label: placeLabel(f, p), how: placeHow(f, p), commands: (p.commands || []).map((c, i) => placeCmd(f, p, c, i, wrapper)) });
   }
   return { ok: true, agent: id, name: f.name, files, manual };
@@ -180,7 +196,9 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
   const p0 = plan(id0, { places, name });
   if (!p0.ok) return p0;
   const id = p0.agent, results = [];
-  if (!p0.custom) {
+  const textOnly = familyOf(id)?.receive === 'text';
+  const manualReceiver = !p0.files.length && p0.manual.some(p => p.id === 'acp' || p.id === 'cli');
+  if (!p0.custom && !textOnly && !manualReceiver) {
     const f = familyOf(id), wrapper = ensureWrapper();
     for (const fp of p0.files) {
       if (fp.error) { results.push({ place: fp.place, file: fp.file, ok: false, error: fp.error }); continue; }
@@ -192,6 +210,8 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
         };
         const { changed, entry } = writeTracked(expand(p.file), meta, text => {
           const r = editFor(p, text, value);
+          // 更新旧入口只补了位置参数。回滚时不能把原有服务连同之后的手工设置整段删掉。
+          if (r.replaced) { meta.op = 'edit'; meta.effect = ''; }
           meta.created = { file: !!r.createdFile, container: !!r.createdContainer, levels: r.createdLevels || 0,
             // 原来的 TOML 最后没有换行：加的时候补了一个，去掉时再拿掉
             ...(p.kind === 'toml' && text && !text.endsWith('\n') ? { noEol: true } : {}) };
@@ -206,12 +226,19 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
   if (failed.length && !results.some(r => r.ok) && !p0.manual.length) return { ok: false, agent: id, results, error: failed.map(r => r.error).join(t('cli.agents.errSep')) };
   const saved = await patchAgent(id, a => {
     // 本来就添加了的（再接一个位置、重新加上）：留着原来的时间，位置合起来
-    a.added = a.added ? { ...a.added, places: [...new Set([...(a.added.places || []), ...okPlaces])] } : { at: Date.now(), places: okPlaces, by };
+    const previous = Array.isArray(a.added?.places) ? a.added.places : [];
+    const places = [...new Set([...previous, ...okPlaces])];
+    // 初次添加时间用于还原配置，不能因补接或重试被重置。位置实际变了才让旧验证过期。
+    const changed = places.length !== previous.length || results.some(r => r.changed);
+    a.added = a.added ? { ...a.added, places, ...(changed ? { changedAt: Date.now() } : {}) }
+      : { at: Date.now(), places, by };
     if (p0.custom) { a.custom = true; a.name = p0.name; }
+    if (textOnly || manualReceiver) return;
     const prefs = cleanPrefs({ send, read });
     if (Object.keys(prefs).length) a.mcp = { ...(a.mcp || {}), ...prefs };
   });
-  return { ok: true, agent: id, results, manual: p0.manual, settings: saved.ok, ...(failed.length ? { error: failed.map(r => r.error).join(t('cli.agents.errSep')) } : {}) };
+  if (!saved.ok) return { ok: false, agent: id, results, settings: false, error: saved.error || t('cli.agents.err.save') };
+  return { ok: true, agent: id, results, manual: p0.manual, settings: true, ...(failed.length ? { error: failed.map(r => r.error).join(t('cli.agents.errSep')) } : {}) };
 }
 
 // 最近一次给这个文件加 pigeon 时，是不是 Pigeon 新建的容器、文件：移除时一并去掉，文件就和加之前一样
@@ -242,7 +269,7 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
       try {
         const st = placeStatus(f, p);
         if (st.error) throw new Error(st.error);
-        if (!st.present) { results.push({ place: p.id, file: tilde(file), ok: true, changed: false }); continue; }
+        if (!st.present || !st.ours) { results.push({ place: p.id, file: tilde(file), ok: true, changed: false }); continue; }
         const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
         const cf = createdFlags(real, p.id);
         const flags = p.kind === 'json' ? { dropEmptyContainer: cf.dropEmptyContainer, dropEmptyFile: cf.dropEmptyFile } : { dropEmptyFile: cf.dropEmptyFile };
@@ -250,7 +277,9 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
           agent: id, place: p.id, op: 'remove', effect: 'remove', kind: p.kind, container: p.container, table: p.table, name: serverName,
           value: entryValue(f, p, wrapperPath()), why: t('cli.changes.why.remove', { name: f.name, label: placeLabel(f, p) }),
         }, text => {
-          const t = editFor(p, text, null, flags).text;
+          const current = findIn(p, text);
+          if (!current.present || current.value?.command !== wrapperPath()) return text;
+          const t = (p.kind === 'json' ? jsonRemove(text, p.container, serverName, flags) : tomlRemove(text, p.table, flags)).text;
           if (t === null && cf.blank != null) return cf.blank;
           if (dropShell && isShell(p, t)) return null;
           return cf.noEol && t && t.endsWith('\n') && !text.endsWith('\n\n') ? t.slice(0, -1) : t;
@@ -261,11 +290,14 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
   }
   const failed = results.filter(r => !r.ok);
   if (!keepAdded) {
-    await patchAgent(id, a => {
+    const saved = await patchAgent(id, a => {
+      if (id === 'claude' && places?.length && !places.some(key => a.added?.places?.includes?.(key))) return;
       const left = (a.added?.places || []).filter(x => places && places.length && !places.includes(x));
-      if (left.length && f) a.added = { ...a.added, places: left };
+      if (left.length && f) a.added = { ...a.added, places: left,
+        ...(left.length !== a.added.places.length ? { changedAt: Date.now() } : {}) };
       else a.added = null;
     });
+    if (!saved.ok) return { ok: false, agent: id, results, settings: false, error: saved.error || t('cli.agents.err.save') };
   }
   return { ok: !failed.length, agent: id, results, ...(failed.length ? { error: failed.map(r => r.error).join(t('cli.agents.errSep')) } : {}) };
 }
@@ -281,7 +313,7 @@ export function migrationPatch(raw) {
     const places = f.places.filter(p => p.kind !== 'manual' && placeStatus(f, p).present).map(p => p.id);
     const builtIn = ['claude', 'codex', 'deepseek', 'antigravity'].includes(f.id) && detect(f).found;
     if (!places.length && !builtIn) continue;
-    if (raw?.agents?.[f.id]?.added) continue;
+    if (raw?.agents?.[f.id]?.added || (f.id === 'claude' && raw?.agents?.claude?.added === null)) continue;
     if (f.id === 'claude') places.unshift('plugin');
     out[f.id] = { added: { at: Date.now(), places, by: 'migrated' } };
   }
@@ -303,13 +335,20 @@ export async function list({ doMigrate = true } = {}) {
   if (doMigrate) { try { await migrate(); } catch {} }
   const { raw } = await loadSettings();
   const A = raw.agents && typeof raw.agents === 'object' ? raw.agents : {};
-  const seen = readSeen(), lead = raw.lead || null, leads = leadsFromSettings(raw);
+  const seen = readSeen(), leads = leadsFromSettings(raw);
+  const lead = raw.lead?.kind === 'you' || leads.some(l => l.agent === raw.lead?.agent &&
+    (l.agent !== 'claude' || (l.place || 'plugin') === (raw.lead.place || 'plugin'))) ? raw.lead : null;
+  const mmx = mmxBin();
+  const [login, claudeCode] = await Promise.all([mmxLogin(mmx), claudeCodeStatus(raw)]);
   const prefsOf = id => ({ ...PREFS0, ...cleanPrefs(A[id]?.mcp) });
   const fams = CATALOG.map(f => {
-    const d = detect(f);
+    const d = detect(f, mmx, claudeCode.available), acp = acpStatus(raw, f.id);
     return {
-      ...localFamily(f), detected: d.found, detectedBy: d.why,
-      added: A[f.id]?.added || null, prefs: prefsOf(f.id), seen: seen[f.id] || null,
+      ...localFamily(f), detected: d.found || !!acp?.available, detectedBy: d.why,
+      ...(acp ? { acp } : {}),
+      ...(f.id === 'claude' ? { claudeCode } : {}),
+      added: A[f.id]?.added || null,
+      ...(f.receive === 'text' ? { login, seen: null } : { prefs: prefsOf(f.id), seen: seen[f.id] || null }),
       status: Object.fromEntries(f.places.map(p => [p.id, placeStatus(f, p)])),
     };
   });
@@ -317,11 +356,34 @@ export async function list({ doMigrate = true } = {}) {
     id, name: String(v.name || id.slice(2)), custom: true, color: OTHER.color, letter: String(v.name || id.slice(2)).slice(0, 2),
     receive: 'none', added: v.added, prefs: prefsOf(id), seen: seen[id] || null, places: [], status: {}, snippets: snippets(id),
   }));
-  return { wrapper: wrapperPath(), wrapperOk: exists(wrapperPath()), lead, leads, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
+  return { wrapper: wrapperPath(), wrapperOk: executable(wrapperPath()), lead, leads, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
+}
+
+// 只有用户主动点自测才启动命令行。探测时不进当前项目、不创建会话，也不触发模型请求。
+async function testAcp(id, timeoutMs) {
+  const { raw } = await loadSettings();
+  if (!acpEnabled(raw, id)) return { ok: false, error: t('cli.acp.disabled') };
+  const profile = acpCommand(id);
+  if (!profile) return { ok: false, error: t('cli.acp.missing', { command: acpStatus(raw, id).command }) };
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-acp-'));
+  try {
+    const { probeAcp } = await import('./acp.mjs');
+    await probeAcp({ ...profile, cwd, timeoutMs });
+    return { ok: true, protocolVersion: 1 };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 }
 
 /* ---------- 试一下：自己当一回 MCP 客户端，经入口脚本握手 ---------- */
 export function probe(id, place = '', { timeoutMs = 15000, wrapper = wrapperPath() } = {}) {
+  if (id === 'claude' && place === 'cli') return loadSettings().then(async ({ raw }) => {
+    const claudeCode = await claudeCodeStatus(raw);
+    const error = claudeCodeError(claudeCode);
+    return { ok: !error, claudeCode, ...(error ? { error } : {}) };
+  });
+  if (place === 'acp' || id === 'opencode') return testAcp(id, timeoutMs);
+  if (familyOf(id)?.receive === 'text') return Promise.resolve({ ok: false, error: t('conn.how.minimax.out') });
   return new Promise(resolve => {
     if (!exists(wrapper)) return resolve({ ok: false, error: t('cli.agents.err.noWrapper', { file: tilde(wrapper) }) });
     const args = ['--client', id, ...(place ? ['--place', place] : []), '--probe'];
@@ -352,14 +414,15 @@ export async function syncAfterRestore(id) {
   if (!f || !e.place) return;
   const p = f.places.find(x => x.id === e.place);
   if (!p) return;
-  const present = !!placeStatus(f, p).present;
+  const present = !!placeStatus(f, p).ours;
   await patchAgent(f.id, a => {
     const places = new Set(a.added?.places || []);
     if (present) places.add(p.id); else places.delete(p.id);
+    if (a.added) a.added.changedAt = Date.now();
     const fileLeft = [...places].some(x => f.places.find(y => y.id === x)?.kind !== 'manual');
     // 还原的正是“添加”那一下（时间对得上）、又没剩下别的位置：整个算没添加；
     // 早就添加了的（比如迁移来的 Codex）不靠 MCP 也能接活的，还算已添加
     const sameAdd = e.op === 'add' && a.added?.at && Math.abs(a.added.at - e.at) < 60000;
-    a.added = fileLeft || [...places].length || (a.added && f.receive !== 'none' && !sameAdd) ? { ...(a.added || { at: Date.now(), by: 'restore' }), places: [...places] } : null;
+    a.added = fileLeft || [...places].length || (a.added && f.receive !== 'none' && f.receive !== 'claude-code' && !sameAdd) ? { ...(a.added || { at: Date.now(), by: 'restore' }), places: [...places] } : null;
   });
 }

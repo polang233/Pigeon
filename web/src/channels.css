@@ -1,0 +1,226 @@
+/* 频道工作区。只移动分隔线和频道列，时间线、输入框和全部任务共用左边的空间。 */
+#chan {
+  --ch-speed: 190ms;
+  --ch-room: 116px;
+  grid-template-columns: minmax(0, 1fr) var(--chw);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: clip;
+  isolation: isolate;
+  transition: grid-template-columns var(--ch-speed) var(--ease);
+}
+#chan:is(.ch-closed, .ch-narrow) { grid-template-columns: minmax(0, 1fr) 0px; }
+#chan.ch-init, #chan.ch-init .chrail, #chan.dragging { transition: none; }
+#chan .chmain { grid-area: 1 / 1; }
+#chan .chrail {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--chw);
+  z-index: 7;
+  background: color-mix(in srgb, var(--side) 55%, var(--win));
+  border-left: 1px solid var(--line);
+  transition: transform var(--ch-speed) var(--ease), opacity var(--ch-speed) ease;
+}
+#chan.ch-closed .chrail { transform: translateX(100%); opacity: 0; pointer-events: none; }
+#chan.ch-folding .chrail { opacity: .55; }
+#chan .chlist { height: 100%; border: none; }
+#chan .chlist-h { height: 48px; flex: none; padding: 0 38px 0 6px; }
+#chan .chlist-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chan .chis { gap: 2px; scroll-padding-block: 6px; }
+#chan .chi { flex: none; }
+#chan .chi:focus-visible, #chan .chidle summary:focus-visible { outline-offset: -2px; }
+#chan .chi[aria-current] { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+#chan .chgrip { left: -6px; width: 11px; }
+#chan .chgrip::after { left: 5px; }
+#chan .chgrip:is(:hover, :focus-visible)::after, #chan.dragging .chgrip::after {
+  width: 2px;
+  left: 4px;
+  background: var(--accent);
+}
+
+/* 开关始终在同一位置，收起时附上文字，全部任务也能直接切回来。 */
+#chan .ch-toggle {
+  position: absolute;
+  z-index: 8;
+  top: 10px;
+  right: 10px;
+  height: 28px;
+  min-width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 5px;
+  font-size: 12px;
+}
+#chan .ch-toggle svg { width: 16px; height: 16px; }
+#chan .ch-toggle[aria-expanded="true"] { border-color: transparent; }
+#chan .ch-toggle[aria-expanded="true"] span { display: none; }
+#chan.ch-closed .ch-toggle { padding-inline: 9px; color: var(--text); background: var(--card); }
+#chan .ch-toggle:hover, #chan #ch-members[aria-expanded="true"] { background: var(--sel); color: var(--text); }
+#chan.slim:not(.ch-closed) .ch-toggle { right: calc((var(--chw) - 28px) / 2); }
+#chan.slim .chlist-h { height: auto; min-height: 48px; padding: 46px 0 6px; }
+#chan.slim .chlist-h .sp { display: none; }
+#chan .head { min-height: 48px; }
+#chan.ch-closed .head { padding-right: var(--ch-room); }
+#chan .chhead { gap: 8px; }
+#chan .chview button { padding-inline: 8px; }
+#chan .chtitle { flex: 1; }
+#chan .chhead > .sp { display: none; }
+
+/* 抽屉保留完整的频道名和状态，不继承旧窄窗的纯头像样式。 */
+#chan.ch-narrow .chrail { width: min(300px, 100% - 40px); background: var(--win); }
+#chan.ch-narrow .chgrip { display: none; }
+#chan .ch-shade { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 6; background: var(--text); transition: opacity var(--ch-speed) ease; }
+#chan.ch-narrow:not(.ch-closed) .ch-shade { pointer-events: auto; opacity: .12; }
+#chan.ch-narrow :is(.chlist-h b, .chi .chn, .chi .num, .chidle .lbl) { display: revert; }
+#chan.ch-narrow .chi { justify-content: flex-start; }
+#chan.ch-narrow .chi :is(.flag, .chun, .chrun) { position: static; }
+
+/* 成员浮在频道头下方，可独立滚动。 */
+#ch-people:not([hidden]) {
+  position: absolute;
+  z-index: 41;
+  top: calc(100% - 3px);
+  right: 10px;
+  width: min(300px, 100% - 20px);
+  max-height: min(440px, 60vh);
+  padding: 0 8px 10px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  overscroll-behavior: contain;
+  scroll-padding-top: 40px;
+  animation: peopleIn .16s var(--ease);
+}
+#chan.ch-closed #ch-people { right: min(var(--ch-room), max(10px, 100% - 310px)); }
+#ch-people .people-h { position: sticky; top: 0; z-index: 1; padding: 6px; background: var(--card); }
+#ch-people .px { padding: 7px; }
+#ch-people .px svg { margin: 0; }
+#ch-people .pmain b { overflow-wrap: anywhere; }
+#ch-people .prow:focus-within { background: var(--sel); }
+#chan .chhead:has(#ch-people:not([hidden])) .board { visibility: hidden; opacity: 0; }
+#chan .cmp-top { max-height: min(128px, 20vh); overflow: auto; padding-top: 2px; }
+#chan .mention { max-height: min(280px, 42vh); }
+
+/* 主区按可用宽度排版，与窗口、导航栏各自的宽度无关。 */
+#chan .chmain.all { overflow: hidden; }
+#chan .all > .head { flex: none; }
+#chan .all > .body { overflow: auto; }
+@container chmain (max-width: 760px) {
+  #chan .chhead :is(.nowbtn .faces, .nowbtn .num) { display: none; }
+  #chan .chhead { padding-inline: 10px; }
+  #chan .chview button { padding-inline: 6px; }
+  #chan .all > .head .seg { flex-wrap: wrap; }
+  #chan .t-tasks .trow { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px; }
+  #chan .t-tasks .trow > :nth-child(5), #chan .t-tasks .head-row > :nth-child(3) { display: none; }
+  #chan .t-tasks button.trow > .tcell { display: flex; grid-column: 2 / -1; grid-row: 2; }
+}
+@container chmain (max-width: 580px) {
+  #chan .chhead { flex-wrap: wrap; padding: 10px 12px; }
+  #chan .chhead > .chic { display: none; }
+  #chan .chhead .chtitle { flex: 0 0 100%; }
+  #chan.ch-closed .chhead { padding-right: 12px; }
+  #chan.ch-closed .chtitle { padding-right: var(--ch-room); }
+  #chan .chview { margin-right: auto; }
+  #chan .nowbtn { padding-inline: 6px; }
+  #chan .composer, #chan .stream, #chan .all > .body { padding-inline: 10px; }
+  #chan .all > .head { gap: 8px; padding: 10px 12px; }
+  #chan.ch-closed .all > .head { padding-right: 12px; }
+  #chan.ch-closed .all > .head h1 { max-width: calc(100% - var(--ch-room)); }
+  #chan .all > .head .seg { flex-basis: 100%; }
+  #chan .all > .head .seg button { flex: auto; padding-inline: 5px; }
+  #chan .cmp-act { flex-wrap: wrap; }
+  #chan .cmp-act .kbd { display: none; }
+  #chan .pick { max-width: min(260px, 100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #chan, #chan .chrail, #chan .ch-shade { transition: none; }
+  #ch-people { animation: none; }
+}
+
+/* 频道发单。每个收件人有自己的模型和思考强度，过窄时在同一行组内折行。 */
+#chan .composer .cmp-top { justify-content: space-between; align-items: flex-start; padding: 3px 3px 8px; }
+#chan .composer .seg { flex: none; margin: 2px 0 0 auto; }
+#chan .co-rows { flex: 1 1 340px; min-width: 0; }
+#chan .co-row, #chan .co-to, #chan .co-custom, #chan .co-effort {
+  display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
+}
+#chan .co-row { flex-wrap: wrap; gap: 4px 8px; }
+#chan .co-row + .co-row { margin-top: 5px; }
+#chan .co-to, #chan .co-custom, #chan .co-row > select {
+  background: var(--sel); border-radius: 8px; padding-inline: 6px; min-height: 29px;
+}
+#chan .co-to { max-width: min(100%, 228px); gap: 2px; }
+#chan .co-to > :is(.g, svg) { width: 17px; height: 17px; flex: none; }
+#chan .co-row :is(select, input) {
+  color: var(--text); background-color: transparent; border: none; font: inherit; margin: 0;
+  max-width: 100%; min-width: 0; height: 27px; border-radius: 6px;
+}
+#chan .co-row select { text-overflow: ellipsis; cursor: pointer; }
+#chan .co-row optgroup, #chan .co-row option { color: var(--text); background: var(--card); }
+#chan .co-to select { font-weight: 550; }
+#chan .co-row > select { background-color: var(--sel); max-width: min(100%, 180px); }
+#chan .co-custom input { width: 145px; }
+#chan .co-row button.px { padding: 5px; flex: none; }
+#chan .co-row :disabled { cursor: default; opacity: .65; }
+#chan .co-row :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#chan .co-effort { color: var(--mut); gap: 7px; white-space: nowrap; }
+#chan .co-track { position: relative; display: flex; width: 82px; min-width: 48px; }
+#chan .co-track input { width: 100%; accent-color: var(--accent); cursor: pointer; }
+#chan .co-ticks {
+  display: flex; justify-content: space-between; position: absolute;
+  inset: auto 7px 1px; pointer-events: none;
+}
+#chan .co-ticks i { width: 2px; height: 3px; border-radius: 1px; background: var(--faint); }
+#chan .composer .cmp-act { margin-top: 4px; }
+#chan .composer [data-action="chan-send"] { min-height: 32px; padding-inline: 16px; justify-content: center; }
+@container chmain (max-width: 490px) {
+  #chan .co-row { gap: 3px 5px; }
+  #chan .co-row + .co-row { border-top: 1px solid var(--line); padding-top: 5px; }
+  #chan .co-to { max-width: min(100%, 184px); }
+  #chan .co-row > select { max-width: min(100%, 145px); }
+  #chan .co-caption { display: none; }
+  #chan .composer .cmp-top { max-height: min(158px, 26vh); }
+  #chan .composer .cmp-act { gap: 4px; }
+}
+#chan .co-new-model {
+  display:inline-flex; gap:4px; align-items:center; min-height:27px; padding:4px 6px;
+  color:var(--mut); border:0; border-radius:7px; font-size:12px; background:none;
+}
+#chan .co-new-model:hover { background:var(--sel); color:var(--accent); }
+#chan .co-new-model svg { width:12px; height:12px; }
+
+/* 卡片中的资料按需展开。确认操作与错误提示始终在折叠区外。 */
+#chan .mdetail { background:var(--card); padding:4px 12px 9px; gap:3px 10px; }
+#chan .mdetail:empty { display:none; }
+#chan .mdetail > .msg-section { grid-column:1 / -1; min-width:0; }
+#chan .msg-section + .msg-section { border-top:1px solid var(--line); }
+#chan .msg-toggle { display:flex; border:0; background:transparent; cursor:pointer; font-family:inherit; align-items:center; width:100%; padding:9px 0; gap:12px; text-align:left; font-size:12px; color:var(--mut); }
+#chan .msg-toggle b { min-width:86px; flex:none; color:var(--text); font-weight:550; }
+#chan .msg-toggle .ell { flex:1; min-width:0; }
+#chan .msg-toggle-end { display:inline-flex; flex:none; align-items:center; gap:4px; font-size:11.5px; color:var(--accent); }
+#chan .msg-toggle-end svg { width:13px; height:13px; transition:transform .15s; }
+#chan .msg-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
+#chan .msg-toggle:hover { background:var(--sel); border-radius:5px; }
+#chan .msg-toggle:hover b { color:var(--accent); }
+#chan .msg-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:4px; }
+#chan .msg-section-body { padding:0 0 8px; overflow-wrap:anywhere; max-height:min(44vh,370px); overflow:auto; }
+#chan .msg-section-body h4 { font-size:12px; margin:6px 0; }
+#chan .msg-section-body > :is(.trail,.md) { margin:0; max-height:none; }
+#chan .msg-section-body .task-changes { font-size:12px; }
+#chan .mdetail > :is(.task-review,.task-changes) { padding:5px 0; }
+#chan .mdetail > h4 { padding-top:7px; }
+#chan .mdetail > .note { grid-column:1/-1; }
+#chan .rbody.fold { max-height:4.65em; line-height:1.55; }
+#chan .rbody.fold::after { height:1.15em; }
+#chan .rbody:not(.fold) { max-height:52vh; overflow:auto; }
+#chan .co-uncertain { display:flex; flex-wrap:wrap; gap:6px; align-items:center; color:var(--wait); font-size:12px; }
+@container card (max-width: 430px) {
+  #chan .msg-toggle { display:grid; grid-template-columns:1fr auto; gap:4px; }
+  #chan .msg-toggle .ell { grid-column:1/-1; grid-row:2; }
+  #chan .msg-toggle[aria-expanded=true] .ell { display:none; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #chan .msg-section-body { animation:pageInDown .15s var(--ease); }
+}

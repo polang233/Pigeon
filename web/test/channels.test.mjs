@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { baseName, projectKey, channelsOf, streamOf, mentionsOf, mentionAt, targetsOf, taskChan, LOOSE, afterSend, draftSync, clearsSent, activeRelaysOf } from '../src/core/channels.js';
+import { mapLive } from '../src/backend/adapt.js';
 import { freshState, rehome } from './helpers.mjs';
 import { by } from '../src/core/names.js';
 
@@ -68,7 +69,7 @@ test('@ 的候选：频道里的对话在前，后面是能新开对话的 agent
   const all = mentionsOf(st, p);
   const firstFresh = all.findIndex(m => m.fresh);
   assert.ok(firstFresh > 0 && all.slice(0, firstFresh).every(m => m.session));
-  assert.ok(all[0].lead, '指挥排第一');
+  assert.ok(!all.some(m => m.agent === 'claude'), '未启用命令行的指挥不能接活');
   // Windows 上的 Codex 是入口，能收；不能收的（out/inn 都 nope 的）不出现
   assert.ok(all.some(m => m.fresh && m.k === 'codex@win'));
   const cx = mentionsOf(st, p, 'codex');
@@ -84,10 +85,14 @@ test('输入框里正在打的 @', () => {
   assert.equal(mentionAt('没有', 2), null);
 });
 
-test('没 @ 时交给指挥；你当指挥时要 @ 一个', () => {
+test('没 @ 时只交给可接活的指挥；你当指挥时要 @ 一个', () => {
   const st = freshState(), p = channelsOf(st).find(c => c.key === 'pigeon');
-  const t = targetsOf(st, p, []);
-  assert.equal(t.length, 1); assert.equal(t[0].session, 's1'); assert.ok(t[0].lead);
+  assert.deepEqual(targetsOf(st, p, []), []);
+  st.lead = { kind: 'agent', agent: 'codex', dev: st.home };
+  const codex = channelsOf(st).find(c => c.key === 'pigeon');
+  const t = targetsOf(st, codex, []);
+  assert.equal(t.length, 1); assert.ok(t[0].session && t[0].lead);
+  assert.equal(mentionsOf(st, codex)[0].lead, true);
   const pick = [{ k: 'codex@mac', session: 's2' }];
   assert.equal(targetsOf(st, p, pick), pick);
   st.lead = { kind: 'you' };
@@ -108,12 +113,15 @@ test('多个指挥时，频道里不 @ 交给本频道最近派过活的指挥�
   st.T.unshift({ id: 't-cl-new', from: 's1', to: 's5', title: '改标题', state: 'flying', created: Date.now() + 10000 });
   const site2 = channelsOf(st).find(c => c.key === 'site');
   assert.equal(site2.recentLead, 's1');
-  assert.equal(targetsOf(st, site2, [])[0].session, 's1');
+  assert.deepEqual(targetsOf(st, site2, []), [], '不把只外派的 Claude 当成收件人，也不转给别的指挥');
+  st.CONN.mac.find(c => c.a === 'claude').inn = 'yes';
+  assert.equal(targetsOf(st, site2, [])[0].session, '');
   // 新频道里谁都没派过活 -> 交给第一个指挥 s1
   st.S.push({ id: 's-empty', agent: 'dsh', dev: 'mac', title: '新活', cwd: '/Users/demo/Code/freshproj', state: 'idle' });
   const fp = channelsOf(st).find(c => c.key === 'freshproj');
   assert.equal(fp.recentLead, '');
-  assert.equal(targetsOf(st, fp, [])[0].session, 's1');
+  assert.equal(targetsOf(st, fp, [])[0].k, 'claude@mac');
+  assert.equal(targetsOf(st, fp, [])[0].fresh, true);
 });
 
 test('本机设备 id 不写死', () => {
@@ -172,7 +180,9 @@ test('复审补的：在路上的活不会因为交回的太多被挤掉；接�
   assert.ok(g.rows.length <= 8);
   assert.ok(g.rows.some(r => r.sub && r.sub.rows.some(x => x.t.id === 'sub')));
   lv.T.find(t => t.id === 'old').state = 'lost';
-  const f = boardOf(lv, ch, { now })[0].rows.find(r => r.t.id === 'h8');
+  const after = boardOf(lv, ch, { now });
+  assert.equal(after.length, 2, '没有在途父任务时，不猜是哪件已交回的活派出了下一棒');
+  const f = after.find(g => g.boss === boss).rows.find(r => r.t.id === 'h8');
   assert.equal(f.phase, 'back');
 });
 
@@ -207,7 +217,8 @@ test('太久没回的：不算发出了，也不算没发出；留在“交给�
   const r = afterSend([a, b], [a, b], [{ result: 'flying' }, { result: 'unknown', error: '还没回音，不确定有没有发出去' }]);
   assert.deepEqual(r.bad, []);
   assert.deepEqual(r.unsure, [b]);
-  assert.deepEqual(r.picks, [b]);
+  assert.deepEqual(r.picks, [{...b,uncertain:true}]);
+  assert.equal(afterSend([], [b], [{result:'unknown'}]).picks[0].uncertain,true);
   assert.equal(r.clear, false);
 });
 
@@ -254,4 +265,31 @@ test('实时交接状态条（activeRelaysOf）：列出正在做的任务、优
   const fallback = activeRelaysOf(s, { ch, now, recentMs: 8000 });
   assert.deepEqual(fallback.map(r => r.t.id), ['t-run', 't-recent'], '传 ch 时只保留该频道任务');
   assert.equal(fallback[0].doing, '在跑命令', '没有 trail 时回退到 worker 的工具状态');
+});
+
+test('“现在”按任务编号区分同一对话的多件活，保留各自的并行分支', () => {
+  const st = freshState();
+  const task = (id, from, to, parent_id, state = 'delivered') => ({ id, from, to, parent_id, state });
+  st.T = [task('x', 's2', 's3', 'a'), task('y', 's2', 's4', 'b'), task('z', 's2', 's3', 'a', 'asking'),
+    task('b', 's1', 's2'), task('a', 's1', 's2')];
+  const groups = boardOf(st, { tasks: st.T.map(t => t.id) });
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].rows.map(r => [r.t.id, r.sub.rows.map(x => x.t.id)]), [['a', ['z', 'x']], ['b', ['y']]]);
+});
+
+test('单轮连接只能新开，@、自动收件人和旧草稿都不会续聊', () => {
+  const st = mapLive({
+    agents: { agents: [{ id: 'minimax', name: 'MiniMax', added: {}, detected: true, receive: 'text' }] },
+    notes: [{ band: 'one', from: { agent: 'you' }, to: { agent: 'minimax', session: 'mm', cwd: '/demo' }, state: 'home' }],
+  });
+  const s = by(st, 'mm'), ch = { ...channelsOf(st)[0], lead: s.id };
+  assert.ok(s.stub);
+  const same = mentionsOf(st, ch).filter(m => m.agent === s.agent && m.dev === s.dev);
+  assert.deepEqual(same.map(m => [m.fresh, m.session]), [[true, '']]);
+  for (const picks of [[], [{ ...same[0], session: s.id, fresh: false }]]) {
+    const [m] = targetsOf(st, ch, picks);
+    assert.equal(m.fresh, true);
+    assert.equal(m.session, '');
+    assert.notEqual(m.sub, s.title);
+  }
 });

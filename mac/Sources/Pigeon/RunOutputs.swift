@@ -1,7 +1,8 @@
 import Foundation
 import PigeonNotch
 
-/// 一件 `pigeon run` 的全文和产出：`/api/runs/<编号>/full|file|reveal|copy`（见 docs/CONTRACT.md「派活产出」）。
+/// 一件 `pigeon run` 的全文和产出：`/api/runs/<编号>/full|file|reveal|copy`（见 docs/CONTRACT.md「派活产出」），
+/// 还有停下和重发：`/api/runs/<编号>/stop|resend`（交给插件的 pigeon stop / pigeon resend）。
 /// 只认 runs 目录里这件的 meta：路径必须出现在它的 files / outputs / copied / raw 里才给看、才在访达里选中。
 extension Hub {
     static let runFileKeys = ["files", "outputs", "copied", "raw"]
@@ -17,7 +18,8 @@ extension Hub {
     ]
 
     static func isRunID(_ s: String) -> Bool {
-        runIdPattern.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+        let range = NSRange(s.startIndex..., in: s)
+        return runIdPattern.firstMatch(in: s, range: range)?.range == range
     }
 
     /// runs 目录里这件的 meta；编号要先校验过。没有、坏了都是 nil
@@ -69,6 +71,7 @@ extension Hub {
     static func runFullBody(_ id: String, meta: [String: Any]) -> Data {
         var out: [String: Any] = ["ok": true, "id": id]
         for k in ["title", "kind", "status", "cwd", "thread", "summary"] { out[k] = meta[k] as? String ?? "" }
+        for k in ["from", "chain", "parent_id", "count", "reply_to", "retry_of"] { out[k] = meta[k] }
         for k in runFileKeys { out[k] = (meta[k] as? [String]) ?? [] }
         out["brief"] = readText(Paths.runsDir.appendingPathComponent("\(id).brief.md"))
         out["answer"] = readText(Paths.runsDir.appendingPathComponent("\(id).last.md"))
@@ -80,7 +83,7 @@ extension Hub {
         let parts = path.dropFirst("/api/runs/".count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let respond: @Sendable (Int, Data) -> Void = { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
         let fail: @Sendable (Int, String) -> Void = { status, message in respond(status, Self.jsonData(["ok": false, "error": message])) }
-        guard parts.count == 2, ["full", "file", "reveal", "copy"].contains(parts[1]) else {
+        guard parts.count == 2, ["full", "file", "reveal", "copy", "stop", "resend"].contains(parts[1]) else {
             return conn.respond(status: 404, headers: Self.cors, body: Data(#"{"error":"not found"}"#.utf8),
                                 contentType: "application/json; charset=utf-8", keepAlive: keepAlive)
         }
@@ -90,6 +93,10 @@ extension Hub {
         guard Self.isRunID(id) else { return fail(400, tr("send.err.badBand")) }
         guard let meta = Self.runMeta(id) else { return fail(404, tr("run.err.noRun")) }
         switch action {
+        case "stop":
+            performStop(id: id, completion: respond)
+        case "resend":
+            performRunResend(id: id, completion: respond)
         case "full":
             respond(200, Self.runFullBody(id, meta: meta))
         case "file":

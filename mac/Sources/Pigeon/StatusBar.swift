@@ -139,8 +139,7 @@ final class StatusBar: NSObject, NSMenuDelegate {
             if needSeparator { menu.addItem(.separator()) }
             menu.addItem(Self.label(tr("status.menu.running", ["n": snapshot.running.count])))
             for r in snapshot.running {
-                let who = r.kind == .codex ? "Codex" : tr("notify.subagent")
-                let row = NSMenuItem(title: "\(who) · \(r.title) · \(Watch.duration(now.timeIntervalSince(r.since)))",
+                let row = NSMenuItem(title: "\(r.label) · \(r.title) · \(Watch.duration(now.timeIntervalSince(r.since)))",
                                      action: #selector(openWindow(_:)), keyEquivalent: "")
                 row.target = self
                 menu.addItem(row)
@@ -271,7 +270,7 @@ enum Opener {
     }
 }
 
-/// 系统通知。点通知会打开通知带的地址（比如 Codex 对话），没有地址时切到 Claude 应用（没开就打开 Pigeon 窗口）。
+/// 系统通知。优先跳到对应的对话，其次按来源切到 Claude 或打开 Pigeon。
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let showWindow: () -> Void
@@ -319,6 +318,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = alert.body
         content.sound = .default
         if let url = alert.url { content.userInfo = ["url": url.absoluteString] }
+        else if alert.focusClaude { content.userInfo = ["focusClaude": true] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
             if let error { FileHandle.standardError.write(Data("发送通知失败：\(error.localizedDescription)\n".utf8)) }
         }
@@ -340,9 +340,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let url = (response.notification.request.content.userInfo["url"] as? String).flatMap(URL.init(string:))
+        let claude = response.notification.request.content.userInfo["focusClaude"] as? Bool == true
         completionHandler()
         Task { @MainActor in
-            if let url { Opener.open(url, fallback: self.showWindow) } else { Notifier.focusClaude(fallback: self.showWindow) }
+            if claude { Notifier.focusClaude(fallback: self.showWindow) }
+            else { Opener.open(url, fallback: self.showWindow) }
         }
     }
 }

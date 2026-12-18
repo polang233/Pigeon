@@ -26,7 +26,7 @@ export function plainFace(n, pose, petBad) {
     const P = PET[n.a], name = PET_POSE[pose] || 'run', [row, k0, d] = PET_ROW[name], k = name === 'idle' ? P.idle : k0;
     return html`<span class="pet ${asleep}" style="--sheet:url(${P.url});--rows:${P.rows};--row:${row};--n:${k};--d:${d}s"></span>`;
   }
-  if (n.a !== 'claude' && n.a !== 'dsh') return html`<span class="lgface ${asleep} lg-${PET_POSE[pose] || 'run'}">${brand(n.a)}</span>`;
+  if (petBad[n.a] || (n.a !== 'claude' && n.a !== 'dsh')) return html`<span class="lgface ${asleep} lg-${PET_POSE[pose] || 'run'}">${brand(n.a)}</span>`;
   const [vx, vy, vw] = CLAWD_VB[pose] || [-15, -25, 45], [wx, wy, ws] = CLAWD_WIN;
   const pct = v => (v * 100).toFixed(2) + '%';
   return html`<span class="clawd" style="--vw:${pct(vw / ws)};--vl:${pct((vx - wx) / ws)};--vt:${pct((vy - wy) / ws)}"><img src="${n.a === 'dsh' ? `art/crew/dsh-${pose}.svg?v=${CREW_V}` : `art/clawd-tank/clawd-${pose}.svg?v=${CLAWD_V}`}" alt="" draggable="false"></span>`;

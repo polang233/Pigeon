@@ -1,31 +1,88 @@
 import Foundation
+import PigeonNotch
 @testable import Pigeon
 
-/// 所有测试共用一个临时的 HOME / PIGEON_HOME，绝不碰真的 ~/.config/pigeon、~/.pigeon 和应用设置。
-/// 必须在第一次访问 Paths 之前设好环境变量，所以每个会碰文件的测试开头都调 `TestEnv.prepare()`。
+/// Paths.home 只初始化一次。并行用例可以先取 root 固定路径，清理工作留给串行的 HubHTTPTests。
 enum TestEnv {
+    // macOS 的 FileManager.temporaryDirectory 可能忽略运行测试时指定的 TMPDIR。
+    static let temporaryDirectory: URL = {
+        if let path = ProcessInfo.processInfo.environment["TMPDIR"], path.hasPrefix("/") {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.temporaryDirectory
+    }()
+
+    private static let dir = temporaryDirectory.appendingPathComponent("pigeon-test-\(UUID().uuidString)", isDirectory: true)
+    static let bin = dir.appendingPathComponent(".local/bin")
+    static let parentKeys = [
+        "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "PIGEON_WORKER_AGENT", "PIGEON_CHECK_CLIENT",
+        "PIGEON_FROM_AGENT", "PIGEON_FROM_SESSION", "PIGEON_FROM_CWD", "PIGEON_FROM_SOURCE", "PIGEON_FROM_PLACE",
+        "PIGEON_FROM_TITLE", "PIGEON_VIA_MCP", "PIGEON_TASK_ID", "PIGEON_BAND",
+    ]
+
     static let root: URL = {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pigeon-test-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            fatalError("无法创建测试 HOME：\(error)")
+        }
         setenv("HOME", dir.path, 1)
         setenv("PIGEON_HOME", dir.appendingPathComponent(".pigeon").path, 1)
         setenv("CODEX_HOME", dir.appendingPathComponent(".codex").path, 1)
-        setenv("PIGEON_PORT", "47419", 1)
-        // 默认目录跟着 XDG_CONFIG_HOME 走：测试里一律不认外面带进来的，免得默认目录落到临时 HOME 外面
-        unsetenv("XDG_CONFIG_HOME")
-        unsetenv("CLAUDE_CODE_SESSION_ID")
+        setenv("PIGEON_PORT", String(UInt16.random(in: 49152...65535)), 1)
+        // 插件只在临时目录查找命令和应用。切换用例时换文件，不来回改进程环境。
+        setenv("PIGEON_BIN_DIRS", bin.path, 1)
+        setenv("PIGEON_APPS_DIRS", dir.appendingPathComponent("Applications").path, 1)
+        setenv("XDG_CONFIG_HOME", dir.appendingPathComponent(".config").path, 1)
+        unsetenv("PIGEON_SETTINGS_FILE")
+        unsetenv("PIGEON_MMX_BIN")
+        unsetenv("PIGEON_CLAUDE_BIN")
+        unsetenv("CLAUDE_CONFIG_DIR")
+        unsetenv("OPENAI_API_KEY")
+        for key in parentKeys { unsetenv(key) }
+        precondition(Paths.home.path == dir.path && Paths.dataDir.path == dir.appendingPathComponent(".pigeon").path,
+                     "测试没有用上临时 HOME")
         return dir
     }()
 
-    /// 清掉设置、飞行记录等，返回临时目录
-    @discardableResult
-    static func prepare() -> URL {
+    static let hasNode: Bool = {
         _ = root
-        precondition(Paths.home.path == root.path, "测试没有用上临时 HOME")
-        let fm = FileManager.default
-        try? fm.removeItem(at: Paths.dataDir)
-        try? fm.removeItem(at: Paths.settingsFile)
-        return root
+        return Detector.which("node") != nil
+    }()
+}
+
+extension HubHTTPTests {
+    func fakeCLI(_ file: URL, script: String = "#!/bin/sh\nexit 1\n") throws {
+        try script.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+    }
+
+    /// 监听就绪时首次检测还在主线程排队。等它同步完 dispatch.json 再把 Hub 交给用例。
+    func startHub(webRoot: URL = TestEnv.root, configure: (Hub) -> Void = { _ in }) async throws -> Hub {
+        for _ in 0..<5 {
+            let port = UInt16.random(in: 49152...65535)
+            let hub = Hub(webRoot: webRoot, port: port)
+            hub.codexBinFinder = { nil }
+            configure(hub)
+            let failure: String? = await withCheckedContinuation { ready in
+                hub.onAgents = { [weak hub] _ in
+                    hub?.onAgents = nil
+                    ready.resume(returning: nil)
+                }
+                hub.start(onReady: {}, onFailure: { [weak hub] message in
+                    guard hub?.lastAgents == nil else { return }
+                    hub?.onAgents = nil
+                    ready.resume(returning: message)
+                })
+            }
+            guard let failure else { return hub }
+            hub.stop()
+            // 只在端口被占用时换一个，其他启动错误直接报给测试。
+            guard failure == tr("app.portBusy", ["port": String(port)]) else {
+                throw NSError(domain: "hub", code: 1, userInfo: [NSLocalizedDescriptionKey: failure])
+            }
+        }
+        throw POSIXError(.EADDRINUSE)
     }
 }
 
@@ -60,15 +117,6 @@ struct Client: Sendable {
 
     func get(_ path: String) async throws -> (Int, Data) { try await request("GET", path) }
     func post(_ path: String, _ obj: Any) async throws -> (Int, Data) { try await request("POST", path, body: jsonBytes(obj)) }
-
-    /// 启动一个 Hub 并等它就绪
-    static func startHub(port: UInt16) async throws -> Hub {
-        let hub = Hub(webRoot: TestEnv.root, port: port)
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            hub.start(onReady: { c.resume() }, onFailure: { c.resume(throwing: NSError(domain: "hub", code: 1, userInfo: [NSLocalizedDescriptionKey: $0])) })
-        }
-        return hub
-    }
 
     func waitUntil(timeout: Double = 3, _ cond: () async throws -> Bool) async throws -> Bool {
         let end = Date().addingTimeInterval(timeout)

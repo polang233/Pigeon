@@ -204,8 +204,8 @@ enum DataReset {
 
     /// 插件那边按 catalog.mjs、台账算出来的：别的应用的配置里 Pigeon 加的那一项、台账几笔、旧备份在哪（`pigeon agents footprint`）。
     /// 没有 node 或插件脚本时是 nil，退回只认 Codex、Antigravity、Cursor 三家的老办法
-    static func footprint(scripts: URL?) -> [String: Any]? {
-        guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
+    static func footprint(scripts: URL?, node: String? = Detector.which("node")) -> [String: Any]? {
+        guard let node, let dir = scripts ?? PluginScripts.locate() else { return nil }
         var env = ProcessInfo.processInfo.environment
         if let envHome = Paths.envValue("PIGEON_HOME") { env["PIGEON_HOME"] = envHome }
         let r = Runner.run(executable: node, arguments: [dir.appendingPathComponent("pigeon.mjs").path, "agents", "footprint", "--json"],
@@ -430,8 +430,8 @@ enum DataReset {
     /// 不然那份配置还指着入口目录里的 pigeon-mcp、codex-hook.sh，删了以后 Codex 每次都报错。此时 after 是 nil
     /// 插件的 `pigeon agents remove --all`：按 catalog.mjs 把每家配置里 Pigeon 那一项去掉（和接入页“移除”同一套），去掉后只剩空壳的删掉。
     /// 没有 node 时是 nil
-    static func stripViaPlugin(scripts: URL?) -> [[String: Any]]? {
-        guard let node = Detector.which("node"), let dir = scripts ?? PluginScripts.locate() else { return nil }
+    static func stripViaPlugin(scripts: URL?, node: String?) -> [[String: Any]]? {
+        guard let node, let dir = scripts ?? PluginScripts.locate() else { return nil }
         var env = ProcessInfo.processInfo.environment
         if let envHome = Paths.envValue("PIGEON_HOME") { env["PIGEON_HOME"] = envHome }
         env["PIGEON_CHANGE_BY"] = "app"
@@ -446,7 +446,7 @@ enum DataReset {
         }
     }
 
-    static func perform(_ opt: Options, scripts: URL? = nil) -> (results: [[String: Any]], after: [URL]?) {
+    static func perform(_ opt: Options, scripts: URL? = nil, node: String? = Detector.which("node")) -> (results: [[String: Any]], after: [URL]?) {
         var out: [[String: Any]] = []
         func note(_ id: String, _ ok: Bool, _ text: String) { out.append(["id": id, "ok": ok, "detail": text]) }
         if let mv = Paths.activeStorageMove() {
@@ -455,21 +455,24 @@ enum DataReset {
             return (out, nil)
         }
         let fm = FileManager.default
-        let fp = footprint(scripts: scripts)
+        let fp = footprint(scripts: scripts, node: node)
 
         // 1. 别人的配置：只去掉我们那一项（和接入页“移除”同一套代码）
-        let viaPlugin = stripViaPlugin(scripts: scripts)
+        let viaPlugin = stripViaPlugin(scripts: scripts, node: node)
         out += viaPlugin ?? []
+        var stripped: [MCPInstall.Client] = []
         for c in MCPInstall.Client.allCases where viaPlugin == nil && MCPInstall.isInstalled(client: c) {
             do {
-                try MCPInstall.uninstall(client: c)
+                guard try MCPInstall.uninstall(client: c) else { continue }
+                stripped.append(c)
                 note("mcp-\(c.rawValue)", true, tr("data.done.mcp", ["path": c.configFile.path]))
             } catch {
                 let m = switch error { case let .io(t): t }
                 note("mcp-\(c.rawValue)", false, m)
             }
         }
-        if CodexHooks.status(lastEventAt: nil).installed {
+        let hadHooks = CodexHooks.status(lastEventAt: nil).installed
+        if hadHooks {
             do {
                 try CodexHooks.uninstall()
                 note("codex-hooks", true, tr("data.done.hooks", ["path": CodexHooks.hooksFile.path]))
@@ -482,17 +485,20 @@ enum DataReset {
             note("stopped", false, tr("data.done.stopped"))
             return (out, nil)
         }
-        // 去掉后只剩空壳的，多半是 Pigeon 新建的：删掉，和没装过一样
-        if let obj = readJSON(CodexHooks.hooksFile), obj.isEmpty, deletable(CodexHooks.hooksFile) {
+        // 插件自己处理空壳。这里只清理本次确实移除过入口的文件，保留用户原有的空配置。
+        if hadHooks, let obj = readJSON(CodexHooks.hooksFile), obj.isEmpty, deletable(CodexHooks.hooksFile) {
             try? fm.removeItem(at: CodexHooks.hooksFile)
         }
-        let toml = MCPInstall.Client.codex.configFile
-        if let t = try? String(contentsOf: toml, encoding: .utf8), t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, deletable(toml) {
-            try? fm.removeItem(at: toml)
-        }
-        for c in [MCPInstall.Client.antigravity, .cursor] where viaPlugin == nil {
+        for c in stripped {
             let f = c.configFile
-            guard let obj = readJSON(f), deletable(f) else { continue }
+            guard deletable(f), (try? f.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            if c == .codex {
+                if let t = try? String(contentsOf: f, encoding: .utf8), t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    try? fm.removeItem(at: f)
+                }
+                continue
+            }
+            guard let obj = readJSON(f) else { continue }
             let servers = obj["mcpServers"] as? [String: Any]
             if obj.isEmpty || (obj.count == 1 && servers?.isEmpty == true) { try? fm.removeItem(at: f) }
         }

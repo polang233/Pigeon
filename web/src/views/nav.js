@@ -2,7 +2,7 @@
 // 选中的那一项底下是一块会滑的底（.nav-pill），换页时从上一项滑过去；按钮本身不画选中底色
 import { html } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
-import { icon } from '../icons.js';
+import { icon, Brand } from '../icons.js';
 import { $, patch } from '../dom.js';
 import { setupStatus } from '../core/setup.js';
 
@@ -10,7 +10,40 @@ import { setupStatus } from '../core/setup.js';
 export const NAV = lazy([['stage', tk('nav.stage')], ['tasks', tk('nav.tasks')], ['route', tk('nav.route')], ['conn', tk('nav.conn')]]);
 const NAV_IC = { tasks: 'chan' };
 
+// 点标志时从原来的轮廓起飞，在名称上方绕一小圈。不会触发派活或切页。
+function brandFlight(button) {
+  let active;
+  button.addEventListener('click', () => {
+    if (active) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const color = getComputedStyle(button).color;
+      button.animate([{color:'var(--accent)'},{color}], {duration:500});
+      return;
+    }
+    const sprite = Brand().pigeon('#268777','fly');
+    const bird = document.createElement('i');
+    bird.className = 'brand-flight';
+    bird.setAttribute('aria-hidden','true');
+    bird.style.backgroundImage = sprite.url;
+    button.append(bird);
+    button.classList.add('flying');
+    const distance = Math.max(24,button.clientWidth - 15);
+    const at = (progress,x,y,scale,flip=1) => ({
+      offset:progress, transform:`translate(${x * distance}px, ${y}px) scale(${flip*scale}, ${scale})`,
+    });
+    active = bird.animate([
+      at(0,0,0,.64),at(.09,0,3,.72),at(.3,.45,-11,1),at(.45,.95,-9,1.05),
+      at(.51,1,-6,.94),at(.55,1,-6,.94,-1),at(.75,.44,-12,1,-1),
+      at(.9,.02,-3,.85,-1),at(.95,0,1,.72),at(1,0,0,.65),
+    ], {duration:1320,easing:'ease-in-out'});
+    active.onfinish = active.oncancel = () => {
+      bird.remove(); button.classList.remove('flying'); active = null;
+    };
+  });
+}
+
 export function mountNav(store) {
+  brandFlight($('.side-top .brand'));
   const st = store.state;
   const pill = $('#nav .nav-pill');
   // 把滑块挪到选中的那一项上。第一次不带动画，免得一打开就从顶上滑下来

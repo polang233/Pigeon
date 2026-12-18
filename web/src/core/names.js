@@ -1,6 +1,6 @@
 // 从状态里查东西、起名字。纯函数，第一个参数都是状态对象 st（见 store.js），不碰 DOM。
 // 约定：本机是哪台一律读 st.home，不写死；指挥读 st.lead（{ kind: 'agent', agent, dev } 或 { kind: 'you' }）。
-import { AG, APP } from './labels.js';
+import { AG, APP, isAcp } from './labels.js';
 import { t } from '../i18n.js';
 
 // “agent@设备”这种写法：规则、额度、派活对象都用它
@@ -39,10 +39,13 @@ export const isYou = st => leadsOf(st).length === 0;
 // 主指挥在哪台：没有 agent 指挥时算本机
 export const leadDev = st => leadsOf(st)[0]?.dev || st.home;
 export const leadKey = st => leadKeys(st)[0] || 'you';
+// Claude 单轮接收生成的占位记录不能充当插件或桌面聊天的发件对话。
+const leadCandidate = (st, s, l) => s.agent === l.agent && s.dev === l.dev && !s.parent
+  && (s.agent !== 'claude' || !s.stub || st.T.some(task => task.from === s.id));
 // 某个指挥的对话：它在那台上最近一次派活的对话；没派过活就是它在那台上的第一个对话
 export function leadSessionFor(st, l) {
   if (!l || !l.agent || !l.dev) return null;
-  const mine = st.S.filter(s => s.agent === l.agent && s.dev === l.dev && !s.parent);
+  const mine = st.S.filter(s => leadCandidate(st, s, l));
   const t = st.T.find(t => mine.some(s => s.id === t.from)); // T 从新到旧
   return t ? by(st, t.from) : mine[0] || null;
 }
@@ -56,28 +59,37 @@ export function allLeadSessions(st) {
   const seen = new Set(), out = [];
   for (const l of leadsOf(st)) {
     const first = leadSessionFor(st, l);
-    const list = first ? [first, ...st.S.filter(s => s !== first && s.agent === l.agent && s.dev === l.dev && !s.parent)] : st.S.filter(s => s.agent === l.agent && s.dev === l.dev && !s.parent);
+    const list = first ? [first, ...st.S.filter(s => s !== first && leadCandidate(st, s, l))] : [];
     for (const s of list) if (!seen.has(s.id)) { seen.add(s.id); out.push(s); }
   }
   return out;
 }
 // 能不能当指挥：接入页里能发出（out 不是 nope）、开着的 agent
-export const canLead = (st, a, d) => (st.CONN[d] || []).some(c => c.a === a && c.on && c.out !== 'nope');
-export const leadOptions = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] || []).filter(c => c.on && c.out !== 'nope').map(c => `${c.a}@${d}`));
-// 能不能把活交给它：开着、并且能接收（inn 不是 nope）。第一版里本机的 Claude Code 还不能接收
-export const canTake = c => !!c && c.on && c.inn !== 'nope';
+const leadable = c => c.a !== 'minimax' && c.a !== 'opencode' && c.on && c.out !== 'nope';
+export const canLead = (st, a, d) => (st.CONN[d] || []).some(c => c.a === a && leadable(c));
+export const leadOptions = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] || []).filter(leadable).map(c => `${c.a}@${d}`));
+// 旧演示的 Claude 中继标为 part，不是本机 CLI 接收入口。
+export const canTake = c => !!c && c.on && (c.a === 'claude' ? c.inn === 'yes' : c.inn !== 'nope');
+export const claudeEnabled = f => f?.id === 'claude' && f.receive === 'claude-code'
+  && Array.isArray(f.added?.places) && f.added.places.includes('cli') && f.claudeCode?.enabled === true;
+// ACP 接收和 MCP 外派互相独立。添加过编辑器或找到命令都不能代替显式启用。
+export const acpEnabled = f => isAcp(f?.id) && f.receive === 'acp' && f.acp?.enabled === true
+  && Array.isArray(f.added?.places) && f.added.places.includes('acp');
 // 照 catalog.mjs 的 receive 决定卡片上写“可接活”还是“只往外派”
 export function canReceiveAgent(a, rows = [], fam = null) {
+  if (a === 'claude') return claudeEnabled(fam) && fam.claudeCode.available === true && fam.claudeCode.login === 'ok';
+  if (fam?.receive === 'acp') return acpEnabled(fam) && fam.acp.available === true;
+  if (fam?.receive === 'text') return fam.detected;
   if (fam && typeof fam.receive === 'string') return fam.receive !== 'none';
   return rows.some(([, c]) => c && c.inn !== 'nope');
 }
 // 读进来的指挥还能不能用：Pigeon（无 agent 指挥），或者还接着、能发出的那个 agent
-export const validLead = (st, l) => !!l && (l.kind === 'you' || (l.kind === 'agent' && canLead(st, l.agent, l.dev)));
+export const validLead = (st, l) => !!l && (l.kind === 'you' || (l.kind === 'agent' && !(l.agent === 'claude' && l.place === 'cli') && canLead(st, l.agent, l.dev)));
 export function validLeads(st, list) {
   if (!Array.isArray(list)) return [];
   const seen = new Set(), out = [];
   for (const l of list) {
-    if (!l || !l.agent || !l.dev) continue;
+    if (!l || !l.agent || !l.dev || (l.agent === 'claude' && l.place === 'cli')) continue;
     const k = `${l.agent}@${l.dev}`;
     if (seen.has(k) || !canLead(st, l.agent, l.dev)) continue;
     seen.add(k); out.push({ agent: l.agent, dev: l.dev });
@@ -136,6 +148,7 @@ export const askOn = (st, id) => st.RULES2.find(r => r.id === id)?.on !== false;
 // 一个模型分哪几档思考强度。列表里没有的（自己填的模型名，多半是别的电脑上自定义的）不知道分几档，几档都列出来，由对方建对话时校验
 export const ALL_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 export const levelsOf = (st, a, m) => {
+  if (a === 'minimax' || a === 'claude') return [];
   const hit = (st.MODELS[a] || []).find(x => x[0] === m);
   if (hit) return (hit[1] || '').split(' ').filter(Boolean);
   return m && !m.startsWith('group/') ? ALL_LEVELS : [];

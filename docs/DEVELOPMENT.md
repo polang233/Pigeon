@@ -47,16 +47,30 @@ cd mac && swift run
 ```bash
 node --test web/test          # 网页的纯逻辑
 node --test plugin/tests      # 插件和命令行
-cd mac && swift test          # 应用的本机服务
-cd mac/Notch && swift test    # 原生刘海面板
-node --test tests/e2e         # 真的本机服务加真的命令行加假的 codex，要先 cd mac && swift build
+(cd mac && swift test)        # 应用的本机服务
+(cd mac/Notch && swift test)  # 原生刘海面板
+(cd mac && swift build) && node --test tests/e2e  # 真实本机服务和 CLI，模拟接收方
 ```
+
+只测[首单接力](../tests/e2e/verified-handoff.test.mjs)，在仓库根目录执行。源码模式没有调试二进制时会跳过，先构建：
+
+```bash
+(cd mac && swift build) && node --test tests/e2e/verified-handoff.test.mjs
+```
+
+**验打包产物**时直接指向本次构建的 `.app`，检查包内的应用、网页、插件和生成的 MCP 入口。执行测试无需先安装或打开应用。
+
+```bash
+mac/scripts/build-app.sh && PIGEON_TEST_APP="$PWD/build/Pigeon.app" node --test tests/e2e/verified-handoff.test.mjs
+```
+
+测试使用临时 HOME、独立回环端口和无界面模式。模拟 Codex 客户端从空配置选指挥，走实际 MCP 入口调用 `pigeon_whoami`、`pigeon_verify`、`pigeon_wait` 和 `pigeon_read`。模拟的 `cursor-agent acp` 检查空工作目录并回显口令。测试还检查人工验收的同源限制和应用重启后的验收记录、正文与回信。它不调用真实模型，也不覆盖客户端自己的审批界面或四家 CLI 的真实登录。
 
 规则匹配（`tests/fixtures/dispatch-cases.json`）和查密钥（`tests/fixtures/secrets-cases.json`）各有一份共用用例，几处实现都要跑过。这些测试都不碰真的 Codex 应用，也不替代在真机上试。
 
 ### README 的截图
 
-README 和使用说明里的图都在 `docs/images/`，是演示页（上面的 `tools/serve.py`）用示例数据截的，深色界面。简体界面截的叫 `stage.png` 这样，给 `README.en.md` 用的英文界面截的叫 `stage.en.png`。界面改了以后重截：
+README 和使用说明里的图都在 `docs/images/`，是演示页（上面的 `tools/serve.py`）用示例数据截的。打开 `http://127.0.0.1:5189/?workspace=1` 可直接拍摄协作示例，追加 `&lang=en` 切换到英文。简体界面截的叫 `stage.png` 这样，给 `README.en.md` 用的英文界面截的叫 `stage.en.png`。界面改了以后重截：
 
 ```bash
 python3 tools/serve.py 5189
@@ -67,16 +81,12 @@ node tools/shots.mjs http://localhost:5189/
 ```
 
 ```bash
-node tools/shots.mjs http://localhost:5189/ docs/images stage,channels,rules,connect,changes,notch-overview,notch-approve,notch-compose --lang=en
+node tools/shots.mjs http://localhost:5189/ docs/images stage,channels,rules,connect,usage,changes,notch-overview,notch-approve,notch-compose --lang=en
 ```
 
-`tools/shots.mjs` 用无界面的 Microsoft Edge 打开演示页、点几下、存成 PNG（窗口截图缩到 1600 宽），默认写进 `docs/images/`；第三个参数能只截其中几张，比如 `node tools/shots.mjs http://localhost:5189/ docs/images stage,rules`；`--lang=en`（或 `zh-Hant`）让演示页以为系统是这种语言，文件名后面带上语言。`relay` 只用在中文的使用说明里，英文不用截。截出来的图一张三四百 KB，进仓库前压成 256 色（每张一百 KB 以内），要装了 Pillow 的 Python（`pip3 install Pillow`）：
+`tools/shots.mjs` 用无界面的 Microsoft Edge 打开演示页、点几下、存成 PNG（窗口截图缩到 1600 宽），默认写进 `docs/images/`；第三个参数能只截其中几张，比如 `node tools/shots.mjs http://localhost:5189/ docs/images stage,rules`；`--lang=en`（或 `zh-Hant`）让演示页以为系统是这种语言，文件名后面带上语言。`relay` 只用在中文的使用说明里，英文不用截。布局菜单可在指挥台打开“布局”后单独截图，保存为 `layout.png`。提交前检查图片中的文字、裁切和隐私信息。
 
-```bash
-python3 -c "import sys; from PIL import Image; [Image.open(f).convert('RGB').quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(f, optimize=True) for f in sys.argv[1:]]" docs/images/*.png
-```
-
-进仓库前看一眼：演示页的额度读的是本机 magpie，`serve.py` 会把账号邮箱换掉，仍要确认图里没有个人信息；`web/art/local/` 里的 Codex 宠物是 OpenAI 的素材，不能出现在进仓库的图里（这个目录不提交，干净的检出里没有它，演示页会用别的形象）。
+预览服务只提供公开素材和示例数据。运行 `node tools/preview.mjs` 可打包离线单文件，`node --test tools/preview.test.mjs` 验证资源和模块。截图仍需检查敏感信息，不把本机环境证据放进仓库。
 
 ## 目录
 
@@ -87,7 +97,7 @@ python3 -c "import sys; from PIL import Image; [Image.open(f).convert('RGB').qua
 | `web/` | 应用窗口里的界面（指挥台、频道、分派规则、接入、设置）：`index.html`、`app.css`、`src/`、`art/`、`test/`；同一套代码在没有应用时进演示模式。说明见 `web/README.md` |
 | `plugin/` | Claude Code 插件与统一 CLI / MCP：`hook`、`pigeon-post` 和 `codex-delegation` 两个 skill、命令入口 `pigeon.mjs`、`mcp.mjs`、转发脚本；也会被打进应用 |
 | `tools/` | 开发工具：`serve.py`（演示服务）、`fake-hub.mjs`（假的本机服务，开发网页用）、`shots.mjs`（给 README 截图）、`i18n.mjs`（三种语言的词表并排看、加句子、检查）、`crew_svg.py`、`slice_sheet.py`（生成和切分美术图） |
-| `tests/` | 跨模块的测试：`fixtures/` 里是几处实现共用的用例（分派规则、查密钥），`e2e/` 是真的本机服务加真的命令行加假的 codex |
+| `tests/` | 跨模块的测试：`fixtures/` 里是几处实现共用的用例（分派规则、查密钥），`e2e/` 使用真实本机服务和命令行，模拟 Codex、ACP 等接收方 |
 | `assets/brand/` | 矢量品牌标志（`pigeon-logo.svg`）、圆角应用图标与 `make-brand.swift` / `make-icon.swift` 生成产物 |
 | `assets/manor/` | 洋馆样式的原图（动作表和大厅），切好的在 `web/art/manor/` |
 | `docs/GUIDE.md` | 使用说明：每样功能做到哪、命令行、跨电脑设置、限制 |

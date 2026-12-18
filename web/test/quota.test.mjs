@@ -60,3 +60,17 @@ test('额度有没有变：只差重置时间不算变', () => {
   assert.equal(quotaSig('live', { a: { left: 1, resetAt: 1 } }), quotaSig('live', { a: { left: 1, resetAt: 2 } }));
   assert.notEqual(quotaSig('live', { a: { left: 1 } }), quotaSig('off', { a: { left: 1 } }));
 });
+
+test('头像与用量页共用数值白名单，未知套餐、账号和异常余额不会显示或触发低额度', () => {
+  const local = [
+    {provider:'claude',plan:'__proto__',windows:[{name:'5 小时',used:25,resetsAt:'2026-12-20T00:00:00Z'}]},
+    {provider:'codex',plan:'private',windows:[{name:'5h',used:0,remaining:-10,resetsAt:'2026-12-20T00:00:00Z'}]},
+    {provider:'deepseek',kind:'balance',balance:'¥1.1 private'},
+    {provider:'opencode',plan:'private',windows:[{name:'weekly',remaining:0}]},
+  ];
+  const out = fromCards(local,'mac');
+  assert.equal(out['claude@mac'].plan,'Claude');
+  assert.equal(out['claude@mac'].left,75);
+  for (const k of ['codex','dsh','opencode']) assert.equal(out[k+'@mac'].none,true);
+  assert.doesNotMatch(JSON.stringify(out), /__proto__|private/);
+});

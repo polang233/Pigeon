@@ -1,0 +1,17 @@
+/* 设置 → 连接，沿用设置页的面板、开关和主题色。 */
+.setpage .integrations .sl { display: grid; gap: 3px; }
+.integrations .sw.unknown { opacity:.5; cursor:default; }
+.integrations .sw.unknown::after { transform:translateX(7px); }
+.integrations [data-status] b { display: flex; align-items: center; gap: 7px; }
+.integrations [data-status] b::before {
+  content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--faint);
+}
+.integrations [data-status="live"] b::before { background: var(--ok); }
+.integrations :is([data-status="off"], [data-status="settings"]) b::before { background: var(--wait); }
+.integrations :is([data-status="wait"], [data-status="demo"]) b::before { background: var(--accent); }
+.integrations .mp-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
+  gap: 12px; margin: 0; padding: 12px 14px; border-top: 1px solid var(--line);
+}
+.integrations .mp-stats dt { color: var(--mut); font-size: 11.5px; }
+.integrations .mp-stats dd { margin: 3px 0 0; font-weight: 550; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

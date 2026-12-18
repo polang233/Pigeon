@@ -6,6 +6,12 @@
 <title>Pigeon</title>
 <link rel="icon" href="assets/favicon.png">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="src/stage.css">
+<link rel="stylesheet" href="src/stage-inspector.css">
+<link rel="stylesheet" href="src/channels.css">
+<link rel="stylesheet" href="src/access.css">
+<link rel="stylesheet" href="src/usage.css">
+<link rel="stylesheet" href="src/integrations.css">
 </head>
 <body>
 <div class="desk">
@@ -33,7 +39,7 @@
       <!-- 侧栏顶上一行：红黄绿按钮（演示里是画的，应用里是系统的）加标志；应用里这一行能拖窗口 -->
       <div class="side-top" data-drag>
         <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
-        <span class="brand"><i class="mk" aria-hidden="true"></i><b>Pigeon</b></span>
+        <button class="brand" type="button" aria-label="Pigeon"><i class="mk" aria-hidden="true"></i><b>Pigeon</b></button>
       </div>
       <nav id="nav" data-i18n-attr="aria-label:nav.aria"><i class="nav-pill" aria-hidden="true"></i><div class="nav-items"></div></nav>
       <div class="side-foot">

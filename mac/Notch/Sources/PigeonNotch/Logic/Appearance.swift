@@ -1,7 +1,7 @@
 import CoreFoundation
 import Foundation
 
-// 刘海长什么样，由设置定（应用读 `perch.light`、`perch.lightWhen`、`perch.ears`、`perch.shape`、`perch.bars` 喂进来）。
+// 刘海长什么样，由设置定（应用读 `perch.light`、`perch.lightWhen`、`perch.ears`、`perch.shape`、`perch.expandedWidth`、`perch.bars` 喂进来）。
 // 这里只有选项和“该亮成什么样”的纯逻辑，画在 Views/LightRing.swift 和 GlowLayers.swift。
 
 /// 灯效：刘海周围那一圈（或下沿那一条）光
@@ -43,6 +43,11 @@ public enum NotchForm: String, Sendable, Hashable, CaseIterable, Codable {
     case island
 }
 
+/// 刘海和菜单栏面板共用的展开宽度
+public enum NotchExpandedWidth: String, Sendable, Hashable, CaseIterable, Codable {
+    case compact, standard
+}
+
 /// 灯效里的一家 agent：排在哪、开不开、要不要换颜色
 public struct NotchBar: Sendable, Hashable, Codable {
     public var agent: AgentKind
@@ -55,7 +60,7 @@ public struct NotchBar: Sendable, Hashable, Codable {
         self.hex = hex
     }
 
-    public static let defaults = AgentKind.allCases.filter { $0 != .you }.map { NotchBar(agent: $0) }
+    public static let defaults = AgentKind.allCases.filter(\.supportsSessions).map { NotchBar(agent: $0) }
 
     /// 照设置里的顺序取每家第一次出现的项，没写的按默认顺序接上
     public static func list(from raw: Any?) -> [NotchBar] {
@@ -63,7 +68,7 @@ public struct NotchBar: Sendable, Hashable, Codable {
         var bars: [NotchBar] = []
         for value in raw as? [Any] ?? [] {
             guard let item = value as? [String: Any], let name = item["a"] as? String,
-                  let agent = AgentKind(rawValue: name), agent != .you, seen.insert(agent).inserted else { continue }
+                  let agent = AgentKind(rawValue: name), agent.supportsSessions, seen.insert(agent).inserted else { continue }
 
             // JSON 的数字 0 也能桥接成 false，先确认它真的是布尔值
             let off = (item["on"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && !$0.boolValue } ?? false
@@ -82,14 +87,16 @@ public struct NotchAppearance: Sendable, Hashable, Codable {
     public var lightWhen: NotchLightWhen
     public var ears: NotchEars
     public var form: NotchForm
+    public var expandedWidth: NotchExpandedWidth
     public var bars: [NotchBar]
 
     public init(light: NotchLight = .bars, lightWhen: NotchLightWhen = .always, ears: NotchEars = .full, form: NotchForm = .auto,
-                bars: [NotchBar] = NotchBar.defaults) {
+                expandedWidth: NotchExpandedWidth = .standard, bars: [NotchBar] = NotchBar.defaults) {
         self.light = light
         self.lightWhen = lightWhen
         self.ears = ears
         self.form = form
+        self.expandedWidth = expandedWidth
         self.bars = bars
     }
 
@@ -99,6 +106,7 @@ public struct NotchAppearance: Sendable, Hashable, Codable {
         lightWhen = try values.decode(NotchLightWhen.self, forKey: .lightWhen)
         ears = try values.decode(NotchEars.self, forKey: .ears)
         form = try values.decode(NotchForm.self, forKey: .form)
+        expandedWidth = try values.decodeIfPresent(NotchExpandedWidth.self, forKey: .expandedWidth) ?? .standard
         bars = try values.decodeIfPresent([NotchBar].self, forKey: .bars) ?? NotchBar.defaults
     }
 

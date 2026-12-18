@@ -11,7 +11,7 @@ const ME = { loft: 'local', agent: 'you', session: '' };
 const lofts = (sessions = []) => ({ version: 1, updated: NOW, lofts: [{ id: 'local', name: '这台 Mac', online: true, sessions }, { id: 'win', name: 'WIN', online: true, sessions: [{ id: 'th-w', agent: 'codex', title: '那边' }] }] });
 const BASE = () => ({
   '/api/lofts': lofts([{ id: 'th-1', agent: 'codex', title: '本机', cwd: '/Users/demo/Code/pigeon' }]),
-  '/api/detect': { claude: { installed: true }, codex: { installed: true } },
+  '/api/detect': { claude: { installed: true }, codex: { installed: true }, deepseek: { installed: true } },
   '/api/settings': { lead: { kind: 'you' }, dispatch: { seeded: 99 }, post: { confirmRemote: true } },
   '/api/notes': { notes: [{ band: 'b-1', kind: 'send', state: 'home', retryable: true, from: ME, to: { loft: 'win', agent: 'codex', session: 'th-w' }, preview: '跑测试', created: NOW - 9000, updated: NOW - 5000 }] },
   '/api/queue': { items: [] },
@@ -106,6 +106,20 @@ test('重发：照应用回的结果说（等你确认、暂停中、连不上�
   }
   r['/api/send'] = { ok: false, error: '没有这件的原文，不能重发' };
   await assert.rejects(s.retryTask('b-1'), /没有这件的原文/);
+});
+
+test('频道按接入能力派活，MiniMax 只新开单次文本，保留项目目录且不带旧会话', async () => {
+  const r = BASE();
+  r['/api/agents'] = { agents: [{ id: 'minimax', name: 'MiniMax', receive: 'text', added: {}, detected: true, login: 'ok' }] };
+  r['/api/send'] = { ok: true, band: 'b-mmx', state: 'flying' };
+  const { s, sent } = await boot(r);
+  const targets = ['local', 'win'].map(dev => ({ agent: 'minimax', dev, session: 'stub' }));
+  const { results } = await s.chanSend({ targets, text: '润色', chan: { paths: [{ dev: 'local', path: '/tmp/example' }] } });
+  assert.deepEqual(results.map(r => r.result), ['flying', 'skip']);
+  const post = sent.find(x => x.path === '/api/send').body;
+  assert.equal(post.cwd, '/tmp/example');
+  assert.deepEqual(post.to, { agent: 'minimax', loft: 'local', session: '' });
+  assert.equal(post.effort, undefined);
 });
 
 test('频道一次发给两个：一个没发出不影响另一个，结果一一对应', async () => {
@@ -434,16 +448,16 @@ const SETUP0 = () => ({
 });
 const setupIds = st => setupStatus(st).steps.filter(x => !x.ok).map(x => x.id);
 test('连接检查：还差几步时先到接入页；重新检查读新的；第一次收到 Claude Code 的 hook 自己重读', async () => {
-  const r = { ...BASE(), '/api/settings': { dispatch: { seeded: 99 } }, '/api/setup': SETUP0() };
+  const r = { ...BASE(), '/api/settings': { leads: [{ agent: 'claude' }], dispatch: { seeded: 99 } }, '/api/setup': SETUP0() };
   const { s, st, push, sent } = await boot(r);
   assert.equal(st.ui.view, 'conn');
-  assert.deepEqual(setupIds(st), ['node', 'claude', 'codex']);
+  assert.deepEqual(setupIds(st), ['node', 'claude', 'codex', 'verify']);
   r['/api/setup'] = { ...SETUP0(), node: { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.1.0', zstd: true, manager: 'brew', hint: '' } };
   const res = await s.recheckSetup('node');
-  assert.equal(res.pending, 2);
+  assert.equal(res.pending, 3);
   assert.ok(sent.some(x => x.path === '/api/detect'), '重新检查顺带重读本机装了哪些 agent');
   r['/api/setup'] = { ...r['/api/setup'], claudePlugin: { installed: true, hookReceived: true } };
   push({ type: 'hook', ts: Date.now(), payload: { hook_event_name: 'UserPromptSubmit', session_id: 'cl-1' } });
   await new Promise(ok => setTimeout(ok, 900));
-  assert.deepEqual(setupIds(st), ['codex']);
+  assert.deepEqual(setupIds(st), ['codex', 'verify']);
 });

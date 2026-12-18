@@ -3,6 +3,74 @@ import Foundation
 /// 分派规则的匹配。纯函数，和网页 `web/src/core/route.js` 跑同一份用例 `tests/fixtures/dispatch-cases.json`。
 /// 交给的正好是指挥自己：这条的意思是“指挥自己做”，不管在不在能接活的名单里都算数，不问用户，提示里写成“你自己做”。
 enum Dispatch {
+    /// 接入清单和安装检测是两件事。插件迁移完成后只认已添加的项，移除时 added 会变成 null。
+    struct Roster: Equatable, Sendable {
+        private let migrated: Bool
+        private let added: Set<String>
+        private let removed: Set<String>
+        private let places: [String: Set<String>]
+        private let off: [String: [String]]
+        private let hidden: Set<String>
+
+        init(_ settings: [String: Any]) {
+            migrated = ((settings["connect"] as? [String: Any])?["v"] as? Int ?? 0) >= 1
+            let agents = settings["agents"] as? [String: Any] ?? [:]
+            let entries = agents.compactMapValues { ($0 as? [String: Any])?["added"] }
+            added = Set(entries.filter { $0.value is [String: Any] }.keys)
+            removed = Set(entries.keys).subtracting(added)
+            // 同一家可以只增删一个位置。把位置也记进快照，轮询才能发现这类变化。
+            places = entries.filter { $0.key == "claude" || ACPAgent(rawValue: $0.key) != nil }.compactMapValues { entry in
+                guard let places = (entry as? [String: Any])?["places"] as? [Any] else { return nil }
+                return Set(places.compactMap { $0 as? String })
+            }
+            let devices = settings["devices"] as? [String: Any] ?? [:]
+            off = devices["off"] as? [String: [String]] ?? [:]
+            hidden = Set(devices["hidden"] as? [String] ?? [])
+        }
+
+        func allows(_ agent: String, loft: String = "local") -> Bool {
+            guard !hidden.contains(loft), off[loft]?.contains(agent) != true else { return false }
+            if loft != "local" { return agent != "minimax" && ACPAgent(rawValue: agent) == nil }
+            if migrated || agent == "minimax" { return added.contains(agent) }
+            return !removed.contains(agent)
+        }
+
+        /// 这里只判断位置和设备。Claude Code 的登录状态由插件另行确认。
+        func canReceive(_ agent: String, loft: String = "local") -> Bool {
+            guard allows(agent, loft: loft) else { return false }
+            if agent == "claude" { return loft == "local" && places[agent]?.contains("cli") == true }
+            return ACPAgent(rawValue: agent) == nil || places[agent]?.contains("acp") == true
+        }
+
+        func canReceiveKey(_ key: String) -> Bool {
+            guard let (agent, loft) = Dispatch.splitKey(key) else { return false }
+            return canReceive(agent, loft: loft)
+        }
+
+        func canLeadKey(_ key: String, place: String? = nil) -> Bool {
+            guard let (agent, loft) = Dispatch.splitKey(key), agent != "minimax", agent != "opencode" else { return false }
+            guard allows(agent, loft: loft) else { return false }
+            if agent == "claude" {
+                guard place == nil || place == "plugin" || place == "desktop" else { return false }
+                guard let added = places[agent] else { return true } // 旧设置没有位置
+                if let place { return added.contains(place) }
+                return added.contains("plugin") || added.contains("desktop")
+            }
+            return places[agent]?.contains("config") ?? true
+        }
+    }
+
+    static func splitKey(_ key: String) -> (agent: String, loft: String)? {
+        let parts = key.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return (String(parts[0]), String(parts[1]))
+    }
+
+    /// 单次接活依赖本机专用命令，不能在缺少在线名单时默认可用。
+    private static func needsLocalCLI(_ agent: String) -> Bool {
+        agent == "claude" || agent == "minimax" || ACPAgent(rawValue: agent) != nil
+    }
+
     struct Rule: Sendable, Equatable {
         var id: String
         var when = ""
@@ -72,6 +140,14 @@ enum Dispatch {
             return ctx.leads.count == 1 ? ctx.leads.first : nil
         }()
         func isAlive(_ key: String) -> Bool {
+            if let (agent, loft) = splitKey(key), needsLocalCLI(agent) {
+                // 旧的单指挥请求可以省略 from。自己做不经过 Claude Code 收件位置。
+                if agent == "claude", key == selfKey { return true }
+                guard loft == "local" else { return false }
+                // 经 MCP 派活的指挥仍能自己做，这不需要启动 ACP。
+                if key == from && key == selfKey && knownLeadAgents.contains(agent) { return true }
+                return ctx.alive?.contains(key) == true
+            }
             if let from, !from.isEmpty {
                 return key == selfKey || (ctx.alive?.contains(key) ?? true)
             }
@@ -126,29 +202,14 @@ enum Dispatch {
 
     /// 设置里的 `leads`（数组，兼容旧的单 `lead`）换成 "agent@设备" 列表；
     /// 只要 `leads` 这个键存在就以它为准（非数组返回空、格式不对的项丢掉），不再退回旧的 `lead`；
-    /// 既没写 `leads` 也没写 `lead` 时默认本机的 Claude Code。
+    /// 没写指挥就留空。即使检测到 Claude Code 或已经接入插件，也不代表用户选了它。
     static func leadKeys(settings: [String: Any]) -> [String] {
-        if let rawLeads = settings["leads"] {
-            guard let list = rawLeads as? [Any] else { return [] }
-            var seen = Set<String>()
-            var out: [String] = []
-            for elem in list {
-                guard let item = elem as? [String: Any],
-                      let raw = item["agent"] as? String,
-                      let a = normalizeLeadAgent(raw) else { continue }
-                let loft = extractLeadLoft(item)
-                let k = "\(a)@\(loft)"
-                if seen.insert(k).inserted { out.append(k) }
-            }
-            return out
+        var seen = Set<String>()
+        return leadsJSON(settings: settings).compactMap { lead in
+            guard let agent = lead["agent"], let loft = lead["loft"] else { return nil }
+            let key = "\(agent)@\(loft)"
+            return seen.insert(key).inserted ? key : nil
         }
-        if let lead = settings["lead"] as? [String: Any] {
-            if (lead["kind"] as? String) == "you" { return [] }
-            guard let raw = lead["agent"] as? String, let a = normalizeLeadAgent(raw) else { return [] }
-            let loft = extractLeadLoft(lead)
-            return ["\(a)@\(loft)"]
-        }
-        return ["claude@local"]
     }
 
     /// 兼容旧的单指挥查询：返回第一个指挥
@@ -159,6 +220,16 @@ enum Dispatch {
     /// 设置里明确写出的指挥数组（写进 dispatch.json 用，保留 place；只要 `leads` 键存在就以它为准，不再退回旧的 `lead`；
     /// 既没写 leads 也没写 lead 时为空，不给 MCP 凭空多出免确认指挥）
     static func leadsJSON(settings: [String: Any]) -> [[String: String]] {
+        let roster = Roster(settings)
+        return configuredLeadsJSON(settings: settings).filter { lead in
+            guard let agent = lead["agent"], let loft = lead["loft"], lead["place"] != "acp" else { return false }
+            // 旧版没写 place 的 Claude 指挥专指插件。桌面 MCP 需要显式选 desktop。
+            let place = lead["place"] ?? (agent == "claude" ? "plugin" : nil)
+            return roster.canLeadKey("\(agent)@\(loft)", place: place)
+        }
+    }
+
+    private static func configuredLeadsJSON(settings: [String: Any]) -> [[String: String]] {
         if let rawLeads = settings["leads"] {
             guard let list = rawLeads as? [Any] else { return [] }
             var seen = Set<String>()
@@ -204,7 +275,8 @@ enum Dispatch {
     /// 生成写进数据目录的 `dispatch.json` 供指定指挥读取的派活建议文本，脱离主窗口 WebView 也能独立计算。
     static func promptText(settings: [String: Any], alive: Set<String>, quota: [String: Double] = [:],
                            low: Double? = nil, loftNames: [String: String] = [:], forLead: String? = nil) -> String {
-        guard let me = forLead ?? leadKey(settings: settings) else { return "" }
+        let roster = Roster(settings)
+        guard let me = forLead ?? leadKey(settings: settings), roster.canLeadKey(me) else { return "" }
         let devices = settings["devices"] as? [String: Any] ?? [:]
         let customNames = devices["names"] as? [String: String] ?? [:]
         let post = settings["post"] as? [String: Any] ?? [:]
@@ -239,7 +311,7 @@ enum Dispatch {
         }
 
         // 指挥自己也算数（自己做）
-        func ok(_ key: String) -> Bool { !key.isEmpty && (key == me || alive.contains(key)) }
+        func ok(_ key: String) -> Bool { key == me || (roster.canReceiveKey(key) && alive.contains(key)) }
         let active = rules(from: settings).filter { $0.on && !$0.when.isEmpty && ok($0.to) }
         if active.isEmpty { return "" }
 
@@ -270,6 +342,10 @@ enum Dispatch {
 
     /// 网页用 `PUT /api/dispatch` 推来的东西，放在内存里
     struct Input: Sendable {
+        // 只从插件的清单和自测结果更新，网页提交的 alive 不能证明登录。
+        var claude = ClaudeReceiver()
+        /// 插件直接改了接入清单时，下一次轮询用它判断是否需要重算。
+        var roster: Roster?
         var text = ""
         var texts: [String: String] = [:]
         var low: Double?
@@ -288,12 +364,34 @@ enum Dispatch {
             }
             if let a = obj["alive"] as? [Any] { alive = Set(a.compactMap { $0 as? String }) }
         }
+
+        mutating func rebuildPrompts(settings: [String: Any], loftNames: [String: String] = [:]) {
+            let keys = Dispatch.leadKeys(settings: settings)
+            texts = Dictionary(uniqueKeysWithValues: keys.map { key in
+                (key, Dispatch.promptText(settings: settings, alive: alive ?? [], quota: quota,
+                                          low: low, loftNames: loftNames, forLead: key))
+            })
+            text = keys.first.flatMap { texts[$0] } ?? ""
+        }
+
+        // 旧网页可能只发提示正文，没发 alive。涉及 Claude 的建议仍要按本机状态重算。
+        func needsClaudeRebuild(settings: [String: Any]) -> Bool {
+            guard alive == nil, !text.isEmpty || !texts.isEmpty else { return false }
+            return Dispatch.rules(from: settings).contains { $0.to.hasPrefix("claude@") || $0.fb.hasPrefix("claude@") }
+        }
     }
 
     static func context(settings: [String: Any], input: Input) -> Context {
         let lowSetting = ((settings["quota"] as? [String: Any])?["low"] as? NSNumber)?.doubleValue
         let confirm = (settings["post"] as? [String: Any])?["confirmRemote"] as? Bool
-        return Context(rules: rules(from: settings), low: input.low ?? lowSetting ?? 20, quota: input.quota,
-                       alive: input.alive, confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings)))
+        let roster = Roster(settings)
+        let rules = rules(from: settings)
+        let candidates = input.alive ?? Set(rules.flatMap { [$0.to, $0.fb] }.filter { key in
+            guard let (agent, _) = splitKey(key) else { return false }
+            return Hub.receivers.contains(agent) && !needsLocalCLI(agent)
+        })
+        return Context(rules: rules, low: input.low ?? lowSetting ?? 20, quota: input.quota,
+                       alive: candidates.filter { roster.canReceiveKey($0) && ($0 != "claude@local" || input.claude.canSuggest) },
+                       confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings)))
     }
 }

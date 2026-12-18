@@ -112,7 +112,8 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
     assert.equal(init.result.protocolVersion, '2025-03-26');
     assert.match(init.result.instructions, /你是：Codex/);
     assert.match(init.result.instructions, /你就是指挥/);
-    assert.match(init.result.instructions, /派活建议：复审改动交给本机 DeepSeek Harness/);
+    assert.doesNotMatch(init.result.instructions, /派活建议|deepseek@local/);
+    assert.match(init.result.instructions, /pigeon_rules/);
 
     // 2. notification (no response emitted) + ping + tools/list
     client.notify({ jsonrpc: '2.0', method: 'notifications/initialized' });
@@ -121,7 +122,7 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
 
     const list = await client.call({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     const names = list.result.tools.map(t => t.name);
-    assert.deepEqual(names, ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models']);
+    assert.deepEqual(names, ['pigeon_whoami', 'pigeon_verify', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models']);
 
     // 3. resources/list & resources/read
     const resList = await client.call({ jsonrpc: '2.0', id: 4, method: 'resources/list' });
@@ -129,6 +130,7 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
     const resRules = await client.call({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'pigeon://rules' } });
     const rulesObj = JSON.parse(resRules.result.contents[0].text);
     assert.equal(rulesObj.rules[0].id, 'r-review');
+    assert.match(rulesObj.promptText, /派活建议：复审改动交给本机 DeepSeek Harness/);
 
     // 4. pigeon_rules with prompt hit
     const hitRes = await client.call({
@@ -290,6 +292,33 @@ test('pigeon mcp：认不出的客户端不当成你自己，也要先问', asyn
     assert.ok(!res.result.isError, res.result.content[0].text);
     assert.equal(app.asks.length, 1);
     assert.equal(app.asks[0].kind, 'relay');
+    assert.equal(app.asks[0].from.agent, 'unknown');
+  } finally { client.kill(); await app.close(); e.cleanup(); }
+});
+
+test('MCP 不用旧提示缓存认指挥，子任务按显式父编号交回，MiniMax 只列单次文本', async () => {
+  const { e, app } = await relayEnv({ ask: 'release', settings: { agents: { minimax: { added: { places: [] } } } } });
+  fs.mkdirSync(e.pigeonHome, { recursive: true });
+  const band = 'b-0123456789';
+  fs.writeFileSync(path.join(e.pigeonHome, 'dispatch.json'), JSON.stringify({ leads: [{ agent: 'codex', loft: 'local' }] }));
+  fs.writeFileSync(path.join(e.pigeonHome, 'journal.json'), JSON.stringify({ version: 1, notes: [
+    { band, chain: band, state: 'home', created: Date.now(), count: 1, to: { agent: 'codex', loft: 'local', session: 'cx' } },
+  ] }));
+  const client = startMcpProc(['--client', 'codex', '--place', 'config'], e.env);
+  try {
+    await init(client, 'codex');
+    const tool = async (name, id) => JSON.parse((await client.call({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })).result.content[0].text);
+    const me = await tool('pigeon_whoami', 2);
+    assert.equal(me.youAreLead, false);
+    assert.equal(me.dispatch, 'ask');
+    const mm = (await tool('pigeon_agents', 3)).agents.find(x => x.id === 'minimax');
+    assert.ok(mm.canTakeWork && !mm.isLead);
+    assert.match(mm.how, /minimax.*文本/);
+    const sent = await client.call(newDsh(4, { parent_id: band }));
+    const id = JSON.parse(sent.result.content[0].text).band;
+    const n = await until(() => e.journal().notes.find(x => x.band === id && x.state === 'home'));
+    assert.deepEqual([n.parent_id, n.chain, n.count, n.from.session], [band, band, 2, 'cx']);
+    assert.equal(app.asks.length, 1);
   } finally { client.kill(); await app.close(); e.cleanup(); }
 });
 
@@ -320,4 +349,60 @@ test('pigeon mcp：lofts refresh 读得懂命令行排好版的多行 JSON', asy
   assert.equal(data.ok, true);
   assert.deepEqual(data.lofts.map(l => l.id), ['local', 'remote-control:env_x']);
   assert.deepEqual(calls[0].slice(0, 3), ['lofts', '--refresh', '--json']);
+});
+
+test('首单由原 MCP 指挥核对身份、发随机口令并取回。探测、冒名、另一个连接和应用读全文不算', async t => {
+  const e = makeEnv({ settings: { connect: { v: 1 }, leads: [{ agent: 'codex', loft: 'local' }],
+    agents: { codex: { added: { places: ['config'] } }, deepseek: { added: { places: [] }, attachMcp: false } } } });
+  const dsh = path.join(e.root, 'dsh-verify.mjs');
+  fs.writeFileSync(dsh, `#!/usr/bin/env node
+import fs from 'node:fs';
+const message = fs.readFileSync(0, 'utf8');
+if (process.env.PIGEON_CHECK_CLIENT || !process.cwd().includes('pigeon-check-')) process.exit(1);
+const code = message.match(/PIGEON-[A-F0-9]{12}/)[0];
+fs.writeFileSync(process.env.HOME + '/witness', JSON.stringify({ code, cwd: process.cwd() }));
+console.log(JSON.stringify({ type:'session', sessionId:'check-dsh' }));
+console.log(JSON.stringify({ type:'final', sessionId:'check-dsh', reason:{ kind:'completed' }, text: code }));
+`, { mode: 0o755 });
+  Object.assign(e.env, { PIGEON_DSH_BIN: dsh, TMPDIR: e.root });
+  const clients = [];
+  t.after(async () => { await Promise.all(clients.map(c => c.close())); e.cleanup(); });
+  let id = 0;
+  async function open(args = ['--client', 'codex', '--place', 'config']) {
+    const c = startMcpProc(args, e.env);
+    clients.push(c);
+    await c.call({ jsonrpc: '2.0', method: 'initialize', id: ++id,
+      params: { protocolVersion: '2025-03-26', clientInfo: { name: 'codex', version: 'test' } } });
+    return async (name, param = {}) => {
+      const x = await c.call({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: param } });
+      return JSON.parse(x.result.content[0].text);
+    };
+  }
+  const first = await open(), other = await open();
+  const order = { agent: 'dsh' };
+  for (const refused of [await open([]), await open(['--client', 'codex', '--probe'])]) {
+    await refused('pigeon_whoami');
+    assert.equal((await refused('pigeon_verify', order)).ok, false);
+  }
+  assert.equal((await first('pigeon_verify', order)).ok, false);
+  assert.ok((await first('pigeon_whoami')).youAreLead);
+  assert.equal((await first('pigeon_verify', { agent: 'codex' })).ok, false);
+  const sent = await first('pigeon_verify', order);
+  assert.ok(sent.ok, JSON.stringify(sent));
+  const { band } = sent;
+  await until(() => e.journal().notes.some(n => n.band === band && n.state === 'home'));
+  const { code, cwd } = JSON.parse(fs.readFileSync(path.join(e.root, 'witness')));
+  await until(() => !fs.existsSync(cwd));
+  await other('pigeon_whoami');
+  assert.equal((await other('pigeon_read', { band })).verification.retrieved, undefined);
+  assert.equal(e.journal().notes.length, 1);
+  const got = await first('pigeon_wait', { band, timeout_min: 0.2 });
+  assert.equal(got.answer, code);
+  assert.equal(got.verification.matched, true);
+  assert.ok(got.verification.retrieved > 0);
+  assert.equal(got.verification.lead, 'codex');
+  assert.equal(got.verification.agent, 'deepseek');
+  assert.equal(JSON.parse(fs.readFileSync(e.settingsFile)).agents.codex.lastVerified.agent, 'deepseek');
+  assert.equal(e.journal().notes[0].verification.retrieved, got.verification.retrieved);
+  assert.ok(!fs.existsSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
 });

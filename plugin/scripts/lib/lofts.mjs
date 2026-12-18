@@ -1,5 +1,6 @@
 // 设备（电脑）和上面的对话。本机现读 sqlite，远程的来自上一次经中继站刷新的缓存（数据目录的 lofts.json）。
 import path from 'node:path';
+import { t as tr } from './i18n.mjs';
 import {
   loftsFile, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLockSync, LockBusy,
   LOCAL, LOCAL_NAME, waitIfStorageMovingSync, followMovedDir, readMovedMarker, ensureDataDir, isBand,
@@ -7,6 +8,8 @@ import {
 import { listThreads, listProjects, searchThreads, getThread } from './codex-state.mjs';
 import { DSH, AGY, dshSessions, agySessions, agyHub, agyCliSessions } from './agents.mjs';
 import { recent, getNote } from './journal.mjs';
+import { isAcp } from './acp-agents.mjs';
+import { isRunId, readRunMeta, runOfThread } from './proc.mjs';
 
 // 本机 DSH、Antigravity 的对话。正有消息在等它回的标成在干活（它们没有 hook 告诉 Pigeon）
 export function otherSessions({ limit = 15 } = {}) {
@@ -126,11 +129,14 @@ function resolveFromNote(n, lofts) {
   if (r.ok) return { ok: true, target: { ...r.target, title: n.to.title || r.target.title } };
   return { ok: true, target: targetOfNote(n) };
 }
-// 这条对话是 Pigeon 开的：开的时候给的标题（--title）
+// 这条对话是 Pigeon 开的：开的时候给的标题（pigeon new 的 --title，或 pigeon run 的 --title）。
+// 本机新开、run 开的对话在 Codex 那边没有名字，标题是任务说明的第一行，几件都一样，所以先看 Pigeon 自己记下的
 export function pigeonTitleOf(session) {
   if (!session) return '';
   const n = recent(500).find(x => x.kind === 'new' && x.to && x.to.session === session && x.to.title);
-  return n ? n.to.title : '';
+  if (n) return n.to.title;
+  const r = runOfThread(session);
+  return r && r.title ? r.title : '';
 }
 // Pigeon 新开对话时给的标题（--title）：对方那边的标题可能是它自己起的，按这个找
 function findByPigeonTitle(who) {
@@ -147,10 +153,21 @@ function findByPigeonTitle(who) {
 export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = false } = {}) {
   const s = String(spec || '').trim();
   if (!s) return { ok: false, error: '缺少收件人：用 --to <对话id、标题或任务编号>，远程写成 <对话>@<设备>' };
+  // pigeon run 的任务号（pg-…）：接着那件活开的 Codex 对话说
+  if (!noJournal && isRunId(s)) {
+    const m = readRunMeta(s);
+    if (!m) return { ok: false, notFound: true, error: tr('cli.send.noRun', { id: s }) };
+    if (!m.thread) return { ok: false, error: tr(m.temp ? 'cli.send.runTemp' : 'cli.send.runNoThread', { id: s }) };
+    const r = resolveTarget(m.thread, lofts, { noJournal: true });
+    if (r.ok) return { ok: true, target: { ...r.target, title: m.title || r.target.title } };
+    return { ok: false, notFound: true, error: tr('cli.send.runThreadGone', { id: s }) };
+  }
   // 任务编号（b-…）：接着那件活所在的对话说
   if (!noJournal && isBand(s)) {
     const n = getNote(s);
     if (!n) return { ok: false, notFound: true, error: `任务记录里没有 ${s}。` };
+    if (isAcp(n.to?.agent)) return { ok: false, error: tr('cli.acp.single', { agent: n.to.agent }) };
+    if (n.to?.agent === 'minimax') return { ok: false, error: 'MiniMax 只接单次文本任务。请用 pigeon new --agent minimax 发新任务。' };
     if (!n.to || !n.to.session) return { ok: false, error: `${s} 还没拿到对话 id（可能还在开对话，或者没发出去）。稍等再发，或者先 pigeon read ${s} 看看。` };
     return resolveFromNote(n, lofts);
   }
@@ -177,7 +194,8 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
   if (c.length === 1) {
     const t = c[0];
     if (t.agent === DSH || t.agent === AGY) return { ok: true, target: { loft: LOCAL, loft_name: LOCAL_NAME, session: t.id, title: t.title, cwd: t.cwd || '', agent: t.agent, ...(t.via ? { via: t.via } : {}) } };
-    return { ok: true, target: { loft: LOCAL, loft_name: LOCAL_NAME, session: t.id, title: t.title, cwd: t.cwd, approval: t.approval, rollout: t.rollout, archived: t.archived } };
+    // source 是 exec 的：pigeon run、本机 pigeon new 开的对话，桌面应用不替它接排队的消息，发的时候换一条路（见 post.mjs 的 sendCmd）
+    return { ok: true, target: { loft: LOCAL, loft_name: LOCAL_NAME, session: t.id, title: t.title, cwd: t.cwd, approval: t.approval, rollout: t.rollout, archived: t.archived, source: t.source || '' } };
   }
   if (!where) {
     // 没写设备，但 id 在某个远程设备的缓存里

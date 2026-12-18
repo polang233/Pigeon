@@ -7,19 +7,26 @@
 // 认身份：接入时写进对方配置的 --client <哪一家> --place <哪个位置>，加上握手时的 clientInfo（没写 --client 时按名字认，
 // 见 lib/catalog.mjs）。认不出的不当成“你”：它派的活一律先等你放行。每次握手记到数据目录的 mcp-seen.json，接入页的“试一下”看它。
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { isRunId } from './lib/proc.mjs';
+import { readRun } from './lib/run-read.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  pigeonDir, codexHome, loftsFile, isBand, parseArgs, loadSettings, readJson, normalizeAgentName,
-  leadsFromSettings, isLeadAgent, HOME, ensureDataDir, readMovingMarker, recoverInterruptedMoveSync,
+  pigeonDir, codexHome, isBand, parseArgs, loadSettings, readJson, normalizeAgentName,
+  leadsFromSettings, isLeadAgent, dispatchPermission, disabledAgent, ensureDataDir, readMovingMarker, recoverInterruptedMoveSync,
 } from './lib/common.mjs';
 import { recent, STATE_ZH } from './lib/journal.mjs';
 import { relayIds } from './lib/relays.mjs';
-import { buildLofts, readLofts } from './lib/lofts.mjs';
-import { agyModelsCached, agyCliBin } from './lib/agents.mjs';
-import { ruleHits, hitLine, leadKeyOf } from './lib/hint.mjs';
-import { CATALOG, familyOf, canonId, familyFromClientName, isCustomId } from './lib/catalog.mjs';
+import { buildLofts } from './lib/lofts.mjs';
+import { agyModelsCached } from './lib/agents.mjs';
+import { claudeCodeStatus, claudeCodeError } from './lib/claude.mjs';
+import { mmxBin } from './lib/minimax.mjs';
+import { ACP_IDS, acpStatus } from './lib/acp-agents.mjs';
+import { matchingRules, hitLine } from './lib/hint.mjs';
+import { handoff, receiverId, DELIVERABLES } from './lib/handoff.mjs';
+import { familyOf, canonId, familyFromClientName, isCustomId } from './lib/catalog.mjs';
 import { readConversation, logRead } from './lib/convo.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
 
@@ -65,23 +72,10 @@ export function prefsOf(raw, id) {
   const m = (id && raw?.agents?.[id]?.mcp) || {};
   return { send: ['ask', 'yes', 'no'].includes(m.send) ? m.send : 'ask', read: m.read === 'masked' ? 'masked' : 'off' };
 }
-// 当前指挥列表：优先读设置里的 leads/lead，没有再看 dispatch.json；只要存在 leads 键就以它为准，不再退回旧的 lead
-function leadsOf(raw, dfile) {
-  if (raw && typeof raw === 'object' && Object.hasOwn(raw, 'leads')) return leadsFromSettings(raw);
-  if (raw?.lead && typeof raw.lead === 'object') return leadsFromSettings(raw);
-  if (dfile && typeof dfile === 'object' && Object.hasOwn(dfile, 'leads')) return leadsFromSettings({ leads: dfile.leads });
-  if (dfile?.lead && typeof dfile.lead === 'object') return leadsFromSettings({ lead: dfile.lead });
-  return [];
-}
-const isLeadOf = (raw, dfile, whoOrId) => {
-  const isObj = whoOrId && typeof whoOrId === 'object';
-  const id = isObj ? whoOrId.agent : whoOrId;
-  const place = isObj ? (whoOrId.place || '') : '';
-  const source = isObj ? (whoOrId.from || 'unknown') : 'config';
-  if (!id) return false;
-  const leads = leadsOf(raw, dfile);
-  return isLeadAgent({ leads }, id, 'local', { viaMcp: true, place, source });
-};
+// dispatch.json 是分派提示的缓存。指挥和免确认权限只认当前设置，与执行命令时一致。
+const mcpSource = who => ({ viaMcp: true, place: who.place, source: who.from || 'unknown' });
+const isLeadOf = (raw, who) => isLeadAgent(raw, who.agent, 'local', mcpSource(who));
+const permission = (raw, who) => dispatchPermission(who, raw, mcpSource(who));
 const promptTextFor = (dfile, id) => {
   if (id && dfile?.texts && typeof dfile.texts[`${id}@local`] === 'string') return dfile.texts[`${id}@local`];
   return typeof dfile?.text === 'string' ? dfile.text : '';
@@ -121,15 +115,23 @@ export function cliJson(text) {
   return lastJsonLine(t);
 }
 
-function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', cwd = '', timeoutMs = 60000, signal } = {}) {
+function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', checkClient = '', cwd = '', timeoutMs = 60000, signal } = {}) {
   return new Promise(resolve => {
     // 经 MCP 来的都标上 PIGEON_VIA_MCP、PIGEON_FROM_SOURCE、PIGEON_FROM_PLACE：
     // 认不出或仅凭握手自报客户端名的不能免确认（见 common.mjs 的 isRelayFrom）
     const env = { ...process.env, PIGEON_VIA_MCP: '1', PIGEON_FROM_SOURCE: source || 'unknown' };
+    if (checkClient) env.PIGEON_CHECK_CLIENT = checkClient;
+    else delete env.PIGEON_CHECK_CLIENT;
     if (client) env.PIGEON_FROM_AGENT = client;
     else delete env.PIGEON_FROM_AGENT;
     if (place) env.PIGEON_FROM_PLACE = place;
     else delete env.PIGEON_FROM_PLACE;
+    // 不把启动服务的外层对话误当成本次工具调用的发件会话。
+    if (env.PIGEON_FROM_AGENT !== process.env.PIGEON_FROM_AGENT) {
+      delete env.PIGEON_FROM_SESSION;
+      delete env.PIGEON_FROM_TITLE;
+      delete env.PIGEON_FROM_CWD;
+    }
     if (client !== 'claude') delete env.CLAUDE_CODE_SESSION_ID;
     if (cwd) env.PIGEON_FROM_CWD = cwd;
     const child = execFile(process.execPath, [PIGEON_SCRIPT, ...args], {
@@ -154,52 +156,54 @@ function runPigeonCli(args, { stdinText = null, client = '', place = '', source 
 }
 
 export function buildInstructions(who, raw = {}) {
-  const dfile = readDispatchFile();
-  const leads = leadsOf(raw, dfile);
-  const leadName = leads.length ? leads.map(l => agentLabel(l.agent, raw)).join('、') : 'Pigeon（用户直接派活）';
-  const me = who.agent ? agentLabel(who.agent, raw) : '';
-  const isLead = isLeadOf(raw, dfile, who), p = prefsOf(raw, who.agent), trusted = who.from === 'config' && !!who.agent;
-  const base = [
-    `你接入了 Pigeon（信鸽）：用户电脑上的多 agent 协作工具。一个或多个 agent 当“指挥”，把活派给别的 agent（Codex、DeepSeek Harness、Antigravity……），用户在 Pigeon 里看得到派出去的每件活，也拦得住。`,
-    me ? `你是：${me}${who.place ? `（${who.place}）` : ''}${who.from === 'handshake' ? '，按握手时报的名字认出来的（未在配置里固定身份，派活需用户放行）' : ''}。现在的指挥：${leadName}。` : `Pigeon 认不出你是哪个 agent，你往外派的活都要先等用户放行。现在的指挥：${leadName}。`,
-    isLead ? (leads.length > 1 ? '你是其中一位指挥：按下面的分派规则决定哪些活交出去、交给谁，往外派活不用先问用户（跨电脑除外）。' : '你就是指挥：按下面的分派规则决定哪些活交出去、交给谁，往外派活不用先问用户（跨电脑除外）。')
-      : p.send === 'no' ? '用户设置了你不能往外派活，只能看规则、读回信。'
-      : trusted && p.send === 'yes' ? '你不是指挥，但用户允许你直接往外派活。'
-      : '你不是指挥：你往外派的活会先排在 Pigeon 里，等用户放行才发出去。',
-    '什么时候派活：分派规则点名交给谁的活照规则派；边界清楚、能独立完成、别人更擅长的活可以派；几句话就能做完的自己做。规则会变：派活前先调用 pigeon_rules（带上用户的原话）看最新的。',
-    '怎么派：pigeon_agents 看谁能接活 → pigeon_new 新开对话（或 pigeon_send 给已有对话发消息）→ pigeon_wait 等回信。消息要自成一体：写清背景、要做什么、做完带回什么；reason 写一句为什么交给它。往别的电脑发、或者用户没允许你直接派时，会先等用户在 Pigeon 里放行。',
-    p.read === 'masked' ? '读别家的对话：pigeon_conversation（内容打过码，只给最近几条）。' : '读别家 agent 的对话要用户在 Pigeon 里允许，现在没允许。',
-  ];
-  const ptext = promptTextFor(dfile, who.agent);
-  if (ptext.trim()) base.push('', '现在的分派规则：', ptext.trim());
-  if (Array.isArray(dfile.alive) && dfile.alive.length) base.push('', `现在能接活的：${dfile.alive.join(', ')}`);
-  return base.join('\n');
+  const leads = leadsFromSettings(raw);
+  const names = leads.map(l => agentLabel(l.agent, raw) + (l.loft !== 'local' ? '@' + l.loft : '')).join('、');
+  const me = who.agent ? `你是：${agentLabel(who.agent, raw)}${who.place ? `（${who.place}）` : ''}${who.from === 'handshake' ? '（仅握手自报）' : ''}` : '认不出你是哪个 agent';
+  const role = isLeadOf(raw, who) ? (leads.length > 1 ? '你是其中一位指挥' : '你就是指挥') : '你不是指挥';
+  const send = permission(raw, who);
+  const read = who.agent && who.from === 'config' && !disabledAgent(raw, who.agent) && prefsOf(raw, who.agent).read === 'masked';
+  return [
+    `Pigeon 协作。指挥：${names || '用户'}。${me}，${role}。`,
+    (send === 'no' ? '禁止外派。' : send === 'ask' ? '派活须等用户放行。' : '可直接派活，跨设备和规则确认按设置执行。')
+      + (read ? '可读脱敏对话。' : '无权读别家对话。'),
+    send !== 'no' && '用户指示优先。考虑分工时先用 pigeon_rules(prompt) 查当前任务，按需用 pigeon_agents 查接收方。新开用 pigeon_new，续聊用 pigeon_send。写清目标、范围、验收，理由放 reason。转达原话照录，勿附聊天记录。',
+    send !== 'no' && '仅分派子任务时把收到的任务编号（b-… 或 pg-…）填入 parent_id，与 reply_to 互斥。用 pigeon_wait 等 b-…，核实回信，勿自行重发。',
+    '接活后在原任务本轮最终回复中交回结果，不另发消息。',
+  ].filter(Boolean).join('\n');
 }
 
 export const TOOLS = [
   {
     name: 'pigeon_whoami',
-    description: '先调这个：Pigeon 把你认成哪个 agent、现在谁是指挥、你能不能往外派活（直接派 / 先等用户放行 / 不行）、能不能读别家 agent 的对话。',
+    description: '核对发件身份、指挥、派活和读对话权限。',
     inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'pigeon_verify',
+    description: '仅应用户明确要求验证接入。先用 pigeon_whoami 核对指挥，再向另一家本机 agent 发随机口令（消耗额度）。同连接 pigeon_wait 查 verification.matched，勿自动重试。',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['agent'], properties: {
+      agent: { type: 'string', enum: ['codex', 'claude', 'dsh', 'antigravity', 'minimax', ...ACP_IDS] },
+    } },
   },
   {
     name: 'pigeon_agents',
-    description: '列出用户接进 Pigeon 的 agent：每个叫什么、能不能接活（能的话用 pigeon_new 的哪个 agent 值）、是不是指挥、现在能不能用。派活前用它决定交给谁。',
-    inputSchema: { type: 'object', properties: {} },
+    description: '列接入和可用性。传 agent 查交接限制，可按交付物取简短建议。',
+    inputSchema: { type: 'object', properties: {
+      agent: { type: 'string', description: '本机 id，dsh 也可写 deepseek' },
+      deliverable: { type: 'string', enum: DELIVERABLES },
+    } },
   },
   {
     name: 'pigeon_rules',
-    description: '读用户定的分派规则：哪类活交给哪个 agent。传 prompt（用户的原话）时，返回这句话命中了哪几条、建议交给谁。规则会变，派活前调一次。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        prompt: { type: 'string', description: '可选：用户这次说的话，用来匹配规则' },
-      },
-    },
+    description: '派活前传 prompt 在本机匹配用户规则，按顺序看 hits。不传或 full=true 查完整规则。',
+    inputSchema: { type: 'object', properties: {
+      prompt: { type: 'string', description: '本次任务原话，不含聊天历史' },
+      full: { type: 'boolean' },
+    } },
   },
   {
     name: 'pigeon_lofts',
-    description: '列出能到达的设备（这台电脑和已连接的别的电脑）、上面的项目目录和最近的对话（id、标题、哪个 agent、在不在干活）。要给已有对话发消息、读别家对话前，先用它找到对话 id。',
+    description: '列设备、项目和近期对话，供续聊、读对话和跨设备派活定位。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -210,47 +214,49 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_new',
-    description: '新开一个对话把活派出去：本机的 Codex、DeepSeek Harness（dsh）、Antigravity，或者别的电脑上的 Codex。返回纸条编号（band，形如 b-3f9a02c1d7），用 pigeon_wait 等回信。message 要自成一体：背景、要做什么、做完带回什么。',
+    description: '新任务返回 band。跨设备仅 Codex，需 project。Claude Code CLI、MiniMax 仅本机单次文本。ACP 仅本机一轮。限制查 pigeon_agents。',
     inputSchema: {
       type: 'object',
       required: ['title', 'message'],
       properties: {
-        agent: { type: 'string', enum: ['codex', 'dsh', 'antigravity'], description: '交给谁（默认 codex）' },
+        agent: { type: 'string', enum: ['codex', 'claude', 'dsh', 'antigravity', 'minimax', ...ACP_IDS], description: '交给谁（默认 codex）' },
         loft: { type: 'string', description: '哪台设备：id 或名字（默认 local，这台电脑）' },
         title: { type: 'string', description: '新对话的标题，十几个字' },
-        message: { type: 'string', description: '任务正文，对方看不到你们的对话，要写全' },
+        message: { type: 'string', description: '写全任务、交付语言和结果要求' },
         cwd: { type: 'string', description: '本机新开对话的工作目录（通常是当前项目目录）' },
         project: { type: 'string', description: '别的电脑上新开对话的项目：id、名字或路径' },
-        model: { type: 'string', description: '可选：模型（pigeon_models 列出能用的）' },
-        effort: { type: 'string', description: '可选：思考强度 low / medium / high / xhigh / max / ultra' },
+        model: { type: 'string', description: '模型，Claude Code、DSH 和 ACP 不支持' },
+        effort: { type: 'string', description: '思考强度，仅 Codex、Antigravity' },
         sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: '只对 dsh：read-only 只读（复审用）' },
-        reason: { type: 'string', description: '一句话：为什么交给它（用户在 Pigeon 里看得到）' },
+        reason: { type: 'string', description: '给用户看的一句理由' },
         wait: { type: 'boolean', description: '等到回信再返回（默认 false，之后用 pigeon_wait）' },
         timeout_min: { type: 'number', description: 'wait=true 时最多等几分钟' },
-        reply_to: { type: 'string', description: '可选：接着哪张纸条（b-…）' },
+        parent_id: { type: 'string', description: '子任务填上游 b-… 或 pg-…，与 reply_to 互斥' },
+        reply_to: { type: 'string', description: '回信链上一张 b-…' },
       },
     },
   },
   {
     name: 'pigeon_send',
-    description: '给一个已有的对话发一条消息（本机的 Codex、DeepSeek Harness、Antigravity 对话，或别的电脑上的 Codex 对话，写成 <对话>@<设备>）。对方在忙时等它这一轮做完再送进去。返回纸条编号，用 pigeon_wait 等回信。',
+    description: '续聊仅本机 Codex、DSH、Antigravity 或远程 Codex。忙时排队，返回 band。',
     inputSchema: {
       type: 'object',
       required: ['to', 'message'],
       properties: {
-        to: { type: 'string', description: '对话 id 或标题（pigeon_lofts 里找）；别的电脑上的写成 <对话>@<设备名或 id>' },
+        to: { type: 'string', description: '对话 id、标题或任务编号，远程用 <对话>@<设备>' },
         message: { type: 'string', description: '完整的消息正文，自成一体' },
         reason: { type: 'string', description: '一句话：为什么交给它' },
         wait: { type: 'boolean', description: '等到回信再返回（默认 false）' },
         timeout_min: { type: 'number', description: 'wait=true 时最多等几分钟' },
-        reply_to: { type: 'string', description: '可选：接着哪张纸条（b-…）' },
+        parent_id: { type: 'string', description: '子任务填上游 b-… 或 pg-…，与 reply_to 互斥' },
+        reply_to: { type: 'string', description: '回信链上一张 b-…' },
         cwd: { type: 'string', description: '可选：你现在的工作目录（Pigeon 按它把消息归到项目频道）' },
       },
     },
   },
   {
     name: 'pigeon_wait',
-    description: '等一张纸条（b-…）收到回信，或者等到超时；返回状态和完整回信。支持进度通知：等的时候会报现在是排队、在做还是已送达。',
+    description: '等 b-…，支持进度通知。核对 state 和回信 answer，ok 不代表完成。超时勿重发。',
     inputSchema: {
       type: 'object',
       required: ['band'],
@@ -262,18 +268,18 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_read',
-    description: '不等，直接读一张纸条（b-…）现在的状态、发出去的正文和回信。',
+    description: '按 b-… 或 pg-… 读状态和结果，不重发。',
     inputSchema: {
       type: 'object',
       required: ['band'],
       properties: {
-        band: { type: 'string', description: '纸条编号，形如 b-3f9a02c1d7' },
+        band: { type: 'string', description: '任务编号，形如 b-3f9a02c1d7 或 pg-…' },
       },
     },
   },
   {
     name: 'pigeon_conversation',
-    description: '读别家 agent 的一个对话（这台电脑上的 Codex、Claude Code、DeepSeek Harness）：最近几条用户说的话和它的回答，不含工具调用和命令输出，疑似密钥已打码。要用户在 Pigeon 里允许你读；每次读都会记下来给用户看。',
+    description: '需授权，读取会留记录。仅本机 Codex、Claude Code、DSH 的近期问答，疑似密钥打码，不含工具输出。',
     inputSchema: {
       type: 'object',
       required: ['id'],
@@ -286,7 +292,7 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_log',
-    description: '最近的派活记录：谁交给谁、现在什么状态（排队、在做、已回信、没回音、被拦下）。想知道别的 agent 在干什么时看它。',
+    description: '查近期派活记录、双方和状态。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -296,7 +302,7 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_models',
-    description: '这台电脑上 Codex 和 Antigravity 能用的模型和思考强度，给 pigeon_new 的 model、effort 用。',
+    description: '本机 Codex 和 Antigravity 的模型与思考强度。',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
@@ -308,7 +314,7 @@ export const PROMPTS = [
     description: '按分派规则选一个 agent，用 Pigeon 把活派出去、等回信、把结果告诉你',
     arguments: [
       { name: 'task', description: '要交出去的活', required: true },
-      { name: 'agent', description: '交给谁（可选，不写就按规则选）：codex、dsh、antigravity', required: false },
+      { name: 'agent', description: '交给谁（可选，不写就按规则选）：codex、dsh、antigravity、minimax（仅文本）、cursor、gemini、copilot、opencode（后四者为本机 ACP）', required: false },
     ],
   },
   {
@@ -327,8 +333,8 @@ export const PROMPTS = [
 function promptMessages(name, a = {}) {
   const t = s => [{ role: 'user', content: { type: 'text', text: s } }];
   if (name === 'delegate') {
-    const who = a.agent ? `交给 ${a.agent}` : '交给合适的 agent（先用 pigeon_rules 带上这件事看分派规则，再用 pigeon_agents 看谁能接活）';
-    return t(`用 Pigeon 把下面这件事${who}：\n\n${a.task || ''}\n\n用 pigeon_new 新开对话派出去，消息写全背景和要带回的结果，reason 写一句为什么交给它；然后用 pigeon_wait 等回信，把结果整理好告诉我。要是 Pigeon 说要等我放行，就告诉我去 Pigeon 里放行。`);
+    const who = a.agent ? `交给 ${a.agent}` : '交给合适的 agent（先用 pigeon_rules 匹配任务，按需用 pigeon_agents 查接收方）';
+    return t(`用 Pigeon 把下面这件事${who}：\n\n${a.task || ''}\n\n用 pigeon_new 新开对话派出去，只写必要背景、范围、交付语言和验收方式，原文转达时照录。reason 写一句理由。用 pigeon_wait 等回信，核实后告诉我。要是 Pigeon 说要等我放行，就告诉我去 Pigeon 里放行。`);
   }
   if (name === 'status') return t('用 pigeon_log 看最近派出去的活，用 pigeon_lofts 看各台设备上的对话。简要告诉我：谁在做什么、做到哪了、哪些已经回信、哪些没回音或在等我放行。');
   if (name === 'rules') return t(`用 pigeon_rules 拿这句话对一下分派规则：\n\n${a.text || ''}\n\n告诉我该自己做还是交给谁，为什么。`);
@@ -344,6 +350,7 @@ function toolText(obj, isError = false) {
 
 // client、place：配置里写的 --client、--place；probe：Pigeon 自己“试一下”时，不记握手；notify：往客户端发通知（进度、资源变了）
 export function createMcpHandler({ client = '', place = '', probe = false, cliRunner = runPigeonCli, notify = () => {}, watchIntervalMs = 2000 } = {}) {
+  let connection = '', identified = false;
   let activeClient = normalizeAgentName(client) || normalizeAgentName(process.env.PIGEON_FROM_AGENT) || '';
   const who = { agent: activeClient, place: String(place || ''), from: activeClient ? 'config' : '', clientName: '', clientVersion: '' };
   const subs = new Set();
@@ -379,37 +386,23 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
   };
   const settingsRaw = async () => (await loadSettings()).raw || {};
 
-  async function rulesData(prompt = '') {
-    const { raw } = await loadSettings();
+  async function rulesData(prompt = '', full = false) {
+    const raw = await settingsRaw();
     const dfile = readDispatchFile();
-    const dset = raw.dispatch && typeof raw.dispatch === 'object' ? raw.dispatch : {};
-    const alive = Array.isArray(dfile.alive) ? dfile.alive : null;
-    const names = (raw.devices && raw.devices.names) || {};
-    const agyVia = raw.agents?.antigravity?.via || 'auto';
-    const agyCli = agyVia !== 'app' && !!agyCliBin();
-    const leads = leadsOf(raw, dfile);
-    const selfKey = who.agent && isLeadOf(raw, dfile, who) ? `${who.agent}@local` : leadKeyOf(dfile.lead || raw.lead);
-    let hits = [];
-    if (prompt && dset.seeded) {
-      const seen = new Set();
-      // 交给指挥自己的规则是“自己做”，不点名
-      hits = ruleHits(dset.rules, prompt, { alive, self: selfKey })
-        .filter(h => !seen.has(h.r.to) && seen.add(h.r.to))
-        .slice(0, 2)
-        .map(h => ({
-          id: h.r.id,
-          when: h.r.when,
-          to: h.r.to,
-          mode: h.r.mode || 'suggest',
-          hint: hitLine(h, { names, text: prompt, agyCli }),
-        }));
-    }
+    const self = isLeadOf(raw, who) ? `${who.agent}@local` : '';
+    const blocked = permission(raw, who) === 'no';
+    const hits = prompt ? matchingRules(raw, dfile, prompt, self).map(h => ({
+      id: h.r.id, when: h.r.when, to: h.r.to, mode: h.r.mode || 'suggest',
+      hint: blocked ? '当前接入禁止外派。' : hitLine(h, { raw, text: prompt, mcp: true }),
+    })) : [];
+    if (prompt && !full) return { hits };
+    const leads = leadsFromSettings(raw);
     return {
       leads,
       lead: leads.length ? { kind: 'agent', agent: leads[0].agent, loft: leads[0].loft } : { kind: 'you' },
-      alive: alive || [],
+      alive: Array.isArray(dfile.alive) ? dfile.alive : [],
       promptText: promptTextFor(dfile, who.agent),
-      rules: Array.isArray(dset.rules) ? dset.rules : [],
+      rules: Array.isArray(raw.dispatch?.rules) ? raw.dispatch.rules : [],
       hits,
     };
   }
@@ -449,7 +442,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
 
   async function sendRefused() {
     const raw = await settingsRaw();
-    if (!who.agent || isLeadOf(raw, readDispatchFile(), who) || prefsOf(raw, who.agent).send !== 'no') return null;
+    if (permission(raw, who) !== 'no') return null;
     return toolText({ ok: false, error: `用户设置了 ${agentLabel(who.agent, raw)} 不能往外派活。要改的话，请用户在 Pigeon 的“接入”页里改它的“能不能派活”。` }, true);
   }
 
@@ -471,14 +464,15 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
   async function callTool(name, args = {}, signal, progressToken) {
     const run = async (a, o = {}) => {
       if (signal && signal.aborted) throw new Error('已取消');
-      return cliRunner(a, { place: who.place, source: who.from || 'unknown', ...o, signal });
+      return cliRunner(a, { place: who.place, source: who.from || 'unknown', checkClient: identified ? connection : '', ...o, signal });
     };
     switch (name) {
       case 'pigeon_whoami': {
-        const raw = await settingsRaw(), dfile = readDispatchFile(), p = prefsOf(raw, who.agent);
-        const leads = leadsOf(raw, dfile);
-        const isLead = isLeadOf(raw, dfile, who);
+        const raw = await settingsRaw(), p = prefsOf(raw, who.agent);
+        const leads = leadsFromSettings(raw);
+        const isLead = isLeadOf(raw, who);
         const trusted = who.from === 'config' && !!who.agent;
+        identified = Boolean(connection && trusted && isLead && !probe);
         const client = who.clientName ? `${who.clientName} ${who.clientVersion}`.trim() : '';
         return toolText({
           you: who.agent
@@ -487,31 +481,51 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
           leads: leads.map(l => ({ agent: l.agent, name: agentLabel(l.agent, raw), loft: l.loft || 'local', ...(l.place ? { place: l.place } : {}) })),
           lead: leads.length ? { kind: 'agent', agent: leads[0].agent, name: agentLabel(leads[0].agent, raw), loft: leads[0].loft || 'local' } : { kind: 'you', name: 'Pigeon' },
           youAreLead: isLead,
-          dispatch: !trusted ? 'ask' : isLead ? 'direct' : p.send === 'no' ? 'no' : p.send === 'yes' ? 'direct' : 'ask',
-          dispatchMeans: { direct: '直接派出去（往别的电脑发照样先问用户）', ask: '先排在 Pigeon 里，等用户放行', no: '用户不让你往外派活' },
-          readConversations: trusted && p.read === 'masked',
+          dispatch: permission(raw, who),
+          dispatchMeans: { direct: '可直接派活，跨设备和规则确认按设置执行', ask: '先排在 Pigeon 里，等用户放行', no: '用户不让你往外派活' },
+          readConversations: trusted && !disabledAgent(raw, who.agent) && p.read === 'masked',
         });
       }
 
+      case 'pigeon_verify': {
+        if (!identified || !connection || probe || !isLeadOf(await settingsRaw(), who))
+          return toolText({ ok: false, error: '请从已配置的本机指挥调用 pigeon_whoami 核对身份。入口自测不能派验证任务。' }, true);
+        if (typeof args.agent !== 'string' || !args.agent) return toolText({ ok: false, error: '请选择接收方。' }, true);
+        const r = await run(['verify', '--agent=' + args.agent, '--json'], { client: activeClient, timeoutMs: 180000 });
+        const result = cliJson(r.stdout) || { ok: false, error: '没有收到派活结果。请先检查频道记录，避免重复发送。' };
+        return toolText(result.ok ? { ...result, next: '在此连接用 pigeon_wait 取回回信，确认 verification.matched 为 true。' } : result, !result.ok);
+      }
+
       case 'pigeon_agents': {
-        const raw = await settingsRaw(), dfile = readDispatchFile(), A = raw.agents || {};
-        const alive = new Set((Array.isArray(dfile.alive) ? dfile.alive : []).map(k => normalizeAgentName(String(k).split('@')[0])));
-        const PICK = { codex: 'codex', deepseek: 'dsh', antigravity: 'antigravity' };
-        const fams = CATALOG.filter(f => A[f.id]?.added).map(f => ({
-          id: f.id, name: f.name,
-          canTakeWork: f.receive !== 'none',
-          how: PICK[f.id] ? `pigeon_new 的 agent=${PICK[f.id]}，或 pigeon_send 给它已有的对话` : '还不能把活送进它，它只能当指挥往外派',
-          available: f.receive === 'none' ? null : alive.size ? alive.has(f.id) : null,
-          isLead: isLeadOf(raw, dfile, f.id),
-          isYou: f.id === who.agent,
-        }));
-        const custom = Object.entries(A).filter(([id, v]) => isCustomId(id) && v?.added).map(([id, v]) => ({ id, name: v.name || id, canTakeWork: false, how: '还不能把活送进它', isLead: isLeadOf(raw, dfile, id), isYou: id === who.agent }));
-        return toolText({ agents: [...fams, ...custom], note: '能接活的用 pigeon_new 派；已有的对话用 pigeon_lofts 找，再用 pigeon_send 发。' });
+        const raw = await settingsRaw(), A = raw.agents || {};
+        const id = canonId(args.agent);
+        if (args.agent != null && (!id || !A[id]?.added)) return toolText({ ok: false, error: '未接入该 agent。' }, true);
+        const { alive } = readDispatchFile();
+        const leads = leadsFromSettings(raw);
+        const claudeCode = (!id || id === 'claude') && A.claude?.added && !disabledAgent(raw, 'claude')
+          ? await claudeCodeStatus(raw) : null;
+        const agents = Object.keys(A).filter(k => A[k]?.added && (!id || id === k) && (familyOf(k) || isCustomId(k))).map(k => {
+          const type = familyOf(k)?.receive || 'none';
+          const acp = acpStatus(raw, k);
+          const cli = k === 'claude' ? claudeCode : null;
+          const canTakeWork = k === 'claude' ? !!cli && !claudeCodeError(cli) : acp ? acp.enabled : type !== 'none';
+          const available = type === 'none' ? null : disabledAgent(raw, k) ? false
+            : cli ? canTakeWork : acp ? acp.enabled && acp.available : type === 'text' ? !!mmxBin()
+            : Array.isArray(alive) ? alive.includes(k + '@local') : null;
+          const how = cli && !canTakeWork ? claudeCodeError(cli) : !canTakeWork ? (acp ? '未启用 ACP 接活' : '不能接活')
+            : 'agent=' + receiverId(k) + (acp ? '，本机 ACP 单轮' : cli || type === 'text' ? '，本机单次文本' : '，可续聊');
+          return {
+            id: k, name: agentLabel(k, raw), ...(acp && { acp }), ...(id && cli && { claudeCode:cli }), canTakeWork, how, available,
+            isLead: leads.some(l => l.agent === k && l.loft === 'local'), isYou: k === who.agent,
+            ...(id && canTakeWork && { handoff: handoff(k, raw, args.deliverable) }),
+          };
+        });
+        return toolText(JSON.stringify({ agents, note: '本机 available 为 null 表示未确认。跨设备查 pigeon_lofts。' }));
       }
 
       case 'pigeon_conversation': {
         const raw = await settingsRaw(), p = prefsOf(raw, who.agent);
-        if (!who.agent || who.from !== 'config' || p.read !== 'masked') {
+        if (!who.agent || who.from !== 'config' || disabledAgent(raw, who.agent) || p.read !== 'masked') {
           return toolText({ ok: false, error: `用户没允许${who.agent ? ' ' + agentLabel(who.agent, raw) + ' ' : '认不出的客户端'}读别家 agent 的对话。要读的话，请用户在 Pigeon 的“接入”页里打开它的“能读别家的对话”。` }, true);
         }
         let id = String(args.id || '').trim();
@@ -531,7 +545,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
       }
 
       case 'pigeon_rules':
-        return toolText(await rulesData(typeof args.prompt === 'string' ? args.prompt : ''));
+        return toolText(JSON.stringify(await rulesData(typeof args.prompt === 'string' ? args.prompt : '', args.full === true)));
 
       case 'pigeon_lofts': {
         const res = await loftsData({ refresh: !!args.refresh, limit: args.limit, signal });
@@ -547,6 +561,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         const cliArgs = ['send', `--to=${to}`, '--stdin', '--json'];
         if (typeof args.reason === 'string' && args.reason.trim()) cliArgs.push(`--reason=${args.reason.trim()}`);
         if (typeof args.reply_to === 'string' && args.reply_to.trim()) cliArgs.push(`--reply-to=${args.reply_to.trim()}`);
+        if (typeof args.parent_id === 'string' && args.parent_id.trim()) cliArgs.push(`--parent-id=${args.parent_id.trim()}`);
         const timeoutMs = args.wait ? Math.max(60000, ((Number(args.timeout_min) || 10) + 4) * 60000) : 180000;
         const r = await run(cliArgs, { stdinText: message, client: activeClient, cwd: typeof args.cwd === 'string' ? args.cwd : '', timeoutMs });
         const res = cliJson(r.stdout) || { ok: false, error: r.stderr.trim() || r.stdout.trim() || `发送失败（退出码 ${r.code}）` };
@@ -577,6 +592,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         if (typeof args.sandbox === 'string' && args.sandbox.trim()) cliArgs.push(`--sandbox=${args.sandbox.trim()}`);
         if (typeof args.reason === 'string' && args.reason.trim()) cliArgs.push(`--reason=${args.reason.trim()}`);
         if (typeof args.reply_to === 'string' && args.reply_to.trim()) cliArgs.push(`--reply-to=${args.reply_to.trim()}`);
+        if (typeof args.parent_id === 'string' && args.parent_id.trim()) cliArgs.push(`--parent-id=${args.parent_id.trim()}`);
         const timeoutMs = args.wait ? Math.max(60000, ((Number(args.timeout_min) || 10) + 4) * 60000) : 180000;
         const r = await run(cliArgs, { stdinText: message, client: activeClient, cwd: typeof args.cwd === 'string' ? args.cwd : '', timeoutMs });
         const res = cliJson(r.stdout) || { ok: false, error: r.stderr.trim() || r.stdout.trim() || `新开对话失败（退出码 ${r.code}）` };
@@ -605,7 +621,14 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
 
       case 'pigeon_read': {
         const band = String(args.band || '').trim();
-        if (!isBand(band)) return toolText({ ok: false, error: 'band 格式不对（形如 b-3f9a02c1d7）' }, true);
+        if (isRunId(band)) {
+          const raw = await settingsRaw();
+          const run = who.from === 'config' && !disabledAgent(raw, who.agent) && !probe && readRun(band);
+          if (!run || !(isLeadOf(raw, who) || run.from?.agent === who.agent))
+            return toolText({ ok: false, error: '没有这件任务，或当前客户端无权读取。' }, true);
+          return toolText(run);
+        }
+        if (!isBand(band)) return toolText({ ok: false, error: '请输入 b-… 或 pg-… 任务编号。' }, true);
         const rr = await run(['read', band, '--json'], { client: activeClient, timeoutMs: 30000 });
         const res = cliJson(rr.stdout) || { ok: false, band, error: rr.stderr.trim() || rr.stdout.trim() || '读取失败' };
         return toolText(res, !res.ok);
@@ -615,6 +638,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         const n = Math.max(1, Math.min(100, Number(args.limit) || 20));
         const notes = recent(n).map(x => ({
           band: x.band,
+          chain: x.chain, parent_id: x.parent_id, reply_to: x.reply_to, retry_of: x.retry_of,
           state: x.state,
           stateLabel: STATE_ZH[x.state] || x.state,
           kind: x.kind,
@@ -656,6 +680,8 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
     switch (req.method) {
       case 'initialize': {
         const params = req.params && typeof req.params === 'object' ? req.params : {};
+        connection = probe ? '' : randomUUID();
+        identified = false;
         who.clientName = String(params.clientInfo?.name || '').slice(0, 80);
         who.clientVersion = String(params.clientInfo?.version || '').slice(0, 40);
         if (!activeClient) {

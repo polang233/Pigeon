@@ -1,21 +1,27 @@
 import Foundation
 
-/// 用量统计：读 Claude Code 和 Codex 自己写的对话记录（hook 里带 transcript_path），按天、按 agent 累计 token。
+/// 用量统计：读本机对话记录，按天、按 agent 累计 token。
 ///
 /// - Claude：每条 assistant 消息带 `message.usage` 和 `message.model`；同一条消息拆成几行时 usage 重复，按 message.id 去重。
 /// - Codex：`token_count` 事件给的是会话累计值，取相邻两次的差额；`turn_context` 里有模型名。
+/// - Gemini CLI：没有依赖 hook，按消息 id 去重，详见 GeminiUsage。
+/// - Antigravity CLI：只认本机任务记录里的新回执，按 band 去重，只报总数。
 /// - 每个文件记住读到哪里，只读新增的部分；状态存在 usage.json，重开应用不会重复计。
 /// 所有方法只在自己的 queue 上调用。
 final class Usage: @unchecked Sendable {
     struct Tally: Codable, Equatable, Sendable {
         var input = 0, output = 0, cacheRead = 0, cacheWrite = 0, messages = 0
+        var totalTokens: Int? // 仅有总量时，不把未知分项编码成 0
+
         static func + (a: Tally, b: Tally) -> Tally {
             Tally(input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead,
-                  cacheWrite: a.cacheWrite + b.cacheWrite, messages: a.messages + b.messages)
+                  cacheWrite: a.cacheWrite + b.cacheWrite, messages: a.messages + b.messages,
+                  totalTokens: (a.totalTokens ?? b.totalTokens) == nil ? nil : (a.totalTokens ?? 0) + (b.totalTokens ?? 0))
         }
         static func - (a: Tally, b: Tally) -> Tally {
             Tally(input: a.input - b.input, output: a.output - b.output, cacheRead: a.cacheRead - b.cacheRead,
-                  cacheWrite: a.cacheWrite - b.cacheWrite, messages: a.messages - b.messages)
+                  cacheWrite: a.cacheWrite - b.cacheWrite, messages: a.messages - b.messages,
+                  totalTokens: (a.totalTokens ?? b.totalTokens) == nil ? nil : (a.totalTokens ?? 0) - (b.totalTokens ?? 0))
         }
     }
     private struct FileState: Codable {
@@ -30,13 +36,15 @@ final class Usage: @unchecked Sendable {
         var days: [String: [String: Tally]] = [:]   // 日期 → agent → 量
         var models: [String: String] = [:]          // agent → 最近用的模型
         var files: [String: FileState] = [:]
+        var gemini: GeminiUsage?                     // 兼容旧的 usage.json
+        var agyBands: [String: String]?              // band → 结束日期，与日统计一起原子保存
     }
 
     /// 发给网页的摘要
     struct Summary: Encodable, Equatable {
         struct Agent: Encodable, Equatable {
             var model: String?
-            var today: Tally
+            var today: Tally?
             var week: Tally
         }
         var agents: [String: Agent]
@@ -47,7 +55,12 @@ final class Usage: @unchecked Sendable {
     private var book = Book()
     private var lastScan: [String: Date] = [:]
     private var dirty = false
-    private let file = Paths.settingsFile.deletingLastPathComponent().appendingPathComponent("usage.json")
+    private let file: URL
+    private let home: URL
+    private let journal: (() -> URL)?
+    private var agy = AntigravityUsage()
+    var onNewReceipts: (@Sendable () -> Void)?
+    private var lastGeminiScan = Date.distantPast
     private static let dayFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -61,7 +74,11 @@ final class Usage: @unchecked Sendable {
         return f
     }()
 
-    init() {
+    init(file: URL = Paths.settingsFile.deletingLastPathComponent().appendingPathComponent("usage.json"),
+         home: URL = Paths.home, journal: (() -> URL)? = nil) {
+        self.file = file
+        self.home = home
+        self.journal = journal
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Book.self, from: data) {
             book = saved
         }
@@ -114,30 +131,72 @@ final class Usage: @unchecked Sendable {
 
     func summary() -> Summary {
         let now = Date()
+        refreshGemini(now: now)
+        refreshAntigravity()
         let today = Self.dayFormat.string(from: now)
         let weekDays = (0..<7).compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) }.map(Self.dayFormat.string)
         var agents: [String: Summary.Agent] = [:]
         let names = Set(book.days.values.flatMap(\.keys)).union(book.models.keys)
         for name in names {
             let week = weekDays.reduce(Tally()) { $0 + (book.days[$1]?[name] ?? Tally()) }
-            agents[name] = Summary.Agent(model: book.models[name], today: book.days[today]?[name] ?? Tally(), week: week)
+            if name == "antigravity" {
+                guard week.totalTokens != nil else { continue }
+                agents[name] = Summary.Agent(today: book.days[today]?[name], week: week)
+            } else {
+                agents[name] = Summary.Agent(model: book.models[name], today: book.days[today]?[name] ?? Tally(), week: week)
+            }
         }
         return Summary(agents: agents, day: today)
     }
 
     /// 写回磁盘；顺便清掉 30 天前的日期和很久没动的文件记录
     func saveIfNeeded() {
+        refreshGemini(now: Date())
+        refreshAntigravity()
         guard dirty else { return }
-        dirty = false
         let cutoff = Self.dayFormat.string(from: Date().addingTimeInterval(-30 * 86400))
         book.days = book.days.filter { $0.key >= cutoff }
+        book.agyBands = book.agyBands?.filter { $0.value >= cutoff }
         book.files = book.files.filter { Date().timeIntervalSince($0.value.seenAt) < 30 * 86400 }
         guard let data = try? JSONEncoder().encode(book) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        if (try? data.write(to: file, options: .atomic)) != nil { dirty = false }
     }
 
     // MARK: 解析
+
+    /// 首次读摘要和 Hub 已有的保存定时器共用节流。没有 CLI 记录时不创建目录或账目。
+    private func refreshGemini(now: Date) {
+        guard now.timeIntervalSince(lastGeminiScan) >= 60 else { return }
+        lastGeminiScan = now
+        let roots = GeminiUsage.roots(in: home)
+        guard !roots.isEmpty else { return }
+        if book.gemini == nil { book.gemini = GeminiUsage() }
+        guard let batch = book.gemini?.scan(roots: roots, now: now) else { return }
+        for (date, tally) in batch.entries {
+            record(tally, agent: "gemini", day: Self.dayFormat.string(from: date))
+        }
+        if let model = batch.model { book.models["gemini"] = model }
+        dirty = true
+        if !batch.entries.isEmpty { onNewReceipts?() }
+    }
+
+    /// hook 只提示有新回执，计数和身份都从任务记录读取。摘要和定时保存也能补收。
+    func refreshAntigravity() {
+        guard let journal else { return }
+        var changed = false
+        for receipt in agy.scan(journal()) where book.agyBands?[receipt.band] == nil {
+            let day = Self.dayFormat.string(from: receipt.ended)
+            if book.agyBands == nil { book.agyBands = [:] }
+            book.agyBands?[receipt.band] = day
+            record(Tally(messages: 1, totalTokens: receipt.total), agent: "antigravity", day: day)
+            changed = true
+        }
+        if changed {
+            dirty = true
+            onNewReceipts?()
+        }
+    }
 
     private func claudeLine(_ obj: [String: Any], day: String, agent: String, state: inout FileState) -> Bool {
         guard let msg = obj["message"] as? [String: Any], let usage = msg["usage"] as? [String: Any],
@@ -203,5 +262,34 @@ final class Usage: @unchecked Sendable {
             return url.path
         }
         return nil
+    }
+}
+
+// 放在扩展里，保留按分项构造 Tally 的初始化方法。
+extension Usage.Tally {
+    private enum CodingKeys: String, CodingKey { case input, output, cacheRead, cacheWrite, messages, totalTokens }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(messages, forKey: .messages)
+        if let totalTokens {
+            try c.encode(totalTokens, forKey: .totalTokens)
+        } else {
+            try c.encode(input, forKey: .input)
+            try c.encode(output, forKey: .output)
+            try c.encode(cacheRead, forKey: .cacheRead)
+            try c.encode(cacheWrite, forKey: .cacheWrite)
+        }
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        messages = try c.decode(Int.self, forKey: .messages)
+        totalTokens = try c.decodeIfPresent(Int.self, forKey: .totalTokens)
+        if totalTokens == nil {
+            input = try c.decode(Int.self, forKey: .input)
+            output = try c.decode(Int.self, forKey: .output)
+            cacheRead = try c.decode(Int.self, forKey: .cacheRead)
+            cacheWrite = try c.decode(Int.self, forKey: .cacheWrite)
+        }
     }
 }

@@ -89,7 +89,7 @@ test('ask：放行 → 先发 asking，再排队、进行中；请求体符合�
     assert.equal(a.to.session, T.remote);
     assert.equal(a.text, `把 ${SECRET} 发过去`);
     assert.equal(a.chars, a.text.length);
-    assert.equal(a.preview, a.text);
+    assert.equal(a.preview, '把 ‹npm token 已打码› 发过去');
     assert.deepEqual(a.files, ['a.js', 'b.js']);
     assert.equal(a.project, '');
     assert.equal(a.rule, '');
@@ -101,7 +101,8 @@ test('ask：放行 → 先发 asking，再排队、进行中；请求体符合�
     await until(() => e.journal().notes[0].state === 'home');
     const states = evs(app, band).map(x => x.state);
     assert.deepEqual(states.slice(0, 3), ['asking', 'queued', 'flying']);
-    assert.equal(evs(app, band)[0].preview, `把 ${SECRET} 发过去`);
+    assert.equal(evs(app, band)[0].preview, '把 ‹npm token 已打码› 发过去');
+    assert.equal(evs(app, band)[1].preview, a.text, '原样放行后才显示原文');
     assert.ok(!JSON.stringify(e.journal()).includes(SECRET), '日志里没有正文');
   } finally { await done(); }
 });
@@ -117,6 +118,100 @@ test('ask：打码放行 → 发出去的是打码后的文字', async () => {
     const band = e.journal().notes[0].band;
     const saved = fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.md'), 'utf8');
     assert.ok(!saved.includes(SECRET) && saved.includes('已打码'), '存下的是打码后的样子');
+    const order = JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
+    assert.equal(order.text, saved, '重发副本不得恢复未打码的原文');
+  } finally { await done(); }
+});
+
+const newRemote = (e, text, extra = []) => pigeonIn(['new', '--loft', 'DESKTOP-TEST01', '--project', 'Projects', '--stdin', ...extra], e.env, text);
+const orderOf = (e, band) => JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
+const titleOf = call => JSON.parse(call.argv[4].split('\n').find(line => line.startsWith('{"') && line.includes('"title":'))).title;
+
+// 截到 40 字后只剩密钥前半截，单查截断后的标题会漏掉。
+const prefix = '检查构建依赖'.repeat(4) + ' ';
+const fragment = SECRET.slice(0, 10);
+const safeTitle = prefix + '‹npm token 已打码›';
+
+for (const mode of ['mask', 'warn']) {
+  test(`远程 new：${mode} 不传标题，先打码再取首句，重发也不还原`, async () => {
+    const { e, app, done } = await remote({ appOpts: { ask: mode === 'mask' ? 'release' : 'release_masked' }, extra: { secrets: { mode } } });
+    try {
+      const r = await newRemote(e, prefix + SECRET + '。下一句');
+      assert.equal(r.code, 0, r.stdout + r.stderr);
+      const band = bandOf(r.stdout), order = orderOf(e, band);
+      assert.equal(titleOf(queues(e)[0]), safeTitle);
+      assert.equal(order.args.title, safeTitle);
+      assert.equal(order.text, safeTitle + '。下一句');
+      assert.equal(app.asks[0].preview, order.text);
+      assert.deepEqual(app.asks[0].secrets, mode === 'mask' ? [] : ['npm token']);
+      if (mode === 'mask') assert.equal(app.asks[0].to.title, safeTitle);
+      assert.equal(evs(app, band)[0].preview, order.text);
+      assert.ok(evs(app, band).every(n => n.to.title === safeTitle));
+      assert.ok(!JSON.stringify([r, queues(e), e.journal(), app.events, order]).includes(fragment));
+
+      writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'off' } });
+      const retry = await pigeon(['resend', band], e.env);
+      assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+      assert.equal(titleOf(queues(e)[1]), safeTitle);
+      assert.ok(!queues(e)[1].argv[4].includes(fragment));
+    } finally { await done(); }
+  });
+}
+
+test('远程 new：仅显式标题含密钥也提醒，打码放行用截断前的标题', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release_masked' } });
+  try {
+    const r = await newRemote(e, '普通正文', ['--title', prefix + SECRET]);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.deepEqual(app.asks[0].secrets, ['npm token']);
+    assert.equal(titleOf(queues(e)[0]), safeTitle);
+    assert.equal(orderOf(e, bandOf(r.stdout)).args.title, safeTitle);
+    assert.ok(!JSON.stringify([r, e.journal(), app.events]).includes(fragment));
+  } finally { await done(); }
+});
+
+test('远程 send：标题单独检查，打码后重发和事件使用同一标题', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release_masked' } });
+  try {
+    const r = await sendRemote(e, '普通正文', ['--title', SECRET]);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.deepEqual(app.asks[0].secrets, ['npm token']);
+    assert.equal(titleOf(queues(e)[0]), '‹npm token 已打码›');
+    assert.equal(orderOf(e, bandOf(r.stdout)).args.title, '‹npm token 已打码›');
+    assert.ok(!JSON.stringify([r, e.journal(), app.events]).includes(fragment));
+  } finally { await done(); }
+});
+
+test('远程 send：自动打码的会话名在关闭检查后重发也不会从缓存恢复', async () => {
+  const { e, app, done } = await remote({ post: { confirmRemote: false }, extra: { secrets: { mode: 'mask' } } });
+  try {
+    const lofts = structuredClone(REMOTE_LOFTS);
+    lofts.lofts[1].sessions[0].title = SECRET;
+    fs.writeFileSync(path.join(e.pigeonHome, 'lofts.json'), JSON.stringify(lofts));
+    const r = await pigeon(['send', '--to', T.remote + '@DESKTOP-TEST01', '普通正文'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'off' } });
+    const retry = await pigeon(['resend', bandOf(r.stdout)], e.env);
+    assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+    assert.deepEqual(queues(e).map(titleOf), ['‹npm token 已打码›', '‹npm token 已打码›']);
+    assert.ok(!JSON.stringify([r, retry, e.journal(), app.events]).includes(fragment));
+    assert.ok(e.journal().notes.every(n => !n.to.explicit_title));
+  } finally { await done(); }
+});
+
+test('远程 new：原样放行保留标题，重发改为自动打码仍能识别截断的密钥', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release' } });
+  try {
+    const r = await newRemote(e, '普通正文', ['--title', prefix + SECRET]);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const band = bandOf(r.stdout);
+    assert.equal(evs(app, band)[0].to.title, safeTitle);
+    assert.ok(titleOf(queues(e)[0]).includes(fragment));
+    assert.equal(evs(app, band)[1].to.title, titleOf(queues(e)[0]));
+    writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'mask' } });
+    const retry = await pigeon(['resend', band], e.env);
+    assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+    assert.equal(titleOf(queues(e)[1]), safeTitle);
   } finally { await done(); }
 });
 
@@ -442,13 +537,15 @@ test('--json：成功、被拦下、对方不存在、超过往返上限，都�
   } finally { await s.done(); }
 });
 
-test('--json：前置条件不满足（没设中继站）→ 退出码 3，reason 是 offline，没有编号', async () => {
+test('--json：没设中继站仍返回编号并记录没发出的原因，退出码 3', async () => {
   const { e, done } = await remote({ post: { relayThread: '' } });
   try {
     const r = await sendRemote(e, 'x', ['--json']);
     assert.equal(r.code, 3);
     const j = jsonOf(r);
-    assert.deepEqual(j, { ok: false, band: '', state: 'refused', reason: 'offline', error: j.error });
+    assert.match(j.band, /^b-[0-9a-f]{10}$/);
+    assert.deepEqual(j, { ok: false, band: j.band, state: 'refused', reason: 'offline', error: j.error });
+    assert.equal(e.journal().notes.find(n => n.band === j.band).reason, 'offline');
     assert.match(j.error, /relay use/);
   } finally { await done(); }
 });
@@ -563,6 +660,19 @@ test('why：应用回的不是 200 / 没有 kind → 还是 lead', async () => {
   } finally { await done(); }
 });
 
+test('应用返回命中规则要求确认时，指挥发给本机也要放行，包含 run', async () => {
+  const suggest = { rule: 'r6', suggested: 'codex@local', kind: 'rule', ask: true };
+  const { e, app, done } = await local({ appOpts: { ask: 'block', suggest }, extra: { leads: [{ agent: 'claude', loft: 'local' }] } });
+  try {
+    for (const args of [['send', '--to', T.local], ['new', '--agent', 'codex'], ['run']]) {
+      const r = await pigeon([...args, '--', '需要放行'], e.env);
+      assert.equal(r.code, 1, r.stdout + r.stderr);
+    }
+    assert.deepEqual(app.asks.map(a => a.rule), ['r6', 'r6', 'r6']);
+    assert.equal(e.calls().length, 0);
+  } finally { await done(); }
+});
+
 test('ask 里的 rule 来自 why.rule', async () => {
   const { e, app, done } = await remote({ appOpts: { ask: 'release', suggest: { rule: 'r7', suggested: `codex@${T.host}`, kind: 'rule', ask: true } } });
   try {
@@ -615,23 +725,25 @@ function hintEnv({ dispatch, settings } = {}) {
   const sf = path.join(root, 'settings.json');
   if (settings !== undefined) fs.writeFileSync(sf, JSON.stringify(settings));
   const env = { ...process.env, HOME: root, PIGEON_HOME: home, PIGEON_SETTINGS_FILE: sf };
-  return { root, run: prompt => spawnSync(process.execPath, [path.join(SCRIPTS, 'prompt-hint.mjs')], { input: JSON.stringify({ prompt }), env, encoding: 'utf8' }).stdout };
+  return { root, run: (prompt, ...args) => spawnSync(process.execPath, [path.join(SCRIPTS, 'prompt-hint.mjs'), ...args], { input: JSON.stringify({ prompt }), env, encoding: 'utf8' }).stdout };
 }
 const DISPATCH = { text: '分派规则：生图交给 codex@local。', updated: 1, lead: 'claude' };
 
-test('prompt-hint：指挥是 Claude Code（没写 lead 或写的就是 claude）→ 每轮追加分派规则', () => {
-  for (const settings of [undefined, {}, { lead: { kind: 'agent', agent: 'claude', loft: 'local' } }]) {
+test('prompt-hint：新旧指挥设置都只在显式查询时提供规则全文', () => {
+  for (const settings of [{ leads: [{ agent: 'claude', loft: 'local' }] }, { lead: { kind: 'agent', agent: 'claude', loft: 'local' } }]) {
     const h = hintEnv({ dispatch: DISPATCH, settings });
-    assert.equal(h.run('把这个函数改成 async'), '分派规则：生图交给 codex@local。\n');
-    // 关键词提示还在，规则排在后面
+    assert.equal(h.run('把这个函数改成 async'), '');
+    assert.equal(h.run('', '--rules'), DISPATCH.text + '\n');
     const out = h.run('帮我画一张登录页插图');
-    assert.match(out, /^Pigeon 提醒：[\s\S]*\n分派规则：生图交给 codex@local。\n$/);
+    assert.match(out, /pigeon:codex-delegation/);
+    assert.doesNotMatch(out, /分派规则/);
     fs.rmSync(h.root, { recursive: true, force: true });
   }
 });
 
 test('prompt-hint：指挥是别的 agent 或你自己 → 不追加；没有文件、空文字、坏文件 → 不追加也不报错', () => {
   const cases = [
+    [{ dispatch: DISPATCH, settings: {} }, ''],
     [{ dispatch: DISPATCH, settings: { lead: { kind: 'you' } } }, ''],
     [{ dispatch: DISPATCH, settings: { lead: { kind: 'agent', agent: 'codex' } } }, ''],
     [{ settings: {} }, ''],
@@ -642,14 +754,16 @@ test('prompt-hint：指挥是别的 agent 或你自己 → 不追加；没有文
   for (const [opts, want] of cases) {
     const h = hintEnv(opts);
     assert.equal(h.run('把这个函数改成 async'), want);
+    assert.equal(h.run('', '--rules'), want);
     fs.rmSync(h.root, { recursive: true, force: true });
   }
 });
 
-test('prompt-hint：1200 字的保护只管关键词提示，分派规则照写', () => {
-  const h = hintEnv({ dispatch: DISPATCH, settings: {} });
+test('prompt-hint：长日志不提示，规则仍可查询', () => {
+  const h = hintEnv({ dispatch: DISPATCH, settings: { leads: [{ agent: 'claude' }] } });
   try {
-    assert.equal(h.run('画一张图 ' + '长'.repeat(1300)), '分派规则：生图交给 codex@local。\n');
+    assert.equal(h.run('画一张图 ' + '长'.repeat(1300)), '');
+    assert.equal(h.run('', '--rules'), DISPATCH.text + '\n');
   } finally { fs.rmSync(h.root, { recursive: true, force: true }); }
 });
 
@@ -660,16 +774,16 @@ test('prompt-hint：加过默认规则后，这句话命中规则的关键词就
     { id: 'seed-review', when: '复审', kw: '复审 review', to: 'deepseek@local', on: true, mode: 'suggest' },
     { id: 'off', when: '关着的', kw: '插图', to: 'deepseek@local', on: false },
   ];
-  const h = hintEnv({ dispatch: { text: '', alive: ['codex@local', 'antigravity@local'] }, settings: { dispatch: { seeded: 1, rules } } });
+  const h = hintEnv({ dispatch: { text: '', alive: ['codex@local', 'antigravity@local'] }, settings: { leads: [{ agent: 'claude' }], dispatch: { seeded: 1, rules } } });
   try {
     let out = h.run('帮我画一张登录页插图');
-    assert.match(out, /像是「生图、改图」（分派规则第 1 条）。请交给本机的 Codex，除非用户在这句话里明确说了不要/);
+    assert.match(out, /生图、改图.*请交给本机的 Codex.*用户明确指示优先/);
     assert.match(out, /pigeon:codex-delegation/);
     assert.match(out, /不要自己写脚本逐像素画/);
     assert.doesNotMatch(out, /关着的/);
     assert.doesNotMatch(out, /生图优先交给 Codex/, '加过默认规则后不再走旧的生图开关');
     out = h.run('听一下这段音频有没有爆音');
-    assert.match(out, /建议交给本机的 Antigravity，由你判断要不要交/);
+    assert.match(out, /建议交给本机的 Antigravity，由你判断/);
     assert.match(out, /pigeon new --agent antigravity/);
     // 复审交给 DSH，但 DSH 不在 alive 里：不提
     assert.equal(h.run('帮我复审一下这个改动'), '');
@@ -685,10 +799,10 @@ test('prompt-hint：交给指挥自己（Claude Code）的规则是自己做，�
     { id: 'seed-create', when: '创作', kw: '创作 文案', to: 'antigravity@local', fb: 'claude@local', on: true, mode: 'suggest' },
   ];
   // alive 里写了 claude@local 也不点名它自己
-  const h = hintEnv({ dispatch: { text: '', alive: ['claude@local', 'antigravity@local'] }, settings: { dispatch: { seeded: 2, rules } } });
+  const h = hintEnv({ dispatch: { text: '', alive: ['claude@local', 'antigravity@local'] }, settings: { leads: [{ agent: 'claude' }], dispatch: { seeded: 2, rules } } });
   try {
     assert.equal(h.run('帮我规划一下下周的活'), '');
-    assert.match(h.run('规划一下，再写一段宣传文案'), /像是「创作」（分派规则第 2 条）。建议交给本机的 Antigravity/);
+    assert.match(h.run('规划一下，再写一段宣传文案'), /创作.*建议交给本机的 Antigravity/);
   } finally { fs.rmSync(h.root, { recursive: true, force: true }); }
 });
 
@@ -696,7 +810,7 @@ test('ruleHits：self 是当前指挥，交给它的规则不算命中；leadKey
   const { ruleHits, leadKeyOf } = await import('../scripts/lib/hint.mjs');
   const rules = [{ id: 'a', kw: '规划', to: 'codex@local' }, { id: 'b', kw: '规划', to: 'deepseek@local' }];
   assert.deepEqual(ruleHits(rules, '规划', { self: 'codex@local' }).map(h => h.r.id), ['b']);
-  assert.equal(leadKeyOf(undefined), 'claude@local');
+  assert.equal(leadKeyOf(undefined), '');
   assert.equal(leadKeyOf({ kind: 'agent', agent: 'codex', loft: 'local' }), 'codex@local');
   assert.equal(leadKeyOf({ kind: 'you' }), '');
 });

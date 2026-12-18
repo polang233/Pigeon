@@ -101,7 +101,7 @@ enum LightMask {
 /// 环绕的光。铺在黑色形状后面，比形状四周各大 `pad`
 struct LightRing: NSViewRepresentable {
     /// 光往形状外面漫出多少
-    static let pad: CGFloat = 14
+    nonisolated static let pad: CGFloat = 14
 
     var style: NotchLight
     var shape: NotchShape

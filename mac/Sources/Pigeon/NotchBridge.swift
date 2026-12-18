@@ -41,7 +41,11 @@ final class NotchBridge {
     // MARK: 数据进来
 
     func update(snapshot s: Watch.Snapshot) { snapshot = s; scheduleRebuild() }
-    func update(agents a: Agents) { agents = a; scheduleRebuild() }
+    func update(agents a: Agents) {
+        agents = a
+        settings = Settings.object()
+        scheduleRebuild()
+    }
 
     /// `GET /api/lofts` 那份 JSON
     func update(lofts data: Data) {
@@ -83,11 +87,11 @@ final class NotchBridge {
     }
 
     /// 设置里的写法 → 刘海的外观；不认识的写法用默认
-    static func appearance(_ raw: (light: String, lightWhen: String, ears: String, shape: String), bars: Any? = nil) -> NotchAppearance {
+    static func appearance(_ raw: Settings.NotchLook, bars: Any? = nil) -> NotchAppearance {
         let d = NotchAppearance.standard
         return NotchAppearance(light: NotchLight(rawValue: raw.light) ?? d.light, lightWhen: NotchLightWhen(rawValue: raw.lightWhen) ?? d.lightWhen,
                                ears: NotchEars(rawValue: raw.ears) ?? d.ears, form: NotchForm(rawValue: raw.shape) ?? d.form,
-                               bars: NotchBar.list(from: bars))
+                               expandedWidth: NotchExpandedWidth(rawValue: raw.expandedWidth) ?? d.expandedWidth, bars: NotchBar.list(from: bars))
     }
 
     /// 网页让刘海打开某个状态（`POST /api/notch` 的请求体）
@@ -121,7 +125,8 @@ final class NotchBridge {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.rebuildPending = false
-            self.notch.update(self.build())
+            self.notch.update(Self.build(settings: self.settings, lofts: self.lofts, queue: self.queue, snapshot: self.snapshot,
+                                         agents: self.agents, codexModels: self.codexModels, readBands: self.readBands))
         }
     }
 
@@ -145,11 +150,9 @@ final class NotchBridge {
     }
 
     private func jump(_ target: Endpoint) {
-        // Claude Code 没有“打开某个对话”的地址，切到它所在的应用
-        if target.agent == .claude {
-            Notifier.focusClaude(fallback: { [showWindow] in showWindow("") })
-            return
-        }
+        guard target.agent.supportsSessions else { return }
+        // Claude Code 没有对话链接，不能用桌面聊天代替。
+        guard target.agent != .claude else { return }
         var body: [String: Any] = ["loft": target.device, "agent": target.agent.rawValue, "session": target.session]
         if target.agent == .antigravity, let meta = sessionMeta["\(target.device)|\(target.session)"], meta.via == "cli" {
             body["via"] = "cli"
@@ -159,6 +162,11 @@ final class NotchBridge {
     }
 
     private func send(_ request: SendRequest) async -> SendOutcome {
+        // 派活面板打开后，插件可能已经移除了原来选中的对象。
+        guard request.to.agent != .claude, Hub.receivers.contains(request.to.agent.rawValue),
+              Dispatch.Roster(Settings.object()).canReceiveKey(request.to.description) else {
+            return .failed(tr("compose.notConnected", ["name": request.to.agent.displayName]))
+        }
         var body: [String: Any] = [
             "to": ["loft": request.to.device, "agent": request.to.agent.rawValue, "session": request.session],
             "text": request.text, "model": request.model, "effort": request.effort?.rawValue ?? "",
@@ -178,11 +186,12 @@ final class NotchBridge {
 
     private func suggest(_ text: String) async -> TargetKey? {
         let hub = self.hub
-        let payload = Self.data(["text": text])
+        let payload = Self.data(["text": text, "from": "you"])
         let out: Data = await withCheckedContinuation { c in hub.suggest(payload) { c.resume(returning: $0) } }
         let reply = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] ?? [:]
         guard let key = TargetKey(reply["suggested"] as? String ?? ""),
-              [.codex, .deepseek, .antigravity].contains(key.agent) else { return nil }
+              key.agent != .claude, Hub.receivers.contains(key.agent.rawValue),
+              Dispatch.Roster(settings).canReceiveKey(key.description) else { return nil }
         return key
     }
 
@@ -199,20 +208,43 @@ final class NotchBridge {
 
     // MARK: 拼成刘海要的样子
 
-    private func build() -> NotchModel {
+    static func build(settings: [String: Any], lofts: [[String: Any]], queue: [[String: Any]], snapshot: Watch.Snapshot,
+                      agents: Agents?, codexModels: [Settings.CodexModel], readBands: Set<String>) -> NotchModel {
         let devices = settings["devices"] as? [String: Any] ?? [:]
+        let roster = Dispatch.Roster(settings)
         let hidden = Set(devices["hidden"] as? [String] ?? [])
         let off = devices["off"] as? [String: [String]] ?? [:]
         let defaults = devices["models"] as? [String: [String: Any]] ?? [:]
         let post = settings["post"] as? [String: Any] ?? [:]
         let shown = lofts.filter { !hidden.contains($0["id"] as? String ?? "") }
 
+        func deviceName(_ id: String, fallback: String = "") -> String {
+            let names = devices["names"] as? [String: String] ?? [:]
+            if let n = names[id], !n.isEmpty { return n }
+            if id == "local" { return tr("device.here") }
+            let loft = lofts.first { $0["id"] as? String == id }
+            return Self.text(loft?["name"]) ?? (fallback.isEmpty ? tr("device.other") : fallback)
+        }
+
+        // 审批、在途任务和回信都保留原始身份，接入清单只限制新派活。
+        func endpoint(_ p: Watch.Party) -> Endpoint {
+            let kind = AgentKind(rawValue: p.agent)
+            var title = p.title
+            if title.isEmpty, !p.session.isEmpty {
+                let list = lofts.first { $0["id"] as? String == p.loft }?["sessions"] as? [[String: Any]] ?? []
+                title = Self.text(list.first { $0["id"] as? String == p.session && $0["agent"] as? String == p.agent }?["title"]) ?? ""
+            }
+            return Endpoint(agent: kind ?? .unknown, device: p.loft, deviceName: deviceName(p.loft, fallback: p.loftName),
+                            isLocal: !p.isRemote, session: p.session, sessionTitle: title, otherAgentID: kind == nil ? p.agent : nil)
+        }
+
         // 对话
         var sessions: [SessionInfo] = []
         for loft in shown {
             let id = loft["id"] as? String ?? ""
             for s in loft["sessions"] as? [[String: Any]] ?? [] where s["relay"] as? Bool != true {
-                guard let agent = AgentKind(rawValue: s["agent"] as? String ?? ""), let sid = s["id"] as? String else { continue }
+                guard let agent = AgentKind(rawValue: s["agent"] as? String ?? ""), agent.supportsSessions,
+                      let sid = s["id"] as? String else { continue }
                 sessions.append(SessionInfo(id: sid, agent: agent, device: id, deviceName: deviceName(id), isLocal: id == "local",
                                             title: Self.text(s["title"]) ?? tr("common.untitledSession"),
                                             state: RunState(rawValue: s["state"] as? String ?? "") ?? .idle,
@@ -220,15 +252,22 @@ final class NotchBridge {
             }
         }
 
+        // ACP 只接新任务，单独列进派活面板。Cursor 应用在不在、开没开都不能代替 cursor-agent。
+        let acp = ACPAgent.allCases.compactMap { item -> ComposeAgent? in
+            let id = item.rawValue
+            guard agents?.acpAvailable.contains(id) == true, roster.canReceive(id),
+                  let kind = AgentKind(rawValue: id) else { return nil }
+            return ComposeAgent(agent: kind, viaACP: true)
+        }
+
         // 本机接着哪几家：两耳和光带用
         let installed: [(AgentKind, Bool)] = agents.map {
             [(.claude, $0.claude.installed), (.codex, $0.codex.installed), (.cursor, $0.cursor.installed), (.deepseek, $0.deepseek.installed),
              (.antigravity, $0.antigravity.installed)]
         } ?? [(.claude, true), (.codex, true)]
-        let localOff = Set(off["local"] ?? [])
-        let present = installed.filter { $0.1 && !localOff.contains($0.0.rawValue) }.map(\.0)
+        let present = installed.filter { $0.1 && roster.allows($0.0.rawValue) }.map(\.0)
         let local = present.map { agent -> LocalAgent in
-            guard agent != .cursor else { return LocalAgent(agent: agent, state: .off) } // 还没接上
+            if agent == .cursor, !acp.contains(where: { $0.agent == .cursor }) { return LocalAgent(agent: agent, state: .off) }
             let states = sessions.filter { $0.isLocal && $0.agent == agent }.map(\.state)
             let worst: RunState = [.wait, .error, .run, .done].first(where: states.contains) ?? .idle
             return LocalAgent(agent: agent, state: worst)
@@ -238,17 +277,17 @@ final class NotchBridge {
         let rules = ((settings["dispatch"] as? [String: Any])?["rules"] as? [[String: Any]]) ?? []
         let items = queue.compactMap { q -> QueueItem? in
             guard let id = q["id"] as? String else { return nil }
-            let from = endpoint(q["from"]), to = endpoint(q["to"])
+            let from = endpoint(Watch.Party(q["from"])), to = endpoint(Watch.Party(q["to"]))
             let ruleID = q["rule"] as? String ?? ""
             let rule = ruleID.isEmpty ? nil : rules.first { $0["id"] as? String == ruleID }
-            let parts = (q["parts"] as? [[String: Any]] ?? []).map { QueuePart(to: endpoint($0["to"]), preview: $0["preview"] as? String ?? "") }
+            let parts = (q["parts"] as? [[String: Any]] ?? []).map { QueuePart(to: endpoint(Watch.Party($0["to"])), preview: $0["preview"] as? String ?? "") }
             return QueueItem(id: id, kind: QueueKind(rawValue: q["kind"] as? String ?? "") ?? .cross, band: q["band"] as? String ?? "",
                              from: from, to: to, preview: q["preview"] as? String ?? "", text: q["text"] as? String ?? "",
                              chars: (q["chars"] as? NSNumber)?.intValue, files: q["files"] as? [String] ?? [],
                              project: q["project"] as? String ?? "", ruleLabel: Self.text(rule?["when"]) ?? "",
                              created: Self.date(q["created"]) ?? Date(), deadline: Self.date(q["deadline"]),
                              secrets: q["secrets"] as? [String] ?? [], parts: parts,
-                             canJump: from.agent != .you)
+                             canJump: from.agent.supportsSessions && from.agent != .claude)
         }
 
         // 等你批准或回答的对话
@@ -257,18 +296,18 @@ final class NotchBridge {
             let sid = codex ? String(w.session.dropFirst("codex:".count)) : w.session
             let who = Endpoint(agent: codex ? .codex : .claude, session: sid,
                                sessionTitle: sessions.first { $0.id == sid }?.title ?? w.folder)
-            return WaitingPrompt(id: w.session, who: who, title: w.title, message: w.message, since: w.since)
+            return WaitingPrompt(id: w.session, who: who, title: w.title, message: w.message, since: w.since, canJump: codex)
         }
 
         // 在路上的消息和最近的回信
-        let notes = snapshot.notes.map {
-            NoteInFlight(band: $0.band, from: endpoint($0.from), to: endpoint($0.to),
-                         state: NoteState(rawValue: $0.state) ?? .flying, title: $0.preview, since: $0.since)
+        let notes = snapshot.inFlight.map { n in
+            NoteInFlight(band: n.band, from: endpoint(n.from), to: endpoint(n.to),
+                         state: NoteState(rawValue: n.state) ?? .flying, title: n.preview, since: n.since)
         }
         let replies = snapshot.replies.map { r -> Reply in
-            let answered = endpoint(r.to)
+            let answered = endpoint(r.to), recipient = endpoint(r.from)
             let canJump = answered.agent == .codex ? !answered.session.isEmpty : [.deepseek, .antigravity].contains(answered.agent)
-            return Reply(band: r.band, from: answered, to: endpoint(r.from), title: r.preview, answer: r.answer, at: r.at,
+            return Reply(band: r.band, from: answered, to: recipient, title: r.preview, answer: r.answer, at: r.at,
                          unread: !readBands.contains(r.band), canForward: false,
                          canJump: canJump, duration: Watch.duration(r.took))
         }
@@ -284,15 +323,14 @@ final class NotchBridge {
         for loft in shown {
             let id = loft["id"] as? String ?? ""
             if id == "local" {
-                let list = present.map { agent -> ComposeAgent in
+                // 刘海不能表达无项目、无模型的 Claude 单轮收件，保留原来的对话和指挥展示。
+                let list = present.filter { $0 != .cursor && $0 != .claude }.map { agent -> ComposeAgent in
                     switch agent {
                     case .codex:
                         let saved = defaults["codex@local"] ?? [:]
                         let model = Self.text(saved["model"]) ?? Self.text(codexDefault["model"]) ?? modelOptions.first?.id ?? ""
                         let effort = Effort(rawValue: Self.text(saved["effort"]) ?? Self.text(codexDefault["effort"]) ?? "")
                         return ComposeAgent(agent: .codex, models: modelOptions, defaultModel: model, defaultEffort: effort, sessions: refs("local"))
-                    case .claude:
-                        return ComposeAgent(agent: .claude, enabled: false, disabledReason: tr("compose.claudeSendOnly"))
                     case .deepseek:
                         // DSH 用它自己配的模型
                         return ComposeAgent(agent: .deepseek, sessions: refs("local", .deepseek))
@@ -307,7 +345,7 @@ final class NotchBridge {
                         return ComposeAgent(agent: agent, enabled: false, disabledReason: tr("compose.notConnected", ["name": agent.displayName]))
                     }
                 }
-                compose.append(ComposeDevice(id: id, name: deviceName(id), isLocal: true, agents: list))
+                compose.append(ComposeDevice(id: id, name: deviceName(id), isLocal: true, agents: list + acp))
             } else {
                 guard !Set(off[id] ?? []).contains("codex") else { continue }
                 let saved = defaults["codex@\(id)"] ?? [:]
@@ -348,7 +386,7 @@ final class NotchBridge {
         let lead: Lead
         if let first = leadKeys.first {
             let parts = first.split(separator: "@", maxSplits: 1).map(String.init)
-            lead = .agent(AgentKind(rawValue: parts.first ?? "") ?? .claude, device: parts.count > 1 ? parts[1] : "local")
+            lead = .agent(AgentKind(rawValue: parts.first ?? "") ?? .unknown, device: parts.count > 1 ? parts[1] : "local")
         } else {
             lead = .you
         }
@@ -360,35 +398,6 @@ final class NotchBridge {
             compose: ComposeData(devices: compose, projects: localProjects, defaultTarget: defaultTarget, crossNeedsConfirm: (post["confirmRemote"] as? Bool) ?? true),
             settings: NotchSettings(secrets: SecretsMode(rawValue: (settings["secrets"] as? [String: Any])?["mode"] as? String ?? "") ?? .warn,
                                     crossTimeoutSec: timeout > 0 ? timeout : 90))
-    }
-
-    /// 设备显示的名字：改过名用改的，本机叫“本机”，别的电脑用它自己的名字
-    private func deviceName(_ id: String, fallback: String = "") -> String {
-        let names = (settings["devices"] as? [String: Any])?["names"] as? [String: String] ?? [:]
-        if let n = names[id], !n.isEmpty { return n }
-        if id == "local" { return tr("device.here") }
-        let loft = lofts.first { $0["id"] as? String == id }
-        return Self.text(loft?["name"]) ?? (fallback.isEmpty ? tr("device.other") : fallback)
-    }
-
-    private func sessionTitle(_ loft: String, _ session: String) -> String? {
-        guard !session.isEmpty else { return nil }
-        let sessions = lofts.first { $0["id"] as? String == loft }?["sessions"] as? [[String: Any]] ?? []
-        return Self.text(sessions.first { $0["id"] as? String == session }?["title"])
-    }
-
-    /// 接口里的一端（`{loft, loft_name, agent, session, title}`）
-    private func endpoint(_ raw: Any?) -> Endpoint {
-        let d = raw as? [String: Any] ?? [:]
-        let loft = Self.text(d["loft"]) ?? "local", session = d["session"] as? String ?? ""
-        return Endpoint(agent: AgentKind(rawValue: d["agent"] as? String ?? "") ?? .you, device: loft,
-                        deviceName: deviceName(loft, fallback: d["loft_name"] as? String ?? ""), isLocal: loft == "local",
-                        session: session, sessionTitle: Self.text(d["title"]) ?? sessionTitle(loft, session) ?? "")
-    }
-
-    private func endpoint(_ p: Watch.Party) -> Endpoint {
-        Endpoint(agent: AgentKind(rawValue: p.agent) ?? .you, device: p.loft, deviceName: deviceName(p.loft, fallback: p.loftName),
-                 isLocal: !p.isRemote, session: p.session, sessionTitle: p.title.isEmpty ? (sessionTitle(p.loft, p.session) ?? "") : p.title)
     }
 
     // MARK: 小工具

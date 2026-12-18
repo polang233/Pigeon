@@ -91,6 +91,31 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(QueueLogic.title(.release, kind: .cross) == "放行")
     }
 
+    @Test func 单次文本和未知来源各自审批() throws {
+        let mini = Endpoint(agent: .minimax)
+        let other = Endpoint(agent: .unknown, otherAgentID: "x-editor")
+        #expect(mini.displayName == "MiniMax" && other.displayName == "x-editor")
+        #expect(Endpoint(agent: .unknown).displayName == tr("agent.unknown"))
+        #expect(try JSONDecoder().decode(Endpoint.self, from: JSONEncoder().encode(other)) == other)
+        let rows = [QueueItem(id: "a", kind: .cross, from: other, to: mini, preview: "翻译", created: now),
+                    QueueItem(id: "b", kind: .relay, from: mini, to: other, preview: "整理", created: now)]
+        var cursor = QueueCursor()
+        cursor.sync(rows)
+        for row in rows {
+            #expect(cursor.selected(in: rows)?.id == row.id)
+            let label = QueueA11y.rowLabel(row, now: now)
+            #expect(label.contains("MiniMax") && label.contains("x-editor"))
+            let buttons = QueueLogic.buttons(for: row, mode: .warn, now: now)
+            #expect(!buttons.leading.contains(.jump) && buttons.trailing == [.block, .release])
+            cursor.step(1, in: rows)
+        }
+        let notes = [mini, other].enumerated().map { i, p in
+            NoteInFlight(band: "\(i)", from: Endpoint(agent: .codex), to: p, state: .flying, title: "", since: now)
+        }
+        #expect(FlightPlanner.flights(old: [], new: notes).isEmpty && FlightPlanner.ongoing(notes).isEmpty)
+        #expect(NotchBar.list(from: [["a": "minimax"], ["a": "unknown"]]) == NotchBar.defaults)
+    }
+
     @Test func 正文被截过的只能拦下() {
         let full = QueueItem(id: "c", kind: .cross, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: "c",
                              text: "😀前面", chars: 3, created: now, deadline: now.addingTimeInterval(30), secrets: ["npm token"])
@@ -218,6 +243,44 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
     }
 }
 
+@MainActor @Suite struct ExpandedWidthRules {
+    @Test func 展开时切换宽度不改变当前页面() {
+        let vm = NotchViewModel()
+        for geometry in [NotchGeometry(hasNotch: true, notchWidth: 185),
+                         NotchGeometry(hasNotch: true, notchWidth: 60, island: true),
+                         NotchGeometry(placement: .menuBar)] {
+            vm.geometry = geometry
+            for state in NotchState.allCases where state != .idle {
+                vm.show(state, opener: .programmatic, takeFocus: false)
+                vm.appearance.expandedWidth = .compact
+                #expect(NotchLayout.width(vm) == 360 + geometry.edgeFlare * 2)
+                let ears = NotchLayout.ears(vm)
+                #expect(ears.left == ears.right)
+                vm.appearance.expandedWidth = .standard
+                let standard: CGFloat = geometry.placement == .menuBar ? 400 : 440
+                #expect(NotchLayout.width(vm) == standard + geometry.edgeFlare * 2)
+                #expect(vm.state == state)
+            }
+        }
+    }
+
+    @Test func 宽度设置不改变收起的入口和两侧() {
+        let vm = NotchViewModel()
+        for geometry in [NotchGeometry(notchWidth: 12), NotchGeometry(hasNotch: true, notchWidth: 185),
+                         NotchGeometry(placement: .menuBar)] {
+            vm.geometry = geometry
+            for model in [NotchModel.empty, NotchModel.sample(now: now)] {
+                vm.realModel = model
+                vm.appearance.expandedWidth = .standard
+                let width = NotchLayout.width(vm), ears = NotchLayout.ears(vm)
+                vm.appearance.expandedWidth = .compact
+                #expect(NotchLayout.width(vm) == width)
+                #expect(NotchLayout.ears(vm) == ears)
+            }
+        }
+    }
+}
+
 @Suite struct NotchBarRules {
     @Test func 没写或写错整项时用默认() {
         let defaults: [NotchBar] = [.claude, .codex, .cursor, .deepseek, .antigravity].map { NotchBar(agent: $0) }
@@ -257,12 +320,12 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(look.lit(agents, keepUrgent: true).map(\.agent) == [.codex, .claude, .cursor, .you, .deepseek])
     }
 
-    @Test func 旧外观解码时补默认横条() throws {
+    @Test func 旧外观解码时补标准宽度和默认横条() throws {
         let old = Data(#"{"light":"bars","lightWhen":"always","ears":"full","form":"auto"}"#.utf8)
         let decoder = JSONDecoder()
         #expect(try decoder.decode(NotchAppearance.self, from: old) == .standard)
 
-        let custom = NotchAppearance(bars: [NotchBar(agent: .codex, on: false, hex: 0xff7eb6)])
+        let custom = NotchAppearance(expandedWidth: .compact, bars: [NotchBar(agent: .codex, on: false, hex: 0xff7eb6)])
         #expect(try decoder.decode(NotchAppearance.self, from: JSONEncoder().encode(custom)) == custom)
     }
 }

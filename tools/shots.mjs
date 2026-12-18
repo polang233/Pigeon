@@ -2,31 +2,51 @@
 // 用法（在仓库根目录）：node tools/shots.mjs [演示地址，默认 http://localhost:5189/] [输出目录，默认 docs/images] [只截哪几张，逗号分隔] [--lang=zh-Hans|zh-Hant|en]
 // --lang 让演示页以为系统是这种语言（默认简体）；不是简体时文件名后面加上语言，比如 stage.en.png。
 import { spawn, execFileSync } from 'node:child_process';
-import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const flags = process.argv.slice(2).filter(a => a.startsWith('--')), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const lang = flags.find(a => a.startsWith('--lang='))?.slice(7) || 'zh-Hans';
 if (!['zh-Hans', 'zh-Hant', 'en'].includes(lang)) { console.error('--lang 只能是 zh-Hans、zh-Hant、en'); process.exit(64); }
 const suffix = lang === 'zh-Hans' ? '' : '.' + lang;
-const url = args[0] || 'http://localhost:5189/', out = args[1] || 'docs/images';
+const address = new URL(args[0] || 'http://127.0.0.1:5189/');
+if (address.protocol !== 'http:' || !['localhost','127.0.0.1'].includes(address.hostname) || address.port==='47321') {
+  throw Error('请使用 tools/serve.py 的本机演示端口');
+}
+address.searchParams.set('workspace','1');
+address.searchParams.set('lang',lang);
+const url = address.href, out = args[1] || 'docs/images';
 mkdirSync(out, { recursive: true });
-const PORT = 9333, W = 1280, H = 820;
-const prof = join(process.env.TMPDIR || '/tmp', 'pigeon-shots-profile');
-rmSync(prof, { recursive: true, force: true }); // 每次用干净的浏览器资料，免得缓存里是旧的网页文件
+const W = 1320, H = 850;
+const prof = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'pigeon-shots-'));
 const edge = spawn('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', [
-  '--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`, '--no-first-run',
+  '--headless=new', '--remote-debugging-port=0', '--disable-background-networking', '--disable-sync', '--no-default-browser-check', `--user-data-dir=${prof}`, '--no-first-run',
   '--hide-scrollbars', `--window-size=${W},${H}`, 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+let failed = false;
+try {
 let targets;
-for (let i = 0; i < 50; i++) { try { targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); break; } catch { await sleep(200); } }
-const page = targets.find(t => t.type === 'page');
+for (let i = 0; i < 80; i++) { try {
+  const PORT = Number(readFileSync(join(prof,'DevToolsActivePort'),'utf8').split('\n')[0]);
+  if (!PORT) throw Error('未启动');
+  targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); break; } catch { await sleep(200); } }
+const page = targets?.find(t => t.type === 'page' && t.url === 'about:blank');
+if(!page) throw Error('无法启动临时截图进程');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise(r => ws.addEventListener('open', r, { once: true }));
+await new Promise((resolve,reject) => {
+  const timer=setTimeout(()=>reject(Error('无法连接临时截图进程')),12000);
+  ws.addEventListener('open',()=>{clearTimeout(timer);resolve()}, {once:true});
+  ws.addEventListener('error',()=>{clearTimeout(timer);reject(Error('连接临时截图进程出错'))},{once:true});
+});
 let id = 0; const wait = new Map();
 ws.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); } });
-const cdp = (method, params = {}) => new Promise(r => { const i = ++id; wait.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const cdp = (method, params = {}) => new Promise((resolve,reject) => {
+  const i=++id;
+  const timer=setTimeout(()=>{wait.delete(i);reject(Error('未收到截图进程响应 '+method))},12000);
+  wait.set(i,r=>{clearTimeout(timer); if(r.error)reject(Error(method+': '+r.error.message));else resolve(r)});
+  ws.send(JSON.stringify({id:i,method,params}));
+});
 const js = async (expr) => { const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true }); if (r.result?.exceptionDetails) throw new Error(expr + ': ' + JSON.stringify(r.result.exceptionDetails.exception?.description)); return r.result?.result?.value; };
 const click = sel => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error('没找到 ' + ${JSON.stringify(sel)}); e.click(); })()`);
 
@@ -35,7 +55,7 @@ await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-sche
 // 演示页的设置是“跟随系统”，看的是 navigator.languages；日期、数字的格式看 Intl 的默认语言
 await cdp('Network.setUserAgentOverride', { userAgent: (await cdp('Browser.getVersion')).result.userAgent, acceptLanguage: lang });
 await cdp('Emulation.setLocaleOverride', { locale: lang });
-const fresh = async () => { await cdp('Page.navigate', { url }); await sleep(800); await js('localStorage.clear(); sessionStorage.clear()'); await cdp('Page.navigate', { url });
+const fresh = async () => { await cdp('Page.navigate', { url }); await sleep(800);
   // 浏览器刚起来时第一页常常还没画出侧栏就截了，等到侧栏的导航出来再多等一会儿
   for (let i = 0; i < 50 && !(await js("!!document.querySelector('[data-action=nav]')")); i++) await sleep(200);
   await sleep(2500); };
@@ -56,7 +76,22 @@ const hudBox = async () => JSON.parse(await js(`(() => { const h = document.quer
 const notchDemo = async state => { await click('#settings'); await sleep(700); await click('[data-action=set-cat][data-cat=look]'); await sleep(200); await click('[data-action=set-tab][data-tab=notch]'); await sleep(400); await click(`[data-action=hud-demo][data-state=${state}]`); await sleep(300); await click('[data-action=nav][data-v=stage]'); await sleep(1200); };
 const steps = [
   ['stage', async () => {}],
-  ['channels', async () => { await click('[data-action=nav][data-v=tasks]'); await sleep(1500); }],
+  ['channels', async () => {
+    await click('[data-action=nav][data-v=tasks]');
+    await sleep(300);
+    await click('[data-action=chan-view][data-view=timeline]');
+    await sleep(1200);
+  }],
+  ['details', async () => {
+    await click('[data-action=nav][data-v=tasks]'); await sleep(450);
+    await click('#tl-t-brief-review .tl-entry'); await sleep(650);
+  }],
+  ['usage', async () => {
+    await click('[data-action=nav][data-v=conn]'); await sleep(600);
+    await click('[data-action=refresh-agy-quota]'); await sleep(300);
+    await js("document.querySelector('#usage-tasks').closest('section').scrollIntoView({block:'center'})");
+    await sleep(700);
+  }],
   ['rules', async () => { await click('[data-action=nav][data-v=route]'); await sleep(1500); }],
   ['connect', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
   ['changes', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1200); await click('[data-action=chg-open]'); await sleep(800); await js("(() => { const e = document.querySelector('.panel.chgs').parentElement; e.scrollIntoView({ block: 'start' }); document.querySelector('#main').scrollTop -= 44; })()"); await sleep(600); }],
@@ -69,6 +104,14 @@ const only = args[2]?.split(',');
 for (const [name, run, clip] of steps) {
   if (only && !only.includes(name)) continue;
   await fresh();
-  try { await run(); await shot(name, clip); } catch (e) { console.log('失败', name, e.message); }
+  try { await run(); await shot(name, clip); } catch (e) { failed=true; console.log('失败', name, e.message); }
 }
-ws.close(); edge.kill();
+ws.close();
+} finally {
+  if (edge.exitCode === null && !edge.signalCode) {
+    const closed = new Promise(resolve=>edge.once('close',resolve));
+    edge.kill(); await closed;
+  }
+  rmSync(prof,{recursive:true,force:true,maxRetries:3});
+}
+if(failed) process.exitCode=1;

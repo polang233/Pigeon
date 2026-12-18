@@ -48,7 +48,7 @@ if [ ! -f "$PLIST" ]; then
   exit 1
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo '0.6.0')"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo '0.9.0')"
 DMG="$BUILD_DIR/Pigeon-$VERSION.dmg"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pigeon-dmg.XXXXXX")"
@@ -145,7 +145,7 @@ echo "SHA256: $SHA"
 if [ "$LAYOUT" = "摆好了" ]; then
   echo "安装窗口：带背景图和箭头，图标已摆好"
 else
-  echo "注意：安装窗口没有背景图和箭头（$LAYOUT），是普通的访达窗口。里面的东西齐全，能用。"
+  echo "注意：安装窗口没有背景图和箭头（${LAYOUT}），是普通的访达窗口。里面的东西齐全，能用。"
   echo "      要带背景：允许终端控制“访达”（系统设置 → 隐私与安全性 → 自动化），在有图形界面的机器上重跑"
 fi
 if [ "$NOTARIZED" -eq 0 ]; then
