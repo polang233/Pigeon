@@ -243,6 +243,44 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
     }
 }
 
+@MainActor @Suite struct ExpandedWidthRules {
+    @Test func 展开时切换宽度不改变当前页面() {
+        let vm = NotchViewModel()
+        for geometry in [NotchGeometry(hasNotch: true, notchWidth: 185),
+                         NotchGeometry(hasNotch: true, notchWidth: 60, island: true),
+                         NotchGeometry(placement: .menuBar)] {
+            vm.geometry = geometry
+            for state in NotchState.allCases where state != .idle {
+                vm.show(state, opener: .programmatic, takeFocus: false)
+                vm.appearance.expandedWidth = .compact
+                #expect(NotchLayout.width(vm) == 360 + geometry.edgeFlare * 2)
+                let ears = NotchLayout.ears(vm)
+                #expect(ears.left == ears.right)
+                vm.appearance.expandedWidth = .standard
+                let standard: CGFloat = geometry.placement == .menuBar ? 400 : 440
+                #expect(NotchLayout.width(vm) == standard + geometry.edgeFlare * 2)
+                #expect(vm.state == state)
+            }
+        }
+    }
+
+    @Test func 宽度设置不改变收起的入口和两侧() {
+        let vm = NotchViewModel()
+        for geometry in [NotchGeometry(notchWidth: 12), NotchGeometry(hasNotch: true, notchWidth: 185),
+                         NotchGeometry(placement: .menuBar)] {
+            vm.geometry = geometry
+            for model in [NotchModel.empty, NotchModel.sample(now: now)] {
+                vm.realModel = model
+                vm.appearance.expandedWidth = .standard
+                let width = NotchLayout.width(vm), ears = NotchLayout.ears(vm)
+                vm.appearance.expandedWidth = .compact
+                #expect(NotchLayout.width(vm) == width)
+                #expect(NotchLayout.ears(vm) == ears)
+            }
+        }
+    }
+}
+
 @Suite struct NotchBarRules {
     @Test func 没写或写错整项时用默认() {
         let defaults: [NotchBar] = [.claude, .codex, .cursor, .deepseek, .antigravity].map { NotchBar(agent: $0) }
@@ -282,12 +320,12 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(look.lit(agents, keepUrgent: true).map(\.agent) == [.codex, .claude, .cursor, .you, .deepseek])
     }
 
-    @Test func 旧外观解码时补默认横条() throws {
+    @Test func 旧外观解码时补标准宽度和默认横条() throws {
         let old = Data(#"{"light":"bars","lightWhen":"always","ears":"full","form":"auto"}"#.utf8)
         let decoder = JSONDecoder()
         #expect(try decoder.decode(NotchAppearance.self, from: old) == .standard)
 
-        let custom = NotchAppearance(bars: [NotchBar(agent: .codex, on: false, hex: 0xff7eb6)])
+        let custom = NotchAppearance(expandedWidth: .compact, bars: [NotchBar(agent: .codex, on: false, hex: 0xff7eb6)])
         #expect(try decoder.decode(NotchAppearance.self, from: JSONEncoder().encode(custom)) == custom)
     }
 }

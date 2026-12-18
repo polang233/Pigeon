@@ -116,7 +116,7 @@ h1, h2, h3, p { margin: 0; }
    --row 那一排多高，--gap 灵动岛离上沿多远，--r 收起时的圆角，--ro 展开后的圆角，--flare 顶上两角往外反弯多少 */
 .hud { --nw: 179px; --row: 32px; --gap: 0px; --el: 0px; --er: 0px; --r: 13px; --ro: 24px; --flare: 6px; position: absolute; left: 50%; top: var(--gap); transform: translateX(calc(-50% + (var(--er) - var(--el)) / 2)); width: calc(var(--nw) + var(--el) + var(--er)); color: #f2f2f4; border-radius: 0 0 var(--r) var(--r); text-shadow: none; transition: width .32s var(--ease), border-radius .32s, transform .32s var(--ease), top .25s; box-shadow: 0 0 0 0 transparent; }
 .hud[data-form="island"] { border-radius: var(--r); }
-.hud[data-state]:not([data-state="idle"]) { width: min(440px, calc(100vw - 24px)); transform: translateX(-50%); border-radius: 0 0 var(--ro) var(--ro); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+.hud[data-state]:not([data-state="idle"]) { width: min(var(--open-width, 440px), calc(100vw - 24px)); transform: translateX(-50%); border-radius: 0 0 var(--ro) var(--ro); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
 .hud[data-form="island"]:not([data-state="idle"]) { border-radius: var(--ro); }
 /* 黑底单独一层：环绕的光垫在它后面 */
 .hud-bg, .np-bg { position: absolute; inset: 0; background: #000; border-radius: inherit; z-index: -1; }

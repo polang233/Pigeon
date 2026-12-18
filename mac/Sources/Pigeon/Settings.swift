@@ -120,10 +120,13 @@ enum Settings {
 
     /// 刘海长什么样：灯效 `perch.light`（bars、aurora、pixel、off）、什么时候亮 `perch.lightWhen`（always、active）、
     /// 两侧 `perch.ears`（full、urgent、off）、外形 `perch.shape`（auto、notch、island）。没写过或写错的用默认
-    static func notchLook() -> (light: String, lightWhen: String, ears: String, shape: String) {
+    /// 展开宽度 `perch.expandedWidth`（compact、standard）
+    typealias NotchLook = (light: String, lightWhen: String, ears: String, shape: String, expandedWidth: String)
+
+    static func notchLook() -> NotchLook {
         let perch = object()["perch"] as? [String: Any] ?? [:]
         func text(_ k: String) -> String { perch[k] as? String ?? "" }
-        return (text("light"), text("lightWhen"), text("ears"), text("shape"))
+        return (text("light"), text("lightWhen"), text("ears"), text("shape"), text("expandedWidth"))
     }
 
     static func notchBars() -> Any? {

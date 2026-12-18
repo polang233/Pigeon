@@ -153,7 +153,7 @@ struct NotchRootView: View {
             if open {
                 content
                     .id(vm.state)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, NotchGeometry.contentInset)
                     .padding(.top, g.placement == .notch ? 4 : 12)
                     .padding(.bottom, 14)
                     .transition(contentTransition)
@@ -222,12 +222,14 @@ enum NotchLayout {
     @MainActor static func ears(_ vm: NotchViewModel) -> EarWidths {
         let g = vm.geometry
         if g.placement == .menuBar { return EarWidths(left: 0, right: 0) }
-        return EarLayout.widths(model: vm.model, open: vm.state != .idle, notchWidth: g.notchWidth, openWidth: NotchGeometry.openWidth,
+        return EarLayout.widths(model: vm.model, open: vm.state != .idle, notchWidth: g.notchWidth, openWidth: vm.expandedWidth,
                                 ears: vm.appearance.ears, rowHeight: g.rowHeight)
     }
 
     @MainActor static func width(_ vm: NotchViewModel) -> CGFloat {
-        if vm.geometry.placement == .menuBar { return NotchGeometry.menuWidth }
+        if vm.geometry.placement == .menuBar {
+            return vm.state == .idle ? NotchGeometry.menuWidth : vm.expandedWidth
+        }
         let e = ears(vm)
         return center(vm) + e.left + e.right + vm.geometry.edgeFlare * 2
     }

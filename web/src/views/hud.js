@@ -135,6 +135,7 @@ function queueHTML() {
 function drawBody() {
   const s = ui.hud.state;
   hudEl().dataset.state = s;
+  hudEl().style.setProperty('--open-width', st.SRV?.perch?.expandedWidth === 'compact' ? '360px' : '440px');
   const body = { idle: () => '', overview: overviewHTML, confirm: queueHTML, reply: replyHTML, compose: composeHTML }[s]();
   patch($('#hud-body'), html`<div>${body ? html`<div class="hud-pad">${body}</div>` : ''}</div>`);
 }
@@ -202,7 +203,7 @@ const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline
 export function mountHud(s) {
   store = s; st = s.state; ui = st.ui;
   setFly(flyNotch);
-  store.on(['ui.hud', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets', 'lang'], drawBody);
+  store.on(['ui.hud', 'SRV', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets', 'lang'], drawBody);
   store.on(['S', 'Q', 'T', 'paused', 'ui.hud', 'ui.set.dev', 'settings.light', 'settings.lightWhen', 'settings.ears', 'settings.shape', 'settings.bars', 'lang'], drawEars);
   // 打字时：规则自动换了对象就重画对象那几块；建议那一行跟着字走
   store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });

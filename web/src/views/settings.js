@@ -1,7 +1,7 @@
 // 设置：单独一页，左边分类、右边一组一组的卡片。改了马上生效。
 // 分类：外观（顶上切“界面”和“刘海”）、快捷方式、通知、连接、安全、数据、关于。切到哪记在 ui.set（cat 哪一类，tab 外观里看哪一半）。
 // 纯外观的（明暗、配色、场景、连线、场景样式）记在浏览器里（main.js 负责存）；
-// 应用模式下其余的存进应用的设置：刘海 perch.notch / light / lightWhen / ears / shape / bars、额度显示 quota.show、查密钥 secrets.mode、通知 notify.*。
+// 应用模式下其余的存进应用的设置：刘海 perch.notch / light / lightWhen / ears / shape / expandedWidth / bars、额度显示 quota.show、查密钥 secrets.mode、通知 notify.*。
 // 刘海那一半最上面有一块预览：一条示意的菜单栏，照现在选的外形、两侧、灯效、横条画，能换机型和场面看（和原生刘海同一套规矩，见 core/notch.js）。
 // “数据”一类的内容来自 views/datapanel.js。
 import { html, bool, raw, fill } from '../html.js';
@@ -57,8 +57,8 @@ const live = () => st.mode === 'live';
 // 一行：左边名字和一句说明，右边控件
 const row = (label, desc, control) => html`<div class="srow"><div class="sl"><b>${label}</b>${desc ? html`<i class="htip" data-tip="${desc}">${icon('help')}</i>` : ''}</div><div class="sc">${control}</div></div>`;
 const sec = (title, body, hint) => html`<section class="setsec"><h2>${title}${hint ? html`<i class="htip" data-tip="${hint}">${icon('help')}</i>` : ''}</h2><div class="panel">${body}</div></section>`;
-// 页面上的设置（settings.*）的分段选择
-const seg = (key, opts, label) => html`<div class="seg" role="group" aria-label="${label || ''}">${opts.map(([v, l, tip]) => html`<button type="button" data-action="set" data-k="${key}" data-v="${v}" aria-pressed="${bool(st.settings[key] === v)}" ${tip ? html`data-tip="${tip}"` : ''}>${l}</button>`)}</div>`;
+// 分段选择。应用独有的设置直接读写服务端路径。
+const seg = (key, opts, label, current = st.settings[key], action = 'set') => html`<div class="seg" role="group" aria-label="${label || ''}">${opts.map(([v, l, tip]) => html`<button type="button" data-action="${action}" data-k="${key}" data-v="${v}" aria-pressed="${bool(current === v)}" ${tip ? html`data-tip="${tip}"` : ''}>${l}</button>`)}</div>`;
 // 应用设置里的开关
 const sw = (path, on, label, disabled) => html`<button class="sw" type="button" role="switch" aria-checked="${bool(on)}" data-action="srv-sw" data-path="${path}" aria-label="${label}" ${disabled ? 'disabled' : ''}></button>`;
 const appOnly = key => html`<p class="hint only">${t(key)}</p>`;
@@ -149,11 +149,14 @@ const barsSecHTML = () => {
 const notchHTML = () => {
   const S = st.settings, off = S.notch === 'off', ringish = S.light === 'aurora' || S.light === 'pixel';
   const lightTip = LIGHTS.find(([k]) => k === S.light)?.[2] || '';
+  const width = srv(st, ['perch', 'expandedWidth']) === 'compact' ? 'compact' : 'standard';
   return html`
   <section class="setsec"><h2>${t('set.prev')}<i class="htip" data-tip="${t('set.prev.hint')}">${icon('help')}</i></h2><div class="panel">${previewHTML()}</div></section>
   ${sec(t('set.place'), html`
     ${row(t('set.notch'), t('set.notch.tip'), seg('notch', [['on', t('set.notch.on')], ['off', t('set.notch.off')]], t('set.notch')))}
-    ${row(t('set.shape'), t('set.shape.tip'), seg('shape', SHAPES, t('set.shape')))}`)}
+    ${row(t('set.shape'), t('set.shape.tip'), seg('shape', SHAPES, t('set.shape')))}
+    ${row(t('set.expandedWidth'), t('set.expandedWidth.tip'), seg('perch.expandedWidth',
+      [['compact', t('set.expandedWidth.compact')], ['standard', t('set.expandedWidth.standard')]], t('set.expandedWidth'), width, 'srv-seg'))}`)}
   ${sec(t('set.folded'), html`
     ${row(t('set.ears'), t('set.ears.tip'), seg('ears', EARS, t('set.ears')))}
     ${row(t('set.light'), lightTip, seg('light', LIGHTS, t('set.light')))}
@@ -328,6 +331,7 @@ export function initSettings(s) {
     'demo-fresh': ({ d }) => { const u = new URL(location.href); if (d.v) u.searchParams.set('fresh', '1'); else u.searchParams.delete('fresh'); location.assign(u.href); },
     // 应用设置里的开关、数字、下拉（通知、交给 Codex 的活、中继对话……）：data-path 是“notify.done”这样的路径
     'srv-sw': ({ d, el }) => after(store.setServer(d.path.split('.'), el.getAttribute('aria-checked') !== 'true')),
+    'srv-seg': ({ d }) => after(store.setServer(d.k.split('.'), d.v)),
     'srv-num': [({ d, el }) => {
       // 可以空着的（比如 Codex 的超时：空着按任务类型）：清空就删掉这一项，用默认
       if (d.optional && !el.value.trim()) { after(store.setServer(d.path.split('.'), null)); return; }

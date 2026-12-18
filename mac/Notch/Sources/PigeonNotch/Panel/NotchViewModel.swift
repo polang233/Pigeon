@@ -36,8 +36,11 @@ struct NotchGeometry: Equatable {
         }
     }
 
+    /// 透明窗口按标准档留足空间，切换档位只改变里面的面板。
     static let openWidth: CGFloat = 440
     static let menuWidth: CGFloat = 400
+
+    static let contentInset: CGFloat = 14
     /// 光带在面板下面占的高度
     static let stripRoom: CGFloat = 8
     /// 顶上两角往外反弯的小圆角：把黑色形状和菜单栏接上，像刘海本身那样
@@ -70,8 +73,17 @@ final class NotchViewModel {
     // MARK: 面板
     var machine = PanelMachine()
     var geometry = NotchGeometry()
-    /// 灯效、两侧、外形（设置里选的）
+    /// 灯效、两侧、外形和展开宽度（设置里选的）
     var appearance = NotchAppearance.standard
+
+    /// 面板主体宽度，不含贴顶刘海两角的反弯。
+    var expandedWidth: CGFloat {
+        switch appearance.expandedWidth {
+        case .compact: 360
+        case .standard: geometry.placement == .menuBar ? NotchGeometry.menuWidth : NotchGeometry.openWidth
+        }
+    }
+
     var cursor = QueueCursor()
     var compose = ComposeState()
     var focusedButton: QueueButton?

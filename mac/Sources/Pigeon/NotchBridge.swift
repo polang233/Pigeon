@@ -87,11 +87,11 @@ final class NotchBridge {
     }
 
     /// 设置里的写法 → 刘海的外观；不认识的写法用默认
-    static func appearance(_ raw: (light: String, lightWhen: String, ears: String, shape: String), bars: Any? = nil) -> NotchAppearance {
+    static func appearance(_ raw: Settings.NotchLook, bars: Any? = nil) -> NotchAppearance {
         let d = NotchAppearance.standard
         return NotchAppearance(light: NotchLight(rawValue: raw.light) ?? d.light, lightWhen: NotchLightWhen(rawValue: raw.lightWhen) ?? d.lightWhen,
                                ears: NotchEars(rawValue: raw.ears) ?? d.ears, form: NotchForm(rawValue: raw.shape) ?? d.form,
-                               bars: NotchBar.list(from: bars))
+                               expandedWidth: NotchExpandedWidth(rawValue: raw.expandedWidth) ?? d.expandedWidth, bars: NotchBar.list(from: bars))
     }
 
     /// 网页让刘海打开某个状态（`POST /api/notch` 的请求体）

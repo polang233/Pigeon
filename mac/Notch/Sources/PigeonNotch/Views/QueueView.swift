@@ -184,10 +184,19 @@ struct QueueDetail: View {
 
     @ViewBuilder private func buttons(_ mode: SecretsMode) -> some View {
         let set = QueueLogic.buttons(for: item, mode: mode, now: Date())
-        HStack(spacing: 4) {
-            ForEach(set.leading, id: \.self) { b in button(b) }
-            Spacer(minLength: 4)
-            ForEach(set.trailing, id: \.self) { b in button(b) }
+        let leading = ForEach(set.leading, id: \.self) { b in button(b) }
+        let trailing = ForEach(set.trailing, id: \.self) { b in button(b) }
+        // 放不下时把跳转和放行分两行，保留“原样”和“打码”的完整区别。
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                leading
+                Spacer(minLength: 4)
+                trailing
+            }
+            VStack(spacing: 4) {
+                HStack(spacing: 4) { leading; Spacer(minLength: 0) }
+                HStack(spacing: 4) { Spacer(minLength: 0); trailing }
+            }
         }
     }
 

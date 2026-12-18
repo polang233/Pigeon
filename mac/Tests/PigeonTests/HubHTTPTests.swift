@@ -982,9 +982,9 @@ extension HubHTTPTests {
         #expect(Settings.notchEnabled())
         #expect(Settings.object()["lead"] as? String == "x")
         // 刘海的外观：没写过是空串（应用用默认），写了什么读到什么
-        #expect(Settings.notchLook() == ("", "", "", ""))
-        try Settings.save(Data(#"{"perch":{"light":"pixel","lightWhen":"active","ears":"urgent","shape":"island"}}"#.utf8))
-        #expect(Settings.notchLook() == ("pixel", "active", "urgent", "island"))
+        #expect(Settings.notchLook() == ("", "", "", "", ""))
+        try Settings.save(Data(#"{"perch":{"light":"pixel","lightWhen":"active","ears":"urgent","shape":"island","expandedWidth":"compact"}}"#.utf8))
+        #expect(Settings.notchLook() == ("pixel", "active", "urgent", "island", "compact"))
         try FileManager.default.removeItem(at: Paths.settingsFile)
         #expect(Settings.object().isEmpty)
         #expect(String(decoding: Settings.load(), as: UTF8.self) == "{}")
