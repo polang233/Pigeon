@@ -149,6 +149,10 @@ test('应用后端按收件人生成请求，续聊与 DSH 不带模型，远程
   const {results}=await s.chanSend({targets:[{...local,fresh:false,session:'temporary'},local],text,chan});
   assert.deepEqual(results.map(x=>x.result),['no_target','flying']);
   assert.equal(posts.length,7);
+  await s.chanSend({targets:[targets[1]],text,chan});
+  assert.equal(posts.at(-1)[1].to.loft,'win');
+  assert.equal(posts.at(-1)[1].title,undefined);
+  assert.equal(posts.at(-1)[1].text,text);
 });
 
 test('临时指挥会话与不含会话编号的占位记录不会进入续聊候选，仍可选同一客户端新开', () => {

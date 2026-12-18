@@ -882,7 +882,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
           return { result: 'no_target' };
         }
         const project = isNew ? defProj(m.dev) : '';
-        const title = briefTitle(text);
+        // 跨设备的自动标题由插件在检查完整正文后生成，避免截断敏感串后漏掉打码。
+        const title = m.dev === st.home ? briefTitle(text) : '';
         const channel = w === 'claude' && channelName(chan, st.home);
         const body = isNew
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(title && title !== text ? { title } : {}), ...(channel ? { channel } : {}), ...channelParams(st, m),

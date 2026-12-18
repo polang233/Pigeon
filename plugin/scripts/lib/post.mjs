@@ -18,7 +18,7 @@ import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail
 import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
 import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject, pigeonTitleOf } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
-import { detectSecrets, maskSecrets } from './secrets.mjs';
+import { maskSecrets } from './secrets.mjs';
 import { t as tr } from './i18n.mjs';
 import { askApp, whyOf, ctxOf, toKeyOf, ASK_MAX_CHARS } from './meta.mjs';
 import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, signalPigeon, saveOrder, readOrder, runOfThread, isRunId } from './proc.mjs';
@@ -289,23 +289,40 @@ export function relayStatus(post, host = '') {
 }
 
 /* ---------- 跨电脑发送前：查密钥、问用户 ---------- */
-// 按设置里的 secrets.mode 处理正文。只用于跨设备发送，本机的不查。
-// warn：原文不动，把类别告诉用户让他选；mask：直接打码；off：不查。
-export function screenText(text, mode) {
-  if (mode === 'mask') { const m = maskSecrets(text); return { text: m.text, kinds: [], masked: m.kinds }; }
-  if (mode === 'warn') return { text, kinds: detectSecrets(text), masked: [] };
-  return { text, kinds: [], masked: [] };
+// 先检查完整正文和显式标题，再取首句、截到 40 字，避免截断的密钥逃过匹配。
+const newTitle = (text, title) => clip(title || text.trim().split(/[\r\n。！？]|[.!?]\s/, 1)[0], 40);
+
+// warn 的确认面板需要原文，等待期间的事件用同一次检查得到的打码版。
+export function screenText(text, mode, kind, title = '') {
+  const fresh = kind === 'new';
+  const redact = () => {
+    const body = maskSecrets(text), heading = maskSecrets(title);
+    // 旧重发副本可能把从正文截出来的首句存成了显式标题。
+    const derived = fresh && title && body.kinds.length && title === newTitle(text);
+    return {
+      text: body.text,
+      title: fresh ? newTitle(body.text, derived ? '' : heading.text) : heading.text,
+      kinds: [...new Set([...body.kinds, ...heading.kinds])],
+    };
+  };
+  const safe = mode === 'mask' || mode === 'warn' ? redact() : null;
+  const selected = mode === 'mask' ? safe : { text, title: fresh ? newTitle(text, title) : title };
+  const kinds = mode === 'warn' ? safe.kinds : [];
+  const masked = mode === 'mask' ? safe.kinds : [];
+  if (!kind) return { text: selected.text, kinds, masked };
+  return { ...selected, kinds, masked, safe, redact: mode === 'off' ? redact : undefined };
 }
 
 // 问用户。先问 Pigeon 应用（它的面板里排队等用户决定），问不通才退回系统对话框。
 // 返回 { ok: true, text } 可以发（text 是最终要发的正文）；或 { ok: false, reason, error }。
 // 说明：弹不出系统框（不是 macOS、osascript 出错）时没人能确认，按"没人理"算，reason 记 timeout。
 // kind：cross 跨设备发送；relay 接活的 agent 往下转派（本机的也问），两种共用同一个等待时间
-async function askUser(note, post, sc, text, project, o, kind = 'cross') {
-  const preview = clip(sc.text, 80);
+async function askUser(note, post, sc, project, o, kind = 'cross') {
+  const preview = clip(sc.safe?.text ?? sc.text, 80);
+  const to = { ...note.to, title: sc.title ?? note.to.title };
   o.err(`等用户在 Pigeon 里确认（最多 ${post.crossTimeoutSec} 秒）……`);
   const act = await askApp({
-    kind, band: note.band, from: note.from, to: note.to, preview, text: sc.text, files: (note.ctx && note.ctx.files) || [],
+    kind, band: note.band, from: note.from, to, preview, text: sc.text, files: (note.ctx && note.ctx.files) || [],
     project, rule: (note.why && note.why.rule) || '', secrets: sc.kinds, timeoutSec: post.crossTimeoutSec,
   });
   // 正文超过交给应用的上限：面板里只看得到前面一截。新版应用这时只给拦下；旧版应用可能照样回放行，这里也不认
@@ -314,24 +331,27 @@ async function askUser(note, post, sc, text, project, o, kind = 'cross') {
   }
   if (act === 'release') return { ok: true, text: sc.text };
   if (act === 'release_masked') {
-    const masked = maskSecrets(sc.text).text;
+    const safe = sc.safe || sc.redact?.() || { text: maskSecrets(sc.text).text };
+    const masked = safe.text;
     // 重发也只能使用这次放行的版本。run 在放行后才保存，普通消息已预存一份。
     if (isBand(note.band)) {
       const order = readOrder(note.band);
       if (order) {
         const args = { ...order.args };
-        for (const k of ['title', 'reason']) if (args[k]) args[k] = maskSecrets(args[k]).text;
+        if (args.title) args.title = safe.title ?? maskSecrets(args.title).text;
+        else if (order.cmd === 'send' && safe.title && safe.title !== sc.title) args.sessionTitle = safe.title;
+        if (args.reason) args.reason = maskSecrets(args.reason).text;
         if (!saveOrder(note.band, { cmd: order.cmd, text: masked, args })) {
           return { ok: false, reason: 'blocked', error: '无法更新打码后的重发副本，已取消发送。' };
         }
       }
     }
-    return { ok: true, text: masked };
+    return { ok: true, text: masked, title: safe.title };
   }
   if (act === 'block') return { ok: false, reason: 'blocked', error: deniedError() };
   if (act === 'timeout') return { ok: false, reason: 'timeout', error: timeoutError(post.crossTimeoutSec, 'Pigeon 里') };
   // 应用没开、请求失败或连接断了：退回系统对话框
-  const c = confirmRemote({ band: note.band, from: note.from, kind: note.kind, ask: kind, to: note.to, project, text: sc.text, secrets: sc.kinds }, post.crossTimeoutSec);
+  const c = confirmRemote({ band: note.band, from: note.from, kind: note.kind, ask: kind, to, project, text: sc.text, secrets: sc.kinds }, post.crossTimeoutSec);
   if (c.ok) return { ok: true, text: sc.text };
   return { ok: false, reason: c.reason === 'denied' ? 'blocked' : 'timeout', error: c.error };
 }
@@ -342,6 +362,28 @@ function askKindOf(via, from, raw, post, why) {
   return why?.ask || isRelayFrom(from, raw) ? 'relay' : '';
 }
 
+// 等确认时只有确认面板能核对原文，事件和任务记录先用打码版。放行后统一使用选定的版本。
+async function queueDispatch(note, post, sc, askKind, project, o) {
+  note.state = askKind ? 'asking' : 'queued';
+  const visible = askKind && sc.safe ? sc.safe : sc;
+  note.to.title = visible.title;
+  await addNote(note);
+  await report(note, { preview: messageHead(visible.text, 80) });
+  if (sc.masked.length) o.err(`已按设置自动打码：${sc.masked.join('、')}。`);
+  if (!askKind) return { ok: true, text: sc.text };
+
+  const a = await askUser(note, post, sc, project, o, askKind);
+  if (!a.ok) {
+    await move(note.band, { state: 'refused', reason: a.reason, error: a.error });
+    return a;
+  }
+  if (note.via === 'relay') {
+    note.to.title = a.title ?? sc.title;
+    await move(note.band, { state: 'queued', to: { title: note.to.title } }, { preview: messageHead(a.text, 80) });
+  } else await move(note.band, { state: 'queued' });
+  return a;
+}
+
 const blockedMessage = '接入设置禁止这个发件人继续派活。';
 const disabledMessage = '收件方未添加或已停用。请在接入页检查该设备和 agent。';
 export async function authorizeRun({ taskId, from, brief, cwd, title, post, raw, why }) {
@@ -349,7 +391,7 @@ export async function authorizeRun({ taskId, from, brief, cwd, title, post, raw,
   if (disabledAgent(raw, 'codex')) return { ok: false, error: disabledMessage };
   if (!askKindOf('queue', from, raw, post, why)) return { ok: true, text: brief };
   const note = { band: taskId, kind: 'new', from, why, to: { loft: LOCAL, loft_name: LOCAL_NAME, agent: 'codex', title, cwd } };
-  return askUser(note, post, { text: brief, kinds: [] }, brief, path.basename(cwd), makeOut({ json: true }), 'relay');
+  return askUser(note, post, { text: brief, kinds: [] }, path.basename(cwd), makeOut({ json: true }), 'relay');
 }
 
 /* ---------- 真正送出 ---------- */
@@ -444,29 +486,34 @@ export async function sendCmd(args) {
   const to = res.ok ? res.target : { loft: LOCAL, loft_name: LOCAL_NAME, session: '', title: String(args.to || '') };
   // 标题：--title 写了就用；这条对话是 Pigeon 开的就沿用开的时候给的（pigeon new、pigeon run 的 --title；Codex 那边的标题是说明的第一行，几条都一样）
   const title = typeof args.title === 'string' ? args.title.trim() : '';
-  to.title = title || (res.ok && pigeonTitleOf(to.session)) || to.title;
   const via = to.loft === LOCAL ? 'queue' : 'relay';
+  // 重发时沿用已经打码的会话名，避免从设备缓存重新读出原名。
+  const savedTitle = via === 'relay' && typeof args.sessionTitle === 'string' && args.sessionTitle;
+  const heading = title || savedTitle || (res.ok && pigeonTitleOf(to.session)) || to.title;
+  const sc = screenText(text, via === 'relay' && secrets.mode, 'send', heading);
+  to.title = sc.safe?.title ?? sc.title;
   const extra = extrasOf(args, text);
   if (parent_id) extra.parent_id = parent_id;
   const note = makeNote({ band, kind: 'send', replyTo: args['reply-to'], chain, count, from, to, via, text, extra, track: { asker: process.pid } });
   // send 的 to.title 也可能是沿用的会话名。只有本次明确提供的标题可用作任务名。
   if (title) note.to.explicit_title = true;
   // 原文先存下：没发出（没人理、连不上）的，用户也能点重发。收件人写成解析好的“对话@设备”
-  keepOrder(band, 'send', via === 'relay' && secrets.mode === 'mask' ? maskSecrets(text).text : text, args,
-    { to: res.ok && to.session ? `${to.session}@${to.loft}` : String(args.to || ''), ...(title ? { title } : {}) });
+  const retry = { to: res.ok && to.session ? `${to.session}@${to.loft}` : String(args.to || '') };
+  if (title) retry.title = sc.title;
+  else if (savedTitle || sc.title !== heading) retry.sessionTitle = sc.title;
+  keepOrder(band, 'send', sc.text, args, retry);
   if (dispatchPermission(from, raw) === 'no') return o.notReady(note, blockedMessage, 1, 'blocked');
   if (!res.ok) { await refuseNew(note, res.error, 'no_target', messageHead(text, 80)); return o.refused(note, res.error, 'no_target'); }
   if (disabledAgent(raw, note.to.agent, note.to.loft)) return o.notReady(note, disabledMessage, 1, 'blocked');
   if (overHops(count, post.maxHops)) {
     const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，为防止 agent 互相无限传话，不再发送。`;
-    await refuseNew(note, err, 'max_hops', messageHead(text, 80)); return o.refused(note, err, 'max_hops');
+    await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80)); return o.refused(note, err, 'max_hops');
   }
   if (to.agent === CLAUDE) return o.usage(64, tr('cli.claude.single'));
   if (to.agent === DSH || to.agent === AGY) return launchOther(o, note, { agent: to.agent, session: to.session, cwd: to.cwd || '', via: to.via || '', mode: sandboxArg(args) }, post, args, text);
   const bin = codexBin();
   if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
 
-  let d, sc = { text, kinds: [], masked: [] };
   // codex exec 开的对话（pigeon run、本机 pigeon new 开的）：Codex 桌面应用不替这种对话接排队的消息（实测排进去就一直躺在
   // 队列里，2026-12-16），所以不走 codex queue，由看护进程接着这条对话跑一轮（exec resume），和本机新开对话一样能等到回信、能停
   let resume = null;
@@ -486,7 +533,6 @@ export async function sendCmd(args) {
     const rs = relayStatus(post, to.loft);
     if (!rs.ok) return o.notReady(note, rs.error);
     if (!codexAppRunning()) return o.notReady(note, HINT_APP);
-    sc = screenText(text, secrets.mode);
   }
 
   note.why = await whyOf(args.reason, text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
@@ -497,24 +543,14 @@ export async function sendCmd(args) {
   note.track.deadline = deadlineOf(note, post);
   if (via === 'relay') Object.assign(note.track, { host: to.loft });
   const askKind = askKindOf(via, from, raw, post, note.why);
-  const needAsk = !!askKind;
-  note.state = needAsk ? 'asking' : 'queued';
-  await addNote(note);
-  await report(note, { preview: messageHead(sc.text, 80) });
-  if (sc.masked.length) o.err(`已按设置自动打码：${sc.masked.join('、')}。`);
-
-  let sendText = sc.text;
-  if (needAsk) {
-    const a = await askUser(note, post, sc, text, '', o, askKind);
-    if (!a.ok) { await move(band, { state: 'refused', reason: a.reason, error: a.error }); return o.refused(note, a.error, a.reason); }
-    sendText = a.text;
-    await move(band, { state: 'queued' });
-  }
+  const approved = await queueDispatch(note, post, sc, askKind, '', o);
+  if (!approved.ok) return o.refused(note, approved.error, approved.reason);
+  const sendText = approved.text;
   const message = sendText.trimEnd() + footer(band, from);
-  d = resume ? { type: 'resume', session: to.session, message, cwd: resume.cwd, sandbox: resume.sandbox }
+  const d = resume ? { type: 'resume', session: to.session, message, cwd: resume.cwd, sandbox: resume.sandbox }
     : via === 'queue'
     ? { type: 'local', session: to.session, message }
-    : { type: 'relay', instr: sendInstruction({ band, threadId: to.session, hostId: to.loft, title: to.title, loftName: to.loft_name, body: message, waitMin: post.waitTimeoutMin }) };
+    : { type: 'relay', instr: sendInstruction({ band, threadId: to.session, hostId: to.loft, title: note.to.title, loftName: to.loft_name, body: message, waitMin: post.waitTimeoutMin }) };
 
   const r = await launch(note, d, post);
   if (!r.ok) return o.refused(note, r.error, r.reason);
@@ -522,7 +558,7 @@ export async function sendCmd(args) {
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
   const warnApp = via === 'queue' && !resume && !codexAppRunning() ? '\n提示：Codex 桌面应用没开，消息会一直排着队，打开应用后才会被接手。' : '';
   o.say(`消息已发出，编号 ${band}`,
-    `收件人：${to.title || to.session}${to.loft === LOCAL ? '（本机）' : `@${to.loft_name}（经中继站转发，会跑一轮模型，有 token 成本）`}` + warnApp + (resume ? '\n' + tr('cli.send.viaResume') : ''),
+    `收件人：${note.to.title || to.session}${to.loft === LOCAL ? '（本机）' : `@${to.loft_name}（经中继站转发，会跑一轮模型，有 token 成本）`}` + warnApp + (resume ? '\n' + tr('cli.send.viaResume') : ''),
     `等回信：node "${PIGEON_SCRIPT}" wait ${band}　读回信：node "${PIGEON_SCRIPT}" read ${band}`);
   if (args.wait && !o.json) return waitCmd({ _: [band], timeout: args.timeout });
   return o.done(0, { ok: true, band, state: 'flying' });
@@ -543,8 +579,6 @@ export async function newCmd(args, verification = null) {
   const text = await bodyOf(args);
   if (typeof text !== 'string') return o.usage(64, text.error);
   if (!text.trim()) return o.usage(64, '消息是空的：pigeon new --loft <设备> --title "标题" "要说的话"（或 --stdin）');
-  const supplied = typeof args.title === 'string' && args.title.trim();
-  const title = clip(supplied || text.trim().split(/[\r\n。！？]|[.!?]\s/, 1)[0], 40);
   const model = typeof args.model === 'string' ? args.model.trim() : '';
   const effort = typeof args.effort === 'string' ? args.effort.trim().toLowerCase() : '';
   if (args.model === true || args.effort === true) return o.usage(64, '--model 和 --effort 后面要跟值，比如 --model gpt-6-luna --effort high');
@@ -575,8 +609,11 @@ export async function newCmd(args, verification = null) {
   const pr = resolveProject(loft, agent === CLAUDE ? '' : args.project);
   if (!pr.ok) return o.usage(64, pr.error);
   if (agent !== 'codex' && loft.id !== LOCAL) return o.usage(64, `${AGENT_NAME[agent]} 只能在这台 Mac 上新开对话。`);
-  const to = { loft: loft.id, loft_name: loft.name, session: '', title, agent };
   const via = loft.id === LOCAL ? 'queue' : 'relay';
+  const supplied = typeof args.title === 'string' ? args.title.trim() : '';
+  const sc = screenText(text, via === 'relay' && secrets.mode, 'new', supplied);
+  const title = sc.safe?.title ?? sc.title;
+  const to = { loft: loft.id, loft_name: loft.name, session: '', title, agent };
   const extra = extrasOf(args, text);
   if (parent_id) extra.parent_id = parent_id;
   if (agent !== CLAUDE && loft.id === LOCAL) to.cwd = path.resolve(pr.project?.path || args.cwd || process.cwd());
@@ -589,8 +626,10 @@ export async function newCmd(args, verification = null) {
     keepOrder(band, 'new', text, args, { agent, loft: LOCAL, title, ...(from.channel ? { channel: from.channel } : {}) });
   } else {
     const cwdArg = args.cwd || (via === 'queue' && !(pr.project && pr.project.path) && !process.env.PIGEON_SEND_ID ? process.cwd() : '');
-    keepOrder(band, 'new', via === 'relay' && secrets.mode === 'mask' ? maskSecrets(text).text : text, args, {
-      loft: loft.id, title, ...(agent !== 'codex' ? { agent } : {}), ...(typeof args.project === 'string' && args.project ? { project: args.project } : {}),
+    // 原样发送时保留完整显式标题，重发若改选打码，不能只检查截断后的片段。
+    const retryTitle = via === 'relay' && secrets.mode !== 'mask' && supplied ? supplied : sc.title;
+    keepOrder(band, 'new', sc.text, args, {
+      loft: loft.id, title: retryTitle, ...(agent !== 'codex' ? { agent } : {}), ...(typeof args.project === 'string' && args.project ? { project: args.project } : {}),
       ...(cwdArg ? { cwd: path.resolve(String(cwdArg)) } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
     });
   }
@@ -598,7 +637,7 @@ export async function newCmd(args, verification = null) {
   if (disabledAgent(raw, agent, loft.id)) return o.notReady(note, disabledMessage, 1, 'blocked');
   if (overHops(count, post.maxHops)) {
     const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，不再发送。`;
-    await refuseNew(note, err, 'max_hops', messageHead(text, 80)); return o.refused(note, err, 'max_hops');
+    await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80)); return o.refused(note, err, 'max_hops');
   }
   if (agent === CLAUDE) return launchOther(o, note, { agent }, post, args, text);
   if (agent !== 'codex') {
@@ -612,7 +651,7 @@ export async function newCmd(args, verification = null) {
   const bin = codexBin();
   if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
 
-  let cwd = '', sc = { text, kinds: [], masked: [] };
+  let cwd = '';
   if (via === 'queue') {
     // 本机新开对话：后台看护进程跑 codex exec，对话会留在 Codex 应用里
     cwd = path.resolve(pr.project && pr.project.path ? pr.project.path : (args.cwd || process.cwd()));
@@ -621,7 +660,6 @@ export async function newCmd(args, verification = null) {
     const rs = relayStatus(post, loft.id);
     if (!rs.ok) return o.notReady(note, rs.error);
     if (!codexAppRunning()) return o.notReady(note, HINT_APP);
-    sc = screenText(text, secrets.mode);
   }
 
   note.why = await whyOf(args.reason, text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
@@ -629,30 +667,19 @@ export async function newCmd(args, verification = null) {
   else Object.assign(note.track, { host: loft.id, project: pr.project.id });
   note.track.deadline = verification ? note.created + CHECK_LIMIT : deadlineOf(note, post);
   const askKind = askKindOf(via, from, raw, post, note.why);
-  const needAsk = !!askKind;
-  note.state = needAsk ? 'asking' : 'queued';
-  await addNote(note);
-  await report(note, { preview: messageHead(sc.text, 80) });
-  if (sc.masked.length) o.err(`已按设置自动打码：${sc.masked.join('、')}。`);
-
-  let sendText = sc.text;
-  if (needAsk) {
-    // 本机只给了目录、没对上项目时 pr.project 是空的：用目录名
-    const a = await askUser(note, post, sc, text, pr.project ? pr.project.name : path.basename(cwd), o, askKind);
-    if (!a.ok) { await move(band, { state: 'refused', reason: a.reason, error: a.error }); return o.refused(note, a.error, a.reason); }
-    sendText = a.text;
-    await move(band, { state: 'queued' });
-  }
+  const approved = await queueDispatch(note, post, sc, askKind, pr.project ? pr.project.name : path.basename(cwd), o);
+  if (!approved.ok) return o.refused(note, approved.error, approved.reason);
+  const sendText = approved.text;
   const message = note.verification ? sendText : sendText.trimEnd() + footer(band, from);
   const d = via === 'queue'
     ? { type: 'exec', message, cwd, model, effort }
-    : { type: 'relay', instr: newInstruction({ band, projectId: pr.project.id, projectName: pr.project.name, loftName: loft.name, title, body: message, waitMin: post.waitTimeoutMin, model, effort }) };
+    : { type: 'relay', instr: newInstruction({ band, projectId: pr.project.id, projectName: pr.project.name, loftName: loft.name, title: note.to.title, body: message, waitMin: post.waitTimeoutMin, model, effort }) };
 
   const r = await launch(note, d, post);
   if (!r.ok) return o.refused(note, r.error, r.reason);
   saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
-  o.say(`消息已发出，编号 ${band}（新开对话「${title}」）`,
+  o.say(`消息已发出，编号 ${band}（新开对话「${note.to.title}」）`,
     `设备：${loft.name}${via === 'relay' ? '（经中继站转发，会跑一轮模型，有 token 成本）' : ''}`,
     `模型：${modelLabel(note) || (via === 'relay' ? '对方设备的默认设置' : '本机 Codex 设置')}`,
     `等回信：node "${PIGEON_SCRIPT}" wait ${band}　读回信：node "${PIGEON_SCRIPT}" read ${band}`);
@@ -1000,7 +1027,7 @@ async function launchOther(o, note, d, post, args, text) {
   await addNote(note);
   await report(note, { preview: messageHead(text, 80) });
   if (askKind) {
-    const a = await askUser(note, post, { text, kinds: [], masked: [] }, text, d.cwd ? path.basename(d.cwd) : '', o, askKind);
+    const a = await askUser(note, post, { text, kinds: [], masked: [] }, d.cwd ? path.basename(d.cwd) : '', o, askKind);
     if (!a.ok) { await move(band, { state: 'refused', reason: a.reason, error: a.error }); return o.refused(note, a.error, a.reason); }
     text = a.text;
     await move(band, { state: 'queued' });

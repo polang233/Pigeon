@@ -89,7 +89,7 @@ test('ask：放行 → 先发 asking，再排队、进行中；请求体符合�
     assert.equal(a.to.session, T.remote);
     assert.equal(a.text, `把 ${SECRET} 发过去`);
     assert.equal(a.chars, a.text.length);
-    assert.equal(a.preview, a.text);
+    assert.equal(a.preview, '把 ‹npm token 已打码› 发过去');
     assert.deepEqual(a.files, ['a.js', 'b.js']);
     assert.equal(a.project, '');
     assert.equal(a.rule, '');
@@ -101,7 +101,8 @@ test('ask：放行 → 先发 asking，再排队、进行中；请求体符合�
     await until(() => e.journal().notes[0].state === 'home');
     const states = evs(app, band).map(x => x.state);
     assert.deepEqual(states.slice(0, 3), ['asking', 'queued', 'flying']);
-    assert.equal(evs(app, band)[0].preview, `把 ${SECRET} 发过去`);
+    assert.equal(evs(app, band)[0].preview, '把 ‹npm token 已打码› 发过去');
+    assert.equal(evs(app, band)[1].preview, a.text, '原样放行后才显示原文');
     assert.ok(!JSON.stringify(e.journal()).includes(SECRET), '日志里没有正文');
   } finally { await done(); }
 });
@@ -119,6 +120,98 @@ test('ask：打码放行 → 发出去的是打码后的文字', async () => {
     assert.ok(!saved.includes(SECRET) && saved.includes('已打码'), '存下的是打码后的样子');
     const order = JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
     assert.equal(order.text, saved, '重发副本不得恢复未打码的原文');
+  } finally { await done(); }
+});
+
+const newRemote = (e, text, extra = []) => pigeonIn(['new', '--loft', 'DESKTOP-TEST01', '--project', 'Projects', '--stdin', ...extra], e.env, text);
+const orderOf = (e, band) => JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
+const titleOf = call => JSON.parse(call.argv[4].split('\n').find(line => line.startsWith('{"') && line.includes('"title":'))).title;
+
+// 截到 40 字后只剩密钥前半截，单查截断后的标题会漏掉。
+const prefix = '检查构建依赖'.repeat(4) + ' ';
+const fragment = SECRET.slice(0, 10);
+const safeTitle = prefix + '‹npm token 已打码›';
+
+for (const mode of ['mask', 'warn']) {
+  test(`远程 new：${mode} 不传标题，先打码再取首句，重发也不还原`, async () => {
+    const { e, app, done } = await remote({ appOpts: { ask: mode === 'mask' ? 'release' : 'release_masked' }, extra: { secrets: { mode } } });
+    try {
+      const r = await newRemote(e, prefix + SECRET + '。下一句');
+      assert.equal(r.code, 0, r.stdout + r.stderr);
+      const band = bandOf(r.stdout), order = orderOf(e, band);
+      assert.equal(titleOf(queues(e)[0]), safeTitle);
+      assert.equal(order.args.title, safeTitle);
+      assert.equal(order.text, safeTitle + '。下一句');
+      assert.equal(app.asks[0].preview, order.text);
+      assert.deepEqual(app.asks[0].secrets, mode === 'mask' ? [] : ['npm token']);
+      if (mode === 'mask') assert.equal(app.asks[0].to.title, safeTitle);
+      assert.equal(evs(app, band)[0].preview, order.text);
+      assert.ok(evs(app, band).every(n => n.to.title === safeTitle));
+      assert.ok(!JSON.stringify([r, queues(e), e.journal(), app.events, order]).includes(fragment));
+
+      writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'off' } });
+      const retry = await pigeon(['resend', band], e.env);
+      assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+      assert.equal(titleOf(queues(e)[1]), safeTitle);
+      assert.ok(!queues(e)[1].argv[4].includes(fragment));
+    } finally { await done(); }
+  });
+}
+
+test('远程 new：仅显式标题含密钥也提醒，打码放行用截断前的标题', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release_masked' } });
+  try {
+    const r = await newRemote(e, '普通正文', ['--title', prefix + SECRET]);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.deepEqual(app.asks[0].secrets, ['npm token']);
+    assert.equal(titleOf(queues(e)[0]), safeTitle);
+    assert.equal(orderOf(e, bandOf(r.stdout)).args.title, safeTitle);
+    assert.ok(!JSON.stringify([r, e.journal(), app.events]).includes(fragment));
+  } finally { await done(); }
+});
+
+test('远程 send：标题单独检查，打码后重发和事件使用同一标题', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release_masked' } });
+  try {
+    const r = await sendRemote(e, '普通正文', ['--title', SECRET]);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.deepEqual(app.asks[0].secrets, ['npm token']);
+    assert.equal(titleOf(queues(e)[0]), '‹npm token 已打码›');
+    assert.equal(orderOf(e, bandOf(r.stdout)).args.title, '‹npm token 已打码›');
+    assert.ok(!JSON.stringify([r, e.journal(), app.events]).includes(fragment));
+  } finally { await done(); }
+});
+
+test('远程 send：自动打码的会话名在关闭检查后重发也不会从缓存恢复', async () => {
+  const { e, app, done } = await remote({ post: { confirmRemote: false }, extra: { secrets: { mode: 'mask' } } });
+  try {
+    const lofts = structuredClone(REMOTE_LOFTS);
+    lofts.lofts[1].sessions[0].title = SECRET;
+    fs.writeFileSync(path.join(e.pigeonHome, 'lofts.json'), JSON.stringify(lofts));
+    const r = await pigeon(['send', '--to', T.remote + '@DESKTOP-TEST01', '普通正文'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'off' } });
+    const retry = await pigeon(['resend', bandOf(r.stdout)], e.env);
+    assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+    assert.deepEqual(queues(e).map(titleOf), ['‹npm token 已打码›', '‹npm token 已打码›']);
+    assert.ok(!JSON.stringify([r, retry, e.journal(), app.events]).includes(fragment));
+    assert.ok(e.journal().notes.every(n => !n.to.explicit_title));
+  } finally { await done(); }
+});
+
+test('远程 new：原样放行保留标题，重发改为自动打码仍能识别截断的密钥', async () => {
+  const { e, app, done } = await remote({ appOpts: { ask: 'release' } });
+  try {
+    const r = await newRemote(e, '普通正文', ['--title', prefix + SECRET]);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const band = bandOf(r.stdout);
+    assert.equal(evs(app, band)[0].to.title, safeTitle);
+    assert.ok(titleOf(queues(e)[0]).includes(fragment));
+    assert.equal(evs(app, band)[1].to.title, titleOf(queues(e)[0]));
+    writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'mask' } });
+    const retry = await pigeon(['resend', band], e.env);
+    assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+    assert.equal(titleOf(queues(e)[1]), safeTitle);
   } finally { await done(); }
 });
 

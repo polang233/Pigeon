@@ -207,9 +207,11 @@ extension Hub {
         var args = [scripts.appendingPathComponent("pigeon.mjs").path]
         if session.isEmpty {
             var title = (req["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if title.isEmpty { title = String((text.split(whereSeparator: \.isNewline).first ?? "").prefix(30)) }
+            if title.isEmpty && loft == "local" { title = String((text.split(whereSeparator: \.isNewline).first ?? "").prefix(30)) }
             // 值一律写成 --名字=值：值以 - 开头时（标题取自消息第一行，可能是“--verbose 不管用”）不会被命令行当成另一个参数
-            args += ["new", "--loft=\(loft)", "--title=\(title)"]
+            args += ["new", "--loft=\(loft)"]
+            // 远端自动标题交给插件从完整正文生成，先检查敏感信息，后截断。
+            if !title.isEmpty { args += ["--title=\(title)"] }
             if agent != "codex" { args += ["--agent=\(agent)"] }
             // 频道可能自带目录，Claude Code 只收正文，空临时目录由插件创建。
             if agent != "claude" {
