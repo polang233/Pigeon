@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layouts, pinKey, commandLayout, commandGrid, commandCells, commandEdges, commandWires } from '../src/core/command-layout.js';
-import { cellsOf, cellXY, roundedSegments } from '../src/core/layout.js';
+import { cellsOf, cellXY, roundedSegments, stageSizing, GRID_SIZES } from '../src/core/layout.js';
 import { devicePage, stageRoutes } from '../src/core/pages.js';
 import { createMock } from '../src/data/mock.js';
 import { createStore } from '../src/store.js';
+import { gridFields, lineFields, stageStroke } from '../src/views/stage-grid.js';
 import { NOW } from './helpers.mjs';
 
 function example() {
@@ -19,10 +20,11 @@ function example() {
 function make(layout, prefs={}, pins={}, w=696, h=487) {
   const {p,nodes,routes}=example();
   const G=commandGrid(w,h,prefs,{leads:2,count:nodes.length,leaves:5,
+    leadWidth:120,leadHeight:146,manual:!!Object.keys(pins).length,
     cellHeight:layout==='left'?90:132,cellWidth:layout==='left'?206:w<610?100:122},nodes,layout);
   const cells=commandCells(G,p,pins,layout);
-  const boxes=cells.map(({c,span})=>{
-    const [x,y]=cellXY(G,c,span);
+  const boxes=cells.map(({c,span,point})=>{
+    const [x,y]=point || cellXY(G,c,span);
     return {x,y,c,w:108,h:106};
   });
   const avatars=boxes.map(o=>({cx:o.x,cy:o.y,rx:28,ry:28}));
@@ -40,6 +42,59 @@ test('默认两位指挥在左，收件人依次排在右列，窄窗滚动而�
     assert.deepEqual(cells.slice(2).map(o=>o.c),[0,1,2,3,4].map(i=>[G.cols-1,i]));
     assert.equal(G.H,487);
     if (width>=650) assert.equal(G.W,width);
+  }
+});
+
+test('居左按两列实际宽度居中，指挥与接收方各自收紧行距',()=>{
+  for (const [w,h] of [[870,680],[460,487]]) {
+    const {G,boxes}=make('left',{},{},w,h);
+    assert.deepEqual([G.W,G.H],[w,h]);
+    const [first,second,peer]=boxes;
+    assert.equal(first.y+second.y,h);
+    assert.equal(peer.y+boxes.at(-1).y,h);
+    assert.equal(first.x-60,w-(peer.x+103));
+    assert.ok(second.y-first.y>=146 && second.y-first.y<=160);
+    assert.ok(boxes[3].y-peer.y>=90 && boxes[3].y-peer.y<=100);
+    assert.ok(peer.x-first.x>200 && peer.x-first.x<270);
+  }
+});
+
+test('行列数增加只压紧占用区域，四种预设都不为空格扩展滚动范围',()=>{
+  for (const id of layouts) {
+    const {G,cells}=make(id,{cols:12,rows:12},{},870,680);
+    assert.deepEqual([G.W,G.H],[870,680]);
+    assert.equal(new Set(cells.flatMap(o=>cellsOf(o.c,o.span))).size,cells.reduce((sum,o)=>sum+o.span,0));
+  }
+  const normal=make('left',{},{},870,680).boxes;
+  const narrow=make('left',{cols:12},{},870,680).boxes;
+  const dense=make('left',{rows:12},{},870,680).boxes;
+  assert.ok(narrow[2].x-narrow[0].x < normal[2].x-normal[0].x);
+  assert.ok(dense[1].y-dense[0].y < normal[1].y-normal[0].y);
+  assert.ok(dense[3].y-dense[2].y < normal[3].y-normal[2].y);
+  const icons=GRID_SIZES.map(icon=>stageSizing({cols:12,rows:12,icon}).icon);
+  assert.ok(icons[0]>=32 && icons.every((v,i)=>v<GRID_SIZES[i] && (!i || v>icons[i-1])));
+  assert.equal(stageSizing({icon:80}).icon,80);
+});
+
+test('手动位置按有效行列换算，切换密度保留原始坐标',()=>{
+  const pins={lead:[1,1]};
+  for(const id of layouts) for(const count of [3,12,5]) {
+    const {G,cells,boxes}=make(id,{cols:count,rows:count},pins,870,680);
+    assert.deepEqual(cells[0].c,[G.cols-1,G.rows-1]);
+    assert.deepEqual([boxes[0].x,boxes[0].y],cellXY(G,cells[0].c));
+    assert.deepEqual(pins,{lead:[1,1]});
+  }
+});
+
+test('顶部与设置共用纹理选单，切换形状保留纹理，未知值按状态显示',()=>{
+  assert.equal(stageStroke({}),'auto');
+  assert.equal(stageStroke({stageStroke:'unknown'}),'auto');
+  for (const lines of ['pixel','arc','direct']) for (const stroke of ['auto','dashed','solid','dotted']) {
+    const settings={lines,stageStroke:stroke};
+    const fields=String(lineFields(settings));
+    assert.ok(String(gridFields(settings,{menu:true})).includes(fields));
+    assert.ok(fields.includes('<option value="'+stroke+'" selected>'));
+    assert.match(fields,new RegExp('data-v="'+lines+'"\\s+aria-pressed="true"'));
   }
 });
 

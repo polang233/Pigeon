@@ -22,13 +22,13 @@ import { by, kids, worst, shortDev, isPaused, isYou, isLead, online } from '../c
 import { pagesOf, stateOf, stageRoutes, nodeOf, modelOf, poseOf, pageSessions, waitingOn } from '../core/pages.js';
 import { activeRelaysOf } from '../core/channels.js';
 import { commandLayout, commandGrid, commandCells, commandWires, pinKey } from '../core/command-layout.js';
-import { stagePrefs, leavesOf, deviceZones, cellXY, cellsOf, freeCell, saveCell, nearestCell } from '../core/layout.js';
+import { stagePrefs, stageSizing, leavesOf, deviceZones, cellXY, cellsOf, freeCell, saveCell, nearestCell } from '../core/layout.js';
 import { qc } from '../core/quota.js';
 import { rst } from '../core/time.js';
 import { devIc, quotaDisc, modelTag, LINK, icOf } from './parts.js';
 import { setupStatus, nodeState } from '../core/setup.js';
 import { drawStageInspector } from './stage-inspector.js';
-import { gridFields, initStageGrid } from './stage-grid.js';
+import { gridFields, initStageGrid, stageStroke } from './stage-grid.js';
 import { plainFace, preloadPets } from './faces.js';
 import { registerAll, onKey } from '../actions.js';
 import { startRename } from './rename.js';
@@ -206,48 +206,48 @@ function layout() {
     const preset = p.center.kind === 'group' ? 'split' : commandLayout(st.settings);
     const changed = orbit.dataset.layout !== preset;
     orbit.dataset.layout = preset;
-    const dense = preset !== 'left' && pref.icon <= 64 && scroll.clientWidth < 610;
+    pg.dataset.stroke = stageStroke(st.settings);
+    const {icon, x:colDensity, y:rowDensity} = stageSizing(pref);
+    const dense = preset !== 'left' && icon <= 64 && (scroll.clientWidth < 610 || pref.cols * 120 > scroll.clientWidth);
+    const groupWidth = preset === 'left' ? 184 - 32 * colDensity : dense ? 90 : 112;
     orbit.classList.toggle('dense',dense);
     $('.relayout',pg).hidden = !hasPins(p.key);
-    orbit.style.setProperty('--icon', pref.icon + 'px');
-    orbit.style.setProperty('--art-scale', pref.icon / 56);
+    orbit.style.setProperty('--icon', icon + 'px');
+    orbit.style.setProperty('--art-scale', icon / 56);
+    orbit.style.setProperty('--label-space', (140 - 32 * colDensity) + 'px');
     const all = [p.center, ...p.nodes], els = $$('.node', orbit);
     for (const el of els) if (el.classList.contains('k-group')) {
       el.classList.toggle('compact',preset !== 'left');
-      el.style.width = preset === 'left' ? '184px' : dense ? '90px' : '112px';
+      el.style.width = groupWidth + 'px';
     }
     // 同时测指挥、普通节点和设备，预留鸽子和展开设备的标题。上下两行都不能借用对方的高度。
     const maxH = Math.max(...els.map(el => el.offsetHeight));
+    const leaders = els.filter(el => el.classList.contains('k-lead'));
     const workers = els.filter(el => !el.classList.contains('k-lead'));
-    const workerH = Math.max(68,...workers.map(el => el.offsetHeight));
+    const workerH = Math.max(54,...workers.map(el => el.offsetHeight));
     const maxW = Math.max(...els.map(el => el.offsetWidth));
     const leads = 1 + p.nodes.filter(n => n.from === -2).length;
     const remote = all.some(n => n.remoteOf);
-    const spec = { count: all.length, leads, leaves: leavesOf(p),
-      cellWidth:maxW + (dense ? 8 : 10), leadHeight:maxH + 24, cellHeight:(preset === 'left' && !hasPins(p.key) ? workerH : maxH) + (remote ? 42 : 16) };
+    const pins = PINS[pinsFor(p.key)] || {};
+    const manual = all.some(n => pins[n.key]);
+    const spec = { count: all.length, leads, manual, leaves: leavesOf(p),
+      cellWidth:maxW + (dense ? 8 : 12), leadWidth:Math.max(0,...leaders.map(el => el.offsetWidth)) + 12,
+      leadHeight:maxH + 24,
+      cellHeight:(preset === 'left' && !manual ? workerH : maxH) + (remote ? 42 : 18 - 6 * rowDensity) };
     const G = { ...commandGrid(scroll.clientWidth,scroll.clientHeight,pref,spec,all,preset), i,p,orbit,preset };
     if (changed) { scroll.scrollLeft = 0; scroll.scrollTop = 0; }
     orbit.style.width = G.W + 'px'; orbit.style.height = G.H + 'px';
     if (GEO[i]?.orbit === orbit) G.flights = GEO[i].flights;
-    const pins = PINS[pinsFor(p.key)] || {};
     const cells = commandCells(G,p,pins,preset);
-    G.manual = all.some(n => pins[n.key]);
-    const leaderIds = all.flatMap((n,k) => k===0 || n.from===-2 ? [k] : []);
+    G.manual = manual;
     const pad = remote ? 12 : preset === 'left' ? 0 : 5;
     G.b = els.map((el, k) => {
       const { c, span, compact } = cells[k];
       if (el.classList.contains('k-group')) {
         el.classList.toggle('compact', compact);
-        el.style.width = (preset === 'left' ? 184 : Math.min(218, span * G.cw - (dense ? 7 : 12))) + 'px';
+        el.style.width = (preset === 'left' ? groupWidth : Math.min(218, span * G.cw - (dense ? 7 : 12))) + 'px';
       }
-      let [x, y] = cellXY(G, c, span);
-      // 指挥数量和接收方数量经常不同，自动排布时两边独立居中。
-      const rank = leaderIds.indexOf(k);
-      if (!G.manual && rank >= 0 && preset !== 'split') {
-        const fraction = (rank + .5) / leads;
-        if (preset === 'left') y = fraction * G.H + 6;
-        else x = fraction * G.W;
-      }
+      const [x, y] = cells[k].point || cellXY(G, c, span);
       return { el, c, span, x, y: y + pad, w: el.offsetWidth, h: el.offsetHeight };
     });
     G.oy += pad;
@@ -289,9 +289,10 @@ function wire(i) {
   const flown = new Set();
   const flights = R.map((r, j) => {
     if (r.stem || r.state !== 'live' || (tracking && flow?.chain && !flow.chain.rows.some(row => row.id === r.task))) return '';
-    // 两个贴近的头像之间只保留流动的虚线，避免飞行动画遮住交回箭头。
+    // 两个贴近的头像之间只保留线条动画，避免信鸽遮住交回箭头。
     const [x1,y1,x2,y2] = r.g;
-    if (Math.hypot(x2-x1,y2-y1) < 96) return '';
+    const [sx,sy] = r.birdStart || [x1,y1];
+    if (Math.hypot(x1-sx,y1-sy) + Math.hypot(x2-x1,y2-y1) < 96) return '';
     const key = r.hops.slice(0, 2).join('/');
     if (flown.has(key)) return '';
     flown.add(key);
@@ -654,7 +655,7 @@ export function mountStage(main) {
     store.on(VIEW_TOPICS.concat('SUB'), changed => {
       if (store.touched(changed, ...VIEW_TOPICS) || st.settings.quota === 'always') drawView();
     }),
-    store.on(['settings.stageLayout','settings.stageCols','settings.stageRows','settings.stageIcon','settings.lines'], () => {
+    store.on(['settings.stageLayout','settings.stageCols','settings.stageRows','settings.stageIcon','settings.lines','settings.stageStroke'], () => {
       const menu = $('.stage-options .grid-fields', main);
       if (menu) mpart(main, 'stage-grid', gridFields(st.settings,{menu:true}));
       relayout();

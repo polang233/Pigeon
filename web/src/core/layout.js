@@ -141,13 +141,27 @@ export function routePath(A, hops, peer, z, arc) {
   return { d, left: last[2] < first[0], g: [first[0], first[1], last[2], last[3]] };
 }
 
-// 行列数是用户希望的网格。容量不足就向下增行，窗口太小时由画布滚动，避免缩小文字或把两个头像放进同一个格子。
+// 行列数调整间距和图标，字号和拖动坐标始终使用原始像素。
 export const GRID_SIZES = [40, 48, 56, 64, 72, 80];
 export function stagePrefs(settings = {}) {
   const count = (v, lo) => Number.isInteger(v) && v >= lo && v <= 12 ? v : 0;
   return { cols: count(settings.stageCols, 2), rows: count(settings.stageRows, 1),
     icon: GRID_SIZES.includes(settings.stageIcon) ? settings.stageIcon : 56 };
 }
+export function stageSizing({cols,rows,icon = 56}) {
+  const density = n => Math.max(0, (n || 0) - 2) / 10;
+  const x = density(cols), y = density(rows);
+  return { x, y, icon:Math.max(32, Math.round(icon * (1 - Math.max(x,y) * .25))) };
+}
+
+// 只把能容纳的空行、空列交给排布算法，实际节点放不下时再增补。
+export function fitGrid(width, height, prefs, {cellWidth, cellHeight}) {
+  return {
+    cols: Math.min(prefs.cols || 0, Math.max(2, Math.floor(width / cellWidth))),
+    rows: Math.min(prefs.rows || 0, Math.max(1, Math.floor(height / cellHeight))),
+  };
+}
+
 export function stageGrid(width, height, prefs, { count, leaves, leads, cellWidth, cellHeight }) {
   const minW = Math.max(96, Math.ceil(cellWidth)), minH = Math.max(88, Math.ceil(cellHeight));
   const fit = Math.max(2, Math.floor(width / minW));

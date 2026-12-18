@@ -1,5 +1,5 @@
 // 指挥台按角色分区。把设备拓扑、时间线和画布分开，换布局不改任务关系。
-import { stageGrid, stageCells, loadCell, freeCell, cellsOf, stagePath, roundedSegments } from './layout.js';
+import { fitGrid, stageSizing, stageGrid, stageCells, loadCell, freeCell, cellsOf, stagePath, roundedSegments } from './layout.js';
 import { SETTINGS0 } from './labels.js';
 
 export const layouts = ['left','split','top','bottom'];
@@ -9,26 +9,43 @@ export const pinKey = (device, layout) => layout === 'split' ? device : JSON.str
 
 export function commandGrid(width, height, prefs, spec, nodes, layout) {
   if (layout === 'split') {
-    const grid = stageGrid(width,height,prefs,spec);
+    const fit = fitGrid(width,height,prefs,{
+      cellWidth:Math.max(96, Math.ceil(spec.cellWidth)), cellHeight:Math.max(88, Math.ceil(spec.cellHeight)),
+    });
+    const grid = stageGrid(width,height,fit,spec);
     if (spec.leads !== 2) return grid;
     // 两位指挥各保留一列，避免窗口变窄时退回同侧。优先压缩标签，仍不够才滚动。
-    const auxiliary = nodes.filter(n=>n.kind==='group'||n.remoteOf||n.via).length;
-    const workers = nodes.length - spec.leads - auxiliary;
-    const need = 2 + Math.ceil(workers/grid.rows) + Math.ceil(auxiliary/grid.rows);
+    const via = nodes.filter(n=>n.via && n.kind!=='group').length;
+    const remote = nodes.filter(n=>n.kind==='group' || (n.remoteOf && !n.via)).length;
+    const workers = nodes.length - spec.leads - remote - via;
+    const need = 2 + [workers,remote,via].reduce((sum,n)=>sum+Math.ceil(n/grid.rows),0);
     if (grid.cols >= need) return grid;
-    return stageGrid(width,height,{...prefs,cols:need},spec);
+    return stageGrid(width,height,{cols:need,rows:grid.rows},spec);
   }
   const vertical = layout !== 'left';
-  const leads = spec.leads, others = nodes.length - leads;
-  // 主轴两端保留指挥和接收方各一行（列），两者之间留出走线的空间。
+  const {leads,cellWidth,cellHeight} = spec, others = nodes.length - leads;
   const across = Math.max(others, leads, 1);
-  const autoCols = vertical ? Math.max(3,across) : Math.min(3,Math.floor(width/spec.cellWidth));
-  const cols = Math.max(prefs.cols || autoCols, vertical ? across : 2);
-  const rows = Math.max(prefs.rows || (vertical ? 3 : 1), vertical ? 2 : across);
-  const W = Math.max(width, cols * spec.cellWidth, vertical ? 0 : 440);
-  const H = Math.max(height, rows * spec.cellHeight, vertical ? 340 : (spec.leadHeight || 132) * leads);
+  const fit = fitGrid(width,height,{cols:prefs.cols || 3, rows:prefs.rows || (vertical ? 3 : 1)},spec);
+  const cols = Math.max(vertical ? across : 2, fit.cols);
+  const rows = Math.max(vertical ? 2 : across, fit.rows);
+  const leadHeight = spec.leadHeight || 132;
+  const leadWidth = spec.leadWidth || cellWidth;
+  const W = Math.max(width, vertical || spec.manual ? cols * cellWidth : leadWidth + cellWidth + 48);
+  const H = Math.max(height, rows * cellHeight, vertical ? 0 : leadHeight * leads);
   const cw = W / cols, ch = H / rows;
-  return { cols, rows, W, H, cw, ch, ox:cw/2, oy:ch/2, z:1 };
+
+  // 拖动仍使用整张网格。自动排布按两组的实际尺寸留出走线空间，组内各自居中。
+  const {x,y} = stageSizing(prefs);
+  const main = vertical ? H : W, cross = vertical ? W : H;
+  const first = vertical ? cellHeight : leadWidth;
+  const last = vertical ? cellHeight : cellWidth;
+  const gap = Math.min(main - first - last, Math.min(100, main * .15) * (1 - .5 * (vertical ? y : x)));
+  const start = others ? (main - last - gap)/2 : main/2;
+  const end = (main + first + gap)/2;
+  const step = (n, size) => Math.min(cross / Math.max(n,1), size + (vertical ? 16*(1-x) : 8*(1-y)));
+  const leadStep = step(leads, vertical ? cellWidth : leadHeight);
+  const peerStep = step(others, vertical ? cellWidth : cellHeight);
+  return { cols, rows, W, H, cw, ch, ox:cw/2, oy:ch/2, z:1, start, end, leadStep, peerStep };
 }
 
 export function commandCells(G, page, pins, layout) {
@@ -42,10 +59,17 @@ export function commandCells(G, page, pins, layout) {
     else peers.push(i);
   });
   const vertical = layout !== 'left', cross = vertical ? G.cols : G.rows;
-  const defaults = [], occupied = new Set(), placed = [];
+  const defaults = [], occupied = new Set(), placed = [], points = [];
+  const manual = saved.some(Boolean);
   function distribute(group, far) {
     group.forEach((index,k) => {
       const slot = Math.floor((k+.5)*cross/group.length);
+      if (!manual) {
+        const axis = far ? G.end : G.start;
+        const offset = (k - (group.length-1)/2) * (far ? G.peerStep : G.leadStep);
+        points[index] = vertical ? [G.W/2 + offset, layout==='bottom' ? G.H-axis : axis]
+          : [axis, G.H/2 + offset];
+      }
       defaults[index] = vertical ? [slot,far !== (layout==='bottom') ? G.rows-1 : 0] : [far ? G.cols-1 : 0,slot];
     });
   }
@@ -56,7 +80,7 @@ export function commandCells(G, page, pins, layout) {
   for (const i of nodes.map((_,i)=>i).sort((a,b)=>priority(a)-priority(b))) {
     const c = freeCell(G,saved[i] || defaults[i],occupied);
     cellsOf(c,1).forEach(key => occupied.add(key));
-    placed[i] = {c,span:1,compact:vertical && nodes[i].kind === 'group'};
+    placed[i] = {c,span:1,point:points[i],compact:vertical && nodes[i].kind === 'group'};
   }
   return placed;
 }
@@ -174,7 +198,7 @@ export function commandWires(nodes,A,boxes,routes,{layout,style,selected,focus,m
   }
   for (const r of tails.values()) {
     const birdPath='M'+r.p+' '+segment(r.p,junction,vertical,style)+' '+segment(junction,r.q,vertical,style);
-    wires.push({...r,birdPath,...path(junction,r.q,segment(junction,r.q,vertical,style))});
+    wires.push({...r,birdPath,birdStart:r.p,...path(junction,r.q,segment(junction,r.q,vertical,style))});
   }
   return {wires,junction};
 }

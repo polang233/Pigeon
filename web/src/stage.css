@@ -70,17 +70,24 @@ svg.agent-logo { image-rendering: auto; }
 .orbit .devzone header { top: 3px; }
 .orbit .devzone header b { font-size: 11px; }
 .orbit .wires path.route { stroke-width: 1.8; stroke-dasharray: none; stroke-linecap: round; stroke-linejoin: round; opacity: .58; filter: none; shape-rendering: auto; }
-.orbit .wires path.available { stroke-dasharray: 1 5; opacity: .65; }
+.orbit .wires path.available { stroke-width:1.7; stroke-dasharray:1.2 5; opacity:.77; }
 .orbit .wires path.bridge { stroke: var(--mut) !important; opacity: .48; stroke-dasharray: 5 5; stroke-width: 1.2; }
 .orbit .wires path.queued { stroke:var(--run) !important; stroke-dasharray:1 5; opacity:.8; }
 .orbit .wires path.recent { opacity: .55; }
-.orbit .wires path.live { stroke-width: 2.4; stroke-dasharray: 6 5; opacity: .95; animation: stage-flow .75s linear infinite; }
+.orbit .wires path.live { stroke-width: 2.4; stroke-dasharray: 6 5; opacity: .95; }
 .orbit .wires path.wait { stroke: var(--wait) !important; stroke-dasharray: 3 5; opacity: .9; }
 .orbit .wires path.focused:is(.recent, .available) { opacity: .95; stroke-width: 2.2; }
 .orbit .wires path.hot { opacity: 1; }
 .orbit .wires:has(.focused) path:not(.focused, .wait, .bridge) { opacity: .46; }
 .orbit .wires:has(.focused) ~ .pg:not(.focused) { opacity: .65; }
-@keyframes stage-flow { to { stroke-dashoffset: -11; } }
+/* 纹理覆盖只影响笔画，状态仍决定颜色、箭头和是否运动。每轮恰好平移一个周期。 */
+.page[data-stroke=dashed] { --wire-dash:6 5; --wire-border:dashed; }
+.page[data-stroke=dotted] { --wire-dash:1 5; --wire-border:dotted; --wire-period:-6; }
+.page[data-stroke=solid] { --wire-dash:none; --wire-border:solid; --wire-motion:stage-pulse; }
+.page[data-stroke]:not([data-stroke=auto]) .wires path.route { stroke-dasharray:var(--wire-dash); }
+.page[data-stroke]:not([data-stroke=auto]) .wire-key i { border-top-style:var(--wire-border); }
+@keyframes stage-flow { to { stroke-dashoffset:var(--wire-period,-11); } }
+@keyframes stage-pulse { 50% { opacity:.64; } }
 .stage-wrap { isolation: isolate; }
 .head:has(.stage-options) { z-index: 8; position: relative; }
 .stage-options { position: relative; }
@@ -171,6 +178,9 @@ svg.agent-logo { image-rendering: auto; }
 /* 线型选择在布局和外观设置中共用。 */
 .grid-fields .line-picker { border-top:1px solid var(--line); margin-top:3px; padding:12px 0 3px; }
 .line-picker strong { display:block; margin-bottom:8px; }
+.line-options { display:grid; gap:9px; min-width:0; max-width:100%; }
+.stroke-field { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; }
+.stroke-field .pick { margin:0; }
 .line-fields { display:flex; align-items:stretch; gap:3px; background:var(--sel); padding:3px; border-radius:9px; }
 .line-fields button { display:grid; justify-items:center; gap:5px; padding:6px 8px; border:0; border-radius:6px; flex:1; min-width:0; font-size:11.5px; color:var(--mut); background:none; white-space:nowrap; }
 .line-fields button:hover { background:var(--line); color:var(--text); }
@@ -179,10 +189,9 @@ svg.agent-logo { image-rendering: auto; }
 .line-fields button > svg { width:32px; height:16px; }
 .grid-pop { max-height:min(520px, calc(100dvh - 180px)); overflow:auto; }
 .grid-pop .pick { min-height:28px; }
-.orbit .wires path.available { stroke-width:1.7; stroke-dasharray:1.2 5; opacity:.77; }
 .orbit .wires path.route.queued { animation:none; }
 .orbit .wires path.route.wait { animation:none; }
-.orbit .wires path.route.live { animation:stage-flow .9s linear infinite; }
+.orbit .wires path.route.live { animation:var(--wire-motion,stage-flow) .9s linear infinite; }
 @media(prefers-reduced-motion:reduce) { .orbit .wires path.route.live { animation:none; } }
 
 /* 布局小图与地图共享实心指挥、空心接收方的方向。 */
@@ -198,7 +207,7 @@ svg.agent-logo { image-rendering: auto; }
 /* 左侧指挥，右列接收方的名称和模型放在外侧，连线止于头像。 */
 .orbit[data-layout=left] .node.k-agent {
   display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:auto auto auto;
-  width:calc(140px + var(--icon)); justify-items:start; align-content:center;
+  width:calc(var(--label-space) + var(--icon)); justify-items:start; align-content:center;
   text-align:left; column-gap:12px; row-gap:3px;
 }
 .orbit[data-layout=left] .k-agent .ava { grid-column:1; grid-row:1/4; align-self:center; }

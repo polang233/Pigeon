@@ -6,6 +6,8 @@ import { devicePage, stageRoutes, nodeOf } from '../src/core/pages.js';
 import { cellXY, cellsOf, deviceZones, stageGrid, stagePrefs, stageCells, stagePath } from '../src/core/layout.js';
 import { registerAgent } from '../src/core/labels.js';
 import { brand } from '../src/icons.js';
+import { g } from '../src/views/parts.js';
+import { plainFace } from '../src/views/faces.js';
 import { readFileSync } from 'node:fs';
 import { CATALOG } from '../src/data/agents-demo.js';
 
@@ -105,19 +107,30 @@ test('同列绕过名称，跨列绕过中间行，折线和弧线保留多跳�
   }
 });
 
-test('扩展目录都有打包的标志，自定义名称只取安全缩写', () => {
-  const sprite = readFileSync(new URL('../assets/agent-logos.svg',import.meta.url),'utf8');
-  const saved=globalThis.window;
-  try {
-    globalThis.window={Pigeon:{Brand:{ART:{}}}};
-    for (const {id} of CATALOG.slice(5)) {
-      assert.ok(String(brand(id)).includes('agent-logos.svg#'+id));
-      assert.ok(sprite.includes('<symbol id="'+id+'"'));
-    }
-    registerAgent('x-printer',{name:'印刷机',letter:'<img src=test>'});
-    assert.match(String(brand('x-printer')), /&lt;i<\/i>/);
-    assert.doesNotMatch(String(brand('x-printer')), /<img/);
-  } finally { globalThis.window=saved; }
+test('接入、频道和指挥台直接画扩展标志，轮廓与原图一致，不依赖外部文件或渐变 id', () => {
+  const sprite = readFileSync(new URL('../assets/agent-logos.svg', import.meta.url), 'utf8');
+  const symbols = new Map([...sprite.matchAll(/<symbol id="([^"]+)"[^>]*>([\s\S]*?)<\/symbol>/g)].map(([, id, body]) => [id, body]));
+  const paths = svg => [...new Set([...svg.matchAll(/<path\b[^>]* d="([^"]+)"/g)].map(m => m[1]))];
+  for (const { id } of CATALOG.slice(5)) {
+    const svg = String(brand(id));
+    assert.match(svg, /^<svg .*viewBox="0 0 24 24".*aria-hidden="true"><path /, id);
+    assert.doesNotMatch(svg, /<use|href=|url\(| id=/, id);
+    assert.deepEqual(paths(svg), paths(symbols.get(id)), id);
+    assert.ok(String(g(id, 'bare')).includes(svg), id);
+    assert.ok(String(plainFace({ a: id }, 'sleeping', {})).includes(svg), id);
+  }
+});
+
+test('未知身份有内联问号，自定义缩写不会注入标记或样式', () => {
+  for (const id of ['unknown', 'other', undefined, '', 'x-', '\u200b']) {
+    assert.match(String(brand(id)), /<svg .*<path .*stroke="currentColor"/);
+    assert.ok(String(plainFace({ a: id }, 'happy', {})).includes(String(brand(id))));
+  }
+  registerAgent('x-printer', { name: '印刷机', letter: '<img src=test>', color: '#ffffff;display:none' });
+  assert.match(String(brand('x-printer')), /&lt;i<\/i>/);
+  assert.doesNotMatch(String(g('x-printer', 'bare')), /<img|display:none/);
+  assert.match(String(brand('x-测试机')), />测试<\/i>/);
+  assert.match(String(brand('constructor')), />co<\/i>/);
 });
 
 test('同一对端点选中历史回信，箭头转向实际发件人，不能被另一件新任务盖住', () => {

@@ -32,16 +32,25 @@ const samples = {
   arc: 'M2 3C18 3 14 13 30 13',
   direct: 'M2 3L30 13',
 };
+const strokes = ['auto','dashed','solid','dotted'];
+export const stageStroke = settings => strokes.includes(settings.stageStroke) ? settings.stageStroke : 'auto';
+
 export function lineFields(settings) {
   const selected = Object.hasOwn(samples,settings.lines) ? settings.lines : SETTINGS0.lines;
-  return html`<div class="line-fields" role="group" aria-label="${t('set.lines')}">
+  const stroke = stageStroke(settings);
+  return html`<div class="line-options"><div class="line-fields" role="group" aria-label="${t('set.lines')}">
     ${Object.entries(samples).map(([key, d])=>html`<button type="button" data-action="line-style" data-v="${key}"
        aria-pressed="${bool(selected === key)}">
       <svg width="32" height="16" viewBox="0 0 32 16" aria-hidden="true">
         <path d="${d}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
         <circle cx="2" cy="3" r="2" fill="currentColor"/><circle cx="30" cy="13" r="2" fill="currentColor"/>
       </svg>${t(`set.lines.${key}`)}</button>`)}
-  </div>`;
+  </div>
+  <label class="stroke-field"><span>${t('grid.stroke')}</span>
+    <select class="pick" data-action="stage-stroke">
+      ${strokes.map(key => html`<option value="${key}" ${key === stroke ? raw('selected') : ''}>${t(`grid.stroke.${key}`)}</option>`)}
+    </select>
+  </label></div>`;
 }
 
 export function gridFields(settings, options = {}) {
@@ -63,9 +72,15 @@ export function initStageGrid(store) {
   registerAll({
     'stage-layout': ({d}) => { if (layouts.includes(d.v)) store.setSetting('stageLayout',d.v); },
     'line-style': ({d}) => { if (Object.hasOwn(samples,d.v)) store.setSetting('lines',d.v); },
+    'stage-stroke': [({value}) => {
+      if (strokes.includes(value)) store.setSetting('stageStroke',value);
+    }, 'change'],
     'grid-setting': [({ d, value }) => store.setSetting(d.k, Number(value)), 'change'],
     'grid-default': ({el}) => {
-      if (el.closest('.grid-pop')) store.setSetting('lines',SETTINGS0.lines);
+      if (el.closest('.grid-pop')) {
+        store.setSetting('lines',SETTINGS0.lines);
+        store.setSetting('stageStroke',stageStroke(SETTINGS0));
+      }
       for (const [k, v] of Object.entries({stageLayout: SETTINGS0.stageLayout, stageCols: 0, stageRows: 0, stageIcon: 56})) store.setSetting(k, v);
     },
   });

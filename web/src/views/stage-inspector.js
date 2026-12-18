@@ -5,7 +5,7 @@ import { t, fmtDay, fmtTime, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
 import { AG, agentName, ST, ACT, TS, TH, SHORT, REASON } from '../core/labels.js';
 import { by, kids, isLead, canLead, canTake, worst, jumpLabel, devName, shortDev } from '../core/names.js';
-import { leadSessions } from '../core/pages.js';
+import { leadSessions, outboundPolicy } from '../core/pages.js';
 import { cwdOf, singleTurn, doingOf } from '../core/channels.js';
 import { stageFlow, matchesScope, pending, needsApproval } from '../core/stage-flow.js';
 import { mdPreview } from '../core/md.js';
@@ -214,11 +214,13 @@ function profile(st, pages, { a, d, session }, sessions, current) {
   ]);
   const agent = agentName(a);
   const target = d || st.home;
+  const policy = !lead && !session && outboundPolicy(st,a,target);
   return html`<div class="si-who">${g(a, 'lg', state)}
     <div><h2 tabindex="-1">${session ? session.title : agent}</h2>
       <div class="si-meta">
         ${session ? html`<button type="button" class="si-agent" data-action="select" data-t="agent" data-a="${a}" data-dev="${d}" data-tip="${t('stage.inspector.overview', { name: agent })}">${icon('returnTo')}${agent}</button>` : ''}
         ${deviceHTML(st, d, pages)}${lead ? t('stage.leader') : ''}${session ? '' : stTag(state)}
+        ${policy ? html`<span data-tip="${t('agents.prefs.sendTip')}">${t(`flow.outbound.${policy}`)}</span>` : ''}
       </div>
     </div>
     ${session ? '' : html`<details class="si-options"><summary aria-label="${t('flow.more')}">${icon('more')}</summary>

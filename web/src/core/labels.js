@@ -71,9 +71,9 @@ export const SKINS = lazy([['plain', tk('skin.plain')], ['manor', tk('skin.manor
 // light、lightWhen、ears、shape 是刘海的灯效、什么时候亮、两侧、外形，bars 是横条里显示哪些 agent、顺序和颜色
 // （契约里的 perch.*，选项和规整见 core/notch.js；bars 空数组就是默认）
 // lang 是界面语言：system 跟随系统，或者 zh-Hans、zh-Hant、en（契约里的 language）
-export const SETTINGS0 = { lang: 'system', theme: 'system', palette: 'classic', scene: 'on', lines: 'pixel', stageLayout: 'left', stageCols: 0, stageRows: 0, stageIcon: 56, notch: 'on', quota: 'hover', secrets: 'warn', skin: 'plain', crossTimeoutSec: 90, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto', bars: [] };
+export const SETTINGS0 = { lang: 'system', theme: 'system', palette: 'classic', scene: 'on', lines: 'pixel', stageStroke: 'auto', stageLayout: 'left', stageCols: 0, stageRows: 0, stageIcon: 56, notch: 'on', quota: 'hover', secrets: 'warn', skin: 'plain', crossTimeoutSec: 90, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto', bars: [] };
 // 纯外观的设置：只记在浏览器里，不进应用的设置文件（契约“第一版重构补充的接口”）
-export const LOOKS = ['theme', 'palette', 'scene', 'lines', 'skin', 'stageLayout', 'stageCols', 'stageRows', 'stageIcon'];
+export const LOOKS = ['theme', 'palette', 'scene', 'lines', 'stageStroke', 'skin', 'stageLayout', 'stageCols', 'stageRows', 'stageIcon'];
 
 // agent 描述（插件 catalog.mjs 里的一句介绍、位置的名字、怎么接、怎么生效）显示时按统一的键取词（agents.<id>.blurb、agents.<id>.place.<位置>……），
 // 词表里没有就用描述里的原文（自己接的客户端、以后新加的几家）

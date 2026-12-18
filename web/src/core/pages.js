@@ -195,6 +195,19 @@ export function events(st, p) {
   return st.T.filter(t => ['asking', ...LIVE, 'home'].includes(t.state)).map(t => ({ t, at: where(t.to) > 0 ? where(t.to) : where(t.from) })).filter(e => e.at > 0);
 }
 
+// 只在聚焦某个非指挥时展示它实际接好的发件入口。权限仍由服务端裁决。
+export function outboundPolicy(st, agent, dev) {
+  if (dev !== st.home) return '';
+  const c = st.CONN[dev]?.find(c => c.a === agent);
+  if (!c?.on || !c.how?.includes('mcp') || c.out !== 'yes') return '';
+  const f = [...(st.AGS?.list || []), ...(st.AGS?.custom || [])].find(f => f.a === agent);
+  if (!f?.added) return '';
+  if (f.prefs?.send === 'no') return 'no';
+  if (!f.seen) return 'unverified';
+  if (f.prefs?.send === 'yes' || st.RULES2?.find(x=>x.id==='relay')?.on === false) return 'yes';
+  return 'ask';
+}
+
 // 页面树里的 from 仅表示设备拓扑。实际派活的起点来自纸条，尤其不能把第二位指挥的回信算给第一位。
 export function stageRoutes(st, p, focus = -1, trace = [], event = null) {
   const nodes = [p.center, ...p.nodes], where = new Map();
@@ -243,7 +256,9 @@ export function stageRoutes(st, p, focus = -1, trace = [], event = null) {
     const canReceive = new Set((st.CONN[st.home] || []).filter(canTake).map(c => c.a));
     nodes.forEach((source, a) => {
       if (focus >= 0 && focus !== a) return;
-      if (!['lead', 'you'].includes(source.kind) || source.dev !== st.home) return;
+      if (source.dev !== st.home) return;
+      if (!['lead','you'].includes(source.kind) &&
+          (focus !== a || !['ask','yes'].includes(outboundPolicy(st,source.a,source.dev)))) return;
       nodes.forEach((n, b) => {
         if (n.kind === 'group' || n.dev !== st.home || n.via || n.a === source.a || !canReceive.has(n.a)) return;
         if (edges.some(e => (e.a === a && e.b === b) || (e.state === 'return' && e.a === b && e.b === a))) return;
