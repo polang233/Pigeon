@@ -2,9 +2,18 @@
 
 Mac 应用的窗口里显示的就是这里的页面：应用经自己的本机服务（`127.0.0.1:47321`）放 `web/`，窗口里的 WKWebView 打开它，数据经 HTTP 和 SSE（`/events`）来回。接口见 [`docs/CONTRACT.md`](../docs/CONTRACT.md)，方案和进度见 [`docs/DESIGN.md`](../docs/DESIGN.md)。
 
+## 预览双指挥协作
+
+运行 `python3 tools/serve.py 5189` 后打开 [本机示例](http://127.0.0.1:5189/?workspace=1)。双指挥、Cursor ACP、Claude Code 和 MiniMax 收件均为示例。页面不会连接已安装的 Pigeon。使用 `?fresh=1` 可以单独看首次接入流程。
+
+1. 点 Codex，再点画布空白处。确认两位指挥都连到可接活的对象。在“布局”中切换四个预设与三种线型，确认居左时没有指挥间的外侧线，其余预设只显示一条指挥线。拖动后切换预设再切回来，确认手动位置保留。
+2. 拖动右栏左边缘，依次检查完整详情、仅时间线和折叠。双击恢复宽度。
+3. 在频道点交回行，检查回信出现在同一行下方。选新对话、模型和思考强度，再通过 `@` 添加另一位接收人。
+4. 点击 Pigeon 名称或信鸽。开启减少动态效果时应保持静止。
+
 ## 两种模式，一套代码
 
-页面启动时读一次 `GET /api/lofts`：
+除显式指定 `?workspace=1`、`?fresh=1` 和离线包外，页面启动时读取 `GET /api/lofts` 来判断模式。
 
 - **应用模式**：读得到（回的是 `{ lofts: [...] }`）。数据全是真的，后端是 `src/backend/live.js`。没有假的菜单栏、刘海和窗口按钮，页面铺满应用的窗口（刘海是原生的，见 `mac/Notch/`）。
 - **演示模式**：读不到。示例数据（`src/data/mock.js`），后端是 `src/backend/demo.js`，网页里画一个假的菜单栏和刘海演示交互，侧栏底下写明“演示”。
@@ -17,7 +26,11 @@ Mac 应用的窗口里显示的就是这里的页面：应用经自己的本机�
 python3 tools/serve.py 5190      # 打开 http://127.0.0.1:5190
 ```
 
-`tools/serve.py` 放 `web/`，把本机 magpie 的额度经和应用一样的地址（`/api/magpie/hello`、`/api/magpie/quotas`）转给页面，转之前把账号邮箱换成占位符；别的 `/api/*` 回 404，所以页面进演示。不要 magpie 的话用普通静态服务也行（`python3 -m http.server 5190 --directory web`），额度全是示例。
+`tools/serve.py` 只在本机提供网页和公开素材。演示数据、额度刷新、登录状态及客户端配置都在页面中模拟，不会代读本机 Magpie，不会启动真实任务。
+
+用 `node tools/preview.mjs` 可生成 `.local/workspace-preview/Pigeon预览.html`。双击这个文件即可离线试用双指挥、交接路径、用量和设置。它只内联公开资源，不读取用户头像和本机存储，刷新会复原。源码里的 `web/index.html` 仍需要本机服务。
+
+地址后面加 `?workspace=1` 可以预览双指挥。Claude Code 和 Codex 都有派发记录，点 MiniMax 可看单轮回信和工作目录。布局里的行列数和头像大小保存在当前浏览器。频道默认显示时间线，右侧频道列可拖动、收起或用方向键调宽。接入页支持搜索、推荐和模拟确认，演示不会写入客户端配置。
 
 地址后面加 `?fresh=1`（或者设置 → 外观 → 刘海 → 试一试里的“模拟全新安装”）看全新安装的样子：只有这台 Mac 上的 Claude Code 和 Codex，还没有对话和任务，连接检查里 Node 没装、插件没装、Codex 没登录，一打开先到接入页。在清单里点哪一步的“重新检查”就当那一步做好了（插件要点两次：先装好、再连上）。这时记的东西和平常的演示分开放。
 
@@ -44,7 +57,8 @@ node --test web/test
 | 文件 | 内容 |
 |---|---|
 | `index.html` | 页面骨架：假的菜单栏和刘海（应用模式下拿掉）、窗口、侧栏。先加载 `art/` 下的三个普通脚本，最后 `<script type="module" src="src/main.js">` |
-| `app.css` | 全部样式。颜色只留给 agent 身份和状态，明暗两套 |
+| `app.css`、`src/*.css` | 基础样式和明暗两套主题。指挥台、任务详情、频道和接入页的专用样式按页拆分 |
+| `assets/agent-logos.svg` | MiniMax、Gemini、GitHub Copilot、OpenCode、Windsurf 和 Cline 的标志，取自 [Lobe Icons](https://github.com/lobehub/lobe-icons) 的 `@lobehub/icons-static-svg` 1.107.0。文件内含 MIT 许可，离线可用 |
 | `i18n/` | 三种语言的词表：`zh-Hans.json`（源语言）、`zh-Hant.json`、`en.json`。原生（`mac/Notch` 的 `L10n.swift`）也读这三份。怎么加一句话、术语表见 [`docs/i18n.md`](../docs/i18n.md) |
 | `src/i18n.js` | 多语言：`t(键, 变量)` 取词（`{名字}` 变量、按 `n` 分单复数、缺词退回简体），`tk` + `lazy` 给加载时就建好的说法表用，`pickLang` 按设置和系统语言挑语言，`fmtTime`、`fmtDay`、`fmtDate`、`fmtNum`、`fmtList` 照当前语言写日期和数字。加载时读好三份词表 |
 | `src/main.js` | 启动：看是谁打开的页面、读浏览器里存的外观设置、定界面语言（设置里的 `lang`，跟随系统时应用模式问 `GET /api/lang`，演示看浏览器）、建 store（带对应的后端）、注册各页、挂事件、第一次绘制；切页。换语言时换词表、填 `index.html` 里标了 `data-i18n` 的字、把当前页重新挂一遍、发 `lang` 话题；演示模式下把示例数据里没动过的字也换成新语言的。还挂了 `window.PigeonApp.open(page)`：原生刘海面板的“在窗口里看”调它让页面翻到某一页，`page` 是 `stage`（指挥台）、`tasks`（任务）、`rules`（分派规则）、`devices`（接入）、`settings`（设置页） |
@@ -58,7 +72,7 @@ node --test web/test
 | `src/dom.js` | `$`、`$$`，`patch()` 局部重画并把焦点还回去，`part()` 换掉一块 `data-part` |
 | `src/icons.js` | 线条小图标 `IC`、`svg()`、`icon()`，各家像素标志 `brand()` |
 | `src/data/mock.js` | 演示模式的全部示例数据，`createMock()` 每次返回一份新的。只有这里有假数据 |
-| `src/data/magpie.js` | 经 `/api/magpie/quotas` 读本机额度，每分钟读一次；演示模式读不到退回示例，应用模式读不到就写读不到 |
+| `src/data/magpie.js` | 根据开关读取本机服务代转的 Magpie 状态、模型和额度，反重力由用户手动刷新。演示只读样例 |
 | `src/core/` | 纯函数，不碰 DOM：`labels.js` 固定说法，`names.js` 查找和起名，`route.js` 分派规则怎么判（含契约里 `suggest` 的样子）和写进提示的原文（没有一条开着、能交出去的规则时原文是空串，应用不往指挥的提示里写；指挥是你自己时没有提示可写），`pages.js` 指挥台一页有哪些节点，`layout.js` 排布和连线形状，`notch.js` 刘海收起时的外形、两侧多宽、灯效怎么亮、横条（`perch.bars`）的规整、排序和颜色（和原生刘海同一套规矩，改一边要改另一边），`quota.js` 额度卡对上 agent，`usage.js` 接入页用量的占比，`time.js` 时间说法，`secrets.js` 查密钥和打码，`setup.js` 连接检查（哪几步必须、哪几步可选、还差几步，打开时先到哪一页） |
 | `src/views/` | 各块界面：`stage.js` 指挥台，`faces.js` 头像，`tasks.js` 任务（列表自己滚，表头粘在顶上；展开的那件的详情一直留在列表下面看得到），`route.js` 分派规则，`conn.js` 接入（最上面的连接检查、指挥、每个 agent 的接入方式和设置、设备、添加设备、用量），`hud.js` 网页画的刘海（只在演示模式），`notchparts.js` 刘海收起时那一排的标记（假刘海和设置页的预览共用），`settings.js` 设置页（左边分类：外观、快捷方式、通知、安全、数据、关于，右边卡片；外观最上面切“界面”和“刘海”，切到哪记在 `ui.set.cat`、`ui.set.tab`；刘海那一半带预览和“横条”一组；关于里是版本、仓库、反馈、许可），`datapanel.js` 设置页“数据”一类的内容（导出 `dataHTML()`、`initData(store)`），`shared.js` 几页共用的动作和倒计时，`nav.js` 侧栏，`tooltip.js`、`toast.js`（含 `after()`）、`rename.js`、`parts.js` |
 | `src/skins/` | 指挥台的三种实验样式：`manor.js` 洋馆、`office.js` 办公室、`loft.js` 屋顶，`common.js` 它们共用的。选了才按需加载 |

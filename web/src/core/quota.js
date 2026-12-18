@@ -15,32 +15,77 @@ export const qTip = (q, now) => {
 };
 
 // 按 agent 用的那家订阅对上 magpie 的额度卡：[magpie 里的 provider, 显示的名字]
-export const PROV = { claude: ['claude', 'Claude'], codex: ['codex', 'ChatGPT'], cursor: ['cursor', 'Cursor'], dsh: ['deepseek', 'DeepSeek'], antigravity: ['gemini', 'Gemini'] };
-const PLAN = { prolite: 'Pro Lite', pro: 'Pro', plus: 'Plus', max: 'Max', team: 'Team', premium: 'Premium', business: 'Business' };
-const WIN = new Map([['5 hours', 'fiveHours'], ['7 days', 'sevenDays'], ['weekly', 'week'], ['month', 'month'], ['monthly', 'month'], ['daily', 'day'], ['day', 'day']]);
-const winKey = name => WIN.get(String(name).toLowerCase());
+export const PROV = {
+  claude: ['claude', 'Claude'], codex: ['codex', 'ChatGPT'], cursor: ['cursor', 'Cursor'], dsh: ['deepseek', 'DeepSeek'],
+  minimax: ['minimax', 'MiniMax Code'], opencode: ['opencode', 'OpenCode Go'], gemini: ['gemini', 'Gemini CLI'],
+};
+const aliases = new Map([['minimaxcode', 'minimax'], ['opencodego', 'opencode'], ['geminicli', 'gemini']]);
+export function magpieProvider(id) {
+  const key = String(id).toLowerCase().replace(/[-_ ]/g, '');
+  return aliases.get(key) || key;
+}
+export const magpieEnabled = settings => settings?.integrations?.magpie?.enabled !== false;
+// 用量页和头像共用白名单，不能把卡名、来源或原始错误当作套餐或余额展示。
+const plans = {
+  free: 'Free', plus: 'Plus', prolite: 'Pro Lite', 'pro lite': 'Pro Lite', pro: 'Pro', max: 'Max',
+  team: 'Team', premium: 'Premium', business: 'Business', enterprise: 'Enterprise', ultra: 'Ultra',
+};
+const windows = {
+  '5 hours': 'fiveHours', '5h': 'fiveHours', '5 小时': 'fiveHours', '5 小時': 'fiveHours',
+  '7 days': 'sevenDays', '7d': 'sevenDays', '7 天': 'sevenDays',
+  weekly: 'week', week: 'week', day: 'day', daily: 'day', month: 'month', monthly: 'month',
+};
+function lookup(map, value) {
+  const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return Object.hasOwn(map, key) ? map[key] : '';
+}
+export function quotaTime(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(v)) return null;
+  const ms = Date.parse(v);
+  const date = v.slice(0, 10);
+  return Number.isFinite(ms) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date) ? ms : null;
+}
+export const quotaPercent = v => Number.isFinite(v) && v >= 0 && v <= 100;
+export function quotaBalance(v) {
+  if (Number.isFinite(v)) return String(v);
+  if (typeof v !== 'string' || !/^(?:[¥￥$€£]|USD |CNY )?-?\d{1,12}(?:\.\d{1,8})?$/.test(v)) return null;
+  return v.replace(/-0\.00$/, '0.00');
+}
+export function quotaWindow(w) {
+  const name = lookup(windows, w?.name);
+  if (!name || w.text || w.unlimited || w.lane) return null;
+  // 有的版本只提供已用百分比。显式给了非法剩余值时不推算。
+  const remaining = w.remaining == null && quotaPercent(w.used) ? Number((100 - w.used).toFixed(6)) : w.remaining;
+  return quotaPercent(remaining) ? { name, remaining, resetAt: quotaTime(w.resetsAt) } : null;
+}
 
+export const quotaPlan = value => lookup(plans, value);
+export const windowName = value => lookup(windows, value);
 // magpie 的 /v1/magpie/quotas 给的卡 → 本机（home）几家 agent 的额度，键是“agent@home”。
 // 同一家有几个账号时用最近答话的那个（last，没有就看 lastServedAt）；时间窗取用得最多的那个，别的时间窗补在后面。
 // 带 from 的卡是别的电脑上的 magpie，这里不管。
 export function fromCards(cards, home) {
-  const out = {};
+  // 原有固定客户端即使没有卡也显示原因。可选客户端只在有本机卡时补上。
+  const out = { [`antigravity@${home}`]: { none: true, why: t('integrations.agy.manual') } };
   for (const a in PROV) {
-    const [pv, label] = PROV[a], k = `${a}@${home}`, cs = cards.filter(c => c.provider === pv && !c.from);
+    const [pv, label] = PROV[a], k = `${a}@${home}`, cs = cards.filter(c => c && !c.from && magpieProvider(c.provider) === pv);
+    if (!cs.length && ['minimax', 'opencode', 'gemini'].includes(a)) continue;
     if (!cs.length) { out[k] = { none: true, why: t('quota.noProvider', { name: label }), src: 'magpie' }; continue; }
     const c = cs.find(x => x.last) || [...cs].sort((x, y) => Date.parse(y.lastServedAt || 0) - Date.parse(x.lastServedAt || 0))[0];
     const many = cs.length > 1 ? t(c.kind === 'balance' ? 'quota.latestKey' : 'quota.latestAccount', { n: cs.length }) : '';
-    const plan = `${label}${c.plan ? ' ' + (PLAN[c.plan.toLowerCase()] || c.plan) : ''}`;
+    const plan = [label, quotaPlan(c.plan)].filter(Boolean).join(' ');
     if (c.kind === 'balance') {
-      const bal = String(c.balance || '?').replace('-0.00', '0.00');
+      const bal = quotaBalance(c.balance);
+      if (bal == null) { out[k] = { none:true, why:t('quota.providerUnread', { name: label }), src:'magpie' }; continue; }
       out[k] = { plan: t('quota.providerKey', { name: label }), bal, warn: !/[1-9]/.test(bal), more: many, src: 'magpie' };
       continue;
     }
-    const ws = (c.windows || []).filter(w => !w.lane && !w.text && !w.unlimited && w.resetsAt && winKey(w.name));
+    // 缺少重置时间的用量可在详情查看，不据此判断低额度或自动换接收方。
+    const ws = (Array.isArray(c.windows) ? c.windows : []).map(quotaWindow).filter(w => w && w.resetAt != null);
     if (!ws.length) { out[k] = { none: true, why: c.error ? t('quota.providerUnread', { name: label }) : t('quota.noWindow', { plan }), src: 'magpie' }; continue; }
-    const w = ws.reduce((x, y) => (y.used > x.used ? y : x)), o = ws.find(x => x !== w);
-    out[k] = { plan, left: Math.max(0, Math.round(100 - w.used)), win: t(`quota.window.${winKey(w.name)}`), resetAt: Date.parse(w.resetsAt),
-      more: [o && t(`quota.window.${winKey(o.name)}Remaining`, { percent: Math.max(0, Math.round(100 - o.used)) }), many].filter(Boolean).join(' · '), src: 'magpie' };
+    const w = ws.reduce((x, y) => (y.remaining < x.remaining ? y : x)), o = ws.find(x => x !== w);
+    out[k] = { plan, left: Math.round(w.remaining), win: t(`quota.window.${w.name}`), resetAt: w.resetAt,
+      more: [o && t(`quota.window.${o.name}Remaining`, { percent: Math.round(o.remaining) }), many].filter(Boolean).join(' · '), src: 'magpie' };
   }
   return out;
 }

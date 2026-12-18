@@ -1,0 +1,86 @@
+/* 接入 → 用量。只有订阅余量使用进度条，token 与任务直接列读数。 */
+.usage { container: usage / inline-size; overflow-wrap: anywhere; }
+.conn .usage .sechead h2 { font-size: 16px; font-weight: 650; color: var(--text); }
+.usage-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.usage-block { min-width: 0; padding: 14px 16px; }
+.usage-pair .usage-block + .usage-block { border-inline-start: 1px solid var(--line); }
+.usage :is(h3, h4) { font-size: 14px; font-weight: 600; margin: 0; }
+.usage-title, .usage-options, .usage-card-title, .usage-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+.usage-title { min-height: 30px; }
+.usage-title :is(strong, button), .usage-card-title small { margin-inline-start: auto; }
+.usage-title strong { font-size: 21px; font-weight: 600; line-height: 1.25; }
+.usage-title button, .usage-options button { min-height: 28px; max-width: 100%; }
+.usage-title button:disabled { cursor: progress; background: var(--sel); }
+.usage-options { margin: 10px 0; }
+.usage-options .seg { max-width: 100%; }
+.usage-options .seg.sm button { min-width: 0; padding: 3px 8px; overflow-wrap: anywhere; }
+.usage small, .usage-note, .usage-card-title span { color: var(--mut); font-size: 12px; }
+.usage-note:not(:empty) { margin-top: 6px; }
+.usage-demo { background: var(--sel); border-radius: 5px; padding: 1px 6px; }
+
+.usage-readings { padding: 0; margin: 0; list-style: none; }
+.usage-readings li { display: flex; justify-content: space-between; gap: 8px; }
+.usage-readings li, .usage-tasks :is(th, td) { padding: 6px 0; }
+.usage-readings li + li, .usage-tasks tbody tr { border-top: 1px solid var(--line); }
+.usage-readings b, .usage-account b { font-weight: 600; }
+.usage-tasks { margin-top: 6px; width: 100%; border-collapse: collapse; }
+.usage-tasks :is(th, td) { font-weight: 450; text-align: end; }
+.usage-tasks th:first-child { text-align: start; }
+.usage-tasks :is(th, td):not(:first-child) { padding-inline-start: 8px; }
+.usage-tasks thead th, .usage-tasks td:nth-child(2) { font-size: 12px; color: var(--mut); }
+.usage-sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+
+.usage-quota > h3 { padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card2); }
+.usage-quota .usage-block + .usage-block { border-top: 1px solid var(--line2); }
+.usage-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 328px), 1fr));
+  column-gap: 28px;
+}
+.usage-account { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.usage-account p { margin-top: 5px; }
+.usage-windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr));
+  gap: 10px 16px;
+  margin-top: 6px;
+}
+.usage-left { justify-content: space-between; font-size: 12px; }
+.usage-meter { height: 5px; border-radius: 3px; overflow: hidden; background: var(--line); margin: 5px 0 3px; }
+.usage-meter i { display: block; height: 100%; border-radius: inherit; }
+
+@container usage (max-width: 735px) {
+  .usage-pair { grid-template-columns: minmax(0, 1fr); }
+  .usage-pair .usage-block + .usage-block { border-inline-start: 0; border-top: 1px solid var(--line); }
+}
+@container usage (max-width: 360px) {
+  .usage-block, .usage-quota > h3 { padding-inline: 10px; }
+  .usage-tasks { font-size: 12px; }
+  .usage-tasks :is(th, td):not(:first-child) { padding-inline-start: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage *, .usage *::before, .usage *::after { transition: none; animation: none; }
+}
+/* 占比仅在有同一统计口径的行之间比较，配额另按账户展示。 */
+.usage-person { display:inline-flex; align-items:center; min-width:0; gap:7px; }
+.usage-brand { display:inline-grid; place-items:center; flex:none; width:18px; height:18px; }
+.usage-brand > svg { width:17px; height:17px; }
+.usage-brand > .agmono { border-radius:4px; font-size:9px; }
+.usage-readings li { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(24px,1fr) 32px minmax(64px,auto); gap:8px; align-items:center; }
+.usage-readings b, .usage-readings small { text-align:right; }
+.usage-share { height:4px; border-radius:2px; background:var(--sel); overflow:hidden; }
+.usage-share i { display:block; height:100%; border-radius:inherit; background:var(--bar); }
+.usage-card-title .usage-brand { margin-right:-2px; }
+@container usage (min-width:700px) and (max-width:865px) {
+  .usage-readings li { grid-template-columns:minmax(0,1fr) 32px auto; }
+  .usage-share { display:none; }
+}
+@container usage (max-width:380px) {
+  .usage-readings li { grid-template-columns:minmax(0,1fr) 32px auto; }
+  .usage-share { display:none; }
+}

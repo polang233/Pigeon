@@ -1,82 +1,51 @@
-// 实时交接状态条（livebar）：在指挥台与频道顶部实时展示正在执行的委托任务。
-// 明确回答三件事：谁正在做（以及当前做到哪一步）、跑了多久、完成后会发回给哪个发起方（或 Pigeon）。
-// 动画与行 DOM 挂稳定 id="lb-${id}"，并用 mpart 局部更新；计时数字由 tickLivebarTimes() 每秒原地改 textContent，不重置动画。
-import { html, bool } from '../html.js';
-import { $$ } from '../dom.js';
-import { icon, brand } from '../icons.js';
-import { AG } from '../core/labels.js';
-import { shortDev } from '../core/names.js';
-import { durZh } from '../core/time.js';
-import { activeRelaysOf } from '../core/channels.js';
-import { registerAll } from '../actions.js';
-import { t, fmtNum } from '../i18n.js';
+// 顶栏按当前设备统计。用户点哪一类就展开哪一类，不在地图和页尾重复播报。
+import { html } from '../html.js';
+import { agentName, SHORT, QK } from '../core/labels.js';
+import { mdPreview } from '../core/md.js';
+import { stageCounts } from '../core/stage-flow.js';
+import { t, fmtNum, fmtTime } from '../i18n.js';
+import { icon } from '../icons.js';
+import { g } from './parts.js';
 
-let store, st;
-let expanded = false;
+const label = key => key === 'ask' ? t('flow.attention') : key === 'run' ? t('flow.active')
+  : key === 'error' ? t('flow.trouble') : t('stage.ticker.replies');
+const displayName = a => SHORT[a] || agentName(a);
 
-// 写出 agent 的名字（“DeepSeek Harness 在做”），对话标题放进悬停提示
-const agName = (sess, fallback) => AG[sess?.agent]?.name || AG[fallback]?.name || sess?.title || fallback || '';
-const bossInfo = boss => boss
-  ? { agent: boss.agent, name: AG[boss.agent]?.name || boss.title || boss.id, title: boss.title || '' }
-  : { agent: 'you', name: AG.you.name, title: '' };
-
-function rowHTML(r, extraCount) {
-  const { t: task, worker, boss, phase, doing } = r;
-  const wAgent = worker?.agent || '';
-  const wName = agName(worker, task.to);
-  const b = bossInfo(boss);
-  const what = doing || (phase === 'back' ? t('livebar.returned') : task.title || t('livebar.working'));
-  const returnText = t(phase === 'back' ? 'livebar.backTo' : 'livebar.returnTo', { name: b.name });
-  const liveTime = task.created && phase !== 'back';
-  const tip = [task.title, worker?.title && worker.title !== wName ? t('common.labelTip', { label: wName, tip: worker.title }) : '',
-    b.title ? t('common.labelTip', { label: returnText, tip: b.title }) : returnText].filter(Boolean).join(' · ');
-  return html`<div class="lbr is-${phase}" id="lb-${task.id}">
-    <button class="lb-hit" type="button" data-action="lb-open" data-t="${task.id}" data-tip="${tip}">
-      <span class="lb-dot" aria-hidden="true"></span>
-      <span class="g sm">${wAgent ? brand(wAgent) : icon('bird')}</span>
-      <span class="lb-who">${wName}${worker?.dev && worker.dev !== st.home ? html`<small class="lb-dev">${shortDev(st, worker.dev)}</small>` : ''}</span>
-      <span class="lb-sep" aria-hidden="true">·</span>
-      <span class="lb-what">${what}</span>
-      ${liveTime ? html`<span class="lb-time num" data-created="${task.created}">${durZh(Math.max(0, Date.now() - task.created))}</span>` : ''}
-      <span class="lb-ret ${phase === 'back' ? 'back' : ''}">
-        ${icon(phase === 'back' ? 'check' : 'returnTo')}
-        <span>${returnText}</span>
-        <span class="g xs">${brand(b.agent)}</span>
-      </span>
-    </button>
-    ${extraCount > 0 ? html`<button class="lb-more num" type="button" data-action="lb-more" aria-expanded="${bool(expanded)}" data-tip="${t(expanded ? 'livebar.collapseTip' : 'livebar.moreTip', { n: extraCount })}">${expanded ? icon('up') : html`+${fmtNum(extraCount)}`}</button>` : ''}
-    <div class="lb-rail" aria-hidden="true"><i class="lb-fill"></i></div>
-  </div>`;
-}
-
-export function livebarHTML({ ch = null } = {}) {
-  if (!st) return html`<div class="livebar" data-part="livebar" hidden></div>`;
-  const items = activeRelaysOf(st, { ch, trail: st.TRAIL || {} });
-  if (!items.length) return html`<div class="livebar" data-part="livebar" hidden></div>`;
-  const extra = items.length - 1;
-  const shown = expanded ? items : [items[0]];
-  return html`<div class="livebar" data-part="livebar" role="status" aria-live="polite" aria-label="${t('livebar.aria')}">${shown.map((r, i) => rowHTML(r, i === 0 ? extra : 0))}</div>`;
-}
-
-export function tickLivebarTimes(root = document) {
-  const now = Date.now();
-  for (const el of $$('.lb-time[data-created]', root)) {
-    const created = Number(el.dataset.created);
-    if (created > 0) el.textContent = durZh(Math.max(0, now - created));
+export function overviewGroups(st, device) {
+  const groups = stageCounts(st, device);
+  // 等待用户确认的拆分、转派可能还没有对应任务。单列到确认队列，不能给它们画一条已经发出的边。
+  const tasks = new Set(st.T.map(task => task.id));
+  for (const q of st.Q || []) {
+    if (!q.id || tasks.has(q.band || q.id)) continue;
+    if (q.from?.dev !== device && q.to?.dev !== device && !q.parts?.some(p => p.to?.dev === device)) continue;
+    groups.ask.push({ queue: q, id: q.id });
   }
+  groups.ask.sort((a,b) => (a.queue?.created || a.seq || 0) - (b.queue?.created || b.seq || 0));
+  return groups;
 }
 
-export function initLivebar(s) {
-  store = s; st = s.state;
-  registerAll({
-    'lb-open': ({ d }) => {
-      if (!d.t) return;
-      store.chanFocus(d.t);
-      if (st.ui.view !== 'tasks') store.setView('tasks');
-    },
-    'lb-more': () => {
-      expanded = !expanded;
-      store.emit('TRAIL');
-    },
-  });
+function item(r) {
+  const q = r.queue, to = q ? q.to?.agent || q.parts?.[0]?.to?.agent || 'you' : r.to.agent;
+  const title = q ? QK[q.kind] || t('flow.attention') : mdPreview(r.task.title) || t('live.note.unsaved');
+  const who = q ? [q.from?.agent && displayName(q.from.agent), (q.parts || [q]).map(p => p.to?.agent && displayName(p.to.agent)).filter(Boolean).join(' · ')].filter(Boolean).join(' → ')
+    : displayName(r.from.agent) + ' → ' + displayName(to);
+  return html`<button type="button" data-action="${q ? 'stage-queue' : 'stage-track'}" data-id="${r.id}">
+    ${g(to, 'sm')}<span><b class="ell">${title}</b><small class="ell">${who}</small></span>
+    <time class="num">${q ? q.created && fmtTime(q.created) : r.task.time || ''}</time></button>`;
+}
+
+export function stageOverview(st, device) {
+  const entries = Object.entries(overviewGroups(st, device)).filter(([,list]) => list.length);
+  return html`<div class="stage-overview" role="group" aria-label="${t('flow.tasks')}" data-part="stage-overview">
+    ${entries.map(([key,list]) => html`<details class="so-filter" id="so-${key}" name="stage-overview">
+      <summary aria-label="${t('flow.count',{n:fmtNum(list.length),status:label(key)})}" data-tip="${label(key)}">
+        <span class="so-count so-${key}"><i></i><b class="num">${fmtNum(list.length)}</b><span>${label(key)}</span></span>${icon('down')}
+      </summary>
+      <div class="so-list">
+        <h3>${label(key)} · ${fmtNum(list.length)}</h3>
+        ${list.slice(0,8).map(item)}
+        ${list.length > 8 ? html`<details><summary>${t('chan.timeline.expand',{n:list.length-8})}</summary>${list.slice(8).map(item)}</details>` : ''}
+      </div>
+    </details>`)}
+  </div>`;
 }

@@ -8,7 +8,7 @@
 import { t } from '../i18n.js';
 
 // 示例里的字（对话标题、任务内容、回信……）也跟着界面语言走，取自词表的 sample.*；换语言时 main.js 用新语言再建一份，把没动过的字换掉
-export function createMock(now = Date.now(), { fresh = false } = {}) {
+export function createMock(now = Date.now(), { fresh = false, workspace = false } = {}) {
   const home = 'mac';
 
   // 设备。link：别的电脑是怎么连上的。codex = 用 Codex 应用自带的远程，ssh = 经 SSH，magpie = 经 magpie（两台都装 magpie，经它的 MCP 路由交给那台的 Pigeon 小助手）
@@ -23,14 +23,14 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
     mac: [
       { a: 'claude', how: ['plugin', 'hook'], out: 'yes', inn: 'part', on: true, model: 'Opus 5.5', think: 'high' },
       { a: 'codex', how: ['mcp', 'hook'], out: 'yes', inn: 'yes', on: true, model: 'GPT-5.5', think: 'medium' },
-      { a: 'cursor', how: ['mcp', 'hook'], out: 'part', inn: 'part', on: true, model: 'Composer 2', think: '' },
+      { a: 'cursor', how: ['mcp'], out: 'yes', inn: 'nope', on: true, model: '', think: '' },
       { a: 'dsh', how: ['plugin', 'ui'], out: 'part', inn: 'part', on: true, model: 'DeepSeek V4 Pro', think: 'high' },
       { a: 'antigravity', how: ['agentapi', 'mcp'], out: 'yes', inn: 'yes', on: true, model: 'gemini-4-neon', think: 'high' },
     ],
     win: [
       { a: 'codex', role: 'gate', how: ['inapp'], out: 'nope', inn: 'yes', on: true, model: 'GPT-5.5', think: 'high' },
       { a: 'claude', role: 'via', how: ['viacodex'], out: 'nope', inn: 'part', on: true, model: 'Sonnet 5.5', think: 'medium' },
-      { a: 'cursor', role: 'via', how: ['viacodex'], out: 'nope', inn: 'part', on: true, model: 'Composer 2', think: '' },
+      { a: 'cursor', role: 'via', how: ['viacodex'], out: 'nope', inn: 'nope', on: true, model: '', think: '' },
     ],
   };
   // 指挥（契约里设置的 lead）：kind agent 时是哪台上的哪家，它最近一次派活的那个对话画在指挥台中心；kind you 是你自己在 Pigeon 里派活
@@ -85,15 +85,21 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
     { id: 't-5a2e', time: '10:40', from: 's1', to: 's4', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t5a2e.title'), state: 'queued', dur: '' },
     { id: 't-71ab', time: '10:39', from: 's1', to: 's6', kind: t('sample.t.t71ab.kind'), title: t('sample.t.t71ab.title'), state: 'delivered', dur: '4:02' },
     { id: 't-tl-failed', time: '10:38', from: 's1', to: 's-dsh-timeline', kind: t('common.assign'), title: t('sample.timeline.failed'), state: 'failed', dur: '2:05', error: t('sample.timeline.error') },
-    { id: 't-tl-return', time: '10:37', from: 's-agy-timeline', to: 's1', kind: '回信', title: t('sample.timeline.return'), state: 'home', chain: 't-tl-first', reply_to: 't-tl-relay', dur: '0:02' },
-    { id: 't-tl-relay', time: '10:36', from: 's2', to: 's-agy-timeline', kind: t('common.assign'), title: t('sample.timeline.redraw'), state: 'home', chain: 't-tl-first', reply_to: 't-tl-first', dur: '0:44' },
-    { id: 't-tl-first', time: '10:35', from: 's1', to: 's2', kind: t('common.assign'), title: t('sample.timeline.draft'), state: 'home', chain: 't-tl-first', dur: '0:18', reply: t('sample.timeline.handoff') },
+    { id: 't-tl-return', time: '10:37', from: 's-agy-timeline', to: 's2', kind: '回信', title: t('sample.timeline.return'), state: 'home', chain: 't-tl-first', reply_to: 't-tl-relay', dur: '0:02' },
+    { id: 't-tl-contrast', time: '10:36', from: 's2', to: 's-dsh-timeline', kind: t('common.assign'), title: t('sample.timeline.contrast'), state: 'home',
+      chain: 't-tl-first', parent_id: 't-tl-first', dur: '0:22', reply: t('sample.timeline.checked') },
+    { id: 't-tl-relay', time: '10:36', from: 's2', to: 's-agy-timeline', kind: t('common.assign'), title: t('sample.timeline.redraw'), state: 'home', chain: 't-tl-first', parent_id: 't-tl-first', dur: '0:44' },
+    { id: 't-tl-first', time: '10:35', from: 's1', to: 's2', kind: t('common.assign'), title: t('sample.timeline.draft'), state: 'home', chain: 't-tl-first', dur: '2:06', reply: t('sample.timeline.handoff'),
+      changes: { state: 'ok', concurrent: [], truncated: false, files: [
+        { path: 'web/art/empty/dawn.png', kind: 'added' }, { path: 'web/art/empty/night.png', kind: 'added' },
+        { path: 'web/src/views/channels.js', kind: 'modified', preexisting: true },
+      ] } },
     // 交给 Codex 的生图活（经 pigeon run）：out 是产出，见 core/outputs.js。一件已经复制进项目；一件只留在 Pigeon 里（还没复制）
-    { id: 't-7e3a', time: '10:38', from: 's1', to: 's3', kind: t('sample.t.t7e3a.kind'), title: t('sample.t.t7e3a.title'), state: 'home', dur: '1:46', reply: t('sample.t.t7e3a.reply'), via: 'run',
+    { id: 't-7e3a', time: '10:35', from: 's1', to: 's3', kind: t('sample.t.t7e3a.kind'), title: t('sample.t.t7e3a.title'), state: 'home', dur: '1:46', reply: t('sample.t.t7e3a.reply'), via: 'run',
       out: { files: [`${PROJ}/empty-state-1.png`, `${PROJ}/empty-state-2.png`], outputs: [`${BOX}/pg-mx7e3a01/empty-state-1.png`, `${BOX}/pg-mx7e3a01/empty-state-2.png`],
         copied: [`${PROJ}/empty-state-1.png`, `${PROJ}/empty-state-2.png`], raw: [], dir: `${BOX}/pg-mx7e3a01` } },
-    { id: 't-66d0', time: '10:36', from: 's1', to: 's4', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t66d0.title'), state: 'flying', dur: '6:48' },
-    { id: 't-3a07', time: '10:35', from: 's1', to: 's8', kind: t('sample.t.t3a07.kind'), title: t('sample.t.t3a07.title'), state: 'asking', dur: '' },
+    { id: 't-66d0', time: '10:34', from: 's1', to: 's4', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t66d0.title'), state: 'flying', dur: '6:48' },
+    { id: 't-3a07', time: '10:34', from: 's1', to: 's8', kind: t('sample.t.t3a07.kind'), title: t('sample.t.t3a07.title'), state: 'asking', dur: '' },
     { id: 't-2c9f', time: '10:33', from: 's1', to: 's3', kind: t('sample.t.t7e3a.kind'), title: t('sample.t.t2c9f.title'), state: 'home', dur: '3:12', reply: t('sample.t.t2c9f.reply'), via: 'run',
       out: (d => ({ files: SPRITES.map(f => `${d}/${f}`), outputs: SPRITES.map(f => `${d}/${f}`), copied: [], raw: [], dir: d }))(`${BOX}/pg-mx2c9f02`) },
     { id: 't-5c11', time: '10:30', from: 's1', to: 's3', kind: t('sample.t.t5c11.kind'), title: t('sample.t.t5c11.title'), state: 'home', dur: '0:52', reply: t('sample.t.t5c11.reply') },
@@ -201,6 +207,7 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
 
   // 连接检查（契约里的 GET /api/setup）：示例里都好了
   const SETUP = {
+    checked: [{ lead: 'claude', agent: 'codex', via: 'cli', place: 'plugin', started: now - 64000, at: now - 61000 }],
     node: { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.11.1', zstd: true, manager: 'brew', hint: '' },
     claudePlugin: { installed: true, hookReceived: true },
     codex: { found: true, bin: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', loggedIn: true, via: 'authFile' },
@@ -208,17 +215,40 @@ export function createMock(now = Date.now(), { fresh = false } = {}) {
   };
 
   const all = { mode: 'demo', home, DEV, CONN, lead, SUB, DEF_MODEL, MODELS, S, T, RULES, LOW: 20, RULES2, Q, NOTES, FOUND, MP_FOUND, MAGPIE, PLAN, DEMO, RELAY, CUSTOMM, USAGE, HOOKS, MCP, CODEXM, SETUP };
+  if (workspace && !fresh) {
+    // 宽窄窗口下预览两位指挥和仅接收文本的客户端，不改变原来的演示与全新安装。
+    S.push({ id: 's-mini', dev: home, agent: 'minimax', title: t('sample.grid.title'), cwd: '/Users/demo/Code/pigeon',
+      state: 'idle', model: 'MiniMax-M3.1-Flash', note: '', singleTurn: true });
+    T.unshift({ id: 't-mini', from: 's2', to: 's-mini', time: '10:42', title: t('sample.grid.title'),
+      kind: t('common.assign'), state: 'home', dur: '0:03', reply: t('sample.grid.reply') });
+    all.USAGE.agents.gemini = { model: 'gemini', today: { input: 7200, output: 3100, cacheRead: 400, messages: 2 },
+      week: { input: 1345000, output: 385000, cacheRead: 540000, messages: 154 } };
+    all.USAGE.agents.antigravity = { today: { totalTokens: 148000 }, week: { totalTokens: 1324000 } };
+    // 同一件工作里，一支已交回、一支仍在做。只根据明确的 parent_id 画分支。
+    S.push({ id:'s-brief', dev:home, agent:'codex', cwd:'/Users/demo/Code/pigeon',
+      title:t('sample.flow.brief'), state:'run', model:'GPT-5.5', think:'medium', activity:'delegating', note:t('sample.flow.collect') });
+    S.push({ id:'s-brief-review', dev:home, agent:'dsh', cwd:'/Users/demo/Code/pigeon',
+      title:t('sample.flow.review'), state:'done', model:'DeepSeek V4 Flash', note:t('sample.flow.result') });
+    S.push({ id:'s-visual', dev:home, agent:'antigravity', cwd:'/Users/demo/Code/pigeon',
+      title:t('sample.flow.visual'), state:'run', model:'gemini-4-neon', think:'medium', activity:'reading', note:t('sample.flow.visualDoing') });
+    T.unshift(
+      { id:'t-brief-review', parent_id:'t-brief', time:'10:42', from:'s-brief', to:'s-brief-review', kind:t('common.assign'), title:t('sample.flow.review'), state:'home', dur:'0:24', reply:t('sample.flow.result') },
+      { id:'t-brief-visual', parent_id:'t-brief', time:'10:42', from:'s-brief', to:'s-visual', kind:t('common.assign'), title:t('sample.flow.visual'), state:'flying', dur:'0:45', doing:t('sample.flow.visualDoing') },
+      { id:'t-brief', time:'10:41', from:'s1', to:'s-brief', kind:t('common.assign'), title:t('sample.flow.brief'), state:'delivered', dur:'1:20', doing:t('sample.flow.collect') });
+    all.leads = [{ agent: 'claude', dev: home }, { agent: 'codex', dev: home }];
+    all.settings = { palette: 'pigeon', theme: 'light', lang: 'zh-Hans' };
+  }
   return fresh ? freshOf(all) : all;
 }
 
-// 全新安装：只留这台 Mac 上的 Claude Code（指挥）和 Codex，规则只留交给它俩的，别的都是空的
+// 全新安装：只留这台 Mac 上的 Claude Code 和 Codex，规则只留交给它俩的，别的都是空的
 function freshOf(all) {
   const home = all.home, here = a => all.CONN[home].find(c => c.a === a);
   const CONN = { [home]: [{ ...here('claude'), how: ['plugin'] }, { ...here('codex'), how: ['codexapp'], out: 'nope' }] };
   const keep = k => !k || CONN[home].some(c => `${c.a}@${home}` === k);
   const HOOKS = { installed: false, working: false, detail: '' };
   return {
-    ...all, DEV: { [home]: all.DEV[home] }, CONN, SUB: {}, S: [], T: [], Q: [], NOTES: {},
+    ...all, DEV: { [home]: all.DEV[home] }, CONN, lead: { kind: 'you' }, leads: [], SUB: {}, S: [], T: [], Q: [], NOTES: {},
     RULES: all.RULES.filter(r => keep(r.to)).map(r => ({ ...r, fb: keep(r.fb) ? r.fb : '', n: 0, over: 0 })),
     MAGPIE: { on: false, groups: [] }, PLAN: [], RELAY: { shared: '', byHost: {}, warnAt: 150000, relays: [] }, CUSTOMM: {},
     USAGE: { day: all.USAGE.day, agents: {} }, HOOKS,

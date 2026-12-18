@@ -1,5 +1,5 @@
 // 设置：单独一页，左边分类、右边一组一组的卡片。改了马上生效。
-// 分类：外观（顶上切“界面”和“刘海”）、快捷方式、通知、安全、数据、关于。切到哪记在 ui.set（cat 哪一类，tab 外观里看哪一半）。
+// 分类：外观（顶上切“界面”和“刘海”）、快捷方式、通知、连接、安全、数据、关于。切到哪记在 ui.set（cat 哪一类，tab 外观里看哪一半）。
 // 纯外观的（明暗、配色、场景、连线、场景样式）记在浏览器里（main.js 负责存）；
 // 应用模式下其余的存进应用的设置：刘海 perch.notch / light / lightWhen / ears / shape / bars、额度显示 quota.show、查密钥 secrets.mode、通知 notify.*。
 // 刘海那一半最上面有一块预览：一条示意的菜单栏，照现在选的外形、两侧、灯效、横条画，能换机型和场面看（和原生刘海同一套规矩，见 core/notch.js）。
@@ -13,7 +13,9 @@ import { PALETTES, SKINS, AG } from '../core/labels.js';
 import { online, shortDev } from '../core/names.js';
 import { DEFAULT_HOTKEY, normalizeHotkey, formatHotkey, keyEventToSpec } from '../core/hotkey.js';
 import { LIGHTS, LIGHT_WHEN, EARS, SHAPES, DEVICES, SCENES, geometry, earPlan, centerWidth, ringPlan, barsVisible, sceneInfo, barList, barsDefault } from '../core/notch.js';
+import { gridFields, lineFields } from './stage-grid.js';
 import { dataHTML, initData } from './datapanel.js';
+import { integrationsHTML, initIntegrations } from './integrations.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
@@ -38,6 +40,7 @@ export const CATS = lazy([
   ['look', tk('set.cat.look'), 'look'],
   ['desk', tk('set.cat.desk'), 'key'],
   ['alert', tk('set.cat.alert'), 'bell'],
+  ['integrations', tk('set.cat.integrations'), 'plug'],
   ['safe', tk('set.cat.safe'), 'shield'],
   ['data', tk('set.cat.data'), 'data'],
   ['about', tk('set.cat.about'), 'info'],
@@ -72,8 +75,9 @@ const uiHTML = () => html`
     ${row(t('set.theme'), '', seg('theme', [['system', t('set.theme.system')], ['light', t('set.theme.light')], ['dark', t('set.theme.dark')]], t('set.theme')))}
     ${row(t('set.palette'), '', html`<div class="pals">${PALETTES.map(([v, l]) => html`<button type="button" class="pal ${st.settings.palette === v ? 'on' : ''}" data-action="set" data-k="palette" data-v="${v}" aria-pressed="${bool(st.settings.palette === v)}"><span class="sw4 sw-${v}"><i></i><i></i><i></i><i></i></span><b>${l}</b></button>`)}</div>`)}`)}
   ${sec(t('nav.stage'), html`
+    <div class="srow grid-row"><div class="sl"><b>${t('grid.options')}</b><i class="htip" data-tip="${t('grid.help')}">${icon('help')}</i></div>${gridFields(st.settings)}</div>
     ${row(t('set.scene'), t('set.scene.tip'), seg('scene', [['on', t('set.scene.on')], ['off', t('common.off')]], t('set.scene')))}
-    ${row(t('set.lines'), '', seg('lines', [['pixel', t('set.lines.pixel')], ['arc', t('set.lines.arc')]], t('set.lines')))}
+    ${row(t('set.lines'), '', lineFields(st.settings))}
     ${row(t('set.quota'), t('set.quota.tip'), seg('quota', [['hover', t('set.quota.hover')], ['always', t('set.quota.always')]], t('set.quota')))}
     ${row(t('set.skin'), t('set.skin.tip'), seg('skin', SKINS, t('set.skin')))}`)}`;
 
@@ -239,7 +243,7 @@ const aboutHTML = () => {
   ${sec(t('about.credits'), html`<div class="credit-p">${credit()}</div>`)}`;
 };
 
-const PAGE = { look: lookHTML, desk: deskHTML, alert: alertHTML, safe: safeHTML, data: () => dataHTML(), about: aboutHTML };
+const PAGE = { look: lookHTML, desk: deskHTML, alert: alertHTML, integrations: () => integrationsHTML(st), safe: safeHTML, data: () => dataHTML(), about: aboutHTML };
 const catOf = () => (PAGE[ui.set.cat] ? ui.set.cat : 'look');
 // 刘海那一半在不在眼前（预览、横条只在这时重画）
 const notchShown = () => catOf() === 'look' && tabOf() === 'notch';
@@ -263,6 +267,7 @@ export function mountSettings(main) {
   if (live() && store.loadVersion) store.loadVersion();
   const offs = [
     store.on(['settings', 'DEV', 'SRV', 'AUTOSTART', 'SETUP', 'VERSION', 'ui.set.cat', 'ui.set.tab', 'lang'], draw),
+    store.on(['SUB', 'MP_CHECK'], () => { if (catOf() === 'integrations') draw(); }),
     // 换预览的机型、场面只重画预览那一块
     store.on(['ui.set.dev', 'ui.set.scene'], () => { if (notchShown()) part(main, 'nprev', previewHTML()); }),
   ];
@@ -272,6 +277,7 @@ export function mountSettings(main) {
 export function initSettings(s) {
   store = s; st = s.state; ui = st.ui;
   initData(s);
+  initIntegrations(s);
   const btn = $('#settings');
   const mark = () => { if (ui.view === 'settings') btn?.setAttribute('aria-current', 'page'); else btn?.removeAttribute('aria-current'); };
   store.on(['ui.view'], mark); mark();

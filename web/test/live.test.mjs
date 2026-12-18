@@ -448,16 +448,16 @@ const SETUP0 = () => ({
 });
 const setupIds = st => setupStatus(st).steps.filter(x => !x.ok).map(x => x.id);
 test('连接检查：还差几步时先到接入页；重新检查读新的；第一次收到 Claude Code 的 hook 自己重读', async () => {
-  const r = { ...BASE(), '/api/settings': { dispatch: { seeded: 99 } }, '/api/setup': SETUP0() };
+  const r = { ...BASE(), '/api/settings': { leads: [{ agent: 'claude' }], dispatch: { seeded: 99 } }, '/api/setup': SETUP0() };
   const { s, st, push, sent } = await boot(r);
   assert.equal(st.ui.view, 'conn');
-  assert.deepEqual(setupIds(st), ['node', 'claude', 'codex']);
+  assert.deepEqual(setupIds(st), ['node', 'claude', 'codex', 'verify']);
   r['/api/setup'] = { ...SETUP0(), node: { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.1.0', zstd: true, manager: 'brew', hint: '' } };
   const res = await s.recheckSetup('node');
-  assert.equal(res.pending, 2);
+  assert.equal(res.pending, 3);
   assert.ok(sent.some(x => x.path === '/api/detect'), '重新检查顺带重读本机装了哪些 agent');
   r['/api/setup'] = { ...r['/api/setup'], claudePlugin: { installed: true, hookReceived: true } };
   push({ type: 'hook', ts: Date.now(), payload: { hook_event_name: 'UserPromptSubmit', session_id: 'cl-1' } });
   await new Promise(ok => setTimeout(ok, 900));
-  assert.deepEqual(setupIds(st), ['codex']);
+  assert.deepEqual(setupIds(st), ['codex', 'verify']);
 });

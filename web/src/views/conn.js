@@ -8,19 +8,21 @@
 import { html, raw, bool, fill } from '../html.js';
 import { t, tk, lazy, has, fmtNum, locale } from '../i18n.js';
 import { svg, IC, icon, brand } from '../icons.js';
-import { $, part, patch, reduce } from '../dom.js';
-import { AGENTS, AG, TH, CAP } from '../core/labels.js';
+import { $, part, mpart, patch, reduce } from '../dom.js';
+import { AGENTS, AG, TH, CAP, isAcp } from '../core/labels.js';
 import { named, shortDev, isPaused, levelsOf, online, leadKey, leadKeys, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
-import { usageShare, FAM, METRIC, PERIOD, fmtTokens } from '../core/usage.js';
+import { fmtTokens } from '../core/usage.js';
+import { usageHTML } from './usage.js';
 import { devIc, quotaDisc, modelTag, thinkPick, howChip, LINK, icOf, cmdBox } from './parts.js';
 import { mcpPresent } from '../backend/adapt.js';
-import { setupStatus, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
+import { addForCheck, receiverRow, setupLinks, verifyRow } from './first-order.js';
+import { setupStatus, codexState, nodeState, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
 import { registerAll } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
 import { outputsKeep, KEEP_CHOICES } from '../core/outputs.js';
-import { famOf, addSheetHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, changesHTML, initAgents } from './agents.js';
+import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents } from './agents.js';
 
 export { fmtTokens };
 
@@ -58,16 +60,16 @@ function waysHTML(a, c) {
   const det = c && c.det && c.det.detail ? c.det.detail : '';
   if (a === 'claude') {
     const P = st.SETUP?.claudePlugin, cmd1 = st.SETUP?.marketplacePath ? `/plugin marketplace add ${st.SETUP.marketplacePath}` : '', cmd2 = '/plugin install pigeon@pigeon';
-    const plug = !live() ? html`<span class="mut">${t('conn.ways.claude.demo')}</span>`
+    const plug = !live() && P?.hookReceived ? html`<span class="mut">${t('conn.ways.claude.demo')}</span>`
       : !P ? html`<span class="mut">${det || t('conn.ways.claude.unknown')}</span>`
       : P.hookReceived ? html`<span class="ok">${t('conn.ways.claude.ok')}</span>`
       : P.installed ? html`<span class="warn">${t('conn.ways.claude.noHook')}</span>`
       : st.SETUP?.marketplaceTransient ? html`<span class="bad">${t('conn.ways.claude.notInstalledWhy', { why: t('conn.transient') })}</span>`
       : html`<span class="cmdcol"><span class="bad">${t('conn.ways.claude.install')}</span>${cmd1 ? cmdBox(cmd1) : ''}${cmdBox(cmd2)}</span>`;
     return html`<div class="cpanel ways">
-      ${lb(t('conn.ways.claude.plugin'), t('conn.ways.claude.pluginTip'))}${plug}
-      ${lb(t('nav.route'), t('conn.ways.claude.rulesTip'))}<span class="mut">${t('conn.ways.claude.rules')} <button class="ghost sm" type="button" data-action="nav" data-v="route">${t('conn.goRoute')}</button></span>
-      ${lb(t('conn.ways.receive'))}<span class="mut">${t('conn.ways.claude.receive')}</span>
+      ${lb(t('conn.ways.claude.plugin'), t('conn.ways.claude.pluginTip'))}${c?.how.includes('plugin') ? plug
+        : html`<span><button class="ghost sm" type="button" data-action="ag-readd" data-id="claude" data-place="plugin">${t('agents.place.add')}</button></span>`}
+      ${lb(t('nav.route'), t('conn.ways.claude.rulesTip'))}<span class="mut">${t('agents.claude.send')} <button class="ghost sm" type="button" data-action="nav" data-v="route">${t('conn.goRoute')}</button></span>
       ${placesHTML(famOf('claude'))}
     </div>`;
   }
@@ -108,9 +110,10 @@ function waysHTML(a, c) {
       ${placesHTML(famOf('antigravity'))}
     </div>`;
   }
-  // Cursor 和后加的几家（Gemini CLI、Windsurf……）、自己接的：只经 MCP
+  // ACP 的收发各自显示。其余几家和自定义客户端只经 MCP。
   const f = famOf(a);
   if (!f) return '';
+  if (f.acp) return html`<div class="cpanel ways">${placesHTML(f)}</div>`;
   return html`<div class="cpanel ways">
       ${placesHTML(f)}
       ${lb(t('conn.ways.receive'))}<span class="mut">${t('conn.ways.mcp.receive', { name: agName(f) })}</span>
@@ -179,8 +182,8 @@ function agRunHTML(a) {
 }
 // 更多设置：交给它的活怎么跑（Codex、DeepSeek Harness、Antigravity），加上经 MCP 来时能做什么（每家都有）
 const runHTML = a => { const r = a === 'codex' ? codexRunHTML() : a === 'dsh' || a === 'antigravity' ? agRunHTML(a) : '', f = famOf(a);
-  return html`${r}${f ? html`<div class="cpanel aset">${prefsHTML(f)}</div>` : ''}`; };
-const hasRun = (a, c) => (!!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a)) || (a !== 'minimax' && !!famOf(a)?.added);
+  return html`${hasPrefs(f) ? html`<div class="cpanel aset">${prefsHTML(f)}</div>` : ''}${r}`; };
+const hasRun = (a, c) => (!!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a)) || (!!famOf(a)?.added && hasPrefs(famOf(a)));
 
 /* ---------- 怎么连的：发消息走什么、会在哪留下文件、存储设置 ---------- */
 function fmtBytes(n) {
@@ -202,7 +205,12 @@ function keepText(it) {
 function transportLines(a) {
   const wrapper = st.STORAGE?.wrapper || st.AGS?.wrapper || st.MCP?.wrapper || '~/.config/pigeon/pigeon-mcp';
   if (a === 'minimax') return { out: t('conn.how.minimax.out'), inn: t('conn.how.minimax.in') };
-  if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t('conn.how.claude.in') };
+  const f = famOf(a);
+  if (f?.acp) return {
+    out: a === 'opencode' ? t('agents.acp.only') : mcpPresent(f) ? t('conn.how.other.out', { wrapper }) : t('agents.acp.noSend'),
+    inn: `${f.acp.command} · ${t('agents.acp.scope')}`,
+  };
+  if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t(f?.claudeCode ? 'conn.how.claude.in' : 'agents.claude.unsupported') };
   if (a === 'codex') return { out: t('conn.how.codex.out', { wrapper }), inn: t('conn.how.codex.in') };
   if (a === 'dsh') {
     const attachMcp = srv(st, ['agents', 'deepseek', 'attachMcp'], true) !== false;
@@ -409,44 +417,63 @@ function chgSectionHTML() {
 }
 
 /* ---------- 接入 agent ---------- */
+// 保留演示里的历史对话，远程设备不提供本机接收位置。
+const remoteAgent = a => a !== 'claude' && !isAcp(a);
+const connections = d => (st.CONN[d] || []).filter(c => d === st.home || remoteAgent(c.a));
 // 一台设备上的这个 agent：设备、接法、默认模型、能发能收、订阅、开关
 function devRowHTML(d, c) {
   const k = `${d}:${c.a}`, D = st.DEV[d], home = d === st.home;
-  const mdl = c.inn === 'nope' ? '' : html`<button type="button" class="mdlbtn" data-action="model-panel" data-dev="${d}" data-a="${c.a}" aria-expanded="${bool(ui.conn.mp === k)}">${c.model ? modelTag({ m: c.model, t: c.think }, TH[c.think] ? t('conn.dev.modelTipThink', { model: c.model, effort: TH[c.think][0] }) : t('conn.dev.modelTip', { model: c.model })) : html`<span class="mdl" data-tip="${t('conn.dev.noModelTip')}"><span>${t('conn.dev.defaultModel')}</span></span>`}</button>`;
+  const mdl = c.inn === 'nope' || c.a === 'claude' || isAcp(c.a) ? '' : html`<button type="button" class="mdlbtn" data-action="model-panel" data-dev="${d}" data-a="${c.a}" aria-expanded="${bool(ui.conn.mp === k)}">${c.model ? modelTag({ m: c.model, t: c.think }, TH[c.think] ? t('conn.dev.modelTipThink', { model: c.model, effort: TH[c.think][0] }) : t('conn.dev.modelTip', { model: c.model })) : html`<span class="mdl" data-tip="${t('conn.dev.noModelTip')}"><span>${t('conn.dev.defaultModel')}</span></span>`}</button>`;
   const isLeadHere = isLead(st, c.a, d);
   return html`<div class="arow drow ${c.role || ''} ${c.on ? '' : 'off'} ${c.na ? 'na' : ''}">
     <span class="g dev">${devIc(st, d)}</span><b data-tip="${home ? t('device.thisMac') : `${D.host} · ${LINK[D.link].label}`}">${shortDev(st, d, true)}</b>
     <span class="chips">${c.role === 'gate' ? html`<i class="flag gate" data-tip="${t('conn.dev.gateTip')}">${icon('door')}</i>` : ''}${isLeadHere ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${c.na
       ? html`<span class="chip2 na" data-tip="${t('conn.dev.naTip', { name: AG[c.a].name })}">${t('conn.notWired')}</span>`
-      : html`${mdl}${c.singleTurn ? html`<span class="chip2" data-tip="${t('agents.minimax.blurb')}">${icon('term')}<span>mmx</span></span>` : c.how.map(howChip)}`}</span>
+      : html`${mdl}${c.a === 'minimax' ? html`<span class="chip2" data-tip="${t('agents.minimax.blurb')}">${icon('term')}<span>mmx</span></span>` : c.how.map(howChip)}`}</span>
     <span class="caps">${cap('out', c.out)}${cap('in', c.inn)}</span>
     ${st.SUB[`${c.a}@${d}`] ? quotaDisc(st, c.a, d) : html`<i class="quota none" data-tip="${live() ? t('conn.dev.noQuota') : t('common.noSubscription')}"></i>`}
     ${c.na ? html`<button class="sw" type="button" role="switch" aria-checked="false" disabled aria-label="${t('compose.notConnected', { name: AG[c.a].name })}"></button>` : sw(c.on, 'conn-on', t('conn.dev.switchAria', { dev: D.name, name: AG[c.a].name }), { dev: d, a: c.a })}</div>
-    ${ui.conn.mp === k ? mpanelHTML(c) : ''}`;
+    ${mdl && ui.conn.mp === k ? mpanelHTML(c) : ''}`;
 }
 function agentCardHTML(a) {
-  const rows = Object.keys(st.DEV).map(d => [d, (st.CONN[d] || []).find(c => c.a === a)]).filter(([, c]) => c);
+  const rows = Object.keys(st.DEV).map(d => [d, connections(d).find(c => c.a === a)]).filter(([, c]) => c);
   const home = (rows.find(([d]) => d === st.home) || [])[1], open = ui.conn.ap === a, run = hasRun(a, home);
   const f = famOf(a);
   const na = !rows.length || rows.every(([, c]) => c.na), off = !na && rows.every(([, c]) => !c.on || c.na);
   const expanded = !!ui.conn.open?.ag?.[a];
   const isLeadAny = rows.some(([d, c]) => isLead(st, c.a, d));
   const canRecv = canReceiveAgent(a, rows, f);
-  const connText = f?.added ? t('agents.pick.added') : !home ? t('conn.card.remoteOnly') : t('conn.card.connected');
-  const canSend = rows.some(([, c]) => c.out !== 'nope');
-  const detail = f?.receive === 'text' ? t(`agents.login.${f.login || 'unknown'}`)
-    : !na && !off && (canRecv || canSend) ? t(canRecv ? 'conn.card.canReceive' : 'conn.card.noReceive') : '';
-  const statText = [connText, detail].filter(Boolean).join(' · ');
   const prim = home ? [st.home, home] : rows[0];
-  const canLeadPrim = prim && canLead(st, a, prim[0]);
-  const leadPrimOn = prim && isLead(st, a, prim[0]);
+  const problem = f?.places.find(p => p.st?.error || p.st?.disabled || p.st?.present && !p.st.configured ||
+    p.kind !== 'manual' && f.added?.places?.includes(p.id) && !p.st?.present);
+  const missingPlugin = home && a === 'claude' && home.how.includes('plugin') && st.SETUP?.claudePlugin?.installed === false && !st.SETUP.claudePlugin.hookReceived;
+  const codex = home && a === 'codex' && codexState(st.SETUP);
+  const noNode = home && st.SETUP?.node && nodeState(st.SETUP) !== 'ok';
+  const needsSetup = (f?.claudeCode?.enabled && !canRecv) || missingPlugin || codex === 'missing' || codex === 'login' || noNode;
+  const info = [];
+  if (!home) info.push(t('conn.card.remoteOnly'));
+  if (home && f?.claudeCode) {
+    const cli = f.claudeCode;
+    if (home.on || !canRecv) info.push(!cli.available ? t('agents.claude.missing') : !cli.enabled ? t('agents.claude.disabled')
+      : canRecv ? t('agents.claude.once') : `CLI · ${t(`agents.login.${cli.login}`)}`);
+  } else if (home && f?.receive === 'text') info.push(t('access.text'), t(`agents.login.${f.login || 'unknown'}`));
+  else if (codex === 'login') info.push(t('agents.login.loggedOut'));
+  else if (codex === 'missing') info.push(t('access.noCli'));
+  else if (noNode) info.push(t('access.noNode'));
+  else if (!missingPlugin && canRecv) info.push(t(f?.acp ? 'agents.acp.once' : 'conn.card.canReceive'));
+  if (home && f?.acp && !canRecv) info.push(t(f.acp.available ? 'agents.acp.disabled' : 'agents.acp.missing', { command: f.acp.command }));
+  if (home && problem) info.push(t('access.repair'));
+  else if (home && f?.custom && !f.seen) info.push(t('access.waiting'));
+  else if (home && mcpPresent(f)) info.push('MCP', t(f.seen ? 'access.seen' : 'access.waiting'));
+  else if (home && a === 'claude' && home.how.includes('plugin')) info.push(t(missingPlugin ? 'access.noPlugin' : 'conn.ways.claude.plugin'));
+  if (rows.length > 1) info.push(t('access.devices', { n: rows.length }));
+  const statText = info.join(' · ') || t('agents.pick.added');
   return html`<section class="acard ${na ? 'na' : ''} ${expanded ? 'open' : 'fold'}" id="ag-${a}">
     <header>
       <button type="button" class="acard-main" data-action="ag-card-toggle" data-a="${a}" aria-expanded="${bool(expanded)}">
         <span class="g lg">${brand(a)}</span>
-        <span class="acard-id"><h3>${AG[a].name}</h3>${isLeadAny ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${na ? html`<span class="chip2 na">${t('conn.notWired')}</span>` : off ? html`<span class="chip2 offc" data-tip="${t('conn.card.allOffTip')}">${t('conn.card.allOff')}</span>` : ''}<span class="ag-stat mut">${statText}</span></span>
+        <span class="acard-id"><h3>${AG[a].name}</h3>${isLeadAny ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${na ? html`<span class="chip2 na">${t('conn.notWired')}</span>` : off ? html`<span class="chip2 offc" data-tip="${t('conn.card.allOffTip')}">${t('conn.card.allOff')}</span>` : ''}<span class="ag-stat ${needsSetup || (home && problem) ? 'warn' : 'mut'}">${statText}</span></span>
       </button>
-      ${canLeadPrim ? html`<button type="button" class="chip2 leadtog ${leadPrimOn ? 'on' : ''}" data-action="toggle-lead" data-a="${a}" data-dev="${prim[0]}" aria-pressed="${bool(leadPrimOn)}" data-tip="${t(leadPrimOn ? 'conn.lead.unsetTip' : 'conn.lead.setTip')}">${t('stage.leader')}</button>` : ''}
       ${prim && !prim[1].na ? sw(prim[1].on, 'conn-on', t('conn.dev.switchAria', { dev: st.DEV[prim[0]].name, name: AG[a].name }), { dev: prim[0], a }) : ''}
       <button type="button" class="ghost icon chev" data-action="ag-card-toggle" data-a="${a}" aria-expanded="${bool(expanded)}" aria-label="${t(expanded ? 'conn.card.collapse' : 'conn.card.expand', { name: AG[a].name })}">${icon(expanded ? 'up' : 'down')}</button>
     </header>
@@ -456,26 +483,32 @@ function agentCardHTML(a) {
         ${cardActionsHTML(famOf(a))}
       </div>
       ${removeAskHTML(famOf(a))}
+      ${run && open ? runHTML(a) : ''}
       ${home || f?.added ? waysHTML(a, home) : ''}
       <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
-      ${run && open ? runHTML(a) : ''}
       <details class="howfold"><summary>${icon('plug')}<span>${t('conn.how.title')}</span><span class="sp"></span>${icon('down')}</summary>${howBlockHTML(a)}</details>
     </div>` : ''}
   </section>`;
 }
-function leadChipsHTML() {
+function leadChipsHTML(setup = false) {
   const opts = leadOptions(st);
   const configured = Array.isArray(st.ALL_LEADS)
-    ? st.ALL_LEADS.filter(l => l.agent !== 'minimax')
+    ? st.ALL_LEADS.filter(l => l.agent !== 'minimax' && l.agent !== 'opencode')
     : leadsOf(st).map(l => ({ agent: l.agent, dev: l.dev, ...(l.place ? { place: l.place } : {}), online: opts.includes(`${l.agent}@${l.dev}`) && online(st, l.dev) }));
   const confKeys = new Set(configured.map(l => `${l.agent}@${l.dev}:${l.place || ''}`));
   const items = [];
   const seen = new Set();
   for (const k of opts) {
     const a = agOf(k), d = dvOf(k), fullKey = `${a}@${d}:`;
-    if (seen.has(fullKey)) continue;
+    if (seen.has(fullKey) || (a === 'claude' && !connections(d).find(c => c.a === a)?.how.includes('plugin'))) continue;
     seen.add(fullKey);
     items.push({ agent: a, dev: d, place: '', on: confKeys.has(fullKey), online: online(st, d) });
+  }
+  // Claude Code 插件和桌面 MCP 是不同入口。桌面应用的指挥权限必须明确写成 desktop。
+  if ((live() || !seen.has(`claude@${st.home}:`)) && opts.includes(`claude@${st.home}`) && famOf('claude')?.places.some(p => p.id === 'desktop' && p.st?.configured)) {
+    const k = `claude@${st.home}:desktop`;
+    seen.add(k);
+    items.push({ agent: 'claude', dev: st.home, place: 'desktop', on: confKeys.has(k), online: true });
   }
   for (const l of configured) {
     const place = l.place || '', fullKey = `${l.agent}@${l.dev}:${place}`;
@@ -489,30 +522,47 @@ function leadChipsHTML() {
       const baseName = AG[a]?.name || a;
       const devLabel = d === st.home ? '' : ` · ${shortDev(st, d)}`;
       const placeLabel = place ? ` (${place})` : '';
-      const label = `${baseName}${devLabel}${placeLabel}`;
+      const label = a === 'claude' && place === 'desktop' ? t('check.desktop') : `${baseName}${devLabel}${placeLabel}`;
       const tip = !ok
         ? (on ? t('conn.lead.offlineTip', { name: label }) : t('conn.lead.cantSend', { name: nameOf(st, `${a}@${d}`) }))
         : t(on ? 'conn.lead.unsetTip' : 'conn.lead.setTip');
       return html`<button type="button" class="chip2 leadtog ${on ? 'on' : ''} ${!ok ? 'off' : ''}" data-action="toggle-lead" data-a="${a}" data-dev="${d}" data-place="${place}" aria-pressed="${bool(on)}" ${!ok && !on ? raw('disabled') : ''} data-tip="${tip}">${brand(a)}<span>${label}</span>${!ok ? html`<em class="mut">${t('common.offline')}</em>` : ''}${on ? icon('check') : ''}</button>`;
     })}
-    <span class="chip2 leadpigeon" data-tip="${t('conn.lead.pigeonAlwaysTip')}">${brand('you')}<span>${t('agent.you')}</span></span>
+    ${setup ? '' : html`<span class="chip2 leadpigeon" data-tip="${t('conn.lead.pigeonAlwaysTip')}">${brand('you')}<span>${t('agent.you')}</span></span>`}
   </span>`;
 }
 function leadHTML() {
-  return html`<div class="panel leadrow"><div class="leadpick"><b>${t('stage.leader')}<i class="htip" data-tip="${t('conn.lead.note')}">${icon('help')}</i></b>${leadChipsHTML()}</div></div>`;
+  const names = (st.ALL_LEADS || leadsOf(st)).map(l => l.agent === 'claude' && l.place === 'desktop'
+    ? t('check.desktop') : nameOf(st, `${l.agent}@${l.dev}`));
+  const open = !!ui.conn.leadOpen;
+  return html`<div class="access-leads">
+    <button type="button" data-action="access-leads" aria-expanded="${bool(open)}">
+      ${icon('shield')}<b>${t('stage.leader')}</b><span>${names.join(t('common.listSep')) || t('conn.lead.you')}</span>
+      ${icon(open ? 'up' : 'down')}</button>
+    ${open ? html`<p class="mut">${t('conn.lead.note')}</p>${leadChipsHTML()}` : ''}
+  </div>`;
 }
-// 添加了的才有卡片（顺序照描述里的，自己接的排最后）；有远程设备上的 agent（经 Codex 带起）也照旧列。
-// 还没有 agent 列表时（旧版应用、还没读到）照旧按检测到的列
 function agentsHTML() {
-  const inConn = a => Object.keys(st.DEV).some(d => (st.CONN[d] || []).some(c => c.a === a));
+  const inConn = (a, remote = false) => Object.keys(st.DEV).some(d => (!remote || d !== st.home) && connections(d).some(c => c.a === a));
   const ags = st.AGS, order = ags ? [...ags.list, ...ags.custom].map(f => f.a) : AGENTS;
-  const here = order.filter(a => (ags ? !!famOf(a)?.added || (!famOf(a) && inConn(a)) : inConn(a)) || (AGENTS.includes(a) && Object.keys(st.DEV).some(d => d !== st.home && (st.CONN[d] || []).some(c => c.a === a))));
-  const notAdded = ags ? ags.list.filter(f => !f.added && f.detected).map(agName) : [];
-  return html`<div data-part="agents"><div class="sechead"><h2 id="sec-ag">${t('conn.agents.title')}</h2><span class="sp"></span><button class="btn sm" type="button" data-action="ag-open">${icon('plus')}${t('conn.agents.add')}</button></div>
-    ${here.length || (st.ALL_LEADS && st.ALL_LEADS.length) ? leadHTML() : ''}
-    ${here.length ? html`<div class="acards">${here.map(agentCardHTML)}</div>`
-      : html`<div class="panel agempty"><p>${t('conn.agents.empty')}</p><button class="btn" type="button" data-action="ag-open">${icon('plus')}${t('conn.agents.add')}</button></div>`}
-    ${notAdded.length ? html`<p class="note">${t('conn.agents.notAdded', { list: notAdded.join(t('common.listSep')) })}</p>` : ''}</div>`;
+  const here = order.filter(a => (ags ? !!famOf(a)?.added : inConn(a)) || (AGENTS.includes(a) && inConn(a, true)));
+  const query = ui.conn.search || '';
+  const visible = here.filter(a => matchesAgent(famOf(a) || { a, name: AG[a]?.name, places: [] }, query));
+  const detected = (ags?.list || []).filter(f => recommended(f) && matchesAgent(f, query));
+  return html`<div data-part="agents" class="access">
+    <div class="sechead access-head"><h2 id="sec-ag">${t('access.connected')} <span class="num">${visible.length}</span></h2>
+      <span class="sp"></span><input class="field2" type="search" data-action="access-search" autocomplete="off" spellcheck="false"
+        value="${query}" placeholder="${t('access.search')}" aria-label="${t('access.search')}">
+      ${scanHTML()}<button class="btn sm" type="button" data-action="ag-open" data-query="${query}">${icon('plus')}${t('conn.agents.add')}</button></div>
+    ${detected.length ? html`<div class="access-quick"><span class="mut">${t('access.detected')}</span>
+      ${detected.map(f => html`<button type="button" data-action="ag-pick" data-id="${f.id}" data-tip="${f.detectedBy.join(t('common.listSep')) || f.blurb}">
+        <span class="g sm">${brand(f.a)}</span>${agName(f)}${icon('plus')}</button>`)}</div>` : ''}
+    <div class="acards">
+      ${here.length || st.ALL_LEADS?.length ? leadHTML() : ''}
+      ${visible.length ? visible.map(agentCardHTML)
+        : html`<div class="agempty" role="status"><p>${t(query ? 'access.empty' : 'conn.agents.empty')}</p>
+          <button class="ghost sm" type="button" data-action="ag-open" data-query="${query}">${icon('plus')}${t('conn.agents.add')}</button></div>`}
+    </div></div>`;
 }
 
 /* ---------- 远程设备的设置：经哪条中继对话转发、它多大、用过的几条 ---------- */
@@ -561,7 +611,7 @@ function devPanelHTML(d) {
 
 /* ---------- 设备 ---------- */
 function devCardHTML(d) {
-  const D = st.DEV[d], L = LINK[D.link], home = d === st.home, list = st.CONN[d] || [];
+  const D = st.DEV[d], L = LINK[D.link], home = d === st.home, list = connections(d);
   const expanded = !!ui.conn.open?.dev?.[d];
   const onN = list.filter(c => c.on && !c.na).length;
   const devStat = list.length ? t('conn.dev.agentCount', { n: onN, total: list.length }) : t(live() ? 'conn.dev.noApps' : 'conn.dev.noAgents');
@@ -591,18 +641,20 @@ function devCardHTML(d) {
 // 应用模式下移除过的设备列在下面，能恢复
 const hiddenHTML = () => (st.HIDDEN || []).length ? html`<div class="panel hiddendev"><span class="mut">${t('conn.hidden')}</span>${st.HIDDEN.map(h => html`<span class="hd"><b>${h.name}</b><button class="ghost sm" type="button" data-action="restore-dev" data-dev="${h.id}">${icon('undo')}${t('conn.restore')}</button></span>`)}</div>` : '';
 const devsHTML = () => html`<div data-part="devs"><div class="sechead"><h2 id="sec-dev">${t('conn.devs.title')}</h2><span class="sp"></span><button class="btn sm" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button></div>
-  <div class="dcards">${Object.keys(st.DEV).map(devCardHTML)}${Object.keys(st.DEV).length === 1 ? html`<section class="dcard ghostcard"><p>${t('conn.devs.empty')}</p><button class="btn" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button></section>` : ''}</div>${live() ? hiddenHTML() : ''}</div>`;
+  <div class="dcards">${Object.keys(st.DEV).map(devCardHTML)}</div>${live() ? hiddenHTML() : ''}</div>`;
 
 /* ---------- 页头：跳到哪一节、magpie 连没连上、图例 ---------- */
 function headHTML() {
   const M = st.MPQ, bird = icon('bird');
   const mv = { ver: M.ver, n: M.cards, at: M.at, groups: st.MAGPIE.groups.length };
-  const liveTip = !live() ? t('conn.head.mpLiveDemo', mv) : st.MAGPIE.on ? t('conn.head.mpLiveGroups', mv) : t('conn.head.mpLive', mv);
-  const chip = M.state === 'live' ? html`<span class="chip2 mgc" data-tip="${liveTip}">${bird}<span>${t('conn.head.mpOn')}</span></span>`
-    : M.state === 'off' ? html`<span class="chip2 mgc off" data-tip="${live() ? t('conn.head.mpOffTipLive') : t('conn.head.mpOffTip')}">${bird}<span>${t('conn.head.mpOff')}</span></span>`
-    : M.state === 'demo' && st.MAGPIE.on ? html`<span class="chip2 mgc" data-tip="${t('conn.head.mpDemoTip', { n: st.MAGPIE.groups.length })}">${bird}<span>${t('conn.head.mpOn')}</span></span>` : '';
+  const liveTip = st.MAGPIE.on ? t('conn.head.mpLiveGroups', mv) : t('conn.head.mpLive', mv);
+  const chipState = M.state === 'live' ? ['conn.head.mpOn', liveTip]
+    : M.state === 'off' ? ['conn.head.mpOff', t('conn.head.mpOffTipLive')]
+    : M.state === 'demo' && st.MAGPIE.on ? ['conn.head.mpExample', t('conn.head.mpDemoTip', { n: st.MAGPIE.groups.length })] : null;
+  const chip = chipState ? html`<button type="button" data-action="open-integrations" aria-label="${t(chipState[0])}"
+      class="chip2 mgc ${M.state === 'off' ? 'off' : ''}" data-tip="${chipState[1]}">${bird}<span>${t(chipState[0])}</span></button>` : '';
   const jump = (id, l) => html`<button type="button" data-action="conn-jump" data-v="${id}">${l}</button>`;
-  return html`<div class="head" data-part="head"><h1>${t('nav.conn')}</h1><span class="seg cjump" role="group" aria-label="${t('conn.head.jump')}">${jump('sec-ag', t('conn.head.jumpAgents'))}${jump('sec-dev', t('conn.devs.title'))}${jump('sec-storage', t('conn.head.jumpStorage'))}${jump('sec-chg', t('conn.head.jumpChg'))}${jump('sec-rules', t('conn.head.jumpRules'))}${jump('sec-use', t('conn.usage.title'))}</span><span class="sp"></span>${chip}
+  return html`<div class="head access-top" data-part="head"><h1>${t('nav.conn')}</h1><span class="seg cjump" role="group" aria-label="${t('conn.head.jump')}">${jump('sec-ag', t('conn.head.jumpAgents'))}${jump('sec-dev', t('conn.devs.title'))}${jump('sec-storage', t('conn.head.jumpStorage'))}${jump('sec-chg', t('conn.head.jumpChg'))}${jump('sec-rules', t('conn.head.jumpRules'))}${jump('sec-use', t('conn.usage.title'))}</span><span class="sp"></span>${chip}
     <span class="legend">${['yes', 'part', 'nope'].map(k => html`<i class="cap ${k}" role="img" aria-label="${t('conn.head.legend', { label: CAP.legend[k] })}" data-tip="${CAP.legend[k]}">${icon('out')}</i>`)}</span></div>`;
 }
 const rules2HTML = () => {
@@ -620,15 +672,6 @@ const extLink = (href, text) => html`<a class="extl" href="${href}" target="_bla
 const nodeOrg = () => extLink('https://nodejs.org', 'nodejs.org');
 // id 是哪一步（演示里点了就当那一步做好了；应用里都是重读一遍）
 const recheckBtn = (id = '') => html`<button class="ghost sm" type="button" data-action="setup-recheck" data-id="${id}" ${ui.conn.checking ? raw('disabled') : ''}>${icon('undo')}${t(ui.conn.checking ? 'conn.setup.checking' : 'conn.setup.recheck')}</button>`;
-// 指挥里第一个的名字：“去 Claude Code 说一句试试”
-export const leadName = (state = st) => { const L = leadsOf(state)[0]; return AG[L?.agent]?.name || AG.claude.name; };
-// 试一下那一步：一句能直接复制的话，说明派出去以后在哪看。说交给 Codex 只在本机有 Codex、指挥又不是 Codex 时
-export function tryHTML(withChan = true) {
-  const viaCodex = (st.CONN[st.home] || []).some(c => c.a === 'codex') && leadsOf(st)[0]?.agent !== 'codex';
-  return html`<small class="mut">${t('conn.setup.tryDesc', { name: leadName() })}</small>
-    <div class="cmdlist">${cmdBox(t('conn.setup.tryExample'))}</div>
-    <small class="mut">${t(viaCodex ? 'conn.setup.tryAfter' : 'conn.setup.tryAfterAny')}${withChan ? html` <button class="ghost sm" type="button" data-action="nav" data-v="tasks">${t('conn.setup.goChan')}</button>` : ''}</small>`;
-}
 function nodeRow(S0, s) {
   const cmd = nodeCmd(S0), n = S0.node || {};
   if (s === 'ok') return { desc: `${n.version} · ${n.path}` };
@@ -653,31 +696,32 @@ function codexRow(S0, s) {
     body: html`<div class="cmdlist">${cmdBox(missing ? 'npm i -g @openai/codex' : codexLoginCmd(S0))}</div><small class="mut">${t(missing ? 'conn.setup.codexMissingThen' : 'conn.setup.codexThen')}</small>` };
 }
 function leadRow(s) {
-  const names = leadsOf(st).map(l => nameOf(st, `${l.agent}@${l.dev}`)).join(t('common.listSep'));
-  return { desc: s === 'ok' ? t('conn.setup.leadOk', { names }) : t('conn.setup.leadNone'), body: html`<div class="leadin">${leadChipsHTML()}</div>` };
+  const names = (st.ALL_LEADS || leadsOf(st)).filter(l => l.dev === st.home && canLead(st, l.agent, l.dev)).map(l => l.agent === 'claude' && l.place === 'desktop' ? t('check.desktop') : AG[l.agent]?.name || l.agent).join(t('common.listSep'));
+  return { desc: s === 'ok' ? t('conn.setup.leadOk', { names }) : t('conn.setup.leadNone'), body: html`<small class="mut">${t('conn.lead.note')}</small><div class="leadin check-links">${leadChipsHTML(true)}${s === 'ok' ? '' : setupLinks(st)}</div>`, act: s === 'ok' ? '' : addForCheck() };
 }
-const setupAuto = S => !!S.pending || !S.tried;
 function setupHTML() {
   const S = setupStatus(st);
   if (!S.known) return html`<div data-part="setup" hidden></div>`;
-  // 还差几步、或者都好了还没派过活（最后一步“说一句试试”）时默认展开；都好了也派过活，收成一行
-  const S0 = st.SETUP, H = st.HOOKS || {}, open = setupAuto(S) ? !ui.conn.setupFold : !!ui.conn.open?.setup;
+  const S0 = st.SETUP, H = st.HOOKS || {}, open = !!ui.conn.open?.setup;
+  const TITLE = { node: t('conn.setup.node'), claude: t('conn.setup.claude'), codex: t('conn.setup.codexLoginTitle'),
+    lead: t('conn.setup.lead'), receiver: t('check.receiver'), verify: t('check.title') };
   if (!open) {
-    return html`<div data-part="setup"><div class="panel setup-bar ${S.ok ? 'ok' : 'todo'}">
+    return html`<div data-part="setup"><div class="setup-bar access-check ${S.ok ? 'ok' : 'todo'}">
       <span class="sdot ${S.ok ? 'ok' : 'warn'}"></span>
-      <span><b>${t('conn.setup.title')}</b> · ${S.ok ? t('conn.setup.allOk') : t('conn.setup.pending', { n: S.pending })}</span>
-      <span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle">${S.ok ? t('conn.setup.details') : t('conn.setup.expand')}</button></div></div>`;
+      <b>${t('conn.setup.title')}</b>
+      <span class="mut">${S.ok ? t('conn.setup.allOk') : t('conn.setup.pending', { n: S.pending })}</span>
+      ${S.ok ? '' : html`<span>${TITLE[S.steps.find(s => !s.ok).id]}</span>`}
+      <span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle" aria-expanded="false">${t(S.ok ? 'conn.setup.details' : 'access.continue')}</button></div></div>`;
   }
-  const TITLE = { node: t('conn.setup.node'), claude: t('conn.setup.claude'), codex: t('conn.setup.codexLoginTitle'), lead: t('conn.setup.lead') };
-  const rowOf = s => s.id === 'node' ? nodeRow(S0, s.state) : s.id === 'claude' ? claudeRow(S0, s.state) : s.id === 'codex' ? codexRow(S0, s.state) : leadRow(s.state);
+  const rows = { node: s => nodeRow(S0, s), claude: s => claudeRow(S0, s), codex: s => codexRow(S0, s),
+    lead: leadRow, receiver: s => receiverRow(st, S.route, s), verify: () => verifyRow(st, S) };
   // 一步：编号（好了是勾，说不准是问号），标题、一句话、照做的命令，右边重新检查
   const step = (cls, mark, title, r) => html`<div class="setup-row ${cls}"><span class="snum">${mark}</span><div class="smeta"><b>${title}</b>${r.desc ? html`<small class="mut">${r.desc}</small>` : ''}${r.body || ''}</div>${r.act ? html`<span class="sp"></span>${r.act}` : ''}</div>`;
-  const must = S.steps.map((s, i) => step(s.state === 'unsure' ? 'warn' : s.ok ? 'ok' : 'todo', s.state === 'unsure' ? '?' : s.ok ? icon('check') : String(i + 1), TITLE[s.id], rowOf(s)));
-  // 最后一步：去指挥那里说一句试试。前面没做完时先灰着；派过活了打勾
-  const n = S.steps.length + 1, tryTitle = t('conn.setup.try', { name: leadName() });
-  const tryRow = S.pending ? step('dim', String(n), tryTitle, { desc: t('conn.setup.tryWait') })
-    : S.tried ? step('ok', icon('check'), tryTitle, { desc: t('conn.setup.tryDone'), act: html`<button class="ghost sm" type="button" data-action="nav" data-v="tasks">${t('conn.setup.goChan')}</button>` })
-    : step('next', String(n), tryTitle, { body: tryHTML() });
+  const must = S.steps.map((s, i) => {
+    const waiting = s.id === 'verify' && S.steps.some(x => x.id !== 'verify' && !x.ok);
+    const cls = s.state === 'unsure' ? 'warn' : s.ok ? 'ok' : waiting ? 'dim' : s.id === 'verify' ? 'next' : 'todo';
+    return step(cls, s.state === 'unsure' ? '?' : s.ok ? icon('check') : String(i + 1), TITLE[s.id], rows[s.id](s.state));
+  });
   // 可选的几项：不算进“还差几步”
   const ags = (st.AGS?.list || []).filter(f => f.receive !== 'text');
   const mcpOn = ags.filter(f => f.added && mcpPresent(f)), notYet = ags.filter(f => !f.added && f.detected);
@@ -693,36 +737,12 @@ function setupHTML() {
       : opt(o.ok, t('conn.setup.sessions'), o.ok ? t('conn.setup.sessionsN', { n: S.sessN }) : t('conn.setup.sessionsNone'),
         html`<button class="ghost sm" type="button" data-action="refresh-local">${icon('undo')}${t('conn.refreshLocal')}</button>`));
   return html`<div data-part="setup"><section class="panel setup-card ${S.ok ? 'ok' : 'todo'}" aria-labelledby="setup-h">
-    <header><div><b id="setup-h">${t('conn.setup.title')}</b><small class="mut">${S.ok ? t('conn.setup.subDone') : t('conn.setup.subPending', { n: S.pending })}</small></div><span class="sp"></span>
-      ${recheckBtn()}<button class="ghost sm" type="button" data-action="setup-toggle">${t('common.collapse')}</button></header>
+    <header><div><b id="setup-h" tabindex="-1">${t('conn.setup.title')}</b><small class="mut">${S.ok ? t('conn.setup.subDone') : t('conn.setup.subPending', { n: S.pending })}</small></div><span class="sp"></span>
+      ${recheckBtn()}<button class="ghost sm" type="button" data-action="setup-toggle" aria-expanded="true">${t('common.collapse')}</button></header>
     <h4 class="setup-h">${t('conn.setup.must')}</h4>
-    ${must}${tryRow}
-    <h4 class="setup-h">${t('conn.setup.optional')}</h4>
-    ${opts}
+    ${must}
+    <details class="access-optional"><summary class="setup-h">${t('conn.setup.optional')}</summary>${opts}</details>
   </section></div>`;
-}
-
-/* ---------- 用量：各 agent、各家用了多少、占多少（数据来自应用读的本机对话记录） ---------- */
-const UMETRICS = lazy([['input', tk('conn.usage.input')], ['output', tk('conn.usage.output')], ['cacheRead', tk('conn.usage.cacheRead')], ['cacheWrite', tk('conn.usage.cacheWrite')]]);
-function usageHTML() {
-  const U = st.USAGE, per = ui.conn.up || 'week', met = ui.conn.um || 'all', R = usageShare(U, per, met);
-  const seg = (k, map, cur) => html`<span class="seg" role="group" aria-label="${k === 'up' ? t('conn.usage.period') : t('conn.usage.metric')}">${Object.entries(map).map(([v, l]) => html`<button type="button" data-action="use-set" data-k="${k}" data-v="${v}" aria-pressed="${bool(cur === v)}">${l}</button>`)}</span>`;
-  const src = live()
-    ? t('conn.usage.srcLive', { path: '~/Library/Application Support/Pigeon/usage.json' })
-    : t('conn.usage.srcDemo');
-  const head = html`<div class="sechead"><h2 id="sec-use">${t('conn.usage.title')}<i class="htip" data-tip="${src}">${icon('help')}</i></h2><span class="sp"></span>${seg('up', PERIOD, per)}${seg('um', METRIC, met)}</div>`;
-  let body;
-  if (!R) body = html`<p class="uempty">${t('conn.usage.none')}</p>`;
-  else if (!R.total) body = html`<p class="uempty">${per === 'today' ? fill(t('conn.usage.emptyToday', { period: PERIOD[per] }), { btn: html`<button class="ghost sm" type="button" data-action="use-set" data-k="up" data-v="week">${t('conn.usage.seeWeek')}</button>` }) : t('conn.usage.empty', { period: PERIOD[per] })}</p>`;
-  else {
-    const color = r => (FAM[r.fam] || FAM.other).c;
-    const tip = r => [r.model ? t('conn.usage.recent', { name: r.name, model: r.model }) : r.name, ...UMETRICS.map(([k, l]) => `${l} ${fmtNum(Number(r.t[k] || 0))}`), r.t.messages != null ? t('conn.usage.replies', { n: Number(r.t.messages) }) : ''].filter(Boolean).join(' · ');
-    body = html`<div class="ufams">${R.fams.map(f => html`<span class="ufam"><i style="--c:${(FAM[f.fam] || FAM.other).c}"></i><b>${f.name}</b><span class="num">${f.pct}%</span><small class="mut num">${fmtTokens(f.n)}</small></span>`)}<span class="sp"></span><small class="mut">${fill(t('conn.usage.total'), { tokens: html`<span class="num">${fmtTokens(R.total)}</span>` })}</small></div>
-      <div class="ubar" role="img" aria-label="${R.fams.map(f => `${f.name} ${f.pct}%`).join(t('common.sep'))}">${R.rows.map(r => html`<i class="${r.k === 'subagent' ? 'sub' : ''}" style="flex-grow:${r.n};--c:${color(r)}" data-tip="${r.name} ${r.pct}%"></i>`)}</div>
-      <div class="urows">${R.rows.map(r => html`<div class="urow" data-tip="${tip(r)}"><span class="g">${r.a ? brand(r.a) : ''}</span><span class="uname"><b>${r.name}</b><small class="mono mut">${r.model || t('conn.modelUnknown')}</small></span>
-        <span class="utrack"><i class="${r.k === 'subagent' ? 'sub' : ''}" style="width:${Math.max(1, (r.n / R.rows[0].n) * 100)}%;--c:${color(r)}"></i></span><span class="num utok">${fmtTokens(r.n)}</span><span class="num upct">${r.pct}%</span></div>`)}</div>`;
-  }
-  return html`<div data-part="usage">${head}<div class="panel ushare">${body}</div></div>`;
 }
 
 /* ---------- 移除设备：先在页内确认，写清会一起去掉多少；指挥在那台上时不让删 ---------- */
@@ -783,7 +803,7 @@ function sheetHTML() {
   const where = viaMp ? mpWhere : codex
     ? html`<div class="found">${st.FOUND.map(f => html`<button type="button" class="fd ${sh.name === f.name ? 'on' : ''}" data-action="sheet-found" data-name="${f.name}" ${f.added ? html`disabled data-tip="${t('conn.sheet.added')}"` : ''}>${svg(IC[f.os])}<span>${f.name}</span></button>`)}</div>`
     : html`<input class="field2" id="ssh-host" data-action="sheet-text" data-f="host" placeholder="user@host" value="${sh.host || ''}" autocomplete="off" aria-label="${t('conn.sheet.sshAria')}">`;
-  const apps = AGENTS.map(a => {
+  const apps = AGENTS.filter(remoteAgent).map(a => {
     const gate = codex && sh.only && a === 'codex', on = gate || sh.apps.includes(a), miss = viaMp && mf && !mf.apps.includes(a);
     return html`<button type="button" class="app ${on && !miss ? 'on' : ''}" data-action="sheet-app" data-a="${a}" ${gate || miss ? raw('disabled') : ''} ${miss ? html`data-tip="${t('conn.sheet.appMissing')}"` : ''} aria-pressed="${bool(on && !miss)}">
       <span class="g">${brand(a)}</span><b>${AG[a].name}</b>${gate ? html`<i class="flag gate" data-tip="${t('stage.group.gate')}">${icon('door')}</i>` : codex && sh.only && on ? html`<em data-tip="${t('conn.sheet.viaTip')}">${icon('via')}</em>` : ''}<i class="tick">${icon('check')}</i></button>`;
@@ -806,9 +826,24 @@ function sheetHTML() {
 }
 
 export function mountConn(main) {
-  const agents = () => part(main, 'agents', agentsHTML());
+  // 搜索时保留输入法组合和光标。切换开关、模型时只给新展开的行加动效。
+  const agents = ch => {
+    if (ch && store.touched(ch, 'ui.conn.search') && document.activeElement?.dataset?.action === 'access-search') {
+      mpart(main, 'agents', agentsHTML());
+    } else {
+      const expanded = new Set([...(main.querySelectorAll?.('.acard.open') || [])].map(el => el.id));
+      const root = part(main, 'agents', agentsHTML());
+      if (ch && !reduce) for (const el of root.querySelectorAll('.acard.open')) {
+        if (!expanded.has(el.id)) el.classList.add('access-enter');
+      }
+    }
+  };
   const devs = () => { part(main, 'devs', devsHTML()); if (ui.conn.fresh) store.set('ui.conn.fresh', '', true); };
-  const setup = () => part(main, 'setup', setupHTML());
+  const setup = () => {
+    const keepOptional = $('.access-optional', main)?.open;
+    const root = part(main, 'setup', setupHTML());
+    if (keepOptional && $('.access-optional', root)) $('.access-optional', root).open = true;
+  };
   const storage = () => part(main, 'storage', storageSectionHTML());
   patch(main, html`<div data-part="head"></div>
     <div class="body conn">
@@ -822,30 +857,71 @@ export function mountConn(main) {
       <div data-part="usage"></div>
     </div><div data-part="sheet"></div><div data-part="rm"></div><div data-part="agsheet"></div>`);
   const chg = () => part(main, 'chg', chgSectionHTML());
-  const agsheet = () => part(main, 'agsheet', addSheetHTML());
+  // 同一步就地更新，等待计划、切权限时保留滚动位置、输入法和已展开的差异。
+  let lastStep = '', opener;
+  const agsheet = () => {
+    const step = ui.conn.add?.step || '';
+    if (step && !lastStep) opener = document.activeElement;
+    const root = (step && lastStep ? mpart : part)(main, 'agsheet', addSheetHTML());
+    if (step && step !== lastStep) {
+      const body = $('.sheet-body', root);
+      body.scrollTop = 0;
+      const target = $('[data-action="ag-search"], [data-action="ag-name"]', root) || $('#access-title', root);
+      target?.focus({ preventScroll: true });
+    }
+    if (lastStep && !step) {
+      const target = opener?.isConnected && opener !== document.body ? opener : $('.access-head [data-action="ag-open"]', main);
+      target?.focus({ preventScroll: true });
+    }
+    lastStep = step;
+  };
+  const sheetKeys = e => {
+    if (!ui.conn.add || e.isComposing) return;
+    const dialog = $('.access-sheet', main);
+    if (!dialog) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      $('button[data-action="ag-close"]', dialog)?.click();
+    } else if (e.key === 'Tab') {
+      const items = [...dialog.querySelectorAll('button:enabled, input:enabled, summary, [tabindex="0"]')].filter(el => el.getClientRects().length);
+      const index = items.indexOf(document.activeElement);
+      if (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
+        e.preventDefault();
+        items.at(e.shiftKey ? -1 : 0)?.focus();
+      }
+    } else if (e.key === 'Enter' && e.target.dataset.action === 'ag-search') {
+      e.preventDefault();
+      ($('.access-options button', dialog) || $('.access-other', dialog))?.click();
+    }
+  };
+  document.addEventListener?.('keydown', sheetKeys, true);
   if (!st.AGS) store.reloadAgents?.();
-  part(main, 'head', headHTML()); setup(); agents(); devs(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); part(main, 'usage', usageHTML()); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
+  part(main, 'head', headHTML()); setup(); agents(); devs(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); mpart(main, 'usage', usageHTML(st, ui)); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
   store.loadCodexHooks?.();
   if (ui.conn.dp) store.loadRelay();
   const offs = [
     store.on(['SUB', 'DEV'], () => part(main, 'head', headHTML())),
     // 确认框打开时把焦点放到主按钮上
     store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], ch => { part(main, 'rm', rmHTML()); if (store.touched(ch, 'ui.conn.rm')) $('[data-focus="rm-ok"]', main)?.focus(); }),
-    store.on(['DEV', 'paused', 'SUB', 'ui.conn.plan', 'ui.conn.mp', 'ui.conn.open', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP', 'STORAGE'], agents),
+    store.on(['DEV', 'paused', 'SUB', 'ui.conn.search', 'ui.conn.rmag', 'ui.conn.leadOpen', 'ui.conn.claudeLogin', 'ui.conn.scanning', 'ui.conn.plan', 'ui.conn.mp', 'ui.conn.open', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP', 'STORAGE'], agents),
     store.on(['STORAGE', 'SRV', 'ui.conn.open', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr', 'ui.conn.recoveringStorage', 'ui.conn.storageAbandonRes'], storage),
     store.on(['CHG', 'ui.conn.chg', 'ui.conn.open', 'DEV', 'STORAGE'], chg),
-    store.on(['ui.conn.add', 'DEV'], agsheet),
+    store.on(['ui.conn.add', 'ui.conn.scanning', 'ui.conn.claudeLogin', 'DEV'], agsheet),
     store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
-    store.on(['SETUP', 'HOOKS', 'S', 'T', 'DEV', 'lead', 'ui.conn.open', 'ui.conn.setupFold', 'ui.conn.checking'], setup),
+    store.on(['SETUP', 'HOOKS', 'S', 'T', 'DEV', 'lead', 'ui.conn.open', 'ui.conn.checking', 'ui.conn.checkLead', 'ui.conn.checkAgent'], setup),
     store.on(['RULES2'], () => part(main, 'rules2', rules2HTML())),
     store.on(['ui.conn.sheet', 'SUB', 'DEV', 'SRV', 'RELAY'], () => part(main, 'sheet', sheetHTML())),
-    store.on(['USAGE', 'ui.conn.up', 'ui.conn.um'], () => part(main, 'usage', usageHTML())),
+    store.on(['USAGE', 'AGY_QUOTA', 'SUB', 'DEV', 'S', 'T', 'ui.conn.up', 'ui.conn.um'], () => mpart(main, 'usage', usageHTML(st, ui))),
     // 输入框打字：只改“添加”按钮能不能点
     store.on(['sheetText'], () => { const b = $('[data-action="sheetdone"]', main); if (b && ui.conn.sheet) b.disabled = !sheetReady(ui.conn.sheet); }),
   ];
   // 远程设备的设置里有本机对话列表（中继对话的候选），对话变了要跟着换；正在下拉时不动
   if (live()) offs.push(store.on(['S'], () => { if (ui.conn.dp && !main.querySelector('.devpanel select:focus')) devs(); }));
-  return () => offs.forEach(f => f());
+  return () => {
+    document.removeEventListener?.('keydown', sheetKeys, true);
+    offs.forEach(f => f());
+  };
 }
 
 export function initConn(s) {
@@ -855,11 +931,29 @@ export function initConn(s) {
   const say = v => after(v, msg => { if (msg) toast(msg); });
   const flash = el => { if (!el) return; el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh'); setTimeout(() => el.classList.remove('fresh'), 900); };
   registerAll({
-    adddev: () => { store.openSheet(); if (ui.view !== 'conn') store.setView('conn'); },
-    'ag-refresh': () => store.reloadAgents?.(),
+    adddev: () => {
+      store.openSheet();
+      store.sheetSet({ apps: ui.conn.sheet.apps.filter(remoteAgent) });
+      if (ui.view !== 'conn') store.setView('conn');
+    },
+    'ag-refresh': async () => {
+      if (ui.conn.scanning) return;
+      store.set('ui.conn.scanning', true);
+      try {
+        await store.reloadAgents?.();
+        toast(st.AGS ? t('access.found', { n: st.AGS.list.filter(f => f.detected && !f.added).length }) : t('access.noCatalog'));
+      } catch (e) { toast(e.message || String(e)); }
+      finally { store.set('ui.conn.scanning', false); }
+    },
     'refresh-local': () => after(store.refreshLocal().then(async msg => { if (ui.conn.dp || ui.conn.sheet) await store.loadRelay(); return msg; }), msg => { if (msg) toast(msg); }),
-    // 默认展开的时候（还差几步、还没派过活）收起只记这一次打开；都好了时展开、收起记在这台电脑上
-    'setup-toggle': () => { if (setupAuto(setupStatus(st))) store.set('ui.conn.setupFold', !ui.conn.setupFold); else store.toggleConnSetup(); },
+    'check-lead': [({ value }) => store.set('ui.conn.checkLead', value), 'change'],
+    'check-agent': [({ value }) => store.set('ui.conn.checkAgent', value), 'change'],
+    'setup-toggle': () => store.toggleConnSetup(),
+    'access-leads': () => store.set('ui.conn.leadOpen', !ui.conn.leadOpen),
+    'access-search': [({ value }) => store.set('ui.conn.search', value), 'input'],
+    'access-verify': () => {
+      if (!live() && store.simulateVerification?.()) toast(verifyRow(st, setupStatus(st)).desc);
+    },
     // 整体复查也重读接入清单，带回在应用外改过的 MCP 配置、握手与登录状态。
     'setup-recheck': ({ d }) => {
       if (ui.conn.checking || !store.recheckSetup) return;
@@ -872,7 +966,10 @@ export function initConn(s) {
     },
     'storage-toggle': () => store.toggleConnStorage(),
     'chg-toggle': () => store.toggleConnChg(),
-    'ag-card-toggle': ({ d }) => store.toggleConnAg(d.a),
+    'ag-card-toggle': ({ d }) => {
+      if (ui.conn.rmag) store.set('ui.conn.rmag', '');
+      store.toggleConnAg(d.a);
+    },
     'dev-card-toggle': ({ d }) => { const willOpen = !ui.conn.open?.dev?.[d.dev]; store.toggleConnDev(d.dev); if (willOpen && d.dev !== st.home) store.loadRelay?.(); },
     'setup-cx-hooks': () => after(store.setCodexHooks(true), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksFail'))),
     'copy-cmd': ({ d }) => { navigator.clipboard?.writeText(d.v || '').then(() => toast(t('conn.toast.copied')), () => toast(t('conn.toast.copyManual'))); },
@@ -882,7 +979,7 @@ export function initConn(s) {
       const el = document.getElementById(d.v);
       if (el) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
     },
-    'ag-jump': ({ d }) => { store.toggleConnAg(d.a, true); store.flush(); flash(document.getElementById(`ag-${d.a}`)); },
+    'ag-jump': ({ d }) => { store.set('ui.conn.search', ''); store.toggleConnAg(d.a, true); store.flush(); flash(document.getElementById(`ag-${d.a}`)); },
     'use-set': ({ d }) => store.set(`ui.conn.${d.k}`, d.v),
     closesheet: () => store.closeSheet(),
     sheetnext: () => store.sheetSet({ step: 2 }),
@@ -908,9 +1005,14 @@ export function initConn(s) {
     // 多个指挥：点一下勾选或取消（支持带接入位置 place 和不在线/远程设备）；保留旧的 set-lead 兼容
     'toggle-lead': ({ d }) => {
       const dev = d.dev || st.home, place = d.place || '';
+      if (d.a === 'claude' && place === 'cli') return;
       const baseName = st.DEV[dev] ? nameOf(st, `${d.a}@${dev}`) : `${AG[d.a]?.name || d.a}（${shortDev(st, dev)}）`;
       const disp = place ? `${baseName} (${place})` : baseName;
-      after(store.toggleLead(d.a, dev, place), r => { if (r && r.ok) toast(t(r.on ? 'conn.toast.leadOn' : 'conn.toast.leadOff', { name: disp })); });
+      after(store.toggleLead(d.a, dev, place), r => {
+        if (!r?.ok) return;
+        if (r.on && dev === st.home) store.set('ui.conn.checkLead', d.a === 'claude' && place === 'desktop' ? 'claude:desktop' : d.a);
+        toast(t(r.on ? 'conn.toast.leadOn' : 'conn.toast.leadOff', { name: disp }));
+      });
     },
     'set-lead': [({ value }) => after(store.setLead(value === 'you' ? { kind: 'you' } : { kind: 'agent', agent: agOf(value), dev: dvOf(value) }), ok => { if (ok) toast(value === 'you' ? t('conn.toast.leadYou') : t('conn.toast.lead', { name: nameOf(st, value) })); }), 'change'],
     'model-panel': ({ d }) => store.toggleModelPanel(`${d.dev}:${d.a}`),

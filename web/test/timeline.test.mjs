@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timelineOf } from '../src/core/timeline.js';
+import { timelineOf, timelineGraph } from '../src/core/timeline.js';
 import { connectLive } from '../src/backend/live.js';
 import { mapLive, mergeNote, mergeRun } from '../src/backend/adapt.js';
 import { channelsOf, streamOf } from '../src/core/channels.js';
@@ -123,7 +123,8 @@ test('pigeon 演示频道包含往返、三方接力、并行、失败和折叠�
   const graph = timelineOf(st, channel, { now: NOW });
   assert.equal(phase('t-tl-failed', graph.rows), 'fail');
   assert.deepEqual(routes({ edges: graph.edges.filter(e => e.chain === 't-tl-first') }), [
-    ['dispatch', 'claude', 'codex'], ['relay', 'codex', 'antigravity'], ['reply', 'antigravity', 'claude'],
+    ['dispatch', 'claude', 'codex'], ['relay', 'codex', 'antigravity'], ['relay', 'codex', 'dsh'],
+    ['reply', 'antigravity', 'codex'], ['reply', 'dsh', 'codex'], ['reply', 'codex', 'claude'],
   ]);
   assert.deepEqual(routes({ edges: graph.edges.filter(e => e.chain === 't-tl-roundtrip') }), [
     ['dispatch', 'you', 'claude'], ['reply', 'claude', 'you'],
@@ -287,4 +288,122 @@ test('接力在子目录里执行也留在主任务的频道', () => {
     ['dispatch', 'claude', 'codex'], ['relay', 'codex', 'antigravity'],
     ['reply', 'antigravity', 'codex'], ['reply', 'codex', 'claude'],
   ]);
+});
+
+test('图按实际交接时间分叉、汇合，两件并行在父线两边各走一列', () => {
+  const at = (start, end, parent_id) => ({ created: NOW + start, ended: NOW + end, parent_id });
+  const model = build(task('a', 'cl', 'cx', 'home', at(0, 12)),
+    task('b', 'cx', 'ag', 'home', at(2, 9, 'a')),
+    task('c', 'cx', 'ag', 'home', at(3, 8, 'a')),
+    task('d', 'cx', 'remote', 'home', at(10, 11, 'a')));
+  const graph = timelineGraph(model);
+  assert.deepEqual(graph.events.map(e => [e.row.id, e.reply, e.seq - NOW, e.from, e.to]), [
+    ['a', false, 0, 0, 1], ['b', false, 2, 1, 2], ['c', false, 3, 1, 0],
+    ['c', true, 8, 0, 1], ['b', true, 9, 2, 1],
+    ['d', false, 10, 1, 2], ['d', true, 11, 2, 1], ['a', true, 12, 1, 0],
+  ]);
+  assert.equal(graph.width, 2);
+  assert.deepEqual(graph.live, []);
+});
+
+test('图中跨层回到链首和原路逐层交回有别，显式回信不再生成第二条回程', () => {
+  const a = task('a', 'cl', 'cx', 'home'), b = task('b', 'cx', 'ag', 'home', { reply_to: 'a' });
+  const c = task('c', 'ag', 'cl', 'home', { reply_to: 'b' });
+  const chain = timelineGraph(build(a, b, c));
+  assert.deepEqual(chain.events.map(e => [e.row.id, e.reply, e.source, e.target]), [
+    ['a', false, undefined, 'a'], ['b', false, 'a', 'b'], ['c', true, 'b', undefined],
+  ]);
+  assert.equal(chain.events[2].to, chain.events[0].from);
+  const nested = timelineGraph(build(a,
+    task('sub', 'cx', 'ag', 'home', { parent_id: 'a' }),
+    task('leaf', 'ag', 'cx2', 'home', { parent_id: 'sub' }),
+    task('back', 'cx2', 'ag', 'home', { reply_to: 'leaf' })));
+  assert.deepEqual(nested.events.filter(e => e.reply).map(e => [e.row.id, e.source, e.target]), [
+    ['back', 'leaf', 'sub'], ['sub', 'sub', 'a'], ['a', 'a', undefined],
+  ]);
+});
+
+test('图中延续在途任务，等待和失败只标出尝试的位置，留言不打断在途的线', () => {
+  const graph = timelineGraph(build(
+    task('a', 'cl', 'cx', 'delivered'),
+    task('b', 'cx', 'ag', 'asking', { parent_id: 'a' }),
+    task('c', 'cx', 'ag', 'queued', { parent_id: 'a', paused: true }),
+    task('d', 'cx', 'ag', 'failed', { parent_id: 'a' }),
+    task('retry', 'cx', 'ag', 'flying', { retry_of: 'd' }),
+    task('e', 'cl', 'cx', 'stopped'),
+  ), { notes: [{ id: 'note', seq: 4.5 }] });
+  assert.deepEqual(graph.events.filter(e => e.reply), []);
+  assert.deepEqual(graph.events.slice(1, 4).map(e => [e.source, e.after.length]), [['a', 1], ['a', 1], ['a', 1]]);
+  assert.equal(graph.events[4].note.id, 'note');
+  assert.deepEqual(graph.events[4].before.map(t => t.row.id), ['a']);
+  assert.deepEqual(graph.live.map(t => t.row.id), ['a', 'retry']);
+  assert.equal(graph.events.at(-1).source, undefined);
+});
+
+test('图不按相邻会话猜交接，跨频道仅显示当前记录，独立并发不会叠在同一列', () => {
+  const a = task('first', 'cl', 'cx', 'flying'), b = task('next', 'cx', 'ag', 'home');
+  const graph = timelineGraph(build(a, b));
+  assert.equal(graph.events[1].source, undefined);
+  assert.ok(graph.events[1].from > graph.events[0].to);
+  assert.deepEqual(graph.events[1].after.map(t => t.column), [1, 2]);
+  const separate = timelineOf({ S, T: [{ ...b, parent_id: 'first' }, a], home: 'local' }, { tasks: ['next'] });
+  const local = timelineGraph(separate);
+  assert.deepEqual(local.events.map(e => [e.from, e.to]), [[0, 1], [1, 0]]);
+});
+
+test('长历史只对可见任务铺图，并发超过列宽时保留所有节点和原始交接关系', () => {
+  const old = Array.from({ length: 1500 }, (_, i) => task('done-' + i, 'cl', 'cx', 'home'));
+  const model = build(...old);
+  assert.equal(timelineGraph(model).events.length, 20);
+  const full = timelineGraph(model, { expanded: true });
+  assert.equal(full.events.length, 3000);
+  assert.equal(full.width, 1);
+  const many = build(...Array.from({ length: 32 }, (_, i) => task('run-' + i, 'cl', 'cx', 'delivered')));
+  const graph = timelineGraph(many);
+  assert.equal(graph.events.length, many.running);
+  assert.ok(graph.events.some(e => e.detached));
+  for (const e of graph.events) {
+    const columns = e.before.map(tr => tr.column);
+    assert.equal(new Set(columns).size, columns.length);
+    assert.ok(e.from >= 0 && e.to <= 6);
+    assert.ok(!columns.includes(e.to));
+  }
+  assert.equal(many.edges.filter(e => e.to.port === 'now').length, 32);
+});
+
+test('同毫秒的显式末棒排在子任务回程之后，最后一个汇合点不会继续出线', () => {
+  const model = build(
+    task('parent', 'cl', 'cx', 'home', { created: NOW }),
+    task('child', 'cx', 'ag', 'home', { created: NOW + 1, ended: NOW + 2, parent_id: 'parent' }),
+    task('reply', 'cx', 'cl', 'home', { created: NOW + 2, reply_to: 'parent' }));
+  assert.deepEqual(timelineGraph(model).events.map(e => [e.row.id, e.after.length]), [
+    ['parent', 1], ['child', 2], ['child', 1], ['reply', 0],
+  ]);
+});
+
+test('已经放行但还暂停着，纸条和队列的暂停标记都不再算等确认', () => {
+  const T = [task('a', 'cl', 'cx', 'asking', { paused: true }), task('b', 'cl', 'ag', 'asking')];
+  const model = timelineOf({ S, T, home: 'local', Q: [{ band: 'b', paused: true }] }, { tasks: ['a', 'b'] });
+  assert.deepEqual(model.rows.map(r => r.status), ['held', 'held']);
+  assert.equal(model.running, 0);
+  assert.deepEqual(timelineGraph(model).live, []);
+});
+
+test('频道还有独立任务时，双指挥示例的两个分支都连上父任务，复审有清楚的回程', () => {
+  const st = createMock(NOW, {workspace:true});
+  const c = channelsOf(st).find(c => c.tasks.includes('t-brief'));
+  assert.ok(c);
+  const model = timelineOf(st, c);
+  const graph = timelineGraph(model);
+  const chain = graph.events.filter(e => e.row?.id?.startsWith('t-brief'));
+  assert.equal(chain.length,4);
+  const [root, visual, review, reply] = chain;
+  assert.ok(chain.every(e => !e.detached));
+  assert.equal(root.to,visual.from);
+  assert.equal(root.to,review.from);
+  assert.notEqual(review.to,visual.to);
+  assert.equal(reply.from,review.to);
+  assert.equal(reply.to,root.to);
+  assert.ok(reply.back);
+  assert.equal(graph.live.length,model.running);
 });

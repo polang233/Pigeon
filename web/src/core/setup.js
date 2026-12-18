@@ -1,8 +1,5 @@
-// 连接检查：第一次打开要做完哪几步才能派活（必须），哪几步做不做都行（可选）。纯函数，读状态 st，不碰 DOM。
-// 数据来自应用的 GET /api/setup（st.SETUP，演示里是 data/mock.js 的示例）、本机接了哪些 agent（st.CONN）、指挥（leadsOf）、Codex 回调（st.HOOKS）。
-// 必须的：Node（版本够新）、Claude Code 插件装好并收到过 hook（本机有 Claude Code 时）、Codex 能用且已登录（Codex 已添加时）、选好指挥。
-// 可选的不算进“还差几步”：Codex 事件回调、别的 agent 经 MCP 接进来、本机已有对话。
-import { leadsOf, canLead } from './names.js';
+// 接入检查只看这次选择的两个本机入口，普通任务和历史握手都不能代替这两端的往返验证。
+import { leadsOf, canLead, canTake } from './names.js';
 import { mcpPresent } from '../backend/adapt.js';
 
 // Node 要多新：读压缩过的对话记录（Codex 闲着的记录、DeepSeek Harness 的对话）要 zstd，v22.15 起才有
@@ -35,23 +32,79 @@ const DONE = new Set(['ok', 'unsure']);
 // 本机对话数：应用数的和页面上看到的取大的
 export const localSessions = st => Math.max(Number(st.SETUP?.localSessions) || 0, (st.S || []).filter(s => s.dev === st.home && !s.relay && !s.stub).length);
 
-// known 读到 SETUP 没有（读不到时不催人、不跳页）；steps 必须的几步 [{ id, state, ok }]；pending 还差几步；
-// opt 可选的几项；tried 派过活没有（试一下那一步）
+// 不在界面生成口令。只有指挥从 Pigeon 发起的专用任务才会带 verification。
+const localAgent = (st, a) => (st.AGS?.list || []).find(f => f.a === a) || st.AGS?.custom?.find(f => f.a === a);
+function verificationOf(st, lead, receiver, place, via) {
+  const since = Math.max(...[lead, receiver].map(id => {
+    const added = localAgent(st, id)?.added;
+    return Number(added?.changedAt || added?.at) || 0;
+  }));
+  const same = v => v && lead && receiver && v.lead === lead && v.agent === receiver
+    && (!place || place === v.place) && v.via === via;
+  const saved = st.SETUP.checked?.find(v => same(v) && v.started >= since && v.at >= v.started);
+  let task = null;
+  for (const item of st.T || []) {
+    if (item.verification?.v !== 1 || !same(item.verification) || item.retry_of || item.created < since ||
+        (task && item.created <= task.created)) continue;
+    task = item;
+  }
+  if (saved && (!task || saved.started > task.created)) return { state: 'verified', at: saved.at, via: saved.via };
+  if (!task) return { state: 'ready' };
+  const v = task.verification;
+  const state = task.state === 'home' ? !v.retrieved ? 'returned' : v.matched ? 'verified' : 'mismatch'
+    : ['refused', 'stopped', 'lost', 'failed'].includes(task.state) ? 'failed' : task.state;
+  return { id: task.id, state, via: v.via, at: v.retrieved, error: task.error, paused: !!task.paused };
+}
+
+// 多个指挥时本次选中的入口只影响验证，不改派活规则，也不替用户增删指挥。
+export function checkRoute(st) {
+  const local = st.CONN?.[st.home] || [], ui = st.ui?.conn || {};
+  const candidates = (st.ALL_LEADS || leadsOf(st)).filter(l => l.dev === st.home && canLead(st, l.agent, l.dev));
+  const leads = new Map();
+  for (const l of candidates) {
+    const f = localAgent(st, l.agent), desktop = l.agent === 'claude' && l.place === 'desktop';
+    if (l.agent === 'claude' && (l.place === 'cli' || (!desktop && !local.find(c => c.a === 'claude')?.how?.includes('plugin')))) continue;
+    if (desktop && !f?.places?.some(p => p.id === 'desktop' && p.st?.configured)) continue;
+    const via = l.agent === 'claude' && !desktop ? 'cli' : 'mcp';
+    const place = l.place || (via === 'cli' ? 'plugin' : f?.places?.find(p => p.st?.configured)?.id || '');
+    const key = desktop ? 'claude:desktop' : l.agent;
+    leads.set(key, { key, agent: l.agent, place, via });
+  }
+  const saved = [...(st.SETUP.checked || [])].sort((a, b) => b.at - a.at);
+  const previous = saved.map(v => [...leads.values()].find(l => l.agent === v.lead && v.via === l.via &&
+    (!l.place || l.place === v.place))).find(Boolean);
+  const { agent: lead = '', key = '', place = '', via = '' } = leads.get(ui.checkLead) || previous || leads.values().next().value || {};
+  const receivers = local.filter(c => canTake(c) && c.a !== lead
+    && (c.a !== 'antigravity' || st.mode !== 'live' || (st.AGY_CLI && st.SETUP.agyVia !== 'app'))
+    && (c.a !== 'dsh' || c.det?.installed !== false)).map(c => c.a);
+  const last = saved.find(v => v.lead === lead && via === v.via && (!place || place === v.place) && receivers.includes(v.agent));
+  const agent = receivers.includes(ui.checkAgent) ? ui.checkAgent : last?.agent || receivers[0] || '';
+  const check = verificationOf(st, lead, agent, place, via);
+  const seen = localAgent(st, lead)?.seen;
+  const handshake = seen?.from === 'config' && (!place || place === seen.place) && !!seen.at;
+  return { leads: [...leads.keys()], key, lead, place, via, receivers, agent, check, handshake };
+}
+
 export function setupStatus(st) {
   const S0 = st?.SETUP;
-  const here = st?.CONN?.[st.home] || [], has = a => here.some(c => c.a === a);
-  if (!S0) return { known: false, steps: [], pending: 0, ok: true, opt: [], sessN: 0, tried: !!st?.T?.length };
-  const steps = [{ id: 'node', state: nodeState(S0) }];
-  if (has('claude')) steps.push({ id: 'claude', state: claudeState(S0) });
-  if (has('codex')) steps.push({ id: 'codex', state: codexState(S0) });
-  steps.push({ id: 'lead', state: leadsOf(st).some(l => canLead(st, l.agent, l.dev)) ? 'ok' : 'none' });
+  if (!S0) return { known: false, steps: [], pending: 0, ok: true, opt: [], sessN: 0, tried: false };
+  const route = checkRoute(st);
+  const { lead, agent, place, check } = route;
+  const steps = [{ id: 'node', state: nodeState(S0) }, { id: 'lead', state: lead ? 'ok' : 'none' }];
+  if (lead === 'claude' && place !== 'desktop') steps.push({ id: 'claude', state: claudeState(S0) });
+  const login = localAgent(st, agent)?.login;
+  const status = !agent ? 'none' : agent === 'minimax' && ['loggedOut', 'expired'].includes(login) ? 'login' : 'ok';
+  steps.push({ id: 'receiver', state: status });
+  if (agent === 'codex') steps.push({ id: 'codex', state: codexState(S0) });
+  const tried = check.state === 'verified';
+  steps.push({ id: 'verify', state: tried ? 'ok' : check.state });
   steps.forEach(s => { s.ok = DONE.has(s.state); });
   const pending = steps.filter(s => !s.ok).length, sessN = localSessions(st);
   const opt = [];
-  if (has('codex')) opt.push({ id: 'hooks', ok: !!st.HOOKS?.installed });
+  if ((st.CONN?.[st.home] || []).some(c => c.a === 'codex')) opt.push({ id: 'hooks', ok: !!st.HOOKS?.installed });
   if (st.AGS) opt.push({ id: 'mcp', ok: (st.AGS.list || []).some(f => f.added && mcpPresent(f)) });
   opt.push({ id: 'sessions', ok: sessN > 0 });
-  return { known: true, steps, pending, ok: pending === 0, opt, sessN, tried: !!st.T?.length };
+  return { known: true, steps, pending, ok: pending === 0, opt, sessN, tried, route };
 }
 
 // 打开时先到哪一页：必须的几步没做完去接入页，否则指挥台

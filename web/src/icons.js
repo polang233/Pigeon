@@ -14,6 +14,7 @@ export const IC = {
   tasks: 'M5 6h14M5 12h14M5 18h9',
   route: 'M4 12h5c3 0 3-6 6-6h5M9 12c3 0 3 6 6 6h5',
   conn: 'M9 7V3M15 7V3M7 7h10v5a5 5 0 01-10 0zM12 17v4',
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   door: 'M6 21V4a1 1 0 011-1h10a1 1 0 011 1v17M3 21h18M14 12h.01',
   hook: 'M14 3v10a5 5 0 01-10 0v-2M4 11l3 3',
@@ -75,5 +76,14 @@ export const icon = name => svg(IC[name]);
 export const Brand = () => window.Pigeon.Brand;
 // 你自己（在 Pigeon 里派活）用 Pigeon 的彩色标志（assets/glyph*.svg，深浅色界面各一版，见 app.css 的 --mark）
 // 没有像素标志的（后加的几家、自己接的客户端）：一块它的颜色，上面一两个字母
-const mono = a => { const c = (AG[a] && AG[a].c) || 'var(--mut)', l = LETTER[a] || String((AG[a] && AG[a].name) || a).replace(/^x-/, '').slice(0, 2); return raw(`<i class="agmono" style="--c:${esc(c)}" aria-hidden="true">${esc(l)}</i>`); };
-export const brand = a => (a === 'you' ? raw('<i class="youmark" aria-hidden="true"></i>') : (Brand().svg(a) ? raw(Brand().svg(a)) : mono(a)));
+const LOGOS = new Set(['minimax', 'gemini', 'copilot', 'opencode', 'windsurf', 'cline']);
+export function brand(a) {
+  if (a === 'you') return raw('<i class="youmark" aria-hidden="true"></i>');
+  if (LOGOS.has(a)) return raw(`<svg class="px agent-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="assets/agent-logos.svg#${a}"/></svg>`);
+  const pixel = Object.hasOwn(globalThis.window?.Pigeon?.Brand?.ART || {}, a);
+  if (pixel && Brand().svg(a)) return raw(Brand().svg(a));
+  const c = AG[a]?.c || 'var(--mut)';
+  const label = LETTER[a] || AG[a]?.name || String(a || '').replace(/^x-/, '');
+  const letters = Array.from(String(label).trim()).slice(0, 2).join('') || '?';
+  return raw(`<i class="agmono" style="--c:${esc(c)}" aria-hidden="true">${esc(letters)}</i>`);
+}

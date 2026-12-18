@@ -69,7 +69,7 @@ test('@ 的候选：频道里的对话在前，后面是能新开对话的 agent
   const all = mentionsOf(st, p);
   const firstFresh = all.findIndex(m => m.fresh);
   assert.ok(firstFresh > 0 && all.slice(0, firstFresh).every(m => m.session));
-  assert.ok(all[0].lead, '指挥排第一');
+  assert.ok(!all.some(m => m.agent === 'claude'), '未启用命令行的指挥不能接活');
   // Windows 上的 Codex 是入口，能收；不能收的（out/inn 都 nope 的）不出现
   assert.ok(all.some(m => m.fresh && m.k === 'codex@win'));
   const cx = mentionsOf(st, p, 'codex');
@@ -85,10 +85,14 @@ test('输入框里正在打的 @', () => {
   assert.equal(mentionAt('没有', 2), null);
 });
 
-test('没 @ 时交给指挥；你当指挥时要 @ 一个', () => {
+test('没 @ 时只交给可接活的指挥；你当指挥时要 @ 一个', () => {
   const st = freshState(), p = channelsOf(st).find(c => c.key === 'pigeon');
-  const t = targetsOf(st, p, []);
-  assert.equal(t.length, 1); assert.equal(t[0].session, 's1'); assert.ok(t[0].lead);
+  assert.deepEqual(targetsOf(st, p, []), []);
+  st.lead = { kind: 'agent', agent: 'codex', dev: st.home };
+  const codex = channelsOf(st).find(c => c.key === 'pigeon');
+  const t = targetsOf(st, codex, []);
+  assert.equal(t.length, 1); assert.ok(t[0].session && t[0].lead);
+  assert.equal(mentionsOf(st, codex)[0].lead, true);
   const pick = [{ k: 'codex@mac', session: 's2' }];
   assert.equal(targetsOf(st, p, pick), pick);
   st.lead = { kind: 'you' };
@@ -109,12 +113,15 @@ test('多个指挥时，频道里不 @ 交给本频道最近派过活的指挥�
   st.T.unshift({ id: 't-cl-new', from: 's1', to: 's5', title: '改标题', state: 'flying', created: Date.now() + 10000 });
   const site2 = channelsOf(st).find(c => c.key === 'site');
   assert.equal(site2.recentLead, 's1');
-  assert.equal(targetsOf(st, site2, [])[0].session, 's1');
+  assert.deepEqual(targetsOf(st, site2, []), [], '不把只外派的 Claude 当成收件人，也不转给别的指挥');
+  st.CONN.mac.find(c => c.a === 'claude').inn = 'yes';
+  assert.equal(targetsOf(st, site2, [])[0].session, '');
   // 新频道里谁都没派过活 -> 交给第一个指挥 s1
   st.S.push({ id: 's-empty', agent: 'dsh', dev: 'mac', title: '新活', cwd: '/Users/demo/Code/freshproj', state: 'idle' });
   const fp = channelsOf(st).find(c => c.key === 'freshproj');
   assert.equal(fp.recentLead, '');
-  assert.equal(targetsOf(st, fp, [])[0].session, 's1');
+  assert.equal(targetsOf(st, fp, [])[0].k, 'claude@mac');
+  assert.equal(targetsOf(st, fp, [])[0].fresh, true);
 });
 
 test('本机设备 id 不写死', () => {

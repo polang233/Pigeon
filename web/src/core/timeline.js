@@ -1,11 +1,11 @@
-// 泳道按 agent 合并，判断交接时仍核对设备和对话。
+// 参与者按 agent 汇总。交接核对设备和对话，图上的分支按任务分开。
 import { AGENTS, LIVE } from './labels.js';
 
 const ORDER = ['you', ...AGENTS];
 const laneOrder = a => ORDER.includes(a) ? ORDER.indexOf(a) : ORDER.length;
 const statusOf = task => {
+  if (task.paused && ['asking', 'queued'].includes(task.state)) return 'held';
   if (task.state === 'asking') return 'ask';
-  if (task.paused && task.state === 'queued') return 'held';
   if (LIVE.includes(task.state)) return 'run';
   if (task.state === 'home') return 'ok';
   if (task.state === 'stopped') return 'stop';
@@ -82,11 +82,13 @@ export function taskRows(st) {
   return byId;
 }
 
-export function timelineOf(st, channel, { now = Date.now() } = {}) {
-  const ids = new Set(channel.tasks), all = taskRows(st);
+export function timelineOf(st, channel, { now = Date.now(), all = taskRows(st) } = {}) {
+  const ids = new Set(channel.tasks);
   const rows = [...all.values()].filter(r => ids.has(r.id));
   const liveByAgent = new Map();
+  const held = new Set(st.Q?.filter(q => q.paused).map(q => q.band || q.id));
   for (const row of rows) {
+    if (row.status === 'ask' && held.has(row.id)) row.status = 'held';
     if (row.status === 'run') {
       const n = liveByAgent.get(row.to.agent) || 0;
       row.track = n ? 1 : 0;
@@ -153,4 +155,93 @@ export function timelineOf(st, channel, { now = Date.now() } = {}) {
   if (stop < 0) stop = rows.length - recent.length;
   for (let i = rows.length - 1; i >= stop; i--) stop = Math.min(stop, indexes.get(rows[i].parent) ?? stop);
   return { lanes, rows, edges, history: rows.slice(0, stop), running: lanes.reduce((n, l) => n + l.active, 0) };
+}
+
+// 一条派活只占用一条分支，从收到任务起，直到转交、交回或“现在”。
+// 保留 timelineOf 的端点（设备和对话已核对过），只把隐含的回程也排进时间顺序。
+function eventsOf(rows, edges) {
+  const index = new Map(rows.map((r, i) => [r.id, i]));
+  const returns = new Set(edges.filter(e => e.to.port === 'return').map(e => e.id));
+  const entries = [], ends = new Map();
+  for (const [i, row] of rows.entries()) {
+    const parent = rows[index.get(row.parent)];
+    const reply = row.kind === 'reply' && row.status === 'ok';
+    // 旧接力的最后一棒有时直接回到最初的发件人，不能画成回到中间那一棒。
+    const target = reply && parent && sameEnd(parent.from, row.to, true) && index.has(parent.previous)
+      ? parent.previous : undefined;
+    entries.push({ row, seq: row.seq, reply, source: parent?.id, target: reply ? target : row.id,
+      order: reply ? -(index.get(parent?.id) ?? i) : i });
+  }
+  // 没有结束时间时，按回程的依赖排序。同一时刻先派再收、先收子任务再交回父任务。
+  for (let i = rows.length - 1; i >= 0; --i) {
+    const row = rows[i], { source } = entries[i];
+    let seq = Math.max(row.seq, ends.get(row.id) || 0);
+    if (returns.has(row.id)) {
+      if (row.task.created && row.task.ended) seq = Math.max(seq, row.task.ended);
+      entries.push({ row, seq, reply: true, back: true, source: row.id, target: source, order: -i });
+    }
+    if (source) ends.set(source, Math.max(ends.get(source) || 0, seq));
+  }
+  return entries;
+}
+
+// 列只留到这件活的最后一次交接，同会话的并发任务也各走一条线。
+// 先找父节点两侧最近的空列，兄弟分支可以分别向左、向右展开。
+// 普通任务保留六列。有明确父编号的任务额外预留四列，让并发的兄弟分支仍能接回主线。
+const TRACKS = 6, CONNECTED_TRACKS = 10;
+function nearest(used, parent, limit) {
+  if (parent == null) {
+    for (let i = 1; i < limit; i++) if (!used.has(i)) return i;
+    return used.has(0) ? undefined : 0;
+  }
+  for (let distance = 1; distance <= limit; distance++) {
+    for (const x of [parent + distance, parent - distance]) {
+      if (x >= 0 && x < limit && !used.has(x)) return x;
+    }
+  }
+}
+
+export function timelineGraph(model, { expanded = false, notes = [] } = {}) {
+  const rows = expanded ? model.rows : model.rows.slice(model.history.length);
+  const events = eventsOf(rows, model.edges);
+  for (const note of notes) events.push({ note, seq: note.seq, reply: false, order: rows.length });
+  events.sort((a, b) => a.seq - b.seq || a.reply - b.reply || a.order - b.order);
+  const last = new Map();
+  for (const [index, event] of events.entries()) {
+    if (event.source) last.set(event.source, index);
+    if (event.target) last.set(event.target, index);
+  }
+  for (const row of rows) if (row.status === 'run') last.set(row.id, events.length);
+
+  const active = new Map();
+  const capacity = rows.some(row => row.parent) ? CONNECTED_TRACKS : TRACKS;
+  let width = 0;
+  for (const [index, event] of events.entries()) {
+    const { row, reply, source, target } = event;
+    event.before = [...active.values()];
+    if (!row) continue;
+    const used = new Set(event.before.map(t => t.column));
+    const previous = active.get(source);
+    // 独立派活从分支旁边起笔，不横穿别的任务。明确的交接只连对应的编号。
+    const branch = reply && source ? previous?.column : nearest(used, previous?.column, previous || row.branches ? capacity : TRACKS);
+    const parent = reply ? target : source;
+    // 相邻列忙时只用半格，让发件点和经过这里的纵线有明确的间距。
+    const start = branch == null || branch === 0 ? 0.55 : branch - (used.has(branch - 1) ? 0.55 : 1);
+    // 旧式转交会释放中间一棒的列，回到链首时仍对准最初的发件点。
+    const origin = previous?.origin ?? start;
+    const trunk = parent ? active.get(parent)?.column : used.has(origin) ? start : origin;
+    if (branch == null || trunk == null) {
+      // 极端并发时最右侧留给单独的节点，照常显示收发双方，不叠画或串线。
+      event.detached = true;
+      event.from = event.to = capacity;
+    } else {
+      event.from = reply ? branch : trunk;
+      event.to = reply ? trunk : branch;
+    }
+    width = Math.max(width, event.from, event.to);
+    for (const tr of event.before) if (last.get(tr.row.id) === index) active.delete(tr.row.id);
+    if (!reply && !event.detached && last.get(row.id) > index) active.set(row.id, { row, column: event.to, origin });
+    event.after = [...active.values()];
+  }
+  return { events, width, live: [...active.values()] };
 }
