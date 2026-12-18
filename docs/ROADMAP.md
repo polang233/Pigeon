@@ -38,10 +38,12 @@
 
 ### P2 · MCP 与跨工具接力
 
-- `pigeon mcp` 提供 11 个工具、分派规则与设备资源。每家客户端分别配置身份，入口自测和客户端握手分开记录。
-- 接收能力由具体工具决定。Codex、DeepSeek Harness、Antigravity 能接活。MiniMax CLI 仅支持一次文本请求。支持 MCP 的客户端可以调用 Pigeon，能否接收新任务需要单独验证。
-- 频道里可以在列表和时间线间切换。真实子任务记录上游编号，展示并行分支、逐层交回、失败和停止。
-- 后续验收重点是新装后从所选指挥发出第一单，接收方回信后，原对话能取回结果。仅安装或自测成功不足以证明这一点。
+以下为 0.9.0 的进度。
+
+- `pigeon mcp` 提供 12 个工具。首单从所选本机指挥调用 `pigeon_whoami`、`pigeon_verify`，在同一 MCP 连接用 `pigeon_wait` 取回并核对口令。配置检查、入口自测或历史握手都不能代替首单。
+- 本机 Codex、DeepSeek Harness、Antigravity 可以接活，MiniMax CLI 仅接单次文本。Cursor、Gemini CLI、GitHub Copilot CLI、OpenCode 启用 ACP 后能在本机新开一轮。MCP 外派与 ACP 接收独立，OpenCode 只接收。
+- 频道时间线按任务画分支和交回，支持键盘浏览和展开历史。可按 `b-…`、`pg-…` 接回结果，核对文件变更后手动验收或撤销。变更摘要无法确定修改归属。
+- 自动化覆盖模拟接收方的首单和重启读回。下一步按客户端版本验证真实登录、交互审批和回信。
 
 ### ✅ P3：正式分发与首装引导（已完成核心项）
 
@@ -49,14 +51,14 @@
 
 - **安装包构建脚本**：新增 `mac/scripts/build-dmg.sh`（自动生成含 `Applications` 快捷拖入布局的 `build/Pigeon-<版本>.dmg` 并输出 SHA-256 校验与验证）。
 - **自定义全局快捷键录制**：支持设置 `perch.hotkey` 与 `perch.hotkeySpec`（默认 `opt+space`），可在「设置 → 桌面与快捷方式」直接按下组合键录制或恢复默认，同步更新菜单栏与 `Carbon` 全局热键。
-- **首装默认指挥引导**：在「接入 → 连接检查清单」内嵌「默认指挥」选择行，新装用户可直接在清单里切换主指挥 agent 或「你自己」。
+- **首装引导**按所选本机指挥和接收方显示必要步骤。新装不默认选择 Claude Code。
 
 > 后续可补充的可选项：开发者账号正式签名与公证、更多屏幕尺寸/多屏实体真机下的刘海交互与动画微调。
 
 ### 📋 P4：进阶协同与生态拓展（中期规划）
 
 - **多跳协同安全阀**：`relay`（接活 agent 往下转派前问我）已接上：经 MCP 来、又不是指挥的 agent 派活先进等你处理的一队；`split`（一次拆多件前问我）还没有来源。
-- **更多 Agent 双向接收**：调研并补全 Claude Code 空闲投递与 Cursor 回合结束投递接收能力，以及真机 Codex / 跨设备链路端到端实测验证。
+- **更多 Agent 双向接收**：调研并补全 Claude Code 空闲投递与 Cursor 已有会话投递能力，以及真机 Codex / 跨设备链路端到端实测验证。
 - **magpie 与远程扩展**：把 `quota` 轮询迁入原生端，逐步推进 `via magpie` 与 SSH 远程设备接入方案。
 
 ---
@@ -69,4 +71,4 @@
 2. `node --test plugin/tests`（命令行参数、rollout/relay 解析、hook、统一 MCP 握手与子进程端到端）
 3. `cd mac && swift test && cd Notch && swift test`（Mac 本机服务接口、MCP 配置编辑器、刘海交互规则）
 4. `cd mac && swift build && cd .. && node --test tests/e2e`（真实 Hub + CLI 联调）
-5. `mac/scripts/build-app.sh` + 独立端口快照与实机应用启停验证
+5. [构建并验包](DEVELOPMENT.md#测试)，用 `PIGEON_TEST_APP` 指向产物运行 `tests/e2e/verified-handoff.test.mjs`，另做独立端口快照与实机应用启停验证。

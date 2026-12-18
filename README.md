@@ -5,8 +5,8 @@
 <h1 align="center">Pigeon（信鸽）</h1>
 
 <p align="center">
-  多 agent 协作工具：主 agent 按你的分派规则规划、拆活，<br>
-  经 Pigeon 把任务交给这台 Mac 或另一台电脑上的其他 agent，做完把结果带回来。
+  把任务交给擅长它的 Agent。<br>
+  让一个指挥整理必要信息，分给其他工具，带回改动和结果。
 </p>
 
 <p align="center">
@@ -27,53 +27,63 @@
   <a href="LICENSE"><img alt="MIT 许可" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-347d39"></a>
 </p>
 
+你可以一直留在熟悉的对话里。比如让 Claude Code 先把需求理清，交给 Codex 实现，再让另一位 Agent 复查。Pigeon 负责派发和收回结果，你不必挨个打开工具、重复粘贴聊天记录。
+
 <p align="center">
-  <img src="docs/images/stage.png" width="860" alt="Pigeon 的指挥台：Claude Code 当指挥，Codex、Cursor、DeepSeek Harness、Antigravity 挂在它下面，鸽子在连线上送信，屏幕顶上是收起的刘海面板">
+  <img src="docs/images/stage.png" width="860" alt="Claude Code 与 Codex 共同指挥，右侧按任务显示分支和交回">
 </p>
 
-上面是指挥台：指挥在左边，接活的 agent 挂在它下面，正在送的活是一只在连线上飞的鸽子。每个对话此刻是在干活、在等你、空闲还是出错，一眼能看到；点一个对话，右边列出它派出去和收到的每件活。
+**先试着这样说**
 
-同时开着 Claude Code、Codex 好几个 agent 时，它们各干各的；一旦让它们互相交活，你很快就不知道哪件活去了谁那、做完没有，往另一台电脑发的东西也没人先问你一声。
+> 帮我规划一个导出按钮。先明确交互和验收条件，再通过 Pigeon 把代码交给 Codex，告诉它只改导出页并跑测试。最后把改动、测试结果和需要我决定的地方汇总回来。
 
-Pigeon 让它们照你的规矩协作。你定好分派规则（哪类活交给谁），Pigeon 把规则写进主 agent（Pigeon 里叫“指挥”）的提示词，再经 Claude Code 插件或 Pigeon MCP 给它一条派活的路。指挥照规则规划、拆活，把任务经 Pigeon 发给其他 agent，不管对方是别家工具还是另一台电脑上的对话；Pigeon 跟着每一件，等对方做完把回信取回来。每件活去了哪、做到哪，你都看得见；发到别的电脑之前，先问你。
+如果 Claude 的额度有限，可以把它用在规划和验收上。配图也能委派给已启用图像工具的 Codex，指挥写清用途、尺寸和风格即可。实际用量取决于各家调用。接收方能操作哪些文件和工具，仍由各自的权限决定。
 
-> 本页截图是演示页的示例数据。图里有几样还没做：Cursor 接活、“拆活前问你”、经那台电脑的 Codex 带起别的 agent。现在做到哪，见[使用说明](docs/GUIDE.md#第一版做到的范围)和[路线图](docs/ROADMAP.md)。
+**只交接这一步需要的背景。** 指挥可以发目标、必要材料、操作范围和验收标准。接收方无需读取整个上游对话。默认禁止通过 Pigeon 读取其他 Agent 的会话正文。有项目权限的接收方仍可自行读取工作目录。
+
+[安装应用](#安装和第一次派活)后，在 **接入** 选择指挥和接收方。建议先用“验证第一单”跑通派出、回信和取回。验证会发起真实任务，可能消耗额度。[验证步骤与排错](docs/GUIDE.md#验证第一单)
+
+> 截图使用示例数据。跨设备任务经 Codex 转发，远端接收方目前限 Codex。
 
 ## 分派规则：哪类活交给谁
 
 <img src="docs/images/rules.png" width="860" alt="分派规则页：指挥连到七条规则，再连到各个 agent，右边是各家的订阅额度">
 
-规则写进指挥每一轮的提示里；你的话命中某条规则的关键词时，再点名交给谁。每条可以选“建议”（由指挥判断）或“照做”。第一次打开自带七条，比如生图交给 Codex，做声音交给 Antigravity（Claude 听不见自己做出来的声音），复审交给 DeepSeek Harness。
+Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以按当前任务查询规则。每条可选“建议”或“照做”，你明确指定的对象优先。预设规则可编辑，例如把画面构思交给 Antigravity、实际生图交给有生图工具的 Codex、代码复审交给 DeepSeek Harness。
 
-每条规则还能写一个备选：首选那家额度不够时改交给谁。本机装了 [magpie](https://usemagpie.ai/) 的话，右边那一列就是各家订阅还剩多少。下面能“试一句”，看这句话会走哪条规则。
+规则可以指定额度偏低时的备选。在 **接入 → 用量** 查看任务状态、各家收发数量和本机 token 统计。反重力 CLI 的五小时与每周额度可手动刷新。Magpie 可选，只读本机可用的额度和模型信息。三个口径分开统计。
+
+<img src="docs/images/usage.png" width="860" alt="用环形图查看任务状态，对比各家收发数量、token 与订阅余量">
 
 ## 接入各家 agent
 
 <img src="docs/images/connect.png" width="860" alt="接入页：顶上是“添加 agent”和选指挥，每个添加过的 agent 一张卡片，写着它怎么接进来，下面每台设备一行管模型和开关">
 
-在接入页点“添加 agent”，选择你要用的工具。接活和往外派活是两种能力。Claude Code 靠插件派活，其他支持本机 MCP 的客户端可以接入 Pigeon。你可以选多个指挥，也可以在频道里自己派活。配置检查和上次客户端握手分开显示。
+在“接入”点“添加 agent”，选择工具，核对将要修改的配置。**发件和收件可以分别开启。** 例如在 Antigravity 配好 Pigeon MCP 后，即使它不是指挥，也可以请它把编码任务交给 Codex。默认会先询问你。只想接一轮活的工具也可以只开 ACP。
 
 | | 当指挥、往外派活 | 接活 |
 |---|---|---|
-| Claude Code | 装插件 | 还不行 |
+| Claude Code | 装插件 | 单独启用本机 CLI，单轮文本 |
 | Codex（应用和命令行） | 添加，接 Pigeon MCP | 本机，以及 Codex 里连好的别的电脑 |
 | DeepSeek Harness | 不用设置：Pigeon 起它时自带 Pigeon MCP | 本机，可以只读跑 |
 | Antigravity | 添加，接 Pigeon MCP | 本机 |
-| Cursor | 添加，接 Pigeon MCP | 还不行 |
+| Cursor、Gemini CLI | 接 Pigeon MCP | 启用 ACP 后，本机单轮 |
+| GitHub Copilot | VS Code 接 Pigeon MCP | GitHub Copilot CLI 启用 ACP 后，本机单轮 |
+| OpenCode | 不支持 | 启用 ACP 后，本机单轮 |
 | MiniMax CLI | 不支持 | 本机单次文本，不能读写项目或续聊 |
 | Pigeon（你自己派） | 在刘海或频道里派 | — |
 
-Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用也在“添加 agent”的列表里，不过只照它们的公开文档写了配置位置，还没在真机上试过。别的支持 MCP 的客户端，把接入页给出的几行放进它的配置就行。
+[通过 ACP 接活](docs/GUIDE.md#通过-acp-接活)和通过 MCP 往外派活分别开启。ACP 不能续聊，命令行保留已有项目权限。Windsurf、Cline、Claude 桌面应用可配置 MCP 往外派活。各家版本和登录状态不同，尚未逐一真机验证。
 
 往别的电脑发，走的是 Codex 自己的远程连接：那台电脑在 Codex 里连好就行，不用装 Pigeon，也不用配 SSH。代价是要在本机 Codex 里建一条“中继站”对话，每次转发跑一轮模型；设置方法见[使用说明](docs/GUIDE.md#跨电脑设置中继站)。
 
 ## 频道：看一场协作的现场
 
-<img src="docs/images/channels.png" width="860" alt="频道页：一件派活一张卡片，带进度条和正在做的那一步；右边是这个频道的成员">
+<img src="docs/images/channels.png" width="860" alt="频道时间线分支、转派与交回，底部可选择收件人、模型和思考强度">
 
-频道顶部可切换“列表”和“时间线”。每个 agent 一条彩色线，分支表示转派，汇合表示回信。点开任务能看正文、进度、结果和可用的操作。输入框里用 @ 选择接活方。指挥也能接活时，可以直接把消息交给它。
+按项目看派发、转派和交回。每件任务单独占线，点交回行直接读结果。过程、派单原文和文件清单默认收起，各自展开。要亲自派活，在输入框用 `@` 添加接收方，为支持的工具单独选择模型与思考强度。
 
-接入和时间线的新功能以当前源码为准，已发布版本见[更新记录](CHANGELOG.md)。
+点开任务核对回信、实际改动和测试结果，再点“标为已验收”，也可以撤销验收。变更摘要可能包含其他人的改动。原对话关了，点“复制接回指令”让这台 Mac 上的新对话读回留存的结果。
 
 ## 刘海面板：不开窗口也知道
 
@@ -82,7 +92,7 @@ Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用也在“添
   <img src="docs/images/notch-compose.png" width="49%" align="top" alt="刘海里的快速派活：选本机或远程的 agent、模型和思考强度">
 </p>
 
-一个不抢键盘焦点的原生小面板，贴在刘海下沿；没有刘海的屏幕贴在菜单栏下沿居中，新款小圆孔的 MacBook Pro 和外接屏可以用悬着的“灵动岛”外形。收起时只是一条胶囊，写着几件在做、几件等你；鼠标移上去展开总览，回信到了会提示。
+鼠标移到刘海上即可查看进度，收到回信时有提示。没有刘海的屏幕也能从菜单栏打开。面板挡住其他应用时，在 **设置 → 外观 → 刘海 → 展开宽度** 选择“紧凑”。
 
 按 `⌥ 空格`（设置里能重录）呼出快速派活：选 agent、模型和思考强度，写一句话就发出去。不想要刘海就关掉，同一个面板改从菜单栏图标展开。
 
@@ -100,42 +110,33 @@ Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用也在“添
 
 <img src="docs/images/changes.png" width="860" alt="Pigeon 改过的文件：Cursor 的 mcp.json 展开着对比，原来的注释和别的服务都在，只多了 pigeon 这一项">
 
-添加一个 agent 要改它的配置文件。Pigeon 先给你看会改哪个文件、加哪几行，你确认了才写；只加指向 Pigeon 的那一项，注释、缩进、键的顺序都照原样，移除后文件和加之前一字不差。
+只启用 ACP 接活不用改 MCP 配置。需要写入 MCP 配置时，Pigeon 先给你看会改哪个文件、加哪几行，你确认了才写；只加指向 Pigeon 的那一项，注释、缩进、键的顺序都照原样，移除后文件和加之前一字不差。
 
 每次改之前，原文先存进 `~/.config/pigeon/changes`。“Pigeon 改过的文件”里能看对比、一键还原；你后来自己又改过那个文件的，还原时只撤掉 Pigeon 那几行。哪天不用了，**设置 → 数据** 列出 Pigeon 在这台 Mac 上留下的全部文件和改动，确认后一并清理并退出。
 
 ## 细节
 
-- **内容留在本机。** 发出去的正文、回信和过程存在 `~/.config/pigeon/` 下，只有你自己能读，7 天后自动清掉。想放到别的盘，在接入页“会在哪留下文件”里一步搬过去。
+- **任务记录保存在本机。** 默认目录为 `~/.config/pigeon/`。派单时，任务内容会交给你选择的客户端，可能由它的模型服务处理。
 - **读别家的对话默认不行。** 打开了也只给最近 20 条你说的话和回答，不含工具输出，疑似密钥一律打码，每读一次都记下来。
 - **刘海的灯效能选。** 分段横条、流光、像素流光，或者关掉；哪些 agent 上灯、什么颜色、排第几都能改。都闲着时是一张不动的图。
 - **三种语言。** 简体中文、繁體中文（台湾用语）、English，默认跟随系统，在设置里选了马上换，不用重开。
 
 ## 安装和第一次派活
 
-**要先有：** macOS 14 或更新（Apple 芯片和 Intel 通用，Intel 上还没实测）；[Node.js](https://nodejs.org) 22.15 或更新（没装的话，接入页会告诉你怎么装）；一个当指挥的 agent 和至少一个接活的 agent。下面的例子用 Claude Code 当指挥、Codex（ChatGPT 桌面应用或 `codex` 命令行，登录过）接活；装了 DeepSeek Harness、Antigravity 的话，第一次打开时会自动加进接入页。
+需要 macOS 14 或更新版本和 [Node.js](https://nodejs.org) 22.15 或更新版本。应用包含 Apple 芯片与 Intel 两种架构，Intel 尚未真机验证。
 
 1. 从[发布页](https://github.com/polang233/pigeon/releases/latest)下载 `Pigeon-<版本>.dmg`，把 Pigeon 拖进“应用程序”。
 2. 第一次打开会被拦，因为安装包没有经过 Apple 公证。弹框里点“完成”（不要移到废纸篓），再到 **系统设置 → 隐私与安全性**，在“安全性”下面 Pigeon 那一行点 **仍要打开**，输入开机密码。只要一次。dmg 里的《打不开时看这里 Read Me First》写了每一步；会用终端的，第一次打开前运行 `xattr -dr com.apple.quarantine /Applications/Pigeon.app` 也行。
-3. 第一次打开会直接到“接入”页。最上面的连接检查列着还差哪几步：装 Node.js、装 Claude Code 插件、登录 Codex、选指挥（默认 Claude Code，不用动）。每一步都给了能复制的命令，做完点“重新检查”。装 Claude Code 插件是在 Claude Code 里贴两条命令，一次一条：
+3. 在“接入”选择本机指挥和另一家接收方。指挥用 MCP 或 [Claude Code 插件](docs/GUIDE.md#接入-claude-code)。只在用到相应工具时才需要装插件或登录 Codex。
+4. 把“验证第一单”的提示交给指挥。以上面的 Codex → Cursor 为例，先用 `pigeon_whoami` 核对身份，再调用 `pigeon_verify`（`{"agent":"cursor"}`），用返回的 `band` 在**同一 MCP 连接**调用 `pigeon_wait`。重连后仍能读旧回信，验证新连接要另发一单。通过后就可以让指挥派实际任务了。
 
-   ```
-   /plugin marketplace add /Applications/Pigeon.app/Contents/Resources
-   ```
-
-   ```
-   /plugin install pigeon@pigeon
-   ```
-
-4. 清单的最后一步给了一句能直接复制的话。新开一个 Claude Code 对话贴进去：“帮我画一个 64×64 的像素风小鸽子图标，存到这个项目里”。Claude 会按分派规则把画图交给 Codex，频道里能看到进度和画好的图。图复制进项目的 `.local/generated/`（Pigeon 新建这个目录时顺手放一个 `.gitignore`，草稿不会被误提交），Pigeon 自己也留一份，默认 30 天。
-
-哪里没接上，在终端里跑一次自检，它会说是哪一项、该怎么办：
+排查本机环境可在仓库根目录运行 `node plugin/scripts/pigeon.mjs doctor`。应用装在“应用程序”时也可运行下面的命令。只看所选工具，入口自测和环境检查都不能代替首单验证。
 
 ```bash
 node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs doctor
 ```
 
-卸载干净、从源码构建，见[使用说明里的详细步骤](docs/GUIDE.md#安装和第一次派活)。
+另见[卸载步骤](docs/GUIDE.md#不用了或者想从头再来)和[源码构建](docs/DEVELOPMENT.md#从源码构建)。
 
 ## 更多文档
 
