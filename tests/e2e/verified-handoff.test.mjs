@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import os from 'node:os';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -90,7 +91,7 @@ function localApi(origin) {
 async function withHub(baseEnv, run) {
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
-  const env = { ...baseEnv, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1' };
+  const env = { ...baseEnv, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1', PIGEON_NO_WAKE: '1', MAGPIE_PORT:'1' };
   return withProcess(binary, [], env, async child => {
     // 等自己的进程确认监听成功，端口被抢占时不能向别的服务写数据。
     child.stdout.resume();
@@ -163,7 +164,7 @@ test('全新安装：Codex 指挥经 MCP 验证 Cursor ACP，人工验收后重�
   for (const file of ['plugin/scripts/pigeon.mjs', 'plugin/scripts/mcp.mjs', 'web/index.html']) {
     assert.ok(fs.statSync(path.join(resources, file)).isFile(), file);
   }
-  const dir = fs.mkdtempSync('/private/tmp/pigeon-e2e-');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'pigeon-e2e-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const home = path.join(dir, '新用户 Home'), bin = path.join(dir, 'bin');
   fs.mkdirSync(home);
@@ -287,7 +288,7 @@ test('全新安装：Codex 指挥经 MCP 验证 Cursor ACP，人工验收后重�
 
 // 使用真实 Hub、插件、MCP 和命令行参数。接收程序只模拟官方 CLI 输出，不使用本机登录。
 test('Claude Code 只启用命令行接收，登录前拒收，登录后完成 MCP 往返，关闭后恢复拒收', { skip }, async t => {
-  const dir = fs.mkdtempSync('/private/tmp/pigeon-claude-e2e-');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'pigeon-claude-e2e-'));
   t.after(() => fs.rmSync(dir,{ recursive:true, force:true }));
   const home = path.join(dir,'test home'), bin = path.join(home,'.local/bin');
   fs.mkdirSync(bin,{ recursive:true });
@@ -366,5 +367,66 @@ test('Claude Code 只启用命令行接收，登录前拒收，登录后完成 M
       assert.equal(after.claudeCode.login,'unknown');
     });
     assert.equal(fs.existsSync(path.join(home,'Library/Application Support/Claude/claude_desktop_config.json')),false);
+  });
+});
+
+test('常驻频道：预览不写盘、过期拒绝、Claude 提示命中与撤销，不发送真实任务', { skip }, async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-route-'));
+  t.after(() => fs.rmSync(home,{recursive:true,force:true}));
+  const bin = path.join(home,'bin');
+  fs.mkdirSync(bin);
+  fs.symlinkSync(process.execPath,path.join(bin,'node'));
+  const base = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR:home, PATH:bin+':/usr/bin:/bin',
+    PIGEON_NO_WAKE:'1', MAGPIE_PORT:'1', PIGEON_BIN_DIRS:bin, PIGEON_APPS_DIRS:bin, PIGEON_APPLICATIONS_DIR:bin,
+    PIGEON_SYSTEM_LANGS:'zh-Hans',
+    ...(app ? {} : {PIGEON_PLUGIN_ROOT:path.join(root,'plugin'),PIGEON_WEB_ROOT:path.join(root,'web')}) };
+  const entry='/api/assistant/images', preview = {action:'preview'};
+  const original={id:'first',kw:'test-only',to:'codex@local',when:'保留',on:true,ask:true,customField:'untouched'};
+  await withHub(base, async (api,env)=>{
+    const hook = prompt=>execFileSync(process.execPath,[path.join(resources,'plugin/scripts/prompt-hint.mjs')],
+      {cwd:home,env,input:JSON.stringify({prompt}),encoding:'utf8'}).trim();
+    await api(entry,'POST',preview,{status:403,fromPage:false});
+    await api(entry,'POST',{...preview,to:'arbitrary'},{status:400});
+    await api(entry,'POST',preview,{status:409});
+    const settings=await api('/api/settings','PATCH',{
+      leads:[{agent:'claude',loft:'local',place:'plugin'}],
+      agents:{claude:{added:{places:['plugin']}},codex:{added:{places:['config']}}},
+      dispatch:{seeded:2,rules:[original]},perch:{expandedWidth:'compact'}});
+    const first=await api(entry,'POST',preview);
+    assert.equal(first.operation,'add');
+    assert.ok(first.keywords.includes('生图'));
+    assert.deepEqual(await api('/api/settings'),settings);
+    await api('/api/settings','PATCH',{perch:{expandedWidth:'standard'}});
+    await api(entry,'POST',{action:'add',token:first.token},{status:409});
+    const latest=await api(entry,'POST',preview);
+    await api(entry,'POST',{action:'add',token:latest.token});
+    await api(entry,'POST',{action:'add',token:latest.token},{status:409});
+    const after = await api('/api/settings');
+    assert.equal(after.perch.expandedWidth,'standard');
+    assert.deepEqual(after.dispatch.rules[0],original);
+    assert.equal(after.dispatch.rules.length,2);
+    assert.deepEqual(after.leads,settings.leads);
+    assert.deepEqual(after.agents,settings.agents);
+    const hit=await api('/api/dispatch/suggest','POST',{text:'生图',from:'claude@local'});
+    assert.equal(hit.suggested,'codex@local');
+    assert.equal(hit.rule,'pigeon-image');
+    assert.match(hook('请生图，方形小图标'),/pigeon:codex-delegation/);
+    assert.match(hook('請生圖，作為封面'),/pigeon:codex-delegation/);
+    assert.equal(hook('不要转派，只讨论生图方案'),'');
+    assert.match(hook('Can you generate an image of an orchard?'),/pigeon:codex-delegation/);
+    assert.equal(hook('Generate an API client for Docker image metadata'),'');
+    for (const [text, matched] of [['Create an image of a tree',true],['Generate an API client for Docker image metadata',false]]) {
+      const s=await api('/api/dispatch/suggest','POST',{text,from:'claude@local'});
+      assert.equal(s.rule==='pigeon-image',matched);
+    }
+    assert.equal(hook('阅读当前文档'),'');
+    assert.equal((await api('/api/notes')).notes.length,0);
+    const undo=await api(entry,'POST',preview);
+    assert.equal(undo.operation,'remove');
+    await api(entry,'POST',{action:'remove',token:undo.token});
+    assert.deepEqual((await api('/api/settings')).dispatch.rules,[original]);
+    assert.equal(hook('请生图'),'');
+    await api('/api/settings','PATCH',{dispatch:{rules:[{...original,id:'pigeon-image'}]}});
+    await api(entry,'POST',preview,{status:409});
   });
 });

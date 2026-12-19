@@ -12,12 +12,12 @@ import { fileURLToPath } from 'node:url';
 import { entryDir, pigeonDir, loadSettings, patchSettings, readJson, leadsFromSettings } from './common.mjs';
 import { CATALOG, OTHER, familyOf, canonId, isCustomId, customId, expand, tilde, entryValue, serverName, publicFamily, codexHomeDir } from './catalog.mjs';
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
-import { writeTracked, setLegacyFiles, listChanges } from './ledger.mjs';
+import { changesDir, configPreview, sha, withConfigPreviews, writeTracked, setLegacyFiles, listChanges } from './ledger.mjs';
 import { t, catText } from './i18n.mjs';
 import { mmxBin } from './minimax.mjs';
 import { claudeCommand, claudeCodeStatus, claudeCodeError } from './claude.mjs';
 import { mmxLogin } from './login.mjs';
-import { acpStatus, acpCommand, acpEnabled } from './acp-agents.mjs';
+import { acpStatus, acpRoute, acpEnabled, grokCliDiagnostic, grokAcpReadiness, grokAcpError, GROK_ACP_PLACE, GROK_ACP_PROVIDER } from './acp-agents.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const wrapperPath = () => path.join(entryDir(), 'pigeon-mcp');
@@ -56,9 +56,24 @@ function hasBin(name) {
   return false;
 }
 const appDirs = () => (process.env.PIGEON_APPS_DIRS ? process.env.PIGEON_APPS_DIRS.split(':') : ['/Applications', path.join(os.homedir(), 'Applications')]);
+const grokDiagnosticText = {
+  unified: '发现 Grok Build 2.x 的安装布局。新版本机 ACP 需要单独启用。',
+  legacy: '发现旧版 Grok CLI（xai-grok-shell）。Cursor ACP 接活仍需要旧版 cursor-agent。',
+  unverified: '发现 Grok 或 Cursor CLI 候选，来源未确认。Cursor ACP 接活需要可识别的旧版 cursor-agent。',
+};
+const grokDiagnosticLabel = kind => catText(`cli.acp.cursor.${kind}`, grokDiagnosticText[kind]);
+
 export function detect(f, mmx = f.id === 'minimax' && mmxBin(), claude = f.id === 'claude' && claudeCommand()) {
   const d = f.detect || {}, why = [];
-  for (const a of d.apps || []) if (appDirs().some(dir => exists(path.join(dir, a)))) why.push(a);
+  const apps = appDirs();
+  for (const a of d.apps || []) {
+    if (!apps.some(dir => exists(path.join(dir, a)))) continue;
+    why.push(a);
+    if (f.id === 'cursor' && (a === 'Cursor.app' || a === 'Cursor Nightly.app') && apps.some(dir =>
+      executable(path.join(dir, a, 'Contents/Resources/app/bin/grok-build')))) {
+      why.push(`${a} · Grok Build`);
+    }
+  }
   for (const b of d.bins || []) if (b === 'mmx' ? mmx : b === 'claude' ? claude : hasBin(b)) why.push(t('cli.agents.detect.bin', { bin: b }));
   for (const p of [...(d.dirs || []), ...(d.files || [])]) if (exists(expand(p))) why.push(tilde(expand(p)));
   return { found: why.length > 0, why };
@@ -151,7 +166,7 @@ export function snippets(id, wrapper = wrapperPath(), place = '') {
   };
 }
 
-export function plan(id0, { places, name } = {}) {
+function planSelection(id0, { places, name }) {
   const wrapper = wrapperPath();
   if (id0 === OTHER.id || isCustomId(id0)) {
     const id = isCustomId(id0) ? id0 : customId(name);
@@ -162,24 +177,42 @@ export function plan(id0, { places, name } = {}) {
   if (!f) return { ok: false, error: t('cli.agents.err.unknown', { id: id0 }) };
   if (places?.length && places.some(key => !f.places.some(p => p.id === key)))
     return { ok: false, error: t('cli.agents.err.place') };
-  const files = [], manual = [];
-  for (const p of pickPlaces(f, places)) {
-    const file = expand(p.file);
-    try {
-      const before = readText(file);
-      const st = placeStatus(f, p);
-      const r = editFor(p, before, entryValue(f, p, wrapper));
-      files.push({ place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, before, after: r.text, exists: before != null,
-        already: !!st.present, same: before === r.text, restart: placeRestart(f, p) });
-    } catch (e) {
-      files.push({ place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, error: e.message || String(e) });
-    }
-  }
+  if (id === 'cursor' && places?.includes(GROK_ACP_PLACE) && places.length !== 1)
+    return { ok: false, error: grokAcpError('chooseOne') };
+  const manual = [];
   for (const p of f.places.filter(p => p.kind === 'manual' &&
     (places?.length ? places.includes(p.id) : !p.optional || p.id === 'mcp'))) {
     manual.push({ id: p.id, label: placeLabel(f, p), how: placeHow(f, p), commands: (p.commands || []).map((c, i) => placeCmd(f, p, c, i, wrapper)) });
   }
-  return { ok: true, agent: id, name: f.name, files, manual };
+  return { ok: true, agent: id, name: f.name, files: pickPlaces(f, places), manual };
+}
+
+function renderPlan(selection, places, read = configPreview, wrapper = wrapperPath()) {
+  if (!selection.ok) return selection;
+  const f = familyOf(selection.agent), revisions = [];
+  const files = selection.files.map(p => {
+    const file = expand(p.file);
+    try {
+      const { text: before, revision } = read(file);
+      const { present } = findIn(p, before);
+      const r = editFor(p, before, entryValue(f, p, wrapper));
+      revisions.push([p.id, revision, sha(r.text)]);
+      return { place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, before, after: r.text, exists: before != null,
+        already: present, same: before === r.text, restart: placeRestart(f, p) };
+    } catch (e) {
+      return { place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, error: e.message || String(e) };
+    }
+  });
+  if (files.some(file => file.error)) return { ...selection, files };
+
+  // 只返回一个不透明摘要。选择、实际配置版本和拟写入的内容共同绑定到这份预览。
+  const manual = selection.manual.map(({ id, commands, json, toml, command }) => [id, commands, json, toml, command]);
+  const preview = sha(JSON.stringify([1, selection.agent, selection.name, [...new Set(places || [])].sort(), revisions, manual]));
+  return { ...selection, files, preview };
+}
+
+export function plan(id0, { places, name } = {}) {
+  return renderPlan(planSelection(id0, { places, name }), places);
 }
 
 /* ---------- 添加、移除 ---------- */
@@ -191,15 +224,37 @@ async function patchAgent(id, fn) {
   });
 }
 const cleanPrefs = (o = {}) => ({ ...(SEND.includes(o.send) ? { send: o.send } : {}), ...(READ.includes(o.read) ? { read: o.read } : {}) });
+const stalePreview = () => ({
+  ok: false, code: 'preview_conflict',
+  error: catText('cli.agents.err.previewChanged', '配置或接入位置已变化。请重新预览并确认。'),
+});
 
-export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
-  const p0 = plan(id0, { places, name });
-  if (!p0.ok) return p0;
-  const id = p0.agent, results = [];
-  const textOnly = familyOf(id)?.receive === 'text';
-  const manualReceiver = !p0.files.length && p0.manual.some(p => p.id === 'acp' || p.id === 'cli');
-  if (!p0.custom && !textOnly && !manualReceiver) {
-    const f = familyOf(id), wrapper = ensureWrapper();
+export async function add(id0, { places, name, send, read, by = 'cli', preview } = {}) {
+  const guarded = preview !== undefined;
+  if (guarded && (typeof preview !== 'string' || preview.length !== 64 || !/^[0-9a-f]{64}$/.test(preview))) {
+    return { ok: false, code: 'invalid_preview', error: catText('cli.agents.err.previewInvalid', '预览标记无效。请重新预览。') };
+  }
+  const selection = planSelection(id0, { places, name });
+  if (!selection.ok) return guarded ? stalePreview() : selection;
+  const id = selection.agent, f = familyOf(id), results = [];
+  const chooseGrok = selection.manual.some(p => p.id === GROK_ACP_PLACE);
+  const chooseCursor = id === 'cursor' && selection.manual.some(p => p.id === 'acp');
+  const textOnly = f?.receive === 'text';
+  const manualReceiver = !selection.files.length && (chooseGrok || selection.manual.some(p => p.id === 'acp' || p.id === 'cli'));
+  let confirmed = false;
+  const configure = (read, write, recheck) => {
+    const plannedWrapper = wrapperPath();
+    const p0 = renderPlan(selection, places, read, plannedWrapper);
+    if (guarded && p0.preview !== preview) return stalePreview();
+    confirmed = true;
+    if (chooseGrok) {
+      const { error } = grokAcpReadiness();
+      if (error) return { ok: false, agent: id, error };
+    }
+    if (p0.custom || textOnly || manualReceiver) return;
+    const wrapper = ensureWrapper();
+    if (guarded && wrapper !== plannedWrapper) return stalePreview();
+    recheck?.();
     for (const fp of p0.files) {
       if (fp.error) { results.push({ place: fp.place, file: fp.file, ok: false, error: fp.error }); continue; }
       const p = f.places.find(x => x.id === fp.place), value = entryValue(f, p, wrapper);
@@ -208,7 +263,7 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
           agent: id, place: p.id, op: 'add', effect: 'add', kind: p.kind, container: p.container, table: p.table, name: serverName, value,
           why: t('cli.changes.why.add', { name: f.name, label: placeLabel(f, p) }),
         };
-        const { changed, entry } = writeTracked(expand(p.file), meta, text => {
+        const { changed, entry } = write(expand(p.file), meta, text => {
           const r = editFor(p, text, value);
           // 更新旧入口只补了位置参数。回滚时不能把原有服务连同之后的手工设置整段删掉。
           if (r.replaced) { meta.op = 'edit'; meta.effect = ''; }
@@ -218,36 +273,53 @@ export async function add(id0, { places, name, send, read, by = 'cli' } = {}) {
           return r.text;
         });
         results.push({ place: p.id, file: fp.file, ok: true, changed, change: entry?.id || '' });
-      } catch (e) { results.push({ place: p.id, file: fp.file, ok: false, error: e.message || String(e) }); }
+      } catch (e) {
+        if (guarded && e.code === 'PIGEON_CONFIG_CHANGED') return { ...stalePreview(), agent: id, results };
+        results.push({ place: p.id, file: fp.file, ok: false, error: e.message || String(e) });
+        if (guarded) return { ok: false, agent: id, results, error: results.at(-1).error };
+      }
     }
+  };
+  let failure;
+  if (guarded) {
+    try { failure = withConfigPreviews(selection.files.map(p => expand(p.file)), configure); }
+    catch (e) {
+      failure = !confirmed || e.code === 'PIGEON_CONFIG_CHANGED' ? stalePreview() : { ok: false, agent: id, results, error: e.message || String(e) };
+    }
+  } else {
+    failure = configure(configPreview, writeTracked);
   }
-  const okPlaces = [...results.filter(r => r.ok).map(r => r.place), ...p0.manual.map(m => m.id)];
+  if (failure) return failure;
+  const okPlaces = [...results.filter(r => r.ok).map(r => r.place), ...selection.manual.map(m => m.id === GROK_ACP_PLACE ? 'acp' : m.id)];
   const failed = results.filter(r => !r.ok);
-  if (failed.length && !results.some(r => r.ok) && !p0.manual.length) return { ok: false, agent: id, results, error: failed.map(r => r.error).join(t('cli.agents.errSep')) };
+  if (failed.length && !results.some(r => r.ok) && !selection.manual.length) return { ok: false, agent: id, results, error: failed.map(r => r.error).join(t('cli.agents.errSep')) };
   const saved = await patchAgent(id, a => {
     // 本来就添加了的（再接一个位置、重新加上）：留着原来的时间，位置合起来
     const previous = Array.isArray(a.added?.places) ? a.added.places : [];
     const places = [...new Set([...previous, ...okPlaces])];
     // 初次添加时间用于还原配置，不能因补接或重试被重置。位置实际变了才让旧验证过期。
-    const changed = places.length !== previous.length || results.some(r => r.changed);
+    const provider = chooseGrok ? GROK_ACP_PROVIDER : chooseCursor ? undefined : a.added?.acpProvider;
+    const changed = places.length !== previous.length || results.some(r => r.changed) || provider !== a.added?.acpProvider;
     a.added = a.added ? { ...a.added, places, ...(changed ? { changedAt: Date.now() } : {}) }
       : { at: Date.now(), places, by };
-    if (p0.custom) { a.custom = true; a.name = p0.name; }
+    if (chooseGrok) a.added.acpProvider = provider;
+    if (chooseCursor) delete a.added.acpProvider;
+    if (selection.custom) { a.custom = true; a.name = selection.name; }
     if (textOnly || manualReceiver) return;
     const prefs = cleanPrefs({ send, read });
     if (Object.keys(prefs).length) a.mcp = { ...(a.mcp || {}), ...prefs };
   });
   if (!saved.ok) return { ok: false, agent: id, results, settings: false, error: saved.error || t('cli.agents.err.save') };
-  return { ok: true, agent: id, results, manual: p0.manual, settings: true, ...(failed.length ? { error: failed.map(r => r.error).join(t('cli.agents.errSep')) } : {}) };
+  return { ok: true, agent: id, results, manual: selection.manual, settings: true, ...(failed.length ? { error: failed.map(r => r.error).join(t('cli.agents.errSep')) } : {}) };
 }
 
 // 最近一次给这个文件加 pigeon 时，是不是 Pigeon 新建的容器、文件：移除时一并去掉，文件就和加之前一样
 // 原来是个空白文件（比如 Antigravity 的 mcp_config.json 是 0 字节）：去掉后照原样写回那几个空白
 function createdFlags(real, place) {
-  const hit = listChanges({ limit: 300 }).find(e => e.real === real && e.op === 'add' && e.place === place);
+  const hit = listChanges({ limit: 300, includeNow: false }).find(e => e.real === real && e.op === 'add' && e.place === place);
   const c = hit?.created || {};
   let blank = null;
-  if (c.file && hit.before?.exists) { try { blank = fs.readFileSync(path.join(pigeonDir(), 'changes', `${hit.id}.before`), 'utf8'); } catch {} }
+  if (c.file && hit.before?.exists) { try { blank = fs.readFileSync(path.join(changesDir(), `${hit.id}.before`), 'utf8'); } catch {} }
   return { dropEmptyContainer: c.levels ?? !!c.container, dropEmptyFile: !!c.file, blank, noEol: !!c.noEol };
 }
 
@@ -263,22 +335,19 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
   const id = canonId(id0) || (isCustomId(id0) ? id0 : '');
   if (!id) return { ok: false, error: t('cli.agents.err.unknown', { id: id0 }) };
   const f = familyOf(id), results = [];
+  const requested = places?.length ? new Set(places) : null;
   if (f) {
-    for (const p of f.places.filter(p => p.kind !== 'manual' && (!places || !places.length || places.includes(p.id)))) {
+    for (const p of f.places.filter(p => p.kind !== 'manual' && (!requested || requested.has(p.id)))) {
       const file = expand(p.file);
       try {
-        const st = placeStatus(f, p);
-        if (st.error) throw new Error(st.error);
-        if (!st.present || !st.ours) { results.push({ place: p.id, file: tilde(file), ok: true, changed: false }); continue; }
-        const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
-        const cf = createdFlags(real, p.id);
-        const flags = p.kind === 'json' ? { dropEmptyContainer: cf.dropEmptyContainer, dropEmptyFile: cf.dropEmptyFile } : { dropEmptyFile: cf.dropEmptyFile };
         const { changed, entry } = writeTracked(file, {
           agent: id, place: p.id, op: 'remove', effect: 'remove', kind: p.kind, container: p.container, table: p.table, name: serverName,
           value: entryValue(f, p, wrapperPath()), why: t('cli.changes.why.remove', { name: f.name, label: placeLabel(f, p) }),
-        }, text => {
+        }, (text, { real }) => {
           const current = findIn(p, text);
           if (!current.present || current.value?.command !== wrapperPath()) return text;
+          const cf = createdFlags(real, p.id);
+          const flags = p.kind === 'json' ? { dropEmptyContainer: cf.dropEmptyContainer, dropEmptyFile: cf.dropEmptyFile } : { dropEmptyFile: cf.dropEmptyFile };
           const t = (p.kind === 'json' ? jsonRemove(text, p.container, serverName, flags) : tomlRemove(text, p.table, flags)).text;
           if (t === null && cf.blank != null) return cf.blank;
           if (dropShell && isShell(p, t)) return null;
@@ -290,12 +359,16 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
   }
   const failed = results.filter(r => !r.ok);
   if (!keepAdded) {
+    const removed = new Set(results.filter(r => r.ok).map(r => r.place));
+    const manual = f ? f.places.filter(p => p.kind === 'manual').map(p => p.id) : ['manual'];
+    for (const place of manual) if (!requested || requested.has(place)) removed.add(place);
     const saved = await patchAgent(id, a => {
-      if (id === 'claude' && places?.length && !places.some(key => a.added?.places?.includes?.(key))) return;
-      const left = (a.added?.places || []).filter(x => places && places.length && !places.includes(x));
-      if (left.length && f) a.added = { ...a.added, places: left,
-        ...(left.length !== a.added.places.length ? { changedAt: Date.now() } : {}) };
-      else a.added = null;
+      const previous = Array.isArray(a.added?.places) ? a.added.places : [];
+      const dropGrok = id === 'cursor' && a.added?.acpProvider === GROK_ACP_PROVIDER && removed.has(GROK_ACP_PLACE);
+      const left = previous.filter(place => !removed.has(place) && !(dropGrok && place === 'acp'));
+      if (left.length === previous.length && (previous.length || requested || failed.length)) return;
+      a.added = left.length ? { ...a.added, places: left, changedAt: Date.now() } : null;
+      if (id === 'cursor' && a.added && !left.includes('acp')) delete a.added.acpProvider;
     });
     if (!saved.ok) return { ok: false, agent: id, results, settings: false, error: saved.error || t('cli.agents.err.save') };
   }
@@ -343,13 +416,25 @@ export async function list({ doMigrate = true } = {}) {
   const prefsOf = id => ({ ...PREFS0, ...cleanPrefs(A[id]?.mcp) });
   const fams = CATALOG.map(f => {
     const d = detect(f, mmx, claudeCode.available), acp = acpStatus(raw, f.id);
+    const grok = f.id === 'cursor' ? grokCliDiagnostic() : null;
+    if (f.id === 'cursor' && acp.available && !acp.provider) d.why.push(t('cli.agents.detect.bin', { bin: 'cursor-agent' }));
+    if (grok) d.why.push(grokDiagnosticLabel(grok));
+    const status = Object.fromEntries(f.places.map(p => [p.id, placeStatus(f, p)]));
+    if (f.id === 'cursor') {
+      // 列表只报告安装布局，登录与版本由用户明确选择新版后核对。
+      const selected = acp.provider === GROK_ACP_PROVIDER;
+      status[GROK_ACP_PLACE] = { kind:'manual', detected:!!grok,
+        available: selected ? acp.available : grok === 'unified' && !acp.available,
+        ...(selected && acp.error ? {error:acp.error} : grok === 'unified' && acp.available ?
+          {error:grokAcpError('conflict')} : grok && grok !== 'unified' ? {error:grokDiagnosticLabel(grok)} : {}) };
+    }
     return {
-      ...localFamily(f), detected: d.found || !!acp?.available, detectedBy: d.why,
+      ...localFamily(f), detected: d.found || !!acp?.available || grok === 'unified', detectedBy: d.why,
       ...(acp ? { acp } : {}),
       ...(f.id === 'claude' ? { claudeCode } : {}),
       added: A[f.id]?.added || null,
       ...(f.receive === 'text' ? { login, seen: null } : { prefs: prefsOf(f.id), seen: seen[f.id] || null }),
-      status: Object.fromEntries(f.places.map(p => [p.id, placeStatus(f, p)])),
+      status,
     };
   });
   const custom = Object.entries(A).filter(([id, v]) => isCustomId(id) && v?.added).map(([id, v]) => ({
@@ -360,11 +445,17 @@ export async function list({ doMigrate = true } = {}) {
 }
 
 // 只有用户主动点自测才启动命令行。探测时不进当前项目、不创建会话，也不触发模型请求。
-async function testAcp(id, timeoutMs) {
+async function testAcp(id, timeoutMs, place) {
   const { raw } = await loadSettings();
   if (!acpEnabled(raw, id)) return { ok: false, error: t('cli.acp.disabled') };
-  const profile = acpCommand(id);
-  if (!profile) return { ok: false, error: t('cli.acp.missing', { command: acpStatus(raw, id).command }) };
+  if (place === GROK_ACP_PLACE && (id !== 'cursor' || raw.agents?.cursor?.added?.acpProvider !== GROK_ACP_PROVIDER))
+    return { ok: false, error: grokAcpError('optIn') };
+  const { profile, error } = acpRoute(raw, id);
+  if (!profile) {
+    const grok = id === 'cursor' ? grokCliDiagnostic() : null;
+    const selected = id === 'cursor' && raw.agents?.cursor?.added?.acpProvider === GROK_ACP_PROVIDER;
+    return { ok: false, error: !selected && grok && grok !== 'unified' ? grokDiagnosticLabel(grok) : error };
+  }
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-acp-'));
   try {
     const { probeAcp } = await import('./acp.mjs');
@@ -382,7 +473,7 @@ export function probe(id, place = '', { timeoutMs = 15000, wrapper = wrapperPath
     const error = claudeCodeError(claudeCode);
     return { ok: !error, claudeCode, ...(error ? { error } : {}) };
   });
-  if (place === 'acp' || id === 'opencode') return testAcp(id, timeoutMs);
+  if (place === 'acp' || place === GROK_ACP_PLACE || id === 'opencode') return testAcp(id, timeoutMs, place);
   if (familyOf(id)?.receive === 'text') return Promise.resolve({ ok: false, error: t('conn.how.minimax.out') });
   return new Promise(resolve => {
     if (!exists(wrapper)) return resolve({ ok: false, error: t('cli.agents.err.noWrapper', { file: tilde(wrapper) }) });

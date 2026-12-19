@@ -5,7 +5,8 @@ import { acpEnabled, isAcp } from './acp-agents.mjs';
 import { familyOf } from './catalog.mjs';
 import { receiverId, viaAgyCli } from './handoff.mjs';
 
-export const kwList = kw => String(kw || '').split(/[\s,，、;；]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+export const kwList = kw => String(kw || '').split('"').flatMap((x, i, parts) =>
+  i % 2 && i < parts.length - 1 ? [x] : x.split(/[\s,，、;；]+/)).map(s => s.trim().toLowerCase()).filter(Boolean);
 export const hitsRule = (rule, text) => {
   const t = String(text || '').toLowerCase();
   return kwList(rule.kw).some(k => t.includes(k));
@@ -92,5 +93,5 @@ export function hitLine({ r, i, fallback, self }, { raw = {}, text = '', mcp = f
   const ask = !self && (r.ask || (!r.to.endsWith('@local') && raw.post?.confirmRemote !== false));
   return `Pigeon 规则 ${i + 1}「${label}」${fallback ? '（额度低，改派）' : ''}：${action}。`
     + (ask ? '先等用户确认。' : '')
-    + (self ? '' : howTo(r.to, { mcp, raw, image: r.id === 'seed-image' || wantsImage(text) }));
+    + (self ? '' : howTo(r.to, { mcp, raw, image: r.id === 'seed-image' || r.id === 'pigeon-image' || wantsImage(text) }));
 }

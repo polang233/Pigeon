@@ -8,7 +8,7 @@ import PigeonNotch
 extension Hub {
     static let agentsTimeout: TimeInterval = 60
 
-    /// 跑 `pigeon <args> --json`，回它打印的 JSON。退出码 0 → 200，64（用法不对）→ 400，别的非 0 → 409（照样把 JSON 回去，里面有 error）
+    /// 跑插件命令并回传 JSON。退出码 0 → 200，64（用法不对）→ 400，别的非 0 → 409。
     func performPigeonJSON(_ args: [String], timeout: TimeInterval = Hub.agentsTimeout, broadcastAfter: Bool = false,
                            completion: @escaping @Sendable (Int, Data) -> Void) {
         let listing = args == ["agents", "list"]
@@ -24,7 +24,10 @@ extension Hub {
             return completion(500, Self.jsonData(["ok": false, "error": tr("send.err.noScriptsBundled")]))
         }
         let env = childEnvironment(nodePath: node).merging(["PIGEON_CHANGE_BY": "app"]) { _, value in value }
-        let full = [scripts.appendingPathComponent("pigeon.mjs").path] + args + ["--json"]
+        let checkedAgent = args.starts(with: ["agents", "plan"]) ||
+            (args.starts(with: ["agents", "add"]) && args.contains { $0.hasPrefix("--preview=") })
+        let script = scripts.appendingPathComponent(checkedAgent ? "lib/agentscmd.mjs" : "pigeon.mjs").path
+        let full = [script] + (checkedAgent ? Array(args.dropFirst()) : args) + ["--json"]
         let q = queue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: timeout)
@@ -78,7 +81,7 @@ extension Hub {
         s.range(of: "^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$", options: .regularExpression) != nil ? s : nil
     }
 
-    /// POST /api/agents/plan、/add、/remove、/test：请求体 { agent, places?, name?, send?, read? }
+    /// POST /api/agents/plan、/add、/remove、/test：请求体 { agent, places?, name?, send?, read? }。`add` 还可带 `plan` 返回的 preview。
     func handleAgentsPost(_ verb: String, _ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
         let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] ?? [:]
         guard let agent = Self.agentArg(obj["agent"]) else {
@@ -87,10 +90,21 @@ extension Hub {
         var args = ["agents", verb, agent]
         // 不把写错的 places 静默丢掉：回退到默认位置可能意外改写 MCP 配置。
         guard let places = (obj["places"] ?? []) as? [String], places.allSatisfy({ Self.agentArg($0) != nil }),
-              !places.contains("cli") || agent == "claude" else {
+              !places.contains("cli") || agent == "claude",
+              !places.contains("grok-acp") || (agent == "cursor" && places == ["grok-acp"]) else {
             return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("agentsApi.badPlaces")]), keepAlive: keepAlive)
         }
         if !places.isEmpty { args += ["--places", places.joined(separator: ",")] }
+        var invalidPreview = false
+        if verb == "add", let raw = obj["preview"] {
+            if let token = raw as? String, token.utf8.count == 64,
+               token.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil {
+                args.append("--preview=" + token)
+            } else {
+                args.append("--preview=")
+                invalidPreview = true
+            }
+        }
         if let name = obj["name"] as? String {
             let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
             if !clean.isEmpty, !clean.hasPrefix("-") { args += ["--name", clean] }
@@ -105,8 +119,8 @@ extension Hub {
             self?.respondStatus(conn, status, body, keepAlive: keepAlive)
         }
         // 只选 ACP 时不碰 MCP 入口。前三家未指定位置时仍默认添加 config，OpenCode 只接收。
-        let acpOnly = agent == "opencode" || Set(places) == ["acp"]
-        if verb == "add", !acpOnly, !claudeManual, agent != "minimax", agent != "other", !agent.hasPrefix("x-") {
+        let acpOnly = agent == "opencode" || Set(places) == ["acp"] || places == ["grok-acp"]
+        if verb == "add", !invalidPreview, !acpOnly, !claudeManual, agent != "minimax", agent != "other", !agent.hasPrefix("x-") {
             // 先写好入口脚本：指向这个应用（或“应用程序”里那份）的 mcp.mjs，不让命令行自己挑
             if let err = MCPInstall.prepareWrapper(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()) {
                 return respondStatus(conn, 409, Self.jsonData(["ok": false, "error": err]), keepAlive: keepAlive)

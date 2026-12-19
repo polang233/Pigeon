@@ -12,9 +12,10 @@
 // - 0.5.0 之前留下的 .pigeon-bak（第一次用台账时挪进来）不知道当时改了什么，只能整份换回，要你确认（force）。
 // 还原本身也是一次改动，照样记一笔。
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { pigeonDir, waitIfStorageMovingSync, ensureDataDir, getSelfMoveBypass } from './common.mjs';
+import { pigeonDir, readMovingMarker, waitIfStorageMovingSync, ensureDataDir, getSelfMoveBypass, withLockSync } from './common.mjs';
 import { jsonAdd, jsonRemove, jsonFind, jsonSetString, tomlAdd, tomlRemove, tomlFind, tomlSetString, jsonUpdateHookCommands } from './cfgedit.mjs';
 import { tilde } from './catalog.mjs';
 import { t } from './i18n.mjs';
@@ -22,9 +23,14 @@ import { t } from './i18n.mjs';
 // 默认目录迁走的那一下（storage.mjs 的 migrateExternalConfigPaths）：全局搬家标记是迁移自己的，不能等它；
 // 这时台账直接记到迁完后的数据目录（bypass.dataDir），别的时候都按现在的数据目录来
 export const changesDir = () => path.join(getSelfMoveBypass()?.dataDir || pigeonDir(), 'changes');
-function ensureChangesDir() {
+function ensureChangesDir(checked = false) {
   const bypass = getSelfMoveBypass();
-  if (!bypass?.dataDir) waitIfStorageMovingSync();
+  if (!bypass?.dataDir) {
+    // 已确认的添加持有配置锁。搬家可能也要写配置，遇上时直接退出，交给下一次请求。
+    if (checked) {
+      if (readMovingMarker()) throw new Error('Pigeon 数据目录正在搬家，请稍后重试。');
+    } else waitIfStorageMovingSync();
+  }
   const root = bypass?.dataDir || ensureDataDir(pigeonDir());
   const dir = path.join(root, 'changes');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -40,7 +46,114 @@ export function realOf(file) {
   // 文件还不存在：上级目录换成真实路径（/var → /private/var 这种）
   try { return path.join(fs.realpathSync(path.dirname(file)), path.basename(file)); } catch { return file; }
 }
-const modeOf = f => { try { return fs.statSync(f).mode & 0o777; } catch { return null; } };
+const lstat = f => { try { return fs.lstatSync(f, { bigint: true }); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+const sameFile = (a, b) => a?.dev === b?.dev && a?.ino === b?.ino;
+const sameRevision = (a, b) => sameFile(a, b) && a?.mode === b?.mode &&
+  a?.size === b?.size && a?.mtimeNs === b?.mtimeNs && a?.ctimeNs === b?.ctimeNs;
+const sameBytes = (a, b) => a === b || (a != null && b != null && a.equals(b));
+const configConflict = file => Object.assign(new Error(`配置文件已被其他操作修改，请重新检查后重试：${tilde(file)}`), { code: 'PIGEON_CONFIG_CHANGED' });
+
+// 写入用严格的解析：不存在的路径也要归到实际目录，悬空链接仍指向原目标。
+function configRealPath(file, links = 0) {
+  if (links > 40) throw new Error(`配置文件的符号链接层级过多：${tilde(file)}`);
+  try { return fs.realpathSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const parent = configRealPath(path.dirname(file), links);
+  const target = path.join(parent, path.basename(file));
+  if (!lstat(target)?.isSymbolicLink()) return target;
+  const link = fs.readlinkSync(target);
+  return configRealPath(path.isAbsolute(link) ? link : parent + path.sep + link, links + 1);
+}
+
+function configLockPath(real) {
+  // 锁随本机用户和真实路径固定，数据目录搬家时仍能互斥，也不用在客户端的目录里建锁。
+  const cache = process.platform === 'darwin' ? 'Library/Caches' : '.cache';
+  return path.join(os.homedir(), cache, 'pigeon', 'config-locks', sha(real));
+}
+
+function withConfigLock(file, fn) {
+  const absolute = path.resolve(file), real = configRealPath(absolute);
+  return withLockSync(configLockPath(real), () => {
+    if (configRealPath(absolute) !== real) throw configConflict(file);
+    return fn(absolute, real);
+  });
+}
+
+function readConfig(file) {
+  const st = lstat(file);
+  if (!st) return { data: null, st: null };
+  if (!st.isFile()) throw new Error(`配置路径不是普通文件：${tilde(file)}`);
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    if (!sameRevision(st, fs.fstatSync(fd, { bigint: true }))) throw configConflict(file);
+    const data = fs.readFileSync(fd);
+    if (!sameRevision(st, lstat(file))) throw configConflict(file);
+    return { data, st };
+  } finally { fs.closeSync(fd); }
+}
+
+function verifyConfigPath(file, real, dir) {
+  const parent = path.dirname(real);
+  if (configRealPath(file) !== real || configRealPath(parent) !== parent || !sameFile(dir, lstat(parent))) {
+    throw configConflict(file);
+  }
+}
+
+function configRevision(file, real, dir, st, beforeSha) {
+  const identity = st ? [dir?.dev, dir?.ino, st.dev, st.ino, st.mode, st.mtimeNs, st.ctimeNs] : [];
+  return sha(JSON.stringify([file, real, beforeSha, ...identity.map(n => n?.toString() ?? null)]));
+}
+
+function readConfigPreview(absolute, real) {
+  const dir = lstat(path.dirname(real));
+  const { data, st } = readConfig(real);
+  verifyConfigPath(absolute, real, dir);
+  if (!sameRevision(st, lstat(real))) throw configConflict(absolute);
+  return { text: data?.toString('utf8') ?? null, revision: configRevision(absolute, real, dir, st, sha(data)) };
+}
+
+export function configPreview(file) {
+  const absolute = path.resolve(file);
+  return readConfigPreview(absolute, configRealPath(absolute));
+}
+
+// 全部路径先上锁，再预览。逐个落盘时仍核对刚在锁内读到的版本。
+export function withConfigPreviews(files, fn) {
+  const targets = new Map(files.map(file => {
+    const absolute = path.resolve(file);
+    return [absolute, configRealPath(absolute)];
+  }));
+  const seen = new Set();
+  for (const real of targets.values()) {
+    if (seen.has(real)) throw configConflict(real);
+    seen.add(real);
+  }
+  const reals = [...seen].sort();
+  const revisions = new Map(), pending = new Set(targets.keys());
+  const read = file => {
+    const absolute = path.resolve(file);
+    const snapshot = readConfigPreview(absolute, targets.get(absolute));
+    revisions.set(absolute, snapshot.revision);
+    return snapshot;
+  };
+  const recheck = (except) => {
+    for (const absolute of pending) {
+      if (absolute === except) continue;
+      try {
+        if (readConfigPreview(absolute, targets.get(absolute)).revision === revisions.get(absolute)) continue;
+      } catch {}
+      throw configConflict(absolute);
+    }
+  };
+  const write = (file, meta, mutate) => {
+    const absolute = path.resolve(file), expected = revisions.get(absolute);
+    if (!expected) throw configConflict(absolute);
+    const result = writeTrackedLocked(absolute, targets.get(absolute), meta, mutate, expected, () => recheck(absolute));
+    pending.delete(absolute);
+    return result;
+  };
+  const lock = i => i === reals.length ? fn(read, write, recheck) : withLockSync(configLockPath(reals[i]), () => lock(i + 1));
+  return lock(0);
+}
 const stamp = (t = new Date()) => {
   const p = n => String(n).padStart(2, '0');
   return `${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
@@ -48,12 +161,26 @@ const stamp = (t = new Date()) => {
 const newId = () => `${stamp()}-${crypto.randomBytes(3).toString('hex')}`;
 const isId = id => /^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/.test(String(id || ''));
 
-function writeAtomic(target, data, mode) {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
+function discard(file) {
+  if (file) { try { fs.unlinkSync(file); } catch {} }
+}
+
+function stageFile(target, data, mode) {
   const tmp = `${target}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.pigeon-tmp`;
-  fs.writeFileSync(tmp, data, { mode: mode ?? 0o600 });
-  if (mode != null) fs.chmodSync(tmp, mode);
-  fs.renameSync(tmp, target);
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, data);
+    fs.fchmodSync(fd, mode);
+  } catch (e) {
+    discard(tmp);
+    throw e;
+  } finally { fs.closeSync(fd); }
+  return tmp;
+}
+
+function writeAtomic(target, data, mode) {
+  const tmp = stageFile(target, data, mode);
+  try { fs.renameSync(tmp, target); } finally { discard(tmp); }
 }
 
 function saveEntry(e) {
@@ -73,17 +200,37 @@ const blob = (id, which) => readBuf(path.join(changesDir(), `${id}.${which}`));
  */
 export function writeTracked(file, meta, mutate) {
   migrateLegacy();
-  const real = realOf(file);
-  const before = readBuf(real);
-  const next0 = mutate(before == null ? null : before.toString('utf8'));
-  const next = next0 == null ? null : Buffer.isBuffer(next0) ? next0 : Buffer.from(String(next0), 'utf8');
-  if ((before == null && next == null) || (before && next && before.equals(next))) return { changed: false, entry: null };
-  const id = newId(), mode = modeOf(real);
-  const cdir = ensureChangesDir();
-  if (before != null) writeAtomic(path.join(cdir, `${id}.before`), before, 0o600);
-  if (next == null) fs.rmSync(real, { force: true });
-  else writeAtomic(real, next, mode ?? 0o600);
-  if (next != null) writeAtomic(path.join(cdir, `${id}.after`), next, 0o600);
+  return withConfigLock(file, (absolute, real) => writeTrackedLocked(absolute, real, meta, mutate));
+}
+
+function writeTrackedLocked(file, real, meta, mutate, expectedRevision, verifyOtherFiles) {
+  const parent = path.dirname(real);
+  let dir = lstat(parent);
+  const { data: before, st } = readConfig(real);
+  const text = before?.toString('utf8') ?? null;
+  const beforeSha = sha(before);
+  if (expectedRevision) {
+    verifyConfigPath(file, real, dir);
+    if (configRevision(file, real, dir, st, beforeSha) !== expectedRevision) throw configConflict(file);
+  }
+  const next0 = mutate(text, { real, beforeSha });
+  let next = before;
+  if (next0 !== text) next = next0 == null ? null : Buffer.from(Buffer.isBuffer(next0) ? next0 : String(next0));
+  const verifyPath = () => verifyConfigPath(file, real, dir);
+  const verifyBefore = () => {
+    const current = readConfig(real);
+    verifyPath();
+    if (!sameRevision(st, current.st) || !sameBytes(before, current.data) || !sameRevision(st, lstat(real))) throw configConflict(file);
+  };
+  if (sameBytes(before, next)) {
+    verifyOtherFiles?.();
+    verifyBefore();
+    return { changed: false, entry: null };
+  }
+
+  const id = newId(), mode = st ? Number(st.mode & 0o777n) : null;
+  const base = path.join(ensureChangesDir(!!expectedRevision), id);
+  const record = base + '.json', beforeFile = base + '.before', afterFile = base + '.after';
   const entry = {
     v: 1, id, at: Date.now(), file: tilde(file), real, by: process.env.PIGEON_CHANGE_BY || 'cli',
     agent: meta.agent || '', place: meta.place || '', why: meta.why || '', op: meta.op || 'edit', effect: meta.effect || '',
@@ -91,11 +238,47 @@ export function writeTracked(file, meta, mutate) {
     ...(meta.name ? { name: meta.name } : {}), ...(meta.value !== undefined ? { value: meta.value } : {}),
     ...(meta.prevValue !== undefined ? { prevValue: meta.prevValue } : {}),
     ...(meta.restores ? { restores: meta.restores } : {}), ...(meta.created ? { created: meta.created } : {}),
-    before: { exists: before != null, sha: sha(before), size: before ? before.length : 0, mode },
+    before: { exists: before != null, sha: beforeSha, size: before ? before.length : 0, mode },
     after: { exists: next != null, sha: sha(next), size: next ? next.length : 0 },
   };
-  saveEntry(entry);
-  prune();
+  let tmp, pending, published = false;
+  try {
+    if (before != null) writeAtomic(beforeFile, before, 0o600);
+    if (next != null) writeAtomic(afterFile, next, 0o600);
+    pending = stageFile(record, JSON.stringify(entry, null, 2), 0o600);
+    verifyBefore();
+    if (!dir) {
+      fs.mkdirSync(parent, { recursive: true });
+      dir = lstat(parent);
+      verifyPath();
+    }
+    if (next != null) tmp = stageFile(real, next, mode ?? 0o600);
+    const expected = tmp ? lstat(tmp) : null;
+    verifyOtherFiles?.();
+    verifyBefore();
+    try {
+      if (next == null) fs.unlinkSync(real);
+      else if (st) fs.renameSync(tmp, real);
+      else fs.linkSync(tmp, real); // 新建使用独占落盘，期间出现的配置不会被覆盖。
+    } catch (e) {
+      if (e.code === 'EEXIST' || e.code === 'ENOENT') throw configConflict(file);
+      throw e;
+    }
+    const current = readConfig(real);
+    verifyPath();
+    if (!sameFile(expected, current.st) || expected?.mode !== current.st?.mode ||
+      !sameBytes(next, current.data) || !sameRevision(current.st, lstat(real))) throw configConflict(file);
+    fs.renameSync(pending, record);
+    published = true;
+  } finally {
+    discard(tmp);
+    discard(pending);
+    if (!published) {
+      if (before != null) discard(beforeFile);
+      if (next != null) discard(afterFile);
+    }
+  }
+  try { prune(); } catch {} // 台账已提交，清理旧记录失败可以留待下次。
   return { changed: true, entry };
 }
 
@@ -131,12 +314,13 @@ function nowOf(e) {
   if (cur == null) return 'gone';
   return sha(cur) === e.after.sha ? 'same' : 'changed';
 }
-export function listChanges({ limit = 200 } = {}) {
+export function listChanges({ limit = 200, includeNow = true } = {}) {
   migrateLegacy();
   let names = [];
   try { names = fs.readdirSync(changesDir()).filter(n => n.endsWith('.json')); } catch {}
   const all = names.map(n => loadEntry(n.slice(0, -5))).filter(Boolean).sort((a, b) => b.at - a.at || (b.id > a.id ? 1 : -1));
-  return all.slice(0, limit).map(e => ({ ...e, now: nowOf(e) }));
+  const entries = all.slice(0, limit);
+  return includeNow ? entries.map(e => ({ ...e, now: nowOf(e) })) : entries;
 }
 // 一笔的原文：改之前、改之后、现在
 export function showChange(id) {
@@ -210,47 +394,64 @@ const inverse = eff => (eff === 'add' ? 'remove' : eff === 'remove' ? 'add' : ef
  * 还原一笔。返回 { ok, how: 'whole'|'surgical'|'nothing', note, entry }，做不了时 { ok:false, error, needForce }
  */
 export function restoreChange(id, { force = false, onRestored } = {}) {
-  const e = loadEntry(id);
-  if (!e) return { ok: false, error: t('cli.changes.notFound', { id }) };
-  if (e.restoredBy && !force) return { ok: false, error: t('cli.changes.err.restored', { id: e.restoredBy }) };
-  const now = nowOf(e);
-  const before = blob(id, 'before');
-  const meta = { agent: e.agent, place: e.place, op: 'restore', effect: inverse(e.effect), kind: e.kind, container: e.container,
-    table: e.table, name: e.name, value: e.effect === 'edit' && e.prevValue !== undefined ? e.prevValue : e.value,
-    ...(e.effect === 'edit' && e.value !== undefined ? { prevValue: e.value } : {}), restores: id };
-  let res, how, note;
-  if (now === 'same') {
-    if (e.before.exists && before == null) return { ok: false, error: t('cli.changes.err.noBackupWhole') };
-    how = 'whole';
-    note = e.before.exists ? t('cli.changes.note.whole') : t('cli.changes.note.created');
-    res = writeTracked(e.real, { ...meta, why: t('cli.changes.why.restore', { id: e.id, why: e.why }) }, () => before);
-  } else {
-    const cur = readBuf(e.real);
-    const s = e.op === 'legacy' || cur == null ? null : surgical(e, cur.toString('utf8'));
-    if (s === undefined) {
-      how = 'nothing';
-      note = t('cli.changes.note.nothing');
-      res = { changed: false, entry: null };
-    } else if (s != null) {
-      how = 'surgical';
-      note = t('cli.changes.note.surgical');
-      if (e.effect === 'remove') note = t('cli.changes.note.surgicalRemove');
-      res = writeTracked(e.real, { ...meta, why: t('cli.changes.why.restoreSurgical', { id: e.id, why: e.why }) }, () => s);
-    } else {
-      if (!force) {
-        const why = e.op === 'legacy' ? 'legacy' : cur == null ? 'gone' : 'unknown';
-        return { ok: false, needForce: true, error: t(`cli.changes.force.${why}`) };
-      }
-      if (before == null && e.before.exists) return { ok: false, error: t('cli.changes.err.noBackup') };
-      how = 'whole';
-      note = t('cli.changes.note.forced');
-      res = writeTracked(e.real, { ...meta, effect: '', why: t('cli.changes.why.restoreWhole', { id: e.id, why: e.why }) }, () => (e.before.exists ? before : null));
-    }
+  const original = loadEntry(id);
+  if (!original) return { ok: false, error: t('cli.changes.notFound', { id }) };
+  let entryToSync;
+  let result;
+  try {
+    migrateLegacy();
+    result = withConfigLock(original.real, (file, real) => {
+      if (real !== path.resolve(original.real)) throw configConflict(file);
+      const e = loadEntry(id);
+      if (!e) return { ok: false, error: t('cli.changes.notFound', { id }) };
+      if (e.restoredBy && !force) return { ok: false, error: t('cli.changes.err.restored', { id: e.restoredBy }) };
+      const before = blob(id, 'before');
+      const meta = { agent: e.agent, place: e.place, op: 'restore', effect: inverse(e.effect), kind: e.kind, container: e.container,
+        table: e.table, name: e.name, value: e.effect === 'edit' && e.prevValue !== undefined ? e.prevValue : e.value,
+        ...(e.effect === 'edit' && e.value !== undefined ? { prevValue: e.value } : {}), restores: id };
+      let how, note, failure;
+      const res = writeTrackedLocked(file, real, meta, (text, { beforeSha }) => {
+        const same = e.op !== 'legacy' && (e.after.exists ? text !== null && beforeSha === e.after.sha : text === null);
+        if (!same) {
+          const edited = e.op === 'legacy' || text == null ? null : surgical(e, text);
+          if (edited === undefined) {
+            how = 'nothing';
+            note = t('cli.changes.note.nothing');
+            return text;
+          }
+          if (edited != null) {
+            how = 'surgical';
+            note = t(e.effect === 'remove' ? 'cli.changes.note.surgicalRemove' : 'cli.changes.note.surgical');
+            meta.why = t('cli.changes.why.restoreSurgical', { id: e.id, why: e.why });
+            return edited;
+          }
+          if (!force) {
+            const why = e.op === 'legacy' ? 'legacy' : text == null ? 'gone' : 'unknown';
+            failure = { ok: false, needForce: true, error: t(`cli.changes.force.${why}`) };
+            return text;
+          }
+          meta.effect = '';
+        }
+        if (e.before.exists && before == null) {
+          failure = { ok: false, error: t(same ? 'cli.changes.err.noBackupWhole' : 'cli.changes.err.noBackup') };
+          return text;
+        }
+        how = 'whole';
+        note = t(same ? (e.before.exists ? 'cli.changes.note.whole' : 'cli.changes.note.created') : 'cli.changes.note.forced');
+        meta.why = t(same ? 'cli.changes.why.restore' : 'cli.changes.why.restoreWhole', { id: e.id, why: e.why });
+        return e.before.exists ? before : null;
+      });
+      if (failure) return failure;
+      if (res.entry) { e.restoredBy = res.entry.id; e.restoredAt = res.entry.at; saveEntry(e); }
+      else if (how === 'nothing') { e.restoredBy = 'nothing'; e.restoredAt = Date.now(); saveEntry(e); }
+      entryToSync = e;
+      return { ok: true, how, note, entry: res.entry };
+    });
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
   }
-  if (res.entry) { e.restoredBy = res.entry.id; e.restoredAt = res.entry.at; saveEntry(e); }
-  else if (how === 'nothing') { e.restoredBy = 'nothing'; e.restoredAt = Date.now(); saveEntry(e); }
-  if (onRestored) onRestored(e, how);
-  return { ok: true, how, note, entry: res.entry };
+  if (result.ok && onRestored) onRestored(entryToSync, result.how);
+  return result;
 }
 
 /* ---------- 留多少 ---------- */

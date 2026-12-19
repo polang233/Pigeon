@@ -2,10 +2,25 @@
 import { randomBytes } from 'node:crypto';
 import { LOCAL, disabledAgent, fingerprint, isLeadAgent, patchSettings, sender } from './common.mjs';
 import { agentOfArg, agyCliBin } from './agents.mjs';
+import { familyOf } from './catalog.mjs';
 import { claudeCodeEnabled } from './claude.mjs';
+import { placeStatus } from './connect.mjs';
 import { t } from './i18n.mjs';
 
 export const CHECK_LIMIT = 3 * 60_000;
+export const CHECK_RECONNECT = '当前 MCP 连接与接入页的配置位置不一致，或早于最近一次接入配置。请重新连接 Pigeon MCP，再用 pigeon_whoami 核对身份。';
+
+export function mcpCheckNeedsReconnect(raw, agent, place, startedAt) {
+  const added = raw?.agents?.[agent]?.added, family = familyOf(agent);
+  if (!added || !family) return false;
+  const filePlaces = family.places.filter(p => p.file);
+  const registered = Array.isArray(added.places) ? added.places : [];
+  // 手工、自定义入口没有受管文件。也认出用户后来配置正确、但尚未记入 places 的位置。
+  const expected = filePlaces.filter(p => registered.includes(p.id) || placeStatus(family, p).configured);
+  if (!expected.length && !filePlaces.some(p => p.id === place)) return false;
+  const changedAt = Math.max(Number(added.at) || 0, Number(added.changedAt) || 0);
+  return !expected.some(p => p.id === place) || !Number.isFinite(startedAt) || startedAt <= 0 || startedAt < changedAt;
+}
 
 // MCP 连接在 initialize 后有独立的随机标记，探测进程没有。CLI 仅接受工具自己给的会话号。
 // 用来区分同一客户端的不同入口，不能充当防范本机恶意进程的安全凭据。
@@ -21,7 +36,13 @@ function identity(raw, from) {
 }
 
 export function challenge(raw, target) {
-  const who = identity(raw, sender()), agent = agentOfArg(target);
+  const from = sender(), env = process.env;
+  // 已在运行的旧版 MCP 也会调用更新后的 CLI，缺少连接启动时间时不能给受管位置发单。
+  if (env.PIGEON_VIA_MCP === '1' && env.PIGEON_FROM_SOURCE === 'config' && env.PIGEON_CHECK_CLIENT &&
+      mcpCheckNeedsReconnect(raw, from.agent, env.PIGEON_FROM_PLACE || '', Number(env.PIGEON_FROM_MCP_STARTED_AT))) {
+    return { error: CHECK_RECONNECT };
+  }
+  const who = identity(raw, from), agent = agentOfArg(target);
   if (!who) return { error: t('cli.check.identity') };
   if (!agent || who.lead === agent || (agent === 'claude' && !claudeCodeEnabled(raw)) || !raw.agents?.[agent]?.added || disabledAgent(raw, agent))
     return { error: t('cli.check.target') };

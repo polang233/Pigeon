@@ -29,6 +29,7 @@ import { handoff, receiverId, DELIVERABLES } from './lib/handoff.mjs';
 import { familyOf, canonId, familyFromClientName, isCustomId } from './lib/catalog.mjs';
 import { readConversation, logRead } from './lib/convo.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
+import { CHECK_RECONNECT, mcpCheckNeedsReconnect } from './lib/verification.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PIGEON_SCRIPT = path.join(HERE, 'pigeon.mjs');
@@ -115,13 +116,15 @@ export function cliJson(text) {
   return lastJsonLine(t);
 }
 
-function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', checkClient = '', cwd = '', timeoutMs = 60000, signal } = {}) {
+function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', checkClient = '', startedAt, cwd = '', timeoutMs = 60000, signal } = {}) {
   return new Promise(resolve => {
     // 经 MCP 来的都标上 PIGEON_VIA_MCP、PIGEON_FROM_SOURCE、PIGEON_FROM_PLACE：
     // 认不出或仅凭握手自报客户端名的不能免确认（见 common.mjs 的 isRelayFrom）
     const env = { ...process.env, PIGEON_VIA_MCP: '1', PIGEON_FROM_SOURCE: source || 'unknown' };
     if (checkClient) env.PIGEON_CHECK_CLIENT = checkClient;
     else delete env.PIGEON_CHECK_CLIENT;
+    if (startedAt !== undefined) env.PIGEON_FROM_MCP_STARTED_AT = String(startedAt);
+    else delete env.PIGEON_FROM_MCP_STARTED_AT;
     if (client) env.PIGEON_FROM_AGENT = client;
     else delete env.PIGEON_FROM_AGENT;
     if (place) env.PIGEON_FROM_PLACE = place;
@@ -349,7 +352,8 @@ function toolText(obj, isError = false) {
 }
 
 // client、place：配置里写的 --client、--place；probe：Pigeon 自己“试一下”时，不记握手；notify：往客户端发通知（进度、资源变了）
-export function createMcpHandler({ client = '', place = '', probe = false, cliRunner = runPigeonCli, notify = () => {}, watchIntervalMs = 2000 } = {}) {
+export function createMcpHandler({ client = '', place = '', probe = false, startedAt = Date.now(),
+  cliRunner = runPigeonCli, notify = () => {}, watchIntervalMs = 2000 } = {}) {
   let connection = '', identified = false;
   let activeClient = normalizeAgentName(client) || normalizeAgentName(process.env.PIGEON_FROM_AGENT) || '';
   const who = { agent: activeClient, place: String(place || ''), from: activeClient ? 'config' : '', clientName: '', clientVersion: '' };
@@ -488,10 +492,14 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
       }
 
       case 'pigeon_verify': {
-        if (!identified || !connection || probe || !isLeadOf(await settingsRaw(), who))
-          return toolText({ ok: false, error: '请从已配置的本机指挥调用 pigeon_whoami 核对身份。入口自测不能派验证任务。' }, true);
+        const identify = { ok: false, error: '请从已配置的本机指挥调用 pigeon_whoami 核对身份。入口自测不能派验证任务。' };
+        if (!connection || probe || who.from !== 'config') return toolText(identify, true);
+        const raw = await settingsRaw();
+        if (mcpCheckNeedsReconnect(raw, who.agent, who.place, startedAt))
+          return toolText({ ok: false, error: CHECK_RECONNECT }, true);
+        if (!identified || !isLeadOf(raw, who)) return toolText(identify, true);
         if (typeof args.agent !== 'string' || !args.agent) return toolText({ ok: false, error: '请选择接收方。' }, true);
-        const r = await run(['verify', '--agent=' + args.agent, '--json'], { client: activeClient, timeoutMs: 180000 });
+        const r = await run(['verify', '--agent=' + args.agent, '--json'], { client: activeClient, startedAt, timeoutMs: 180000 });
         const result = cliJson(r.stdout) || { ok: false, error: '没有收到派活结果。请先检查频道记录，避免重复发送。' };
         return toolText(result.ok ? { ...result, next: '在此连接用 pigeon_wait 取回回信，确认 verification.matched 为 true。' } : result, !result.ok);
       }
@@ -779,7 +787,7 @@ export async function startStdioServer(argv = []) {
     if (!obj) return;
     process.stdout.write(JSON.stringify(obj) + '\n');
   };
-  handle = createMcpHandler({ client, place, probe: !!args.probe, notify: obj => writeLine(obj) });
+  handle = createMcpHandler({ client, place, probe: !!args.probe, startedAt: performance.timeOrigin, notify: obj => writeLine(obj) });
 
   const processLine = line => {
     const trimmed = line.trim();

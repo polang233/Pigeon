@@ -688,6 +688,9 @@ import Testing
         #expect(json(d)["ok"] as? Bool == false && json(d)["reason"] as? String == "blocked")
         (_, d) = Hub.interpretSend(r("", "boom\n", 2))
         #expect(json(d)["error"] as? String == "boom")
+        #expect(json(d)["uncertain"] as? Bool == true)
+        (_, d) = Hub.interpretSend(.init(status: 9, stdout: Data(), stderr: Data(), timedOut: true))
+        #expect(json(d)["uncertain"] as? Bool == true)
     }
 
     @Test func relayArgs() {

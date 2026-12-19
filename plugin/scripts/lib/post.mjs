@@ -25,7 +25,7 @@ import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, signalP
 import { readRunCmd } from './run-read.mjs';
 import { CLAUDE, CLAUDE_METHOD, claudeCodeEnabled, claudeCodeStatus, claudeCodeError, claudeText } from './claude.mjs';
 import { MMX, mmxBin, textChat } from './minimax.mjs';
-import { acpCommand, acpEnabled, acpStatus, isAcp } from './acp-agents.mjs';
+import { acpRoute, acpEnabled, grokAcpError, GROK_ACP_PROVIDER, isAcp } from './acp-agents.mjs';
 import { acpPrompt } from './acp.mjs';
 import { beginChanges, finishChanges, discardChanges } from './changes.mjs';
 import { challenge, CHECK_LIMIT, verifiedReceipt, rememberCheck } from './verification.mjs';
@@ -699,16 +699,30 @@ export function progressOf(note) {
     if (!r) return { state: '' };
     return relayProgress(r.lines, t.fetch_band || note.band, { fetched: !!t.fetch_band });
   }
-  if (!note.to.session) return { state: '' };
+  if (!note.to.session || t.exec_failed) return { state: '' };
   const file = t.rollout || (getThread(note.to.session) || {}).rollout || findRollout(note.to.session);
   const r = file ? readFrom(file, t.offset || 0) : null;
   if (!r) return { state: '' };
-  return { ...localProgress(r.lines, note.band), rollout: file };
+  const p = localProgress(r.lines, note.band);
+  if (OWN_CODEX.includes(t.method) && p.state === 'home') {
+    // Codex 的 task_complete 也可能带本轮终态错误。
+    const unsuccessful = r.lines.find(ev => {
+      const entry = ev?.payload;
+      return entry?.turn_id === p.turn && (entry.type === 'turn_aborted' || (entry.type === 'task_complete' && entry.error));
+    })?.payload;
+    if (unsuccessful) {
+      return { state: 'lost', turn: p.turn, error: unsuccessful.error?.message || unsuccessful.reason || 'Codex 报告本轮失败' };
+    }
+    if (typeof p.answer !== 'string' || !p.answer.trim()) return { state: '', turn: p.turn };
+  }
+  return { ...p, rollout: file };
 }
 
 // 把进展写进日志，状态变了就上报
 export async function applyProgress(note, p) {
   if (!p || !p.state) return note;
+  // 本机队列的超时记录只在收到回信时更新，等待期间保留原来的说明和时间。
+  if (note.state === 'lost' && note.via === 'queue' && p.state !== 'home') return note;
   const patch = { state: p.state };
   if (p.error) patch.error = p.error;
   if (p.state === 'refused') patch.reason = p.reason || 'offline'; // 中继站说没发出去：对方不在了（no_target），或那台连不上、不收（offline）
@@ -919,45 +933,72 @@ async function watchExec(note, d) {
   adoptChild(band, child);
   if (resume) { child.stdin.on('error', () => {}); child.stdin.end(message); }
   // 输出的处理要在任何 await 之前接上：子进程退出时没人接的输出会被 Node 直接丢掉。“进行中”这一笔排在最前面，后面的状态跟着它写
-  let buf = '', last = '', failed = '', timedOut = false, pending = move(band, { state: 'flying' }).catch(() => {});
+  let buf = '', last = '', turnError = '', streamError = '';
+  let started = false, completed = false, failed = false, timedOut = false;
+  let pending = move(band, { state: 'flying' }).catch(() => {});
   const killer = setTimeout(() => { timedOut = true; if (child.pid) killGroup(child.pid, { graceMs: 5000 }).catch(() => {}); }, Math.max(1000, t.deadline - Date.now()));
+  const parseEvent = line => {
+    let ev; try { ev = JSON.parse(line); } catch { return; }
+    if (!ev?.type) return;
+    if (ev.type === 'thread.started' && ev.thread_id) {
+      pending = pending.then(() => move(band, { state: 'delivered', to: { session: ev.thread_id } }));
+    }
+    if (ev.type === 'turn.started') started = true;
+    if (ev.type === 'item.completed' && ev.item?.type === 'agent_message') {
+      started = true;
+      const { phase, text } = ev.item;
+      if ((!phase || phase === 'final_answer') && typeof text === 'string' && text.trim()) last = text;
+    }
+    // error 可能只是重连，turn.failed 即使没带说明也表示这一轮失败。
+    if (ev.type === 'turn.completed') completed = true;
+    if (ev.type === 'turn.failed') {
+      failed = true;
+      turnError = ev.error?.message || ev.message || '';
+    }
+    if (ev.type === 'error') streamError = ev.error?.message || ev.message || streamError;
+  };
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
-    buf += chunk.toString('utf8');
+    buf += chunk;
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
-      let ev; try { ev = JSON.parse(line); } catch { continue; }
-      if (ev.type === 'thread.started' && ev.thread_id) { const id = ev.thread_id; pending = pending.then(() => move(band, { state: 'delivered', to: { session: id } })); }
-      if (ev.type === 'item.completed' && ev.item?.type === 'agent_message') last = ev.item.text || last;
-      if (ev.type === 'turn.failed' || ev.type === 'error') failed = ev.error?.message || ev.message || failed;
+      parseEvent(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
     }
   });
   let errTail = '';
   child.stderr.on('data', c => { errTail = (errTail + c.toString('utf8')).slice(-2000); });
   const code = await closed;
   clearTimeout(killer);
+  if (buf) parseEvent(buf);
   if (child.pid && groupAlive(child.pid)) await killGroup(child.pid, { graceMs: 2000 });
   await pending;
   const fresh = getNote(band);
-  if (fresh && fresh.to.session) {
-    const p = progressOf(fresh);
-    if (p.state === 'home') { await applyProgress(fresh, p); return 0; }
+  if (!fresh || (TERMINAL.has(fresh.state) && fresh.state !== 'lost')) return 0;
+  const p = progressOf(fresh);
+  const failedTurn = failed || p.state === 'lost';
+  if (!failedTurn && p.state === 'home') { await applyProgress(fresh, p); return 0; }
+  if (!failedTurn && code === 0 && !timedOut && completed && last) {
+    saveAnswer(band, last);
+    await move(band, { state: 'home' }, { answer_preview: messageHead(last, 160) });
+    return 0;
   }
-  if (code === 0 && !timedOut && last) { saveAnswer(band, last); await move(band, { state: 'home' }, { answer_preview: messageHead(last, 160) }); return 0; }
-  const why = failed || errTail.split('\n').map(x => x.trim()).filter(x => x && !/unrecognized configuration|rmcp/i.test(x)).at(-1) || `codex 退出码 ${code}`;
+  const why = turnError || p.error || streamError || errTail.split('\n').map(x => x.trim()).filter(x => x && !/unrecognized configuration|rmcp/i.test(x)).at(-1)
+    || (failedTurn ? 'Codex 报告本轮失败' : code === 0 ? '没读到最终回信' : `codex 退出码 ${code}`);
   // 这条对话正被 Codex 桌面应用占着（比如 run 做完后在应用里打开了它）：接着跑不了，但这时应用会接排队的消息，改走队列送进去，照常等回信
-  if (resume && !timedOut && /active writer/i.test(why)) {
+  if (resume && !timedOut && !started && !completed && !failedTurn && !p.turn && !TERMINAL.has(fresh.state) && /active writer/i.test(why)) {
     const q = codexQueue(bin, note.to.session, message);
     if (q.ok) {
       const { post } = await loadSettings();
       const now = Date.now();
-      await move(band, { state: 'flying', track: { method: '', pgid: 0, queue_id: q.queueId, deadline: now + post.waitTimeoutMin * 60000 } });
+      await move(band, { state: fresh.state, track: { method: '', pgid: 0, queue_id: q.queueId, deadline: now + post.waitTimeoutMin * 60000 } });
       return await followQueued(band, now + post.waitTimeoutMin * 60000);
     }
   }
   const err = timedOut ? `等了 ${fmtDur(Date.now() - note.created)} 还没完成，已经停下，没有自动重发。`
     : resume ? tr('cli.send.resumeFailed', { why: oneLine(why, 160) }) : `新对话没有正常结束：${oneLine(why, 160)}`;
-  await move(band, { state: 'lost', error: err });
+  // 记住明确的失败，随后 read / step 也不能凭对话记录把这一轮翻成已回信。
+  await move(band, { state: 'lost', error: err, ...(failedTurn ? { track: { exec_failed: true } } : {}) });
   return 0;
 }
 
@@ -994,7 +1035,12 @@ async function launchOther(o, note, d, post, args, text) {
   }
   if (isAcp(d.agent)) {
     if (!acpEnabled(raw, d.agent)) return o.notReady(note, tr('cli.acp.disabled'), 1, 'blocked');
-    if (!acpCommand(d.agent)) return o.notReady(note, tr('cli.acp.missing', { command: acpStatus(raw, d.agent).command }));
+    const { profile, error } = acpRoute(raw, d.agent);
+    if (!profile) return o.notReady(note, error);
+    if (profile.grokCachedAuth) {
+      if (note.to.loft !== LOCAL) return o.notReady(note, grokAcpError('local'), 1, 'blocked');
+      note.track.acpProvider = GROK_ACP_PROVIDER;
+    }
   }
   if (d.agent === DSH && !d.mode && DSH_MODES.includes(cfg.sandbox)) d.mode = cfg.sandbox;
   if (d.agent === DSH) d.attachMcp = cfg.attachMcp !== false;
@@ -1097,21 +1143,37 @@ async function watchAcp(note, d, signal) {
   const { raw } = await loadSettings();
   // 暂停期间可能移除了接收方。执行时重新核对，命令与参数只从内置表取。
   const enabled = acpEnabled(raw, to.agent) && !disabledAgent(raw, to.agent);
-  const profile = enabled && acpCommand(to.agent);
-  if (!profile || !d?.message?.trim()) {
-    const error = !enabled ? tr('cli.acp.disabled') : !profile ? tr('cli.acp.missing', { command: acpStatus(raw, to.agent).command }) : '缺少任务正文，没有发送。';
+  const { profile, error: routeError } = enabled ? acpRoute(raw, to.agent) : {};
+  const grok = profile?.grokCachedAuth === true;
+  const changed = profile && grok !== (track.acpProvider === GROK_ACP_PROVIDER);
+  const remote = grok && to.loft !== LOCAL;
+  if (!profile || changed || remote || !d?.message?.trim()) {
+    const error = !enabled ? tr('cli.acp.disabled') : !profile ? routeError : changed ? grokAcpError('changed')
+      : remote ? grokAcpError('local') : '缺少任务正文，没有发送。';
     await move(band, { state: 'refused', reason: enabled ? 'offline' : 'blocked', error });
     return 1;
   }
   const active = await move(band, { state: 'flying' });
   if (active?.state !== 'flying' || getNote(band)?.state !== 'flying') return 0;
   const progress = progressReporter(band);
-  let result, failure;
+  let result, failure, readyError;
   try {
     result = await acpPrompt({ ...profile, cwd: track.cwd, text: d.message, env: childAgentEnv(to.agent, band),
       timeoutMs: Math.max(1, track.deadline - Date.now()), onSpawn: child => adoptChild(band, child),
       signal, onReady: async () => {
         if (signal.aborted) return false;
+        if (grok) {
+          const { raw: current } = await loadSettings();
+          if (!acpEnabled(current, to.agent) || disabledAgent(current, to.agent)) {
+            readyError = tr('cli.acp.disabled');
+            return false;
+          }
+          const latest = acpRoute(current, to.agent);
+          if (latest.profile?.grokCachedAuth !== true || latest.profile.command !== profile.command) {
+            readyError = latest.error || grokAcpError('changed');
+            return false;
+          }
+        }
         const active = await move(band, { state: 'delivered' });
         return !signal.aborted && active?.state === 'delivered' && getNote(band)?.state === 'delivered';
       },
@@ -1120,7 +1182,7 @@ async function watchAcp(note, d, signal) {
   await progress.done();
   if (signal.aborted || getNote(band)?.state === 'stopped') return 0;
   if (!result) {
-    await move(band, { state: 'lost', progress: '', error: failure?.message || 'ACP 没有返回回答。' });
+    await move(band, { state: 'lost', progress: '', error: readyError || failure?.message || 'ACP 没有返回回答。' });
     return 1;
   }
   saveAnswer(band, result.answer);
@@ -1383,6 +1445,9 @@ export function answerOf(note) {
   }
   const m = (note.track || {}).method;
   if (OTHER_WATCH.includes(m)) return { answer: readAnswer(note.band), progress: { state: note.state } };
+  if (OWN_CODEX.includes(m) && !TERMINAL.has(note.state) && pidAlive(note.track.watcher)) {
+    return { answer: '', progress: { state: note.state } };
+  }
   const p = progressOf(note);
   if (p.state === 'home') return { answer: p.answer, progress: p };
   // 没回音了但中继站有 JSON 里的回信，也拿出来给人看
@@ -1470,7 +1535,7 @@ export async function waitCmd(args) {
     const late = note.state === 'lost' && note.via === 'queue' && note.to.session && (note.to.agent || 'codex') === 'codex' && !own;
     if (TERMINAL.has(note.state) && !(late && Date.now() - t0 <= limit)) return readCmd({ _: [band], json: !!args.json });
     const dl = (note.track && note.track.deadline) || 0;
-    if (dl && Date.now() > dl + 5000 && !pidAlive(note.track.watcher)) {
+    if (!TERMINAL.has(note.state) && dl && Date.now() > dl + 5000 && !pidAlive(note.track.watcher)) {
       await move(band, { state: 'lost', error: `等了 ${fmtDur(Date.now() - note.created)} 还没有结果，没有自动重发。` });
       continue;
     }

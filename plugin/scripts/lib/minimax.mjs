@@ -26,12 +26,17 @@ export function mmxBin() {
 export function mmxAnswer(data) {
   if (!Array.isArray(data?.content) || data.error || data.stop_reason === 'tool_use') return '';
   return data.content.filter(x => x?.type === 'text' && typeof x.text === 'string')
-    .map(x => x.text).join('\n').trim();
+    .map(x => x.text).join('').trim();
+}
+
+export function mmxTextArgs(model) {
+  const args = ['text', 'chat', '--messages-file', '-', '--output', 'json', '--non-interactive'];
+  if (model) args.push('--model', model);
+  return args;
 }
 
 export async function textChat({ bin, message, model, deadline, onStart }) {
-  const args = ['text', 'chat', '--messages-file', '-', '--output', 'json', '--non-interactive'];
-  if (model) args.push('--model', model);
+  const args = mmxTextArgs(model);
   const child = spawn(bin, args, { cwd: os.homedir(), detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
   const closed = new Promise(resolve => {
     child.once('error', () => resolve(-1));

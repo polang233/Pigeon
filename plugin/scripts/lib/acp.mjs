@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { t } from './i18n.mjs';
 import { killGroup } from './proc.mjs';
 import { detectSecrets, maskSecrets } from './secrets.mjs';
+import { GROK_ACP_MODEL, grokAcpEnv, grokAcpError } from './acp-agents.mjs';
 
 const MAX_LINE = 4 * 1024 * 1024, MAX_OUTPUT = 16 * 1024 * 1024;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -13,10 +14,26 @@ const packet = message => JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n';
 
 // 只给看护进程固定提示。对端的报错、诊断流、工具参数和思考内容都可能带密钥。
 class AcpError extends Error {
-  constructor(code) {
-    super(t('cli.acp.transport.' + code));
+  constructor(code, message = t('cli.acp.transport.' + code)) {
+    super(message);
     this.code = code;
   }
+}
+
+function grokError(kind) {
+  const code = kind.startsWith('model') ? 'capabilities' : kind === 'turnFailed' ? 'failed' : 'auth';
+  return new AcpError(code, grokAcpError(kind));
+}
+
+function checkGrokModel(session) {
+  const options = session.configOptions ?? [];
+  if (!Array.isArray(options)) throw grokError('model');
+  const models = options.filter(item => item?.category === 'model' || item?.id === 'model');
+  const speeds = options.filter(item => item?.category === 'speed' || ['fast', 'speed', 'fast_mode'].includes(item?.id));
+  const current = session.models?.currentModelId;
+  if (models.length > 1 || (models.length === 1 && models[0].currentValue !== GROK_ACP_MODEL)
+      || (current !== undefined && current !== GROK_ACP_MODEL) || (!models.length && current === undefined)
+      || speeds.some(item => ![false, 'false', 'standard', 'normal', 'off'].includes(item.currentValue))) throw grokError('model');
 }
 
 function checkInitialize({ protocolVersion, agentCapabilities: caps = {}, authMethods = [] }) {
@@ -89,7 +106,7 @@ async function stop(child, exited, cancelSession) {
   if (forced) await waitForExit();
 }
 
-async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSpawn, onReady, onUpdate }, probe) {
+async function run({ command, args = [], argv0, grokCachedAuth, cwd, env, timeoutMs, signal, text, onSpawn, onReady, onUpdate }, probe) {
   if (signal != null && !(signal instanceof AbortSignal)) throw new AcpError('start');
   if (signal?.aborted) throw new AcpError('cancelled');
   timeoutMs ??= probe ? 5000 : 600000;
@@ -99,13 +116,14 @@ async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSp
   try {
     cwd = resolve(cwd ?? process.cwd());
     if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string')) throw new AcpError('start');
-    child = spawn(command, args, { cwd, env, detached: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] });
+    child = spawn(command, args, { cwd, argv0, env: grokCachedAuth ? grokAcpEnv() : env,
+      detached: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] });
   } catch { throw new AcpError('start'); }
 
   let seq = 0, pending, failure, sessionId, lastProgress, exitTimer, closing = false;
   const chunks = [];
-  function fail(code) {
-    failure ??= new AcpError(code);
+  function fail(code, error = new AcpError(code)) {
+    failure ??= error;
     pending?.reject(failure);
   }
   function progress(value) {
@@ -132,6 +150,9 @@ async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSp
   function update(params) {
     const u = params?.update;
     if (typeof params?.sessionId !== 'string' || typeof u?.sessionUpdate !== 'string') throw new AcpError('protocol');
+    if (grokCachedAuth && params.sessionId === sessionId && u.sessionUpdate === 'config_option_update') {
+      try { checkGrokModel(u); } catch { throw grokError(pending?.method === 'session/prompt' ? 'modelChanged' : 'model'); }
+    }
     if (pending?.method !== 'session/prompt' || params.sessionId !== sessionId) return;
     switch (u.sessionUpdate) {
       case 'agent_thought_chunk': return progress(t('cli.acp.transport.thinking'));
@@ -169,11 +190,15 @@ async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSp
     if (!('id' in msg) || ('result' in msg) === ('error' in msg)) throw new AcpError('protocol');
     if (pending?.id !== id) return;
     if ('error' in msg) {
-      fail(rpcFailure(msg.error));
+      const code = rpcFailure(msg.error);
+      const grokAuthFailed = grokCachedAuth && code !== 'protocol' && (pending.method === 'authenticate' || code === 'auth');
+      const grokTurnFailed = grokCachedAuth && code === 'failed' && pending.method === 'session/prompt';
+      fail(code, grokAuthFailed ? grokError('authFailed') : grokTurnFailed ? grokError('turnFailed') : undefined);
       pending = null;
       return;
     }
     if (!object(msg.result)) throw new AcpError('protocol');
+    if (grokCachedAuth && pending.method === 'session/new') sessionId = msg.result.sessionId;
     pending.resolve(msg.result);
     pending = null;
   });
@@ -193,7 +218,7 @@ async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSp
   child.stdout?.on('end', () => { if (pending) fail('closed'); });
   child.stdout?.on('data', chunk => {
     if (failure || closing) return;
-    try { read(chunk); } catch (e) { fail(e instanceof AcpError ? e.code : 'protocol'); }
+    try { read(chunk); } catch (e) { if (e instanceof AcpError) fail(e.code, e); else fail('protocol'); }
   });
 
   try {
@@ -205,14 +230,26 @@ async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSp
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'pigeon-acp', version: '1' },
     });
     checkInitialize(init);
+    if (grokCachedAuth) {
+      const methods = init.authMethods ?? [];
+      const ids = methods.map(method => method?.id);
+      const cached = methods.find(method => method?.id === 'cached_token');
+      if (!cached || (cached.type !== undefined && cached.type !== 'agent')
+          || new Set(ids).size !== ids.length || ids.some(id => id !== 'cached_token' && id !== 'grok.com'))
+        throw grokError('authMethod');
+      const auth = await request('authenticate', { methodId: 'cached_token', _meta: { headless: true } });
+      if (auth.success === false || auth.authenticated === false) throw grokError('authFailed');
+    }
     if (probe) return { protocolVersion: 1 };
 
     progress(t('cli.acp.transport.opening'));
-    ({ sessionId } = await request('session/new', { cwd, mcpServers: [] }));
+    const session = await request('session/new', { cwd, mcpServers: [] });
+    ({ sessionId } = session);
     if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 1024
         || /[\x00-\x1f\x7f]/.test(sessionId) || detectSecrets(sessionId).length) {
       throw new AcpError('protocol');
     }
+    if (grokCachedAuth) checkGrokModel(session);
     progress(t('cli.acp.transport.waiting'));
     if (failure) throw failure;
     // 完成握手之后再由看护进程核对派活状态。停止时不把正文写进管道。
@@ -239,11 +276,11 @@ async function run({ command, args = [], cwd, env, timeoutMs, signal, text, onSp
 }
 
 // 探测只握手，不登录、不开对话、不发任务。CLI 本身能做什么仍取决于其运行环境。
-export async function probeAcp({ command, args, cwd, env, timeoutMs, signal }) {
-  return run({ command, args, cwd, env, timeoutMs, signal }, true);
+export async function probeAcp({ command, args, argv0, grokCachedAuth, cwd, env, timeoutMs, signal }) {
+  return run({ command, args, argv0, grokCachedAuth, cwd, env, timeoutMs, signal }, true);
 }
 
-export async function acpPrompt({ command, args, cwd, text, env, timeoutMs, signal, onSpawn, onReady, onUpdate }) {
+export async function acpPrompt({ command, args, argv0, grokCachedAuth, cwd, text, env, timeoutMs, signal, onSpawn, onReady, onUpdate }) {
   if (typeof text !== 'string' || !text.trim()) throw new AcpError('text');
-  return run({ command, args, cwd, text, env, timeoutMs, signal, onSpawn, onReady, onUpdate }, false);
+  return run({ command, args, argv0, grokCachedAuth, cwd, text, env, timeoutMs, signal, onSpawn, onReady, onUpdate }, false);
 }

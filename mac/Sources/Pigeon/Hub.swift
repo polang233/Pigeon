@@ -238,6 +238,9 @@ final class Hub: @unchecked Sendable {
 
     func handle(_ req: HTTPRequest, on conn: HTTPConnection, keepAlive: Bool) {
         let path = req.path
+        if path == AdvisorAPI.path {
+            return handleAdvice(req, conn: conn, keepAlive: keepAlive)
+        }
         func forbidden(_ reason: String) {
             if path == AntigravityQuota.path {
                 return respondStatus(conn, 403, AntigravityQuota.Failure.invalid.body, keepAlive: false)
@@ -278,6 +281,8 @@ final class Hub: @unchecked Sendable {
             }
         case (_, "/api/detect"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("POST", ImageRoute.path):
+            handleImageRoute(req, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/settings"):
             respondJSON(conn, Settings.load(), keepAlive: keepAlive)
         case ("PUT", "/api/settings"):

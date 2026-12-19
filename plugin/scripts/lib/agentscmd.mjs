@@ -1,13 +1,16 @@
 // pigeon agents …（添加、移除 agent）和 pigeon changes …（Pigeon 改过的文件：列出来、看对比、还原）。
 // 应用的 /api/agents*、/api/changes* 调的也是这里，都带 --json。
+import { GROK_ACP_PLACE } from './acp-agents.mjs';
 import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore } from './connect.mjs';
 import { listChanges, showChange, restoreChange, lineDiff, hunks } from './ledger.mjs';
 import { CATALOG, familyOf, canonId, isCustomId } from './catalog.mjs';
-import { patchSettings, readSettingsFile, leadsFromSettings } from './common.mjs';
+import { parseArgs, patchSettings, readSettingsFile, leadsFromSettings } from './common.mjs';
 import { storageSnapshot, transportOf, fmtSize } from './storage.mjs';
 import { mcpItems, legacyBackups } from './reset.mjs';
 import { changesDir } from './ledger.mjs';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { claudeCodeError } from './claude.mjs';
 import { t } from './i18n.mjs';
 
@@ -118,7 +121,11 @@ export async function agentsCmd(args) {
     }
     case 'add': {
       if (!id) { console.error(t('cli.agents.usage.add')); return 64; }
-      const r = await add(id, { places: csv(args.places), name: args.name, send: args.send, read: args.read, by: by() });
+      const r = await add(id, { places: csv(args.places), name: args.name, send: args.send, read: args.read, by: by(), preview: args.preview });
+      if (r.code === 'invalid_preview') {
+        out(args, r, () => r.error);
+        return 64;
+      }
       return out(args, r, () => (r.ok ? [t('cli.agents.add.done', { name: r.agent }), ...r.results.map(x => (x.ok ? `✓ ${x.file}${x.changed ? t('cli.agents.logged', { id: x.change }) : t('cli.agents.add.already')}` : `✗ ${t('cli.agents.fileError', { file: x.file, error: x.error })}`)), ...(r.manual || []).map(m => m.id === 'cli' ? t('cli.claude.enabled') : t('cli.agents.add.manual', { label: m.label }))].join('\n') : t('cli.agents.add.failed', { error: r.error })));
     }
     case 'remove': {
@@ -142,8 +149,10 @@ export async function agentsCmd(args) {
         const r = await probe(cid, 'cli');
         return out(args, { ...r, agent: cid }, () => r.ok ? t('cli.claude.ok') : r.error);
       }
-      if (cid === 'opencode' || csv(args.places).includes('acp') || args.place === 'acp') {
-        const r = await probe(cid, 'acp');
+      const grok = csv(args.places).includes(GROK_ACP_PLACE) || args.place === GROK_ACP_PLACE;
+      if (grok && cid !== 'cursor') return out(args, {ok:false, error:t('cli.agents.err.place')}, () => t('cli.agents.err.place'));
+      if (grok || cid === 'opencode' || csv(args.places).includes('acp') || args.place === 'acp') {
+        const r = await probe(cid, grok ? GROK_ACP_PLACE : 'acp');
         return out(args, { ...r, agent: cid }, () => r.ok ? t('cli.acp.ok') : r.error);
       }
       const r = await probe(cid || id), seen = readSeen()[cid] || null;
@@ -196,4 +205,9 @@ export async function changesCmd(args) {
     default:
       console.error(t('cli.changes.usage')); return 64;
   }
+}
+
+// 应用的预览和携带预览的写入直接走这里，跳过 CLI 启动时可能改客户端配置的旧目录迁移。
+if (path.basename(process.argv[1] || '') === 'agentscmd.mjs' && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await agentsCmd(parseArgs(process.argv.slice(2)));
 }

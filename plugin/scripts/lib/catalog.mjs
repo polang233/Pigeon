@@ -13,7 +13,7 @@
 // clientNames：MCP 握手时 clientInfo.name 里出现这些字就认成这一家（配置里没写 --client 时才用得上）。
 import os from 'node:os';
 import path from 'node:path';
-import { acpPlace } from './acp-agents.mjs';
+import { acpPlace, grokAcpPlace } from './acp-agents.mjs';
 
 export const CATALOG = [
   {
@@ -64,14 +64,15 @@ export const CATALOG = [
     ],
   },
   {
-    id: 'cursor', name: 'Cursor', short: 'Cursor', color: '#c3c7d1', letter: 'Cu',
-    blurb: 'Cursor 经 MCP 派活。另可启用 Cursor Agent 命令行，通过 ACP 在本机接活。',
+    id: 'cursor', name: 'Cursor / Grok Build', short: 'Cursor', color: '#c3c7d1', letter: 'Cu',
+    blurb: 'Cursor 和 Grok Build 可经 MCP 派活。手动选择本机 ACP 接活入口后，也可接收单轮任务。',
     receive: 'acp', clientNames: ['cursor'],
-    detect: { apps: ['Cursor.app'], bins: ['cursor', 'cursor-agent'], dirs: ['~/.cursor'] },
+    detect: { apps: ['Grok Build.app', 'Cursor.app', 'Grok Build Nightly.app', 'Cursor Nightly.app'], bins: ['cursor'], dirs: ['~/.cursor'] },
     places: [
-      { id: 'config', label: 'Cursor（编辑器和 cursor-agent 命令行共用）', kind: 'json', surface: 'both',
-        file: '~/.cursor/mcp.json', container: ['mcpServers'], restart: '在 Cursor 里新开一个对话' },
+      { id: 'config', label: 'Cursor / Grok Build 正式版 MCP', kind: 'json', surface: 'both',
+        file: '~/.cursor/mcp.json', container: ['mcpServers'], restart: '在 Cursor 或 Grok Build 里新开一个对话' },
       acpPlace('cursor'),
+      grokAcpPlace(),
     ],
   },
   {

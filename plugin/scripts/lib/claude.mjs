@@ -61,7 +61,7 @@ export function claudeCommand() {
 
 // 登录检查和接活都只让 CLI 自己取登录状态。白名单隔离发件身份、密钥、模型覆盖和脚本加载选项。
 // 不收集 stderr，stdout 仅在内存中解析一次，不把账号、会话号或错误明细写进记录。
-async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGroup }) {
+async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGroup, maxBytes }) {
   let cwd;
   try {
     if (signal?.aborted || !Number.isFinite(deadline) || deadline <= Date.now()) return { error: 'timeout' };
@@ -78,13 +78,13 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
       child.once('error', () => resolve(-1));
       child.once('close', resolve);
     });
-    const limit = message === undefined ? 32 * 1024 : 4 * 1024 * 1024;
+    const limit = maxBytes ?? (message === undefined ? 32 * 1024 : 4 * 1024 * 1024);
     let size = 0, error = '', stopping;
     const chunks = [];
     const stop = why => {
       if (error) return;
       error = why;
-      if (child.pid) stopping = killGroup(child.pid, { graceMs: 500 });
+      if (child.pid) stopping ??= killGroup(child.pid, { graceMs: 500 });
     };
     const abort = () => stop('failed');
     const timer = setTimeout(() => stop('timeout'), Math.max(1, deadline - Date.now()));
@@ -96,13 +96,15 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
     });
     child.stdout?.on('error', abort);
     child.stdin?.on('error', abort);
+    if (cleanupGroup) child.once('exit', () => {
+      if (!stopping && child.pid) stopping = killGroup(child.pid, { graceMs: 500 });
+    });
     onStart?.(child);
     child.stdin?.end(message);
     const code = await closed;
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);
     if (stopping) await stopping;
-    else if (cleanupGroup && child.pid) await killGroup(child.pid, { graceMs: 500 });
     if (error) return { error };
     if (login) return { code };
     return { code, data: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) };
@@ -110,6 +112,11 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
   finally {
     if (cwd) { try { fs.rmSync(cwd, { recursive: true, force: true }); } catch {} }
   }
+}
+
+// 顾问的登录探测和文本请求统一用白名单环境、空目录和独立进程组。
+export function advisorCLI(bin, args, options) {
+  return invoke(bin, args, { ...options, cleanupGroup: true, maxBytes: 64 * 1024 });
 }
 
 function authStatus(bin, options) {
@@ -149,13 +156,31 @@ export async function claudeText(raw, { message, deadline, signal, onStart, read
   if (!(await ready())) return { refused: true, error: t('cli.claude.disabled') };
   const r = await invoke(cmd.bin, PRINT, { message, deadline, signal, onStart });
   if (r.error) return { error: t('cli.claude.' + r.error) };
-  const d = r.data;
-  if (r.code !== 0 || d?.type !== 'result' || d.subtype !== 'success' || d.is_error !== false ||
+  const answer = claudeAnswer(r);
+  return answer ? { answer } : { error: t('cli.claude.failed') };
+}
+
+function claudeAnswer({ code, data: d }) {
+  if (code !== 0 || d?.type !== 'result' || d.subtype !== 'success' || d.is_error !== false ||
       d.error || (d.errors != null && (!Array.isArray(d.errors) || d.errors.length)) ||
       (d.stop_reason != null && d.stop_reason !== 'end_turn') || (d.num_turns != null && d.num_turns !== 1) ||
       (d.permission_denials != null && (!Array.isArray(d.permission_denials) || d.permission_denials.length)) ||
-      typeof d.result !== 'string' || !d.result.trim()) return { error: t('cli.claude.failed') };
-  return { answer: d.result };
+      typeof d.result !== 'string' || !d.result.trim()) return '';
+  return d.result;
+}
+
+export async function claudeAdvice({ message, deadline, signal, ready }) {
+  const cmd = claudeCommand();
+  const stamp = cmd && cliInstallation(cmd.bin);
+  if (!stamp) return { code: 'unavailable' };
+  const status = await authStatus(cmd.bin, { deadline, signal, cleanupGroup: true });
+  if (Date.now() >= deadline) return { code: 'timeout' };
+  if (!loggedIn(status) || cliInstallation(cmd.bin) !== stamp) return { code: 'unavailable' };
+  if (!ready()) return { code: 'disabled' };
+  const args = [...PRINT, '--mcp-config', '{"mcpServers":{}}', '--settings', '{"disableAllHooks":true}', '--max-turns', '1'];
+  const r = await advisorCLI(cmd.bin, args, { message, deadline, signal });
+  const answer = claudeAnswer(r);
+  return answer ? { answer } : { code: r.error === 'timeout' ? 'timeout' : 'failed' };
 }
 
 // Mac 主窗口确认后专用。只用退出码通信，0 也不算成功（旧脚本没有这个入口）。
@@ -167,7 +192,7 @@ function canLogin() {
 }
 
 // 自动更新可能改掉 CLI 链接或替换文件。登录和复查都只用刚才确认过的那一份。
-function installation(bin) {
+export function cliInstallation(bin) {
   try {
     const { dev, ino, ctimeNs } = fs.statSync(bin, { bigint: true });
     return [dev, ino, ctimeNs].join(':');
@@ -181,21 +206,21 @@ async function loginFromMac(signal) {
   if (['PIGEON_CLAUDE_BIN', 'PIGEON_BIN_DIRS', 'PIGEON_SETTINGS_FILE'].some(k => k in process.env)) return EXIT.unavailable;
   if (!canLogin()) return EXIT.disabled;
   const cmd = claudeCommand();
-  const version = cmd && installation(cmd.bin);
+  const version = cmd && cliInstallation(cmd.bin);
   if (!version) return EXIT.unavailable;
   const options = { signal, deadline: Date.now() + 180_000, cleanupGroup: true };
   const before = await authStatus(cmd.bin, options);
   if (before.error === 'timeout') return EXIT.timeout;
   if (signal.aborted) return EXIT.failed;
   if (!canLogin()) return EXIT.disabled;
-  if (installation(cmd.bin) !== version) return EXIT.unavailable;
+  if (cliInstallation(cmd.bin) !== version) return EXIT.unavailable;
   if (loggedIn(before)) return EXIT.ok;
   // 官方 CLI 未登录时可退出 1。解析失败、异常退出或不明确的状态都不触发登录。
   if (![0, 1].includes(before.code) || before.data?.loggedIn !== false || before.data.error) return EXIT.unavailable;
   const login = await invoke(cmd.bin, LOGIN, options);
   if (login.error === 'timeout') return EXIT.timeout;
   if (signal.aborted || login.code !== 0) return EXIT.failed;
-  if (installation(cmd.bin) !== version) return EXIT.unavailable;
+  if (cliInstallation(cmd.bin) !== version) return EXIT.unavailable;
   const after = await authStatus(cmd.bin, options);
   if (after.error === 'timeout') return EXIT.timeout;
   if (!canLogin()) return EXIT.disabled;

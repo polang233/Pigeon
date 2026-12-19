@@ -265,7 +265,7 @@ extension Hub {
 
     /// 命令行 `--json` 的最后一行 JSON → 回应。没有 JSON 时用退出码和错误输出说明。
     static func interpretSend(_ r: Runner.Result) -> (Int, Data) {
-        if r.timedOut { return (200, jsonData(["ok": false, "error": tr("send.err.gaveUp")])) }
+        if r.timedOut { return (200, jsonData(["ok": false, "uncertain": true, "error": tr("send.err.gaveUp")])) }
         let lines = r.stdoutText.split(whereSeparator: \.isNewline).reversed()
         for line in lines {
             guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
@@ -277,7 +277,7 @@ extension Hub {
             return (200, jsonData(out))
         }
         let err = r.stderrText.split(whereSeparator: \.isNewline).last.map { String($0.prefix(200)) } ?? ""
-        return (200, jsonData(["ok": false, "error": err.isEmpty ? tr("send.err.exit", ["code": "\(r.status)"]) : err]))
+        return (200, jsonData(["ok": false, "uncertain": true, "error": err.isEmpty ? tr("send.err.exit", ["code": "\(r.status)"]) : err]))
     }
 
     static func agentLabel(_ agent: String) -> String {
@@ -483,7 +483,7 @@ extension Hub {
 
     /// 命令行最后一行是 JSON：退出码 0 原样回 200；用法错误 400；别的失败 409，正文里有 error
     static func interpretRelay(_ r: Runner.Result) -> (Int, Data) {
-        if r.timedOut { return (504, jsonData(["ok": false, "error": tr("send.err.gaveUp")])) }
+        if r.timedOut { return (504, jsonData(["ok": false, "uncertain": true, "error": tr("send.err.gaveUp")])) }
         let last = r.stdoutText.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
         if let d = last.data(using: .utf8), (try? JSONSerialization.jsonObject(with: d)) is [String: Any] {
             return (r.status == 0 ? 200 : r.status == 64 ? 400 : 409, d)

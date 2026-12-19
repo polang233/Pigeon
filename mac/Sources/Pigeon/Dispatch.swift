@@ -115,9 +115,14 @@ enum Dispatch {
         }
     }
 
-    /// 关键词按空格、顿号、逗号分开
+    /// 双引号保留完整短语，避免将 generate an image 拆成三个独立触发词。
     static func keywords(_ kw: String) -> [String] {
-        kw.components(separatedBy: CharacterSet(charactersIn: " \t\n、，,；;")).map { $0.lowercased() }.filter { !$0.isEmpty }
+        let sep = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "、，,；;"))
+        let chunks = kw.lowercased().components(separatedBy: "\"")
+        return chunks.enumerated().flatMap { i, chunk -> [String] in
+            if i % 2 == 1 && i < chunks.count - 1 { return [chunk.trimmingCharacters(in: .whitespacesAndNewlines)] }
+            return chunk.components(separatedBy: sep)
+        }.filter { !$0.isEmpty }
     }
 
     static func matches(_ text: String, _ kw: String) -> Bool {
