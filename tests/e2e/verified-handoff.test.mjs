@@ -376,7 +376,10 @@ test('常驻频道：预览不写盘、过期拒绝、Claude 提示命中与撤�
   const bin = path.join(home,'bin');
   fs.mkdirSync(bin);
   fs.symlinkSync(process.execPath,path.join(bin,'node'));
-  const base = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR:home, PATH:bin+':/usr/bin:/bin',
+  // 空白 Mac 上没有 Codex。给原生检测和插件相同的假接收端，防止借用宿主机的实际安装或缓存。
+  const codex = path.join(bin,'codex');
+  fs.writeFileSync(codex,'#!/bin/sh\ncase "$1" in exec|resume) touch "$HOME/unwanted-turn" ;; esac\nexit 1\n',{mode:0o700});
+  const base = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR:home, PATH:bin+':/usr/bin:/bin', PIGEON_CODEX_BIN:codex,
     PIGEON_NO_WAKE:'1', MAGPIE_PORT:'1', PIGEON_BIN_DIRS:bin, PIGEON_APPS_DIRS:bin, PIGEON_APPLICATIONS_DIR:bin,
     PIGEON_SYSTEM_LANGS:'zh-Hans',
     ...(app ? {} : {PIGEON_PLUGIN_ROOT:path.join(root,'plugin'),PIGEON_WEB_ROOT:path.join(root,'web')}) };
@@ -421,6 +424,7 @@ test('常驻频道：预览不写盘、过期拒绝、Claude 提示命中与撤�
     }
     assert.equal(hook('阅读当前文档'),'');
     assert.equal((await api('/api/notes')).notes.length,0);
+    assert.equal(fs.existsSync(path.join(home,'unwanted-turn')),false,'提示命中和预览均不执行模型任务');
     const undo=await api(entry,'POST',preview);
     assert.equal(undo.operation,'remove');
     await api(entry,'POST',{action:'remove',token:undo.token});

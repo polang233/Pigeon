@@ -143,7 +143,8 @@ enum DataReset {
 
     /// storage.dataDir 或 PIGEON_HOME 指向默认目录（新的、旧的）以外的地方时返回它
     static var customDataDir: URL? {
-        let d = Paths.dataDir.standardizedFileURL
+        // dataDir 已规范化。再让 Foundation 改写 /private 前缀会把默认目录重复列为自定义目录。
+        let d = Paths.dataDir
         guard !samePath(d, pigeonDir), !samePath(d, legacyPigeonDir) else { return nil }
         return d
     }

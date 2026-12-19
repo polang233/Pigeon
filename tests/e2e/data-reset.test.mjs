@@ -83,12 +83,22 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     assert.equal(inv.testHome, true);
     const by = Object.fromEntries(inv.items.map(i => [i.id, i]));
     for (const id of ['data', 'settings', 'mcp-codex', 'codex-hooks', 'changes']) assert.equal(by[id].exists, true, id);
+    assert.equal(by['data-custom'], undefined, '默认目录不因 /private 路径别名重复计入清理项');
     assert.equal(by.changes.count, 2, '开 MCP、开事件回调各记了一笔');
     assert.match(by.data.detail, /派活记录 2 份/);
     assert.equal(by.login.action, 'manual', '测试环境不动登录项');
     assert.equal(by.images.action, 'keep');
     assert.ok(by['claude-plugin'].commands.length === 2);
-    for (const it of inv.items) for (const p of it.paths) if (it.action !== 'manual' && it.action !== 'keep') assert.ok(p.startsWith(H) || p.startsWith('/private' + H), `${it.id} 的路径不在 HOME 里：${p}`);
+    // 清单里可能含尚未建立的子目录。核实每个可删除项的父目录确实在同一临时 HOME 内。
+    const insideHome = p => {
+      if (!path.isAbsolute(p)) return false;
+      let parent = path.dirname(p);
+      while (!fs.existsSync(parent) && parent !== '/') parent = path.dirname(parent);
+      const relative = path.relative(fs.realpathSync(H), fs.realpathSync(parent));
+      return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('../');
+    };
+    for (const it of inv.items) for (const p of it.paths)
+      if (!['manual','keep'].includes(it.action)) assert.ok(insideHome(p), `${it.id} 的路径不在 HOME 里：${p}`);
 
     // 没带确认的请求不做
     assert.equal((await app.call('POST', '/api/data/reset', {})).status, 400);

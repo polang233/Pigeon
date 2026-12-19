@@ -45,8 +45,9 @@ async function fixture(t) {
   } });
   const rpc = async (method, params = {}) => (await handle({ jsonrpc: '2.0', id: 1, method, params })).result;
   const tool = async (name, args = {}) => (await rpc('tools/call', { name, arguments: args })).content[0].text;
+  // Node 24.24 的子进程可直接继承系统环境。显式传入当前替身，不能让它回到外层的 HOME。
   const hook = (prompt, ...args) => execFileSync(process.execPath, [path.join(SCRIPTS, 'prompt-hint.mjs'), ...args],
-    { input: JSON.stringify({ prompt }), encoding: 'utf8' });
+    { env: process.env, input: JSON.stringify({ prompt }), encoding: 'utf8' });
   return { rpc, tool, hook, save, settings, calls, root };
 }
 
@@ -221,7 +222,7 @@ test('交接：经 stdio 探测握手和只读查询，不派活或记录握手'
   ];
   const output = await new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [path.join(SCRIPTS, 'mcp.mjs'), '--probe', '--client', 'codex', '--place', 'config'],
-      { cwd: root, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+      { cwd: root, env: process.env, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout));
     child.stdin.end(requests.map((r, id) => JSON.stringify({ id, jsonrpc: '2.0', ...r })).join('\n') + '\n');
   });
   const responses = output.trim().split('\n').map(JSON.parse).sort((a, b) => a.id - b.id);

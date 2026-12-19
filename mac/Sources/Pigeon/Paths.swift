@@ -759,11 +759,16 @@ enum Paths {
         return StorageDirCheck(ok: true, empty: false, resolved: resolved)
     }
 
+    /// 与 Node 的 path.resolve 一致，只整理路径成分。standardizedFileURL 会把 /private/tmp 改成 /tmp，
+    /// 导致写进 MCP 配置的命令与本机入口不一致。不要为了匹配命令而信任任意符号链接。
+    static func explicitHome(_ value: String) -> URL {
+        let path = URL(fileURLWithPath: (value as NSString).expandingTildeInPath, isDirectory: true).path
+        return URL(fileURLWithPath: normalizePath(path), isDirectory: true)
+    }
+
     /// 入口脚本目录（pigeon-mcp、codex-hook.sh、dsh-mcp.patch.yml）与全局搬家标记固定留在默认入口目录（~/.config/pigeon 或 $XDG_CONFIG_HOME/pigeon；设了 PIGEON_HOME 时走 PIGEON_HOME），不随 storage.dataDir 搬走。
     static var entryDir: URL {
-        if let custom = envValue("PIGEON_HOME") {
-            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
-        }
+        if let custom = envValue("PIGEON_HOME") { return explicitHome(custom) }
         return activeDefaultDir
     }
 
@@ -784,9 +789,7 @@ enum Paths {
     /// 默认 ~/.config/pigeon（设了 XDG_CONFIG_HOME 用 $XDG_CONFIG_HOME/pigeon）：任务记录、设备和对话的缓存、run 记录。优先 PIGEON_HOME 环境变量，其次经过校验的 storage.dataDir，最后默认目录。
     /// 若配置在未挂载的外接盘，原样返回该路径（不悄悄退回默认目录，避免数据分裂）。
     static var dataDir: URL {
-        if let custom = envValue("PIGEON_HOME") {
-            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
-        }
+        if let custom = envValue("PIGEON_HOME") { return explicitHome(custom) }
         return resolveConfiguredDataDir(settings: Settings.object(), home: home)
     }
     /// 临时文件目录：设置里经过校验的 storage.tmpDir，没设时在数据目录下的 tmp/

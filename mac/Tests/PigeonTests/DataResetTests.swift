@@ -3,6 +3,15 @@ import Testing
 @testable import Pigeon
 
 extension HubHTTPTests {
+    @Test func entryPathPreservesSystemAliases() {
+        for prefix in ["/tmp", "/private/tmp", "/var", "/private/var"] {
+            let base = "\(prefix)/pigeon-test"
+            let p = Paths.explicitHome("\(base)/./work/../data/")
+            #expect(p.path == "\(base)/data")
+            #expect(p.appendingPathComponent("pigeon-mcp").path == "\(base)/data/pigeon-mcp")
+        }
+    }
+
     private func writeResetConfig(_ file: URL, _ text: String) throws {
         try #require(file.path.hasPrefix(TestEnv.root.path + "/") && !DataReset.realHome)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
