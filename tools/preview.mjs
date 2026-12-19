@@ -165,7 +165,7 @@ function bundle() {
     if (key in imports) return key;
     imports[key] = null;
     let js = offlineJS(file, images);
-    const statement = /^import ([^'"\n]+) from '(\.\.?\/[\w./-]+\.js)';$/gm;
+    const statement = /^import (\{[\w$,\s]+\}|[\w* ]+) from '(\.\.?\/[\w./-]+\.js)';$/gm;
     const dynamic = 'import(`../skins/${name}.js`)';
     let rest = js.replace(statement, '');
     if (file === 'src/views/stage.js') {

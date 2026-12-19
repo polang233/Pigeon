@@ -244,5 +244,5 @@ test('预览与全新安装不探测真实服务，示例开关与手动查询�
     assert.equal(st.AGY_QUOTA.state, 'ready');
     assert.deepEqual(st.AGY_QUOTA.groups.map(g => g.id), ['gemini', '3p']);
   }
-  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0, fetch.mock.calls.map(c => c.arguments[0] + ' ' + c.error?.stack).join('\n'));
 });

@@ -70,7 +70,7 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 | Codex (app and CLI) | add it, uses Pigeon MCP | this Mac, and other computers connected in Codex |
 | DeepSeek Harness | nothing to set up: Pigeon attaches Pigeon MCP when it starts it | this Mac, optionally read-only |
 | Antigravity | add it, uses Pigeon MCP | this Mac |
-| Cursor, Gemini CLI | Pigeon MCP | One local turn with ACP enabled |
+| Cursor / Grok Build, Gemini CLI | Pigeon MCP | One local turn with ACP enabled |
 | GitHub Copilot | Pigeon MCP in VS Code | One local turn with ACP enabled in GitHub Copilot CLI |
 | OpenCode | No | One local turn with ACP enabled |
 | MiniMax CLI | No | One text request on this Mac, without project tools or follow-up |
@@ -79,6 +79,12 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 [Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. ACP sessions cannot be resumed. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
 
 Messages to another computer travel over Codex's own remote connection, so the other machine only needs to be connected in Codex. It doesn't need Pigeon, and you don't set up SSH. The cost: you create a relay session in Codex on this Mac, and forwarding messages uses model quota. Setup is covered in the [guide](docs/GUIDE.md#跨电脑设置中继站) (Chinese).
+
+## Ask Pigeon (0.9.1 preview)
+
+In **Channels → Pigeon**, ask Claude Code to delegate image requests to Codex. Check connections, preview the rule and confirm it. Test keyword matching locally before spending any quota. A real round trip checks delivery and retrieval. Open the returned image separately to verify generation.
+
+Local checks are the default. Optional text advice requires confirmation of each message and its status flags. The advisor cannot apply settings. See the [setup assistant](docs/GUIDE.md#pigeon-配置助手), [Grok Build](docs/GROK-BUILD.md) and [cloud Mac tests](docs/CLOUD-MACOS.md) in Chinese.
 
 ## Follow a task from brief to review
 

@@ -3,6 +3,7 @@ import { html, raw } from '../html.js';
 import { t } from '../i18n.js';
 import { brand, icon } from '../icons.js';
 import { AG } from '../core/labels.js';
+import { GROK_ACP_PLACE, acpEnabled, acpSetupPlace } from '../core/names.js';
 import { checkRoute } from '../core/setup.js';
 import { toWire } from '../backend/adapt.js';
 import { whenZh } from '../core/time.js';
@@ -23,11 +24,13 @@ export function setupChoices(st, lead = true) {
   const quick = [], selected = !lead && st.SETUP ? checkRoute(st).lead : '';
   for (const f of st.AGS?.list || []) {
     const c = (st.CONN?.[st.home] || []).find(x => x.a === f.a);
+    const acp = acpSetupPlace(f);
     if (c && !c.on) continue;
     if (!lead && f.a === 'claude' && f.claudeCode?.available && !f.claudeCode.enabled && selected !== f.a) {
       quick.push({ a: f.a, id: f.id, place: 'cli' });
-    } else if (!lead && f.acp?.available && !f.acp.enabled && f.a !== st.ui?.conn?.checkLead) {
-      quick.push({ a: f.a, id: f.id, place: 'acp' });
+    } else if (!lead && acp && f.a !== st.ui?.conn?.checkLead
+        && !(acp === GROK_ACP_PLACE ? f.grokAcp?.enabled : acpEnabled(f))) {
+      quick.push({ a: f.a, id: f.id, place: acp });
     } else if (lead && (f.added || f.detected) && !c?.how?.includes('mcp')) {
       const place = f.places.find(p => p.id === 'config' && p.kind !== 'manual' && !p.st?.error &&
         (!p.st?.present || (p.st.ours && p.st.identity && p.st.old && !p.st.disabled)));
@@ -43,12 +46,13 @@ export function setupLinks(st, lead = true) {
 }
 
 export function receiverRow(st, r, state) {
+  const grok = r.agent === 'cursor' && st.AGS?.list.find(f => f.a === 'cursor')?.grokAcp?.enabled;
   const pair = html`<div class="check-pair">
     <span class="access-end"><small class="mut">${t('stage.leader')}</small>${r.lead ? select(r.leads, r.key, 'check-lead', t('check.lead'), r.place) : html`<span class="mut">${t('check.noLead')}</span>`}</span>
     <span class="mut" aria-hidden="true">→</span>
     <span class="access-end"><small class="mut">${t('access.receiver')}</small>${r.agent ? select(r.receivers, r.agent, 'check-agent', t('check.receiver')) : html`<span class="mut">${t('check.noAgent')}</span>`}</span>
   </div>`;
-  return { body: html`${pair}${r.agent === 'claude' ? html`<small class="mut">${t('agents.claude.scope')}</small>` : ''}${state === 'ok' ? '' : html`<small class="mut">${t(state === 'login' ? 'check.login' : 'check.add')}</small>
+  return { body: html`${pair}${r.agent === 'claude' || grok ? html`<small class="mut">${t(grok ? 'agents.acp.scope' : 'agents.claude.scope')}</small>` : ''}${state === 'ok' ? '' : html`<small class="mut">${t(state === 'login' ? 'check.login' : 'check.add')}</small>
     <div class="check-links">${setupLinks(st, false)}</div>`}`, act: addForCheck('receiver') };
 }
 

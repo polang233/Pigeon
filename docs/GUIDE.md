@@ -172,6 +172,25 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 
 复制进项目的生图、Claude Code 里装着的插件不会被动（Pigeon 自己留的那份产出在数据目录里，会一起清掉）；插件要卸的话，在 Claude Code 里用 `/plugin`，或者跑 `claude plugin uninstall pigeon@pigeon` 和 `claude plugin marketplace remove pigeon`。
 
+## Pigeon 配置助手
+
+0.9.1 测试版在「频道」顶部固定了 Pigeon。即使还没接入项目，也能先问它能做什么。默认由本机识别话题，给出检查结果和可执行的按钮。输入框不会执行命令。
+
+**让 Claude 规划，把生图交给 Codex**
+
+1. 在「频道 → Pigeon」点生图示例，或输入“让 Claude 遇到生图任务时交给 Codex”。先看 Node、Claude Code 插件、指挥身份、Codex 接收和规则命中情况。插件已安装但尚未回报时，打开新的 Claude Code 会话再检查。
+2. 按提示补缺项。改指挥、添加 MCP、启用 ACP 或保存生图规则前，都可以查看将做的改动并取消。已有分派规则优先，遇到冲突去「分派规则」核对。助手只撤销自己添加且未经你改动的那条规则。
+3. 先试算分派。英文短语可以加半角双引号，如 `"generate an image"`，这样单独出现 `generate` 不会触发这条规则。再用面板里的首单提示在实际的 Claude Code 里验证。试算不派活，握手只验证入口，口令回信只证明交接通了。要确认出图，还要在支持图像工具的 Codex 里真正完成一张图并打开产物。模型额度、工具权限和用户放行仍然有效。
+4. 例如“给这篇文章画一张 16:9 的横幅，保留左侧空白放标题。请交给 Codex，返回文件路径并复核尺寸”。实际派单会消耗所选服务的额度。频道可查看交接、回信和文件变化。
+
+**想听另一个模型的建议**
+
+可在输入框下选择已经启用并登录的 Claude Code（默认模型）或 MiniMax（可填模型 ID）。先启用顾问，再逐次确认要发送的问题和状态项。模型只提供文字建议，不能操作设置。切页不会撤回已经交给服务商的请求。不要在问题里写凭据或私密信息。Pigeon 只记最近 12 个话题选项，重新打开后不会恢复你写的原话和模型回复。可随时关掉顾问。
+
+**在干净的 Mac 里验证**
+
+点 Grok Build 示例可复制[云端 Mac 验证说明](CLOUD-MACOS.md)，打开桌面应用后自行选择环境和模型。先核对任务要测的提交和计费，再发送。应用内的 MCP、ACP、自备模型和云端桌面有不同的适用范围，见 [Grok Build 接入](GROK-BUILD.md)。
+
 ## 接入 Claude Code
 
 **把任务交给 Claude Code**。在“接入”添加 Claude Code 时勾选“通过 Claude Code 命令行接活”。如果之前已经装了插件，展开该行单独启用 CLI 即可。Pigeon 优先找本机独立 CLI，也能识别部分 macOS 桌面版附带的可执行文件。桌面版的内部位置可能随版本变化。没找到时按[官方安装说明](https://code.claude.com/docs/en/setup)安装独立 CLI。

@@ -152,6 +152,15 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 
 `codex.timeoutMin`：`pigeon run` 的超时（分钟）。0 或没写时按任务类型：写代码（`code`）、审查（`review`）30 分钟，生图（`image`）和其他（`general`）10 分钟（`plugin/scripts/lib/common.mjs` 的 `TIMEOUT_BY_KIND`）；写了正数就所有类型都用它。0.5.0 之前默认是所有类型 10 分钟，存过自定义值的照旧。
 
+## Pigeon 配置助手（0.9.1 测试）
+
+常驻频道的内部标识为 `assistant:pigeon`，不接受外部收件，不把助手问答写入任务列表。默认按本机状态显示操作。两个专用接口都只接受同源 JSON POST，限制字段和请求大小。助手不提供任意命令、路径或配置补丁入口。
+
+- `/api/assistant/images` 接受 `{ "action": "preview" }`，返回 `operation`、`keywords` 和基于变更前后设置的 `token`。确认时发送 `action`（`add` 或 `remove`）和该 `token`。设置发生变化时返回 409，必须重新预览。只在末尾追加本机 Claude 插件指挥交给本机 Codex 的 `pigeon-image` 规则，或移除完整匹配的原规则。其他规则优先，用户编辑过的规则不会被移除。
+- `/api/assistant/advice` 需开启 `advisor.enabled`。只收单条 `message`、`agent`、`lang`、受限的 `facts` 以及 MiniMax 的可选 `model`。检查接收能力、登录与暂停状态，拒绝疑似凭据。并发只允许一次请求。结果中的 `text` 一律作为纯文本，`intent` 只用于选择本机已有面板。模型输出不能确认或执行动作。
+- 预览接入复用 `/api/agents/plan`。页面将返回的 `preview` 随 `/api/agents/add` 提交，配置文件或登记状态变化时放弃写入。独立选项 `grok-acp` 属于 `cursor`，不写 MCP 配置，保存为 `added.places` 的 `acp` 和 `added.acpProvider` 的 `grok-build`。
+- 发送或重发遇到网络中断、HTTP 408、5xx、明确的 `uncertain` 或缺少有效回执时，前端保留未确认状态。频道按收件人区分，任务卡按原任务号区分。核对按钮只解锁重发，不主动补单。这一保护仅对当前窗口有效，不能代替服务端幂等。
+
 ## 包装层上报的 Codex 事件（`pigeon run`）
 
 包装层（`pigeon run`）把 Codex 的执行过程也发到 `POST /ev`，`hook_event_name` 固定为 `PigeonRun`。任务 id 前缀是 `pg-`：
@@ -872,7 +881,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | 请求 | 命令行 | 说明 |
 |---|---|---|
 | `GET /api/agents` | `pigeon agents list --json` | `{ wrapper, wrapperOk, lead, leads, agents: [...], custom: [...], other, unknownSeen }`。`agents` 每家：描述里的字段（`id`、`name`、`short`、`color`、`letter`、`blurb`、`receive`、`places`）加 `detected`、`detectedBy`、`added`（设置里的 `agents.<id>.added`）、`prefs`（`{ send, read }`）、`seen`（`mcp-seen.json` 里它那一条）、`status`（每个位置：`{ kind, file, fileExists, present, ours, identity, old, error? }`，`old` 是没有 `--place` 的旧写法）。`custom` 是“别的客户端”里自己起名的，带 `snippets` |
-| `POST /api/agents/plan` | `pigeon agents plan <id> [--places a,b] [--name 名字] --json` | 不写，只算：`{ ok, agent, name, files: [{ place, label, file, kind, before, after, exists, already, same, restart }], manual: [{ id, label, how, commands, json?, toml?, command? }] }`。`agent` 是 `other` 时按 `name` 起 `x-<名字>`，`files` 为空 |
+| `POST /api/agents/plan` | `pigeon agents plan <id> [--places a,b] [--name 名字] --json` | 不写，只算：`{ ok, agent, name, preview, files: [{ place, label, file, kind, before, after, exists, already, same, restart }], manual: [{ id, label, how, commands, json?, toml?, command? }] }`。`agent` 是 `other` 时按 `name` 起 `x-<名字>`，`files` 为空 |
 | `POST /api/agents/add` | `pigeon agents add <id> [--places] [--send] [--read] [--name] --json` | 配置 MCP 时由应用准备入口脚本，再逐个位置只加那一项、记台账。只选 ACP 时不写 MCP 配置或脚本，最后在设置里记 `agents.<id>.added = { at, places, by }`、`agents.<id>.mcp`。回 `{ ok, agent, results: [{ place, file, ok, changed, change, error? }], manual }`，广播 `{"type":"agents"}` |
 | `POST /api/agents/remove` | `pigeon agents remove <id> [--places] --json` | 只去掉 Pigeon 加的那一项（加的时候是 Pigeon 新建的容器、文件也一并去掉，原来是空白文件就写回那几个空白），指定位置时保留其他已添加的位置，全部移除才将 `added` 置 `null` |
 | `POST /api/agents/test` | `pigeon agents test <id> --json` | 经入口脚本自己当一回 MCP 客户端握手：`{ ok, server, tools, who, seen, error? }`。“试一下”自己的握手不记进 `mcp-seen.json` |

@@ -22,7 +22,7 @@ import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
 import { outputsKeep, KEEP_CHOICES } from '../core/outputs.js';
-import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents } from './agents.js';
+import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents, grokStatus } from './agents.js';
 
 export { fmtTokens };
 
@@ -208,7 +208,7 @@ function transportLines(a) {
   const f = famOf(a);
   if (f?.acp) return {
     out: a === 'opencode' ? t('agents.acp.only') : mcpPresent(f) ? t('conn.how.other.out', { wrapper }) : t('agents.acp.noSend'),
-    inn: `${f.acp.command} · ${t('agents.acp.scope')}`,
+    inn: `${f.grokAcp?.enabled || f.grokAcp?.available === true ? 'Grok Build ACP' : f.acp.command} · ${t('agents.acp.scope')}`,
   };
   if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t(f?.claudeCode ? 'conn.how.claude.in' : 'agents.claude.unsupported') };
   if (a === 'codex') return { out: t('conn.how.codex.out', { wrapper }), inn: t('conn.how.codex.in') };
@@ -461,7 +461,8 @@ function agentCardHTML(a) {
   else if (codex === 'missing') info.push(t('access.noCli'));
   else if (noNode) info.push(t('access.noNode'));
   else if (!missingPlugin && canRecv) info.push(t(f?.acp ? 'agents.acp.once' : 'conn.card.canReceive'));
-  if (home && f?.acp && !canRecv) info.push(t(f.acp.available ? 'agents.acp.disabled' : 'agents.acp.missing', { command: f.acp.command }));
+  if (home && f?.acp && !canRecv) info.push(f.grokAcp?.enabled || (!f.acp.available && f.grokAcp?.detected)
+    ? grokStatus(f) : t(f.acp.available ? 'agents.acp.disabled' : 'agents.acp.missing', { command: f.acp.command }));
   if (home && problem) info.push(t('access.repair'));
   else if (home && f?.custom && !f.seen) info.push(t('access.waiting'));
   else if (home && mcpPresent(f)) info.push('MCP', t(f.seen ? 'access.seen' : 'access.waiting'));

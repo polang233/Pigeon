@@ -37,7 +37,7 @@
 import { SETTINGS0, isAcp } from './core/labels.js';
 import { by, keyOf, agOf, levelsOf, midLevel, leadsOf, isYou, validLead, validLeads } from './core/names.js';
 import { routeOf, takes } from './core/route.js';
-import { taskChan, seqNow } from './core/channels.js';
+import { taskChan, seqNow, recipientId } from './core/channels.js';
 import { landingView } from './core/setup.js';
 import { createDemo } from './backend/demo.js';
 import { fmtTime } from './i18n.js';
@@ -58,10 +58,10 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       view: 'stage',
       open: { ...(saved.open || {}) },
       stage: { page: 0, sel: { t: 'overview' }, flow: {}, insp: saved.stageInsp !== false, width: saved.stageWidth || 0 },
-      tasks: { open: data.DEMO.openTask, filter: 'all' },
+      tasks: { open: data.DEMO.openTask, filter: 'all', retries: new Map() },
       // 频道：id 选中的频道（空串是还没选，'all' 是全部任务），focus 要滚到并亮一下的那件任务，
       // picks 每个频道输入框里 @ 了谁，mode task 派活 / note 留言，drafts 每个频道输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
-      chan: { id: '', focus: '', focusKind: '', picks: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
+      chan: { id: '', focus: '', focusKind: '', picks: {}, requirePick: {}, unchecked: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
       // setupFold：还差几步时检查清单默认展开，用户点了收起（只记这一次打开）；checking：正在重新检查
       conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false, setupFold: false, checking: false, checkLead: '', checkAgent: '',
@@ -215,7 +215,26 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     },
     // 交给谁也按频道各记一份（和草稿一样）：没发出的那几个换频道再回来还在
     picksOf(id = ui.chan.id) { return ui.chan.picks[id] || []; },
-    setPicks(list, id = ui.chan.id) { if (list.length) ui.chan.picks[id] = [...list]; else delete ui.chan.picks[id]; emit('ui.chan.picks'); },
+    // 收件人行可以删，未确认的发件状态仍属于原频道、原会话。重新选中也要先核对。
+    setPicks(list, id = ui.chan.id) {
+      const c = ui.chan;
+      if (list.length) {
+        for (const m of list) if (m.uncertain) (c.unchecked[id] ??= new Set()).add(recipientId(m));
+        c.picks[id] = list.map(m => c.unchecked[id]?.has(recipientId(m)) ? { ...m, uncertain:true } : m);
+      } else {
+        if (c.picks[id]?.length && c.drafts[id]?.trim()) c.requirePick[id] = true;
+        delete c.picks[id];
+      }
+      emit('ui.chan.picks');
+    },
+    confirmRecipient(index, id = ui.chan.id) {
+      const next = pages.picksOf(id).slice(), item = next[index];
+      if (!item?.uncertain) return;
+      ui.chan.unchecked[id]?.delete(recipientId(item));
+      if (!ui.chan.unchecked[id]?.size) delete ui.chan.unchecked[id];
+      next[index] = { ...item, uncertain:false };
+      pages.setPicks(next, id);
+    },
     chanPick(m, id = ui.chan.id) { const xs = pages.picksOf(id); if (!xs.some(x => x.k === m.k && x.session === m.session)) pages.setPicks([...xs, m], id); ui.chan.mode = 'task'; emit('ui.chan.picks'); },
     chanUnpick(i, id = ui.chan.id) { pages.setPicks(pages.picksOf(id).filter((_, j) => j !== i), id); },
     chanMode(mode) { ui.chan.mode = mode; emit('ui.chan.picks'); },
@@ -223,7 +242,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     chanDraft(v, id = ui.chan.id) { if (v) ui.chan.drafts[id] = v; else delete ui.chan.drafts[id]; },
     draftOf(id = ui.chan.id) { return ui.chan.drafts[id] || ''; },
     // 发完清草稿：要通知输入框跟着清（打字不发话题，这个发）
-    clearDraft(id = ui.chan.id) { delete ui.chan.drafts[id]; emit('ui.chan.draft'); },
+    clearDraft(id = ui.chan.id) { delete ui.chan.drafts[id]; delete ui.chan.requirePick[id]; emit('ui.chan.draft'); },
     chanSeen(id, n) { if ((ui.chan.seen[id] || 0) !== n) { ui.chan.seen[id] = n; emit('ui.chan.seen'); } },
     togglePeople() { ui.chan.people = !ui.chan.people; emit('ui.chan'); },
     // 把一个对话拉进频道（0.3a 只记在这个页面里，刷新就没了）

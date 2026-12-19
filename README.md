@@ -70,7 +70,7 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 | Codex（应用和命令行） | 添加，接 Pigeon MCP | 本机，以及 Codex 里连好的别的电脑 |
 | DeepSeek Harness | 不用设置：Pigeon 起它时自带 Pigeon MCP | 本机，可以只读跑 |
 | Antigravity | 添加，接 Pigeon MCP | 本机 |
-| Cursor、Gemini CLI | 接 Pigeon MCP | 启用 ACP 后，本机单轮 |
+| Cursor / Grok Build、Gemini CLI | 接 Pigeon MCP | 启用 ACP 后，本机单轮 |
 | GitHub Copilot | VS Code 接 Pigeon MCP | GitHub Copilot CLI 启用 ACP 后，本机单轮 |
 | OpenCode | 不支持 | 启用 ACP 后，本机单轮 |
 | MiniMax CLI | 不支持 | 本机单次文本，不能读写项目或续聊 |
@@ -79,6 +79,12 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 [通过 ACP 接活](docs/GUIDE.md#通过-acp-接活)和通过 MCP 往外派活分别开启。ACP 不能续聊，命令行保留已有项目权限。Windsurf、Cline、Claude 桌面应用可配置 MCP 往外派活。各家版本和登录状态不同，尚未逐一真机验证。
 
 往别的电脑发，走的是 Codex 自己的远程连接：那台电脑在 Codex 里连好就行，不用装 Pigeon，也不用配 SSH。代价是要在本机 Codex 里建一条“中继站”对话，每次转发跑一轮模型；设置方法见[使用说明](docs/GUIDE.md#跨电脑设置中继站)。
+
+## 直接问 Pigeon（0.9.1 测试版）
+
+在 **频道 → Pigeon** 输入「让 Claude Code 遇到生图时交给 Codex」。先核对插件、指挥和登录状态，预览规则后再确认。可以试算关键词，不消耗模型额度。正式验证会让指挥发送任务并取回回信，真实生图还要检查收到的图片。
+
+默认在本机检查。开启可选的纯文本顾问后，每次先展示要发送的一条问题和状态摘要，再由你决定是否发送。顾问不能执行设置变更。详见[配置助手](docs/GUIDE.md#pigeon-配置助手)、[Grok Build 接入](docs/GROK-BUILD.md)和[云端 Mac 验证](docs/CLOUD-MACOS.md)。
 
 ## 在频道里核对一次交接
 

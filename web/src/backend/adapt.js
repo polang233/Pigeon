@@ -8,7 +8,7 @@ import { LANG_SETTING, t } from '../i18n.js';
 import { AG, ST, ACT, TH, registerAgent, isAcp, ACP_COMMANDS } from '../core/labels.js';
 import { mdPreview, briefTitle } from '../core/md.js';
 import { taskRows } from '../core/timeline.js';
-import { cleanName, canReceiveAgent } from '../core/names.js';
+import { cleanName, canReceiveAgent, GROK_ACP_PLACE, GROK_ACP_PROVIDER, isAcpPlace } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
 
@@ -303,6 +303,13 @@ export function agentsFromWire(v) {
     const a = fromWire(String(x.id || '')), places = (Array.isArray(x.places) ? x.places : []).map(p => ({ ...obj(p), st: obj(obj(x.status)[p.id]) }));
     registerAgent(a, { name: x.name, short: x.short, color: x.color, letter: x.letter });
     const acp = x.receive === 'acp' && isAcp(x.id) && !x.custom;
+    const grokPlace = acp && x.id === 'cursor' ? places.find(p => p.id === GROK_ACP_PLACE && p.kind === 'manual') : null;
+    const grokEnabled = !!grokPlace && x.added?.acpProvider === GROK_ACP_PROVIDER && x.acp?.enabled === true
+      && Array.isArray(x.added?.places) && x.added.places.includes('acp');
+    const grokSetupSupported = typeof grokPlace?.st.available === 'boolean';
+    const grokAvailable = grokEnabled ? x.acp?.provider === GROK_ACP_PROVIDER && x.acp?.available === true
+      : grokSetupSupported ? grokPlace.st.available && x.acp?.available !== true : null;
+    const grokError = grokEnabled && typeof x.acp?.error === 'string' ? x.acp.error : grokPlace?.st.error;
     const claude = x.id === 'claude' && x.receive === 'claude-code' && !x.custom;
     const cli = x.claudeCode;
     const enabled = claude && Array.isArray(x.added?.places) && x.added.places.includes('cli') && cli?.enabled === true;
@@ -310,7 +317,12 @@ export function agentsFromWire(v) {
       ...(claude ? { claudeCode: { enabled, available: cli?.available === true,
         login: enabled && ['ok', 'loggedOut'].includes(cli.login) ? cli.login : 'unknown',
         source: ['cli', 'desktop'].includes(cli?.source) ? cli.source : '' } } : {}),
-      ...(acp ? { acp: { enabled: x.acp?.enabled === true, available: x.acp?.available === true, command: String(x.acp?.command || ACP_COMMANDS[a]) } } : {}),
+      ...(acp ? { acp: { enabled: x.acp?.enabled === true, available: x.acp?.available === true,
+        command: String(x.acp?.command || ACP_COMMANDS[a]),
+        ...(x.acp?.provider === GROK_ACP_PROVIDER ? { provider: GROK_ACP_PROVIDER } : {}),
+        ...(typeof x.acp?.error === 'string' ? { error: x.acp.error } : {}) } } : {}),
+      ...(grokPlace ? { grokAcp: { enabled: grokEnabled, available: grokAvailable, setupSupported: grokSetupSupported,
+        detected: grokEnabled || grokPlace.st.detected === true, error: typeof grokError === 'string' ? grokError : '' } } : {}),
       detected: !!x.detected, detectedBy: Array.isArray(x.detectedBy) ? x.detectedBy.map(String) : [], added: x.added && typeof x.added === 'object' ? x.added : null,
       prefs: { send: ['ask', 'yes', 'no'].includes(obj(x.prefs).send) ? x.prefs.send : 'ask', read: obj(x.prefs).read === 'masked' ? 'masked' : 'off' },
       login: ['ok', 'expired', 'loggedOut'].includes(x.login) ? x.login : 'unknown',
@@ -319,7 +331,7 @@ export function agentsFromWire(v) {
   return { list: o.agents.map(fam), custom: (Array.isArray(o.custom) ? o.custom : []).map(fam), other: obj(o.other), wrapper: String(o.wrapper || ''), unknownSeen: o.unknownSeen || null };
 }
 // 有同名项不代表能用。入口、身份和位置由插件核验，真实握手另看 seen。
-export const mcpPresent = f => !!f && f.places.some(({ id, st }) => id !== 'acp' && (f.id !== 'claude' || id === 'desktop') && (st?.configured ?? (!!st?.present && !st.disabled && !st.error && !st.old && st.ours !== false)));
+export const mcpPresent = f => !!f && f.places.some(({ id, st }) => !isAcpPlace(id) && (f.id !== 'claude' || id === 'desktop') && (st?.configured ?? (!!st?.present && !st.disabled && !st.error && !st.old && st.ours !== false)));
 
 // 两种模式共用。没有可用的 ACP 时仍保留已核验的 MCP 身份，反过来也一样。
 export function acpConn(f, on) {
@@ -395,7 +407,9 @@ function sessionOf(s, dev) {
 export function sendResult(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return 'unknown';
   const o = r;
+  if (o.uncertain === true) return 'unknown';
   if (o.ok === false || o.state === 'refused') return ['offline', 'no_target'].includes(o.reason) ? o.reason : 'failed';
+  if (typeof o.band !== 'string' || !o.band.trim()) return 'unknown';
   if (o.state === 'asking') return 'asking';
   if (o.paused) return 'paused';
   return ['flying', 'delivered', 'home'].includes(o.state) ? 'flying' : 'sent';
@@ -557,12 +571,12 @@ export function mapLive(raw, now = Date.now()) {
     const ak = `${agent}@${dev}:${place}`;
     if (!seenAll.has(ak)) {
       seenAll.add(ak);
-      const isOnline = !!(sender && place !== 'acp' && DEV[dev] && DEV[dev].online !== false && (CONN[dev] || []).some(c => c.a === agent && c.on && c.out !== 'nope'));
+      const isOnline = !!(sender && !isAcpPlace(place) && DEV[dev] && DEV[dev].online !== false && (CONN[dev] || []).some(c => c.a === agent && c.on && c.out !== 'nope'));
       ALL_LEADS.push({ agent, dev, ...(place ? { place } : {}), online: isOnline });
     }
     const k = `${agent}@${dev}`;
     // 没接 MCP 的接收端不能因为旧的指挥设置变成默认收件人。
-    if (isAcp(agent) && (place === 'acp' || !CONN[dev]?.some(c => c.a === agent && c.on && c.out !== 'nope'))) continue;
+    if (isAcp(agent) && (isAcpPlace(place) || !CONN[dev]?.some(c => c.a === agent && c.on && c.out !== 'nope'))) continue;
     if (sender && !seenL.has(k) && AG[agent] && DEV[dev] && (CONN[dev] || []).some(c => c.a === agent)) {
       seenL.add(k); leads.push({ agent, dev });
     }

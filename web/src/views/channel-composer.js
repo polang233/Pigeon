@@ -4,10 +4,10 @@ import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { TH, isAcp } from '../core/labels.js';
 import { shortDev } from '../core/names.js';
-import { channelOrder, mentionsOf, targetsOf } from '../core/channels.js';
+import { channelOrder, mentionsOf, targetsOf, recipientId } from '../core/channels.js';
 import { g } from './parts.js';
 
-export const recipientId = m => JSON.stringify([m.k, m.session || '']);
+export { recipientId };
 
 // 首次改默认指挥的参数时把它固定到草稿中，换目标时丢弃原目标的临时参数。
 export function editRecipient(st, c, picks, i, action, value) {

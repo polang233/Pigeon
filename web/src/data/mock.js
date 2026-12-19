@@ -236,6 +236,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
       { id:'t-brief-review', parent_id:'t-brief', time:'10:42', from:'s-brief', to:'s-brief-review', kind:t('common.assign'), title:t('sample.flow.review'), body:t('sample.flow.request'), state:'home', dur:'0:24', reply:t('sample.flow.result') },
       { id:'t-brief-visual', parent_id:'t-brief', time:'10:42', from:'s-brief', to:'s-visual', kind:t('common.assign'), title:t('sample.flow.visual'), state:'flying', dur:'0:45', doing:t('sample.flow.visualDoing') },
       { id:'t-brief', time:'10:41', from:'s1', to:'s-brief', kind:t('common.assign'), title:t('sample.flow.brief'), state:'delivered', dur:'1:20', doing:t('sample.flow.collect') });
+    RULES[0].must = true;
     all.leads = [{ agent: 'claude', dev: home }, { agent: 'codex', dev: home }];
     all.settings = { palette: 'classic', theme: 'light', lang: 'zh-Hans' };
   }

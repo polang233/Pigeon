@@ -27,6 +27,15 @@ export function canRetry(task) {
   if (to?.agent === 'claude' && (to.dev !== st.home || cross(st, task) || !takes(st, keyOf(to)))) return false;
   return ['lost', 'stopped', 'failed'].includes(task.state) || (task.state === 'refused' && ['timeout', 'offline'].includes(task.reason));
 }
+// 频道和全部任务共享同一份重发状态；核对只解锁，不会触发请求。
+export function retryBtn(task, cls = 'btn') {
+  if (!canRetry(task)) return '';
+  const pending = ui.tasks.retries.get(task.id);
+  if (pending === 'unknown') return html`<span class="co-uncertain" role="status">${t('chan.order.unknown')}
+    <button class="${cls}" type="button" data-action="confirm-retry" data-id="${task.id}" data-tip="${t('chan.order.checkFirst')}">${t('chan.order.checked')}</button></span>`;
+  if (pending) return html`<button class="${cls}" type="button" disabled>${t('compose.sending')}</button>`;
+  return html`<button class="${cls}" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>`;
+}
 // 能停下的：排队、进行中、已送达
 export const canStop = t => STOPPABLE.includes(t.state);
 // 停止按钮：点一下先变成“确认停止”（几秒内再点才停），免得误点。armed 是等确认的那件
@@ -233,7 +242,7 @@ function drawerHTML(task) {
     ${lastStepsHTML(task)}
     ${(o => (o ? html`<h4>${t('outputs.title')}</h4>${o}` : ''))(outputsHTML(task))}
     ${whyHTML(task)}${ctxHTML(task)}
-    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
+    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${retryBtn(task)}${b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
 }
 
@@ -273,6 +282,7 @@ export function initTasks(s) {
       const text = fullOf(d.id)?.answer || tById(st, d.id)?.reply;
       if (text) copyResult(`${d.id}\n${text}`, 'tasks.review.copied');
     },
+    'confirm-retry': ({ d }) => store.confirmRetry?.(d.id),
     'retry-task': ({ d }) => canRetry(tById(st, d.id)) && after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
     // 停下：第一下只是“确认停止”，几秒内再点一下才真停
     'stop-task': ({ d }) => {

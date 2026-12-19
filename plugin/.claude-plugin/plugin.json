@@ -1,6 +1,6 @@
 {
   "name": "pigeon",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "让 Claude Code 组织任务，把必要的背景和验收要求交给擅长的 Agent。经 Pigeon 委派编码、配图或复核，追踪进度并取回结果。",
   "author": { "name": "polang233" },
   "license": "MIT",

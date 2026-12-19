@@ -461,3 +461,52 @@ test('连接检查：还差几步时先到接入页；重新检查读新的；�
   await new Promise(ok => setTimeout(ok, 900));
   assert.deepEqual(setupIds(st), ['codex', 'verify']);
 });
+
+test('回执中断或服务端未确认，保留目标并阻止自动重投，明确拒绝仍可改正后发送', async () => {
+  const r = BASE(), { s } = await boot(r);
+  const target = { k:'codex@local', agent:'codex', dev:'local', fresh:true };
+  for (const response of [() => { throw Error('断网'); }, [503, {error:'服务中断'}], [200, {}],
+    [200, { ok: false, uncertain: true, error: '回执超时' }], [200, { ok:true }]]) {
+    r['/api/send'] = response;
+    const {results} = await s.chanSend({targets:[target], text:'验收', chan:{paths:[]}});
+    assert.equal(results[0].result, 'unknown');
+  }
+  r['/api/send'] = [409, {ok:false, state:'refused', reason:'blocked'}];
+  assert.equal((await s.chanSend({targets:[target], text:'验收', chan:{paths:[]}})).results[0].result,'failed');
+});
+
+for (const [id, path, ok] of [['b-1', '/api/send', { ok: true, band: 'b-next', state: 'flying' }],
+                              ['pg-run001', '/api/runs/pg-run001/resend', { ok: true, id: 'pg-another' }]]) {
+  test(`任务卡 ${id}：双击、断网或返回不完整时不重复派单，需主动核对后重试`, async () => {
+    const routes = BASE();
+    routes['/api/notes'].notes[0].state = 'lost';
+    routes['/api/runs'] = { runs: [{ id: 'pg-run001', title: '检查', kind: 'code', status: 'failed', started: NOW - 5000, updated: NOW, retryable: true }] };
+    const req = later();
+    routes[path] = () => req.p;
+    const { s, st, sent } = await boot(routes);
+    const n = () => sent.filter(x => x.path === path).length;
+    const first = s.retryTask(id);
+    const double = s.retryTask(id);
+    req.done([503, { error: '连接中断' }]);
+    assert.equal((await first).result, 'unknown');
+    assert.equal(await double, null);
+    assert.equal(n(), 1);
+    assert.equal(st.ui.tasks.retries.get(id), 'unknown');
+    s.confirmRetry('b-other');
+    assert.equal((await s.retryTask(id)).result, 'unknown');
+    assert.equal(n(), 1);
+    for (const resp of [null, {}, [408, { error: '超时' }], () => { throw new Error('断线'); }]) {
+      s.confirmRetry(id);
+      routes[path] = resp;
+      assert.equal((await s.retryTask(id)).result, 'unknown');
+      assert.equal(st.ui.tasks.retries.get(id), 'unknown');
+    }
+    s.confirmRetry(id);
+    routes[path] = [400, { ok: false, error: '缺原文' }];
+    await assert.rejects(s.retryTask(id), /缺原文/);
+    assert.equal(st.ui.tasks.retries.has(id), false);
+    routes[path] = ok;
+    assert.equal((await s.retryTask(id)).result, 'flying');
+    assert.equal(n(), 7);
+  });
+}

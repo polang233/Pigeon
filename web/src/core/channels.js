@@ -360,11 +360,13 @@ export function mentionAt(text, caret) {
 }
 
 // 发出去交给谁：选了 @ 的就是那几个；一个都没选就交给指挥（多个指挥时交给本频道最近派过活的，没有就第一个；没有 agent 指挥时返回空，要 @ 一个）
+export const recipientId = m => JSON.stringify([m.k, m.session || '']);
 export function targetsOf(st, ch, picks) {
   if (picks.length) {
     const renew = m => singleTurn(st, m) && (!m.fresh || m.session);
     return picks.some(renew) ? picks.map(m => renew(m) ? asNew(m) : m) : picks;
   }
+  if (st.ui?.chan?.requirePick?.[ch.id] || st.ui?.chan?.unchecked?.[ch.id]?.size) return [];
   const s = ch.lead && ch.lead !== 'you' ? by(st, ch.lead) : null;
   // 只接了 MCP 的指挥能派活，但不能默认把频道消息交给它。
   const lead = s || ch.leadAgent;

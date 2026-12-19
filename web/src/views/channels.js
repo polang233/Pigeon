@@ -16,12 +16,16 @@ import { AG, LIVE, isAcp } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, leadsOf, canTake } from '../core/names.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, channelOrder, singleTurn, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
-import { whyChip, whyHTML, ctxHTML, canRetry, stopBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull, taskResultHTML } from './tasks.js';
+import { whyChip, whyHTML, ctxHTML, retryBtn, stopBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull, taskResultHTML } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
 import { mountTimeline, timelineShell } from './timeline.js';
 import { registerAll } from '../actions.js';
 import { recipientId, recipientsHTML, editRecipient } from './channel-composer.js';
 import { toast, after } from './toast.js';
+import { ASSISTANT } from '../core/assistant.js';
+import { mountAssistant } from './assistant.js';
+
+let unAssistant = null;
 
 let store, st, ui, root = null, unTasks = null, CH = [], cur = null;
 const opened = new Set(); // 消息流里展开了详情的任务
@@ -168,7 +172,7 @@ const live = () => st.mode === 'live';
 
 const chans = () => (CH = channelsOf(st, ui.chan.extra));
 // 没选过频道时进有活在路上的那个
-const current = () => ui.chan.id === 'all' ? null : CH.find(c => c.id === ui.chan.id) || CH.find(c => c.live) || CH.find(c => c.tasks.length) || CH[0] || null;
+const current = () => ui.chan.id === 'all' || ui.chan.id === ASSISTANT ? null : CH.find(c => c.id === ui.chan.id) || CH.find(c => c.live) || CH.find(c => c.tasks.length) || CH[0] || null;
 const notesOf = c => (c && st.NOTES[c.id]) || [];
 const unreadOf = c => Math.max(0, replyCount(streamOf(st, c, [])) - (ui.chan.seen[c.id] ?? 0));
 
@@ -204,11 +208,14 @@ function chlistHTML() {
       ${status ? html`<i class="chrun" data-tip="${status}"></i>` : ''}
       ${c.waiting ? html`<i class="flag wait" data-tip="${waiting}">${fmtNum(c.waiting)}</i>` : n && !on ? html`<i class="chun num">${fmtNum(n)}</i>` : ''}</button>`;
   };
-  const all = html`<button type="button" class="chi all" data-action="chan" data-id="all" aria-label="${t('chan.allTasks.count', { n: st.T.length })}" ${!c0 ? raw('aria-current="page"') : ''} data-tip="${t('chan.allTasks.count', { n: st.T.length })}"><span class="chic">${icon('tasks')}</span><span class="chn">${t('tasks.title')}</span><span class="num mut">${fmtNum(st.T.length)}</span></button>`;
+  const all = html`<button type="button" class="chi all" data-action="chan" data-id="all" aria-label="${t('chan.allTasks.count', { n: st.T.length })}" ${!c0 && ui.chan.id !== ASSISTANT ? raw('aria-current="page"') : ''} data-tip="${t('chan.allTasks.count', { n: st.T.length })}"><span class="chic">${icon('tasks')}</span><span class="chn">${t('tasks.title')}</span><span class="num mut">${fmtNum(st.T.length)}</span></button>`;
   const idleCount = t('chan.idleProjects.count', { n: idle.length });
   const idleLabel = fill(idleCount, { labelStart: html`<span class="lbl">`, labelEnd: html`</span>` });
   const idleTip = t('chan.idleProjects.count', { labelStart: '', labelEnd: '', n: idle.length });
   return html`<aside class="chlist" data-part="chlist" aria-label="${t('nav.tasks')}"><div class="chlist-h" data-drag><b>${t('nav.tasks')}</b><span class="sp"></span>${live() ? '' : html`<button class="ghost icon-btn" type="button" data-action="chan-new" aria-label="${t('chan.list.create')}" data-tip="${t('chan.list.create')}">${icon('plus')}</button>`}</div>
+    <button class="chi pa-pin" type="button" data-action="chan" data-id="${ASSISTANT}" aria-label="${t('assistant.title')}"
+      ${ui.chan.id === ASSISTANT ? raw('aria-current="page"') : ''} data-tip="${t('assistant.title')}">
+      <span class="chface">${brand('you')}</span><span class="chn">Pigeon</span>${icon('gear')}</button>
     <div class="chis">${busy.map(item)}${idle.length ? html`<details class="chidle" id="ch-idle" ${idle.some(c => c0 && c0.id === c.id) ? raw('open') : ''}><summary aria-label="${idleTip}" data-tip="${idleTip}">${idleLabel}</summary>${idle.map(item)}</details>` : ''}</div>
     ${all}</aside>`;
 }
@@ -374,7 +381,7 @@ function taskMsg(m) {
     ${task.body && asking ? html`<div class="mtext">${secretBody(st, task.body)}</div>${secretNote(st, task.body)}` : ''}${cutHTML(q)}
     ${trackHTML(task, x)}${outputsHTML(task)}
     <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
-      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${stopBtn(task, 'act')}${canRetry(task) ? html`<button class="act pri" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}</footer>
+      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${stopBtn(task, 'act')}${retryBtn(task, 'act pri')}</footer>
     ${more ? messageDetails(task,!R) : ''}
     ${R ? replyBlock(task, R, F?.answer || task.reply, false) : ''}
   </article>`;
@@ -520,6 +527,16 @@ function draw(changed) {
   if (!c || cur !== c.id) { ui.chan.people = false; menu.open = false; }
   mpart(root, 'chlist', chlistHTML());
   const main = $('#chmain', root);
+  if (ui.chan.id === ASSISTANT) {
+    if (!unAssistant) {
+      stopTimeline();
+      if (unTasks) { unTasks(); unTasks=null; }
+      cur=null; nowPin=false;
+      unAssistant=mountAssistant(main,store);
+    }
+    return;
+  }
+  if (unAssistant) { unAssistant(); unAssistant=null; main.className='chmain'; main.innerHTML=''; }
   if (!c) { // 全部任务
     if (!unTasks) { stopTimeline(); main.className = 'chmain all'; main.innerHTML = ''; unTasks = mountTasks(main); cur = null; nowPin = false; }
     return;
@@ -672,6 +689,7 @@ function choose(i) {
   ta.focus();
 }
 function onKeydown(e) {
+  if (ui.chan.id===ASSISTANT) return;
   if (e.isComposing || composing) return;
   if (e.key === 'Escape' && ui.chan.people) {
     e.preventDefault(); e.stopPropagation(); setPeople(false, true); return;
@@ -765,7 +783,7 @@ function send() {
   const got = r => {
     if (!r || r.empty) return;
     const rs = r.results || [], { bad, unsure, picks, clear } = afterSend(picked.length ? targets : [], targets, rs);
-    if (clear) done(); else store.setPicks(picks, cid);
+    if (clear) done(); else store.setPicks(!picked.length && bad.length ? bad : picks, cid);
     const ok = targets.filter((x, i) => rs[i] && !bad.includes(x) && !unsure.includes(x) && rs[i].result !== 'skip'), asking = rs.filter(x => x.result === 'asking').length;
     const sent = ok.length ? t(asking ? 'chan.send.confirmCross' : 'chan.send.sent', { names: ok.map(toName).join(t('common.listSep')), n: asking }) : '';
     const why = x => {
@@ -792,6 +810,8 @@ function send() {
 }
 
 export function mountChannels(main) {
+  // 新设备没有项目时，先展示可直接检查接入的 Pigeon 频道。
+  if (!ui.chan.id && !channelsOf(st, ui.chan.extra).some(c=>c.tasks.length || c.members.length)) ui.chan.id=ASSISTANT;
   root = main; cur = null; menu = { open: false, list: [], i: 0, at: -1 };
   ui.chan.people = false;
   patch(main, html`<div class="chan ch-init" id="chan">
@@ -809,7 +829,7 @@ export function mountChannels(main) {
   void shell.offsetWidth;
   shell.classList.remove('ch-init');
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'settings.secrets', 'FULL', 'TRAIL', 'OUTS'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'ui.tasks', 'settings.secrets', 'FULL', 'TRAIL', 'OUTS'], draw);
   clearInterval(poll);
   poll = setInterval(() => { if (root && !document.hidden) wantTrails(current(), true); }, POLL);
   // 草稿被清掉了（发完）：输入框跟着清。输入法正在组合时不动
@@ -829,6 +849,7 @@ export function mountChannels(main) {
   return () => {
     cancelAnimationFrame(focusFrame);
     sidebar.stop(); sidebar = null;
+    if (unAssistant) { unAssistant(); unAssistant=null; }
     off(); offDraft(); clearInterval(poll); poll = null; composing = false;
     main.removeEventListener('input', onInput); main.removeEventListener('keydown', onKeydown);
     main.removeEventListener('compositionstart', onCompose); main.removeEventListener('compositionend', onCompose);
@@ -875,10 +896,7 @@ export function initChannels(s) {
     'chan-checked': ({ d }) => {
       const c=current();
       if (!c || locked()) return;
-      const picks=store.picksOf(c.id).slice(), i=Number(d.i);
-      if (!picks[i]?.uncertain) return;
-      picks[i]={...picks[i],uncertain:false};
-      store.setPicks(picks,c.id);
+      store.confirmRecipient(Number(d.i), c.id);
     },
     'chan-send': () => send(),
     'chan-stop': () => sending.get(current()?.id)?.(),

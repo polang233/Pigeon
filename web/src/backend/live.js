@@ -21,7 +21,7 @@ import { lazy, t, tk } from '../i18n.js';
 // SSE（/events）不走这里
 const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/, /^\/api\/storage\/move$/];
 const SLOW = [/^\/api\/(notes|trail|runs)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
-export const waitOf = path => (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
+export const waitOf = path => path === '/api/assistant/advice' ? 90000 : (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 // 回 JSON；状态码不是 2xx、或者回的是 { ok: false } 就当失败，错误文字用接口给的 error，回的原文放在错误的 body 里
@@ -384,9 +384,15 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   const NOTCH = { confirm: 'queue' }; // 界面里叫 confirm，接口里叫 queue
   // 发一件：POST /api/send，不抛错，回 { result, band, error? }（result 见 adapt.js 的 sendResult）
   // 不知道发没发出（unknown）的都用同一句，不叫人重发
+  const uncertainError = e => !e.status || e.status >= 500 || e.status === 408 || !e.body || e.body.uncertain === true;
   const sendOne = body => api('/api/send', { method: 'POST', body }).then(
     r => { const result = sendResult(r); return { result, band: r?.band || '', ...(result === 'failed' ? { error: r?.error || t('task.refused') } : result === 'unknown' ? { error: t('common.sendUnknown') } : {}) }; },
-    e => ({ result: sendResult({ ...(e.body || {}), ok: false }), band: e.body?.band || '', error: e.message }));
+    // 断网或服务器中断时请求可能已落盘。只有明确的拒绝才允许不经核对重试。
+    e => {
+      const unknown = uncertainError(e);
+      return { result: unknown ? 'unknown' : sendResult({ ...e.body, ok: false }),
+        band: e.body?.band || '', error: unknown ? t('common.sendUnknown') : e.message };
+    });
   // 频道派活一批最多等多久：比应用等你确认的时限（post.crossTimeoutSec）和应用自己等 /api/send 的 300 秒都长。
   // 整批一个时限，不是每个各等一遍。到点还没回的记成 unknown：不当发出了，也不当没发出
   const hardMs = () => sendWait ?? Math.max(320000, ((Number(st.settings.crossTimeoutSec) || 90) + 30) * 1000);
@@ -402,6 +408,24 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     relang() { rebuild(); },
     // 连接检查：重读 GET /api/setup，回 core/setup.js 的 setupStatus（还差几步）
     recheckSetup() { return recheck(); },
+    // 顾问不能写设置。发送、开关、固定规则确认都由用户分别触发，且不自动重试。
+    advisorEnabled(on) { return patch(s => { at(s, ['advisor']).enabled = on === true; }); },
+    advisorAsk(body) { return api('/api/assistant/advice', { method:'POST', body }); },
+    openGrok() { return api('/api/open', { method:'POST', body:{loft:st.home,agent:'cursor',session:''} }); },
+    async assistantImages(action, token) {
+      if (local.size || timers.size) throw Error('pending');
+      let result;
+      try {
+        result = await api('/api/assistant/images', { method:'POST', body:{action,...(token ? {token} : {})} });
+      } finally {
+        if (action !== 'preview') await refetchSettings();
+      }
+      if (!result?.ok) throw Error('unknown');
+      return result;
+    },
+    assistantTrial() {
+      return api('/api/dispatch/suggest',{ method:'POST', body:{text:'生图',from:'claude@local'} });
+    },
     /* ---------- 接入 agent：添加、移除、试一下（都经应用调插件的 pigeon agents，见 CONTRACT「接入 agent」） ---------- */
     reloadAgents,
     planAgent(body) { return api('/api/agents/plan', { method: 'POST', body }); },
@@ -822,25 +846,43 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // 重发：插件存了派活原文的（retryable）才能重发，命令行派的、应用重启以前派的也算。
     // 消息走 POST /api/send { retry_of }，应用交给 pigeon resend 从盘上读原文；pigeon run 的活走 POST /api/runs/<编号>/resend，在后台重派。
     // 结果照应用回的说：等你确认、暂停中排着、那台连不上、对方不在了；别的没发出的把应用的错误交给页面
-    retryTask(id) {
+    confirmRetry(id) {
+      if (ui.tasks.retries.get(id) !== 'unknown') return;
+      ui.tasks.retries.delete(id);
+      emit('ui.tasks');
+    },
+    async retryTask(id) {
       const task = tById(st, id); if (!task) return null;
       if (!task.retryable) return no(t('live.task.retryUnavailable'));
-      if (/^pg-/.test(id)) {
-        return api(`/api/runs/${encodeURIComponent(id)}/resend`, { method: 'POST', body: {} }).then(r => {
-          if (!r || r.ok === false) throw new Error(r?.error || t('live.api.empty'));
-          if (r.id) { ui.tasks.open = r.id; emit('ui.tasks'); }
-          return { result: 'flying', task: { id: r.id || '' } };
-        });
+      const retries = ui.tasks.retries;
+      if (retries.get(id) === 'sending') return null;
+      if (retries.has(id)) return { result: 'unknown', task: { id: '' } };
+      retries.set(id, 'sending');
+      emit('ui.tasks');
+      let result;
+      try {
+        if (/^pg-/.test(id)) {
+          let r;
+          try { r = await api(`/api/runs/${encodeURIComponent(id)}/resend`, { method: 'POST', body: {} }); }
+          catch (e) { if (!uncertainError(e)) throw e; }
+          if (r?.ok === false && !r.uncertain) throw new Error(r.error || t('live.api.empty'));
+          result = r?.ok === true && !r.uncertain && typeof r.id === 'string' && r.id.trim()
+            ? { result: 'flying', band: r.id } : { result: 'unknown' };
+        } else {
+          const to = by(st, task.to); if (!to) return { result: 'no_target', task: { id: '' } };
+          const once = isAcp(to.agent) || to.agent === 'claude';
+          if (once && !takes(st, `${to.agent}@${to.dev}`)) return no(t('chan.pick.unavailable'));
+          const body = once ? { retry_of: id } : { to: wireEnd(to), text: '', title: task.title, project: '', model: '', effort: '', retry_of: id };
+          result = await sendOne(body);
+          if (result.result === 'failed') throw new Error(result.error);
+        }
+        if (result.band && result.result !== 'unknown') ui.tasks.open = result.band;
+        return { result: result.result, task: { id: result.band || '' } };
+      } finally {
+        if (result?.result === 'unknown') retries.set(id, 'unknown');
+        else retries.delete(id);
+        emit('ui.tasks');
       }
-      const to = by(st, task.to); if (!to) return Promise.resolve({ result: 'no_target', task: { id: '' } });
-      const once = isAcp(to.agent) || to.agent === 'claude';
-      if (once && !takes(st, `${to.agent}@${to.dev}`)) return no(t('chan.pick.unavailable'));
-      const body = once ? { retry_of: id } : { to: wireEnd(to), text: '', title: task.title, project: '', model: '', effort: '', retry_of: id };
-      return sendOne(body).then(r => {
-        if (r.result === 'failed') throw new Error(r.error);
-        if (r.band) { ui.tasks.open = r.band; emit('ui.tasks'); }
-        return { result: r.result, task: { id: r.band } };
-      });
     },
     // 停下一件还没结束的活：POST /api/notes/<编号>/stop 或 /api/runs/<编号>/stop（应用交给 pigeon stop：整组停、记成已停止、放掉并发位）。
     // 回 { ok, detail }：detail 说撤没撤回（排进了 Codex 队列、经中继站转出去的撤不回）。先照回的改上，推送丢了也对
