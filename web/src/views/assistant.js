@@ -7,7 +7,7 @@ import { suggest, whenOf } from '../core/route.js';
 import { checkPrompt } from './first-order.js';
 import { patch } from '../dom.js';
 import { toast } from './toast.js';
-import { INTENTS, DESTS, isEnabled, unsafeText, agentIn, intentOf, reviewers, diagnosis, imageRoute, connectionInfo, connectRequest, validPreview, verification, adviceFacts, safeHistory } from '../core/assistant.js';
+import { INTENTS, DESTS, isEnabled, unsafeText, agentIn, intentOf, reviewers, diagnosis, imageRoute, connectionInfo, connectRequest, validPreview, verification, adviceFacts, safeHistory, grokModels, grokTemplate } from '../core/assistant.js';
 
 const strings = (k, args) => t(`assistant.${k}`, args);
 const agentName = id => id === 'cursor' ? 'Grok Build / Cursor' : AG[id]?.name || id;
@@ -26,7 +26,7 @@ export function assistantState(store) {
   const key = 'pigeon.assistant.' + store.state.mode;
   let log = [];
   try { log = safeHistory(JSON.parse(localStorage.getItem(key))); } catch {}
-  const session = { key, log, draft:'', provider:'local', model:'', pending:false, plan:null, feedback:'', refresh:null };
+  const session = { key, log, draft:'', provider:'local', model:'', grokModel:'', pending:false, plan:null, feedback:'', refresh:null };
   threads.set(store,session);
   return session;
 }
@@ -85,11 +85,27 @@ function connect(st, id) {
         info.testAcp ? button('test-acp',strings('testAcp'),false,id) : '',nav())}`;
 }
 
-export function panel(st, intent, target) {
+function localModels(st, selected) {
+  const ids=grokModels(st), snippet=grokTemplate(st,selected);
+  return html`<details class="pa-box pa-local-models"><summary>${strings('mpTitle')}</summary>
+    <p>${strings('mpScope')}</p>
+    ${ids.length ? html`<label>${strings('mpPick')}
+      <select class="pa-model" id="pa-grok-model">
+        <option value="" ${snippet?'':raw('selected')}>${strings('mpSelect')}</option>
+        ${ids.map(id=>html`<option value="${id}" ${selected===id?raw('selected'):''}>${id}</option>`)}
+      </select></label>
+      ${snippet?html`<p>${strings('mpSetup')}</p><pre>${snippet}</pre>
+        ${group(button('copy-local-model',strings('mpCopy')))}<small>${strings('mpCheck')}</small>`:''}`
+      :html`<p>${strings('mpUnavailable')}</p><button type="button" class="ghost sm" data-action="open-integrations">${t('integrations.title')}</button>`}
+  </details>`;
+}
+
+export function panel(st, intent, target, model = '') {
   if (intent === 'connect') return connect(st,target);
   if (intent === 'image') return images(st);
   if (intent === 'grok') return html`<p>${strings('grokHelp')}</p>
     ${connect(st,'cursor')}
+    ${localModels(st,model)}
     <div class="pa-box"><strong>${strings('cloud')}</strong>
     <p>${strings('cloudInfo')}</p>
     <details><summary>${strings('cloudPrompt')}</summary><pre>${strings('cloudTask')}</pre></details>
@@ -142,7 +158,7 @@ function transcript(st,s) {
   return html`<div class="pa-thread">${s.log.slice(0,-1).map(historyItem)}
     <div class="pa-current">${historyItem(last)}
       <div class="pa-response"><div class="pa-label">${brand('you')}Pigeon <small>${strings(st.mode==='demo'?'demo':'local')}</small></div>
-        ${panel(st,last.intent,last.target)}
+        ${panel(st,last.intent,last.target,s.grokModel)}
       </div>
       ${preview(s.plan)}
     </div></div>`;
@@ -204,6 +220,7 @@ export function mountAssistant(root,store) {
       s.plan=null; s.feedback='stale';
     }
     // 任务事件只刷新状态，内容没变化时不重建输入区、焦点和动画。
+    if (s.grokModel && !grokModels(st).includes(s.grokModel)) s.grokModel='';
     const details=[...scroll.querySelectorAll('details')].map(x=>x.open);
     const position=scroll.scrollTop, near=scroll.scrollHeight-position-scroll.clientHeight<35;
     const next=transcript(st,s);
@@ -216,7 +233,7 @@ export function mountAssistant(root,store) {
     find('.pa-privacy').textContent=strings(demo?'demoPrivacy':s.provider==='local'?'privacy':'sendPrivacy');
     find('.pa-notice').textContent=s.pending?strings('working'):s.feedback ? strings(s.feedback,s.feedbackArgs) : '';
     if (!s.pending && input.value!==s.draft && document.activeElement!==input) input.value=s.draft;
-    root.querySelectorAll('button[data-pa],select,input,textarea').forEach(el=>{
+    root.querySelectorAll('button[data-pa],button[data-action="open-integrations"],select,input,textarea').forEach(el=>{
       if (s.pending || (s.plan&&!['cancel','commit'].includes(el.dataset.pa))) el.disabled=true;
       else if (!s.plan) el.disabled=false;
     });
@@ -290,7 +307,7 @@ export function mountAssistant(root,store) {
     if (op==='send') { ask();return; }
     s.feedback='';
     if (op==='clear') {
-      s.log=[];s.plan=null;s.feedback='';s.provider='local';s.model='';clearInput();remember(s);paint();return;
+      s.log=[];s.plan=null;s.feedback='';s.provider='local';s.model='';s.grokModel='';clearInput();remember(s);paint();return;
     }
     if (op==='cancel') {s.plan=null;show('cancelled');return;}
     if (op==='commit') return run(()=>commit(s.plan));
@@ -301,6 +318,13 @@ export function mountAssistant(root,store) {
     if (op==='task') { store.chanFocus(a);return; }
     if (op==='lead-plan'||op==='disable-plan') {
       plan({type:op==='lead-plan'?'lead':'disable'});paint(true);return;
+    }
+    if (op==='copy-local-model') {
+      const text=grokTemplate(st,s.grokModel);
+      if (!text || text!==find('.pa-local-models pre')?.textContent) return show('stale');
+      try { await navigator.clipboard.writeText(text); show('mpCopied'); }
+      catch { show('copyFailed'); }
+      return;
     }
     if (op==='copy-check'||op==='cloud-copy') {
       const route = a==='image'?imageRoute(st):verification(st)?.route;
@@ -350,6 +374,11 @@ export function mountAssistant(root,store) {
     if (el&&!el.disabled) act(el.dataset.pa,el.dataset.a).catch(()=>toast(strings('failed')));
   },opts);
   root.addEventListener('change',e=>{
+    if (e.target.id==='pa-grok-model') {
+      s.grokModel=e.target.value; s.feedback=''; paint();
+      find('.pa-local-models .pa-buttons')?.scrollIntoView({block:'nearest'});
+      return;
+    }
     if (e.target.id!=='pa-agent') return;
     s.provider=e.target.value; s.feedback=''; paint();
   },opts);
@@ -360,7 +389,7 @@ export function mountAssistant(root,store) {
     if (e.target===input) s.draft=input.value;
     if (e.target.id==='pa-model') s.model=e.target.value;
   },opts);
-  const off=store.on(['SRV','SETUP','AGS','lead','DEV','paused','RULES','T','settings.lang'],()=>paint());
+  const off=store.on(['SRV','SETUP','AGS','lead','DEV','paused','RULES','T','MP_GATEWAY','settings.lang'],()=>paint());
   paint(true);
   return ()=>{controller.abort();off();s.refresh=null;s.plan=null;};
 }

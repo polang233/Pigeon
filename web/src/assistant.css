@@ -79,3 +79,8 @@
   .pa-welcome, .pa-confirm { animation:pa-in .17s ease-out; }
   @keyframes pa-in { from { opacity:.25; transform:translateY(4px); } }
 }
+
+.pa-local-models > summary { cursor:pointer; font-weight:600; }
+.pa-local-models label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; }
+.pa-local-models .pa-model { flex:1; width:auto; min-width:130px; text-overflow:ellipsis; }
+.pa-local-models small { display:block; margin-top:8px; }

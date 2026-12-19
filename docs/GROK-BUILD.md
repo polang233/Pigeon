@@ -45,6 +45,8 @@ pigeon agents test cursor --places grok-acp
 
 ### 本机终端用自定义模型
 
+在「频道 → Pigeon → Grok Build」展开「在本机 Grok CLI 用 Magpie 模型」，选择本机 Magpie 列出的模型，预览并复制配置片段。这里复用「设置 → 连接」已经允许读取的模型列表。关闭 Magpie 会清空列表。片段只含模型 ID、本机端口和密钥变量名，不会安装 CLI、写入文件或请求模型。
+
 如需单独试用，给这个终端会话使用独立的 `GROK_HOME`，保留原来的官方 CLI 登录目录。下面是放在该目录 `config.toml` 中的示例。模型名按 Magpie 的模型列表原样填写，端口用本机 Magpie 显示的值，密钥通过该进程的环境变量提供。不要把真实密钥写进项目。
 
 ```toml

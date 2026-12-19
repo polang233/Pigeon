@@ -69,7 +69,7 @@ final class Hub: @unchecked Sendable {
     // 测试里可以换掉的外部依赖
     var pluginScriptsOverride: URL?
     var opener: @Sendable ([String]) -> (Bool, String) = Hub.defaultOpener
-    var magpieFetch: @Sendable (String) async throws -> Data = Magpie.liveFetch
+    var magpieFetch: (@Sendable (String) async throws -> Data)?
     var antigravityUsageRun: AntigravityQuota.Run = { AntigravityQuota.run(executable: Hub.agyPath()) }
     var antigravityUsageWaiters: [@Sendable (Data) -> Void] = []
     /// 清理数据后退出（设置 → 数据）。测试里换成不退出的，免得把测试进程退掉

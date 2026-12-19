@@ -84,6 +84,8 @@ Messages to another computer travel over Codex's own remote connection, so the o
 
 In **Channels → Pigeon**, ask Claude Code to delegate image requests to Codex. Check connections, preview the rule and confirm it. Test keyword matching locally before spending any quota. A real round trip checks delivery and retrieval. Open the returned image separately to verify generation.
 
+To try a different model in the Grok Build CLI, choose a model from the connected Magpie list and copy the local configuration snippet. Cloud Macs keep their own model and billing settings.
+
 Local checks are the default. Optional text advice requires confirmation of each message and its status flags. The advisor cannot apply settings. See the [setup assistant](docs/GUIDE.md#pigeon-配置助手), [Grok Build](docs/GROK-BUILD.md) and [cloud Mac tests](docs/CLOUD-MACOS.md) in Chinese.
 
 ## Follow a task from brief to review

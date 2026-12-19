@@ -218,6 +218,9 @@ import Testing
     @Test func magpieProxyScrubs() async throws {
         let hub = try await startHub { hub in
             hub.magpieFetch = { path in
+                if path == "/v1/models" {
+                    return jsonBytes(["localPort": -1, "url": "https://invalid.example", "data": [["id":"demo/v1", "token":"SECRET"]]])
+                }
                 if path.hasPrefix("/v1/magpie/quotas") {
                     return jsonBytes(["data": [["provider": "p", "name": "someone@example.com", "token": "T", "windows": [["name": "w", "remaining": 50]]]]])
                 }
@@ -229,6 +232,10 @@ import Testing
         let (status, data) = try await c.get("/api/magpie/quotas")
         let text = String(decoding: data, as: UTF8.self)
         #expect(status == 200 && !text.contains("@") && text.contains("‹账号›") && !text.contains("\"token\""))
+        let models = try await c.get("/api/magpie/models")
+        let current = Magpie.port(env: ProcessInfo.processInfo.environment, home: Paths.home)
+        #expect(json(models.1)["localPort"] as? Int == current)
+        #expect(!String(decoding: models.1, as: UTF8.self).contains("SECRET") && json(models.1)["url"] == nil)
         let down = try await c.get("/api/magpie/hello")
         #expect(down.0 == 502 && json(down.1)["error"] != nil)
     }

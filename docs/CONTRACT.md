@@ -154,6 +154,8 @@ hook JSON 里会用到的字段：`hook_event_name`（`PreToolUse` / `PostToolUs
 
 ## Pigeon 配置助手（0.9.1 测试）
 
+`GET /api/magpie/models` 在模型数组之外返回 `localPort`，取实际连接的本机端口，忽略上游同名字段。配置片段固定使用回环地址，模型必须来自当前列表；关闭集成、端口非法或模型消失时不可复制。该片段只用于独立的 Grok CLI 配置，不参与本机 ACP 接活。
+
 常驻频道的内部标识为 `assistant:pigeon`，不接受外部收件，不把助手问答写入任务列表。默认按本机状态显示操作。两个专用接口都只接受同源 JSON POST，限制字段和请求大小。助手不提供任意命令、路径或配置补丁入口。
 
 - `/api/assistant/images` 接受 `{ "action": "preview" }`，返回 `operation`、`keywords` 和基于变更前后设置的 `token`。确认时发送 `action`（`add` 或 `remove`）和该 `token`。设置发生变化时返回 409，必须重新预览。只在末尾追加本机 Claude 插件指挥交给本机 Codex 的 `pigeon-image` 规则，或移除完整匹配的原规则。其他规则优先，用户编辑过的规则不会被移除。

@@ -4,7 +4,7 @@ import { createMock } from '../src/data/mock.js';
 import { createStore } from '../src/store.js';
 import { t, lang, setLang, missing } from '../src/i18n.js';
 import { agentIn, intentOf, unsafeText, imageRoute, diagnosis, adviceFacts, reviewers, connectionInfo,
-  connectRequest, validPreview, safeHistory, ASSISTANT, INTENTS } from '../src/core/assistant.js';
+  connectRequest, validPreview, safeHistory, grokModels, grokTemplate, ASSISTANT, INTENTS } from '../src/core/assistant.js';
 const before = globalThis.matchMedia;
 globalThis.matchMedia ??= () => ({matches:false});
 const { panel, assistantState, guardOf } = await import('../src/views/assistant.js');
@@ -150,4 +150,29 @@ test('三语面板在空安装与完整工作区均可渲染，原文不作为 H
     }
     assert.deepEqual([...missing].filter(k=>k.includes('assistant.')),[]);
   } finally { setLang(original); }
+});
+
+test('Grok 配置片段只使用已选的本机模型与可信端口，不拼入上游地址、密钥或任意 TOML',()=>{
+  const st=sample().state;
+  const id='example/test.v1';
+  const bad=['group/sample','a"\nextra_headers = {}','../escape','user@example.com','http://other','bad name','sk-'+'x'.repeat(36)];
+  st.MP_GATEWAY={ids:[id,id,...bad],port:49123};
+  assert.deepEqual(grokModels(st),[id]);
+  for (const key of [...bad,'absent']) assert.equal(grokTemplate(st,key),'');
+  const snippet=grokTemplate(st,id);
+  assert.match(snippet,/base_url = "http:\/\/127\.0\.0\.1:49123\/v1"/);
+  assert.match(snippet,/model = "example\/test.v1"/);
+  assert.doesNotMatch(snippet,/^api_key|Bearer|extra_headers/m);
+  assert.match(snippet,/env_key = "MAGPIE_API_KEY"/);
+  assert.match(String(panel(st,'grok','',id)),/copy-local-model/);
+  assert.doesNotMatch(String(panel(st,'grok')),/copy-local-model/);
+  for (const port of [0,65536,'80',1.2,null]) {
+    st.MP_GATEWAY.port=port;
+    assert.deepEqual(grokModels(st),[]);
+  }
+  st.MP_GATEWAY.port=49123;
+  st.SRV={integrations:{magpie:{enabled:false}}};
+  assert.equal(grokTemplate(st,id),'');
+  assert.match(String(panel(st,'grok','',id)),/open-integrations/);
+  assert.doesNotMatch(String(panel(st,'grok','',id)),/49123|copy-local-model/);
 });

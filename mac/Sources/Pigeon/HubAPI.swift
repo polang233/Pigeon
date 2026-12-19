@@ -313,9 +313,15 @@ extension Hub {
             let status: Int
             let body: Data
             do {
-                let raw = try await fetch(route.upstream)
+                // 端口取自本次实际使用的本机连接，不接受模型服务返回的地址或密钥。
+                let number = Magpie.port(env: ProcessInfo.processInfo.environment, home: Paths.home)
+                let raw: Data
+                if let fetch { raw = try await fetch(route.upstream) }
+                else { raw = try await Magpie.fetch(route, port: number) }
                 let json = try JSONSerialization.jsonObject(with: raw)
-                body = Self.jsonData(Magpie.slim(route, json))
+                var safe = Magpie.slim(route, json) as? [String: Any] ?? [:]
+                if route == .models { safe["localPort"] = number }
+                body = Self.jsonData(safe)
                 status = 200
             } catch {
                 body = Self.jsonData(["error": tr("magpie.unreachable")])

@@ -97,3 +97,13 @@ test('内联美术脚本、动作图、插画和标志可独立使用', () => {
   assert.ok(!html.includes('<symbol id="minimax"'));
   assert.match(source('pigeon/src/icons.js'), /Copyright \(c\) 2023 LobeHub/);
 });
+
+test('离线预览可直接打开配置助手，默认预览仍从指挥台开始', () => {
+  const page = buildPreview({ assistant: true });
+  const { imports } = JSON.parse(page.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+  const main = Buffer.from(imports['pigeon/src/main.js'].split(',')[1], 'base64').toString();
+  assert.match(main, /import \{ ASSISTANT \} from 'pigeon\/src\/core\/assistant.js'/);
+  assert.match(main, /if \(workspace\) \{ st.ui.view='tasks'; st.ui.chan.id=ASSISTANT; \}/);
+  assert.doesNotMatch(source('pigeon/src/main.js'), /st.ui.chan.id=ASSISTANT/);
+  assert.ok(!Object.keys(imports).includes('pigeon/src/backend/live.js'));
+});

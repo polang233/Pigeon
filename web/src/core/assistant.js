@@ -117,3 +117,19 @@ export function safeHistory(records) {
     ['local','claude','minimax'].includes(r.source)).slice(-12)
     .map(({intent,target,source}) => ({intent,target,source}));
 }
+
+// 本机 CLI 单独使用的静态模板。禁止把上游的任意文本、密钥、协议或地址插到配置里。
+export function grokModels(st) {
+  const src=st.MP_GATEWAY;
+  if (st.magpieReady === false || st.SRV?.integrations?.magpie?.enabled === false ||
+      !Number.isInteger(src?.port) || src.port < 1 || src.port > 65535 || !Array.isArray(src.ids)) return [];
+  return [...new Set(src.ids.filter(id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/.test(id) &&
+    !id.startsWith('group/') && !id.includes('..') && !id.includes('//') && !unsafeText(id)))];
+}
+
+export function grokTemplate(st, id) {
+  if (!grokModels(st).includes(id)) return '';
+  return ['[model.magpie_local]', 'name = "Magpie local"', `model = "${id}"`,
+    `base_url = "http://127.0.0.1:${st.MP_GATEWAY.port}/v1"`, 'env_key = "MAGPIE_API_KEY"',
+    'api_backend = "chat_completions"', 'max_retries = 0', 'supports_backend_search = false'].join('\n');
+}
