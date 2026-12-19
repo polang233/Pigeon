@@ -65,7 +65,7 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     // 造数据：开两个 Codex 开关、存设置、推派活建议、跑两次假 Codex
     assert.equal((await app.call('POST', '/api/mcp', { client: 'codex', enable: true })).status, 200);
     assert.equal((await app.call('POST', '/api/codex/hooks', { enable: true })).status, 200);
-    assert.equal((await app.call('PATCH', '/api/settings', { notify: { done: false } })).status, 200);
+    assert.equal((await app.call('PATCH', '/api/settings', { language: 'zh-Hans', notify: { done: false } })).status, 200);
     assert.equal((await app.call('PUT', '/api/dispatch', { text: '派活建议', quota: {} })).status, 200);
     const brief = path.join(H, 'brief.md'); fs.writeFileSync(brief, '写个函数');
     for (let i = 0; i < 2; i++) {

@@ -1,6 +1,5 @@
-import { fileURLToPath } from 'node:url';
 import { advisorCLI, claudeAdvice, claudeCodeEnabled, cliInstallation } from './claude.mjs';
-import { disabledAgent, readSettingsFile } from './common.mjs';
+import { disabledAgent, readSettingsFile, isEntryScript } from './common.mjs';
 import { mmxAnswer, mmxBin, mmxTextArgs } from './minimax.mjs';
 import { onStopSignals } from './proc.mjs';
 import { detectSecrets } from './secrets.mjs';
@@ -154,7 +153,7 @@ function readFrame(controller) {
 }
 
 if (process.argv.length === 3 && process.argv[2] === '--pigeon-mac-advice' &&
-    process.argv[1] === fileURLToPath(import.meta.url)) {
+    isEntryScript(import.meta.url)) {
   const controller = new AbortController();
   const off = onStopSignals(() => controller.abort());
   const deadline = Date.now() + 74_000;

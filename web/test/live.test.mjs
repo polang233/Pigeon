@@ -1,6 +1,6 @@
 // 应用后端（backend/live.js）：请求超时怎么定、读全部和 SSE 抢先后、重发和频道派活照应用回的结果说。
 // 没有浏览器：fetch、EventSource、document 换成假的，定时器换成不跑的，接口回什么由每个测试自己定
-import test, { after } from 'node:test';
+import test from './live-case.mjs';
 import assert from 'node:assert/strict';
 import { connectLive, waitOf } from '../src/backend/live.js';
 import { createStore } from '../src/store.js';
@@ -35,15 +35,12 @@ function fake(routes) {
 }
 const later = () => { let done; const p = new Promise(r => { done = r; }); return { p, done }; };
 const settle = () => new Promise(r => setTimeout(r, 60)); // 等 rebuildSoon（40 毫秒）
-const keep = { setInterval: globalThis.setInterval, fetch: globalThis.fetch };
 async function boot(routes, opts) {
   const f = fake(routes);
   const { data, backend } = await connectLive(routes['/api/lofts'], opts);
-  globalThis.setInterval = () => 0; // 每分钟读一次这类，测试里不跑
-  try { var s = createStore(data, {}, { backend }); } finally { globalThis.setInterval = keep.setInterval; }
+  const s = createStore(data, {}, { backend });
   return { s, st: s.state, ...f };
 }
-after(() => { globalThis.fetch = keep.fetch; delete globalThis.document; delete globalThis.EventSource; });
 
 test('请求等多久：派活和经中继站读远程不限，要跑命令的 70 秒，别的 10 秒', () => {
   assert.equal(waitOf('/api/send'), 0);

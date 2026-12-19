@@ -128,6 +128,8 @@ test('空的配置文件、新建的文件、链接：移除后和原来一样',
     // Cursor 的配置是个链接，指到别处
     fs.mkdirSync(e.file('dotfiles'));
     fs.writeFileSync(e.file('dotfiles/cursor-mcp.json'), '{\n  "mcpServers": {}\n}\n', { mode: 0o640 });
+    // umask 077 会收窄创建权限。明确建立原来就可供同组读取的夹具，再断言添加、移除都不改变它。
+    fs.chmodSync(e.file('dotfiles/cursor-mcp.json'), 0o640);
     fs.mkdirSync(e.file('.cursor'));
     fs.symlinkSync(e.file('dotfiles/cursor-mcp.json'), e.file('.cursor/mcp.json'));
     for (const a of ['antigravity', 'cursor', 'gemini']) assert.equal(e.cli('agents', 'add', a, '--json').json.ok, true, a);
@@ -138,6 +140,7 @@ test('空的配置文件、新建的文件、链接：移除后和原来一样',
     for (const a of ['antigravity', 'cursor', 'gemini']) e.cli('agents', 'remove', a, '--json');
     assert.equal(fs.readFileSync(e.file('.gemini/config/mcp_config.json'), 'utf8'), '');
     assert.equal(fs.readFileSync(e.file('dotfiles/cursor-mcp.json'), 'utf8'), '{\n  "mcpServers": {}\n}\n');
+    assert.equal(fs.statSync(e.file('dotfiles/cursor-mcp.json')).mode & 0o777, 0o640);
     assert.ok(!fs.existsSync(e.file('.gemini/settings.json')), '新建的文件删掉');
   } finally { e.cleanup(); }
 });

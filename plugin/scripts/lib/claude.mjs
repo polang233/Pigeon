@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { disabledAgent, readSettingsFile } from './common.mjs';
+import { disabledAgent, readSettingsFile, isEntryScript } from './common.mjs';
 import { killGroup, onStopSignals } from './proc.mjs';
 import { t } from './i18n.mjs';
 
@@ -228,7 +227,7 @@ async function loginFromMac(signal) {
 }
 
 if (process.argv.length === 3 && process.argv[2] === '--pigeon-mac-login' &&
-    process.argv[1] === fileURLToPath(import.meta.url)) {
+    isEntryScript(import.meta.url)) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   const off = onStopSignals(abort);

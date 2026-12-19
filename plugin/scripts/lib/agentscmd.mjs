@@ -4,13 +4,12 @@ import { GROK_ACP_PLACE } from './acp-agents.mjs';
 import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore } from './connect.mjs';
 import { listChanges, showChange, restoreChange, lineDiff, hunks } from './ledger.mjs';
 import { CATALOG, familyOf, canonId, isCustomId } from './catalog.mjs';
-import { parseArgs, patchSettings, readSettingsFile, leadsFromSettings } from './common.mjs';
+import { parseArgs, patchSettings, readSettingsFile, leadsFromSettings, isEntryScript } from './common.mjs';
 import { storageSnapshot, transportOf, fmtSize } from './storage.mjs';
 import { mcpItems, legacyBackups } from './reset.mjs';
 import { changesDir } from './ledger.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { claudeCodeError } from './claude.mjs';
 import { t } from './i18n.mjs';
 
@@ -208,6 +207,6 @@ export async function changesCmd(args) {
 }
 
 // 应用的预览和携带预览的写入直接走这里，跳过 CLI 启动时可能改客户端配置的旧目录迁移。
-if (path.basename(process.argv[1] || '') === 'agentscmd.mjs' && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (path.basename(process.argv[1] || '') === 'agentscmd.mjs' && isEntryScript(import.meta.url)) {
   process.exitCode = await agentsCmd(parseArgs(process.argv.slice(2)));
 }

@@ -176,12 +176,12 @@ web() {
 
 plugin() {
   check_agent_fallbacks
-  clean node --test plugin/tests/*.test.mjs
+  clean node --test --test-concurrency=4 plugin/tests/*.test.mjs
 }
 
 swift_suite() {
   clean xcrun swift --version
-  clean xcrun swift test --package-path "$1" --scratch-path "$stage_dir/build"
+  clean xcrun swift test --package-path "$1" --scratch-path "$stage_dir/build" --jobs 4
 }
 
 package() {

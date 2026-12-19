@@ -83,8 +83,8 @@ function fixture(t, mode = 'ok') {
     "syncBuiltinESMExports();",
   ].join('\n'));
   const calls = () => fs.existsSync(file('calls')) ? fs.readFileSync(file('calls'), 'utf8').trim().split('\n').map(JSON.parse) : [];
-  async function run({ extra = [], env = {}, stop, input = 'pipe' } = {}) {
-    const child = spawn(process.execPath, ['--import', file('isolate.mjs'), entry, flag, ...extra], {
+  async function run({ extra = [], env = {}, stop, input = 'pipe', script = entry } = {}) {
+    const child = spawn(process.execPath, ['--import', file('isolate.mjs'), script, flag, ...extra], {
       cwd: home, stdio: [input, 'pipe', 'pipe'], env: { HOME: home, PATH: file('bin'), TMPDIR: tmp,
         CLAUDECODE: '1', ANTHROPIC_API_KEY: 'PRIVATE_MARKER', CODEX_THREAD_ID: 'PRIVATE_MARKER', ...env },
     });
@@ -189,3 +189,10 @@ for (const reason of ['timeout', 'signal', 'eof', 'orphan']) {
     }
   });
 }
+
+test('登录助手经目录链接启动，和直接运行只调用同一条 CLI', async t => {
+  const e = fixture(t);
+  fs.symlinkSync(path.dirname(entry), e.file('linked lib'), 'dir');
+  assert.equal(await e.run({script:e.file('linked lib/claude.mjs')}), 20);
+  assert.deepEqual(e.calls().map(c => c.args), [status, login, status]);
+});

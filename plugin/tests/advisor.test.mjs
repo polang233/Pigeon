@@ -34,7 +34,7 @@ function setup(t) {
   }));
   mode('ok');
   settings();
-  const open = (payload = base, timeout) => {
+  const open = (payload = base, timeout, entry = script) => {
     const body = Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload));
     const unit = [
       'import fs from "node:fs";',
@@ -42,7 +42,7 @@ function setup(t) {
       'const result = await advise(fs.readFileSync(0), { deadline: Date.now() + ' + timeout + ' });',
       'console.log(JSON.stringify(result));',
     ];
-    const args = timeout ? ['--input-type=module', '-e', unit.join('\n')] : [script, '--pigeon-mac-advice'];
+    const args = timeout ? ['--input-type=module', '-e', unit.join('\n')] : [entry, '--pigeon-mac-advice'];
     const child = spawn(process.execPath, args, { env, stdio: ['pipe', 'pipe', 'ignore'] });
     child.stdin.on('error', () => {});
     t.after(() => { if (child.exitCode === null) child.kill(); });
@@ -163,4 +163,11 @@ test('超时和父管道 EOF 清理 CLI 与子进程，结束后无临时目录'
   await assertGone();
   assert.deepEqual(e.calls(), ['auth', 'chat', 'auth', 'chat', 'auth', 'chat']);
   assert.deepEqual(fs.readdirSync(e.tmp), []);
+});
+
+test('顾问入口经目录链接启动仍处理协议帧', async t => {
+  const e = setup(t);
+  const alias = path.join(e.home, 'linked lib');
+  fs.symlinkSync(path.dirname(script), alias, 'dir');
+  assert.equal((await e.call(base, undefined, path.join(alias, 'advisor.mjs'))).ok, true);
 });

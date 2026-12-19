@@ -1,6 +1,6 @@
 // 管住派出去的活：已停止（stopped）这个状态在页面各处认得、和失败分开；停下、重发（读盘上的原文）在演示和应用模式下都能点；
 // 超时、停下时 pigeon run 记下的最后几步带到任务上。
-import test, { after } from 'node:test';
+import test from './live-case.mjs';
 import assert from 'node:assert/strict';
 import { mapLive, mergeNote, mergeRun, canMove } from '../src/backend/adapt.js';
 import { connectLive } from '../src/backend/live.js';
@@ -67,8 +67,6 @@ test('演示：进行中的能停下，停了记成已停止，能重发', () =>
 });
 
 /* ---------- 应用模式：没有浏览器，fetch、EventSource、document 换成假的 ---------- */
-const keep = { setInterval: globalThis.setInterval, fetch: globalThis.fetch };
-after(() => { globalThis.fetch = keep.fetch; delete globalThis.document; delete globalThis.EventSource; });
 async function boot(routes) {
   const sent = [];
   globalThis.fetch = async (path, o = {}) => {
@@ -82,8 +80,7 @@ async function boot(routes) {
   globalThis.document = { addEventListener() {}, activeElement: null, hidden: false };
   globalThis.EventSource = class { constructor() { this.readyState = 1; } close() {} };
   const { data, backend } = await connectLive(routes['/api/lofts']);
-  globalThis.setInterval = () => 0;
-  try { var s = createStore(data, {}, { backend }); } finally { globalThis.setInterval = keep.setInterval; }
+  const s = createStore(data, {}, { backend });
   return { s, st: s.state, sent };
 }
 

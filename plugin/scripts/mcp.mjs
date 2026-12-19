@@ -12,10 +12,11 @@ import { isRunId } from './lib/proc.mjs';
 import { readRun } from './lib/run-read.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   pigeonDir, codexHome, isBand, parseArgs, loadSettings, readJson, normalizeAgentName,
   leadsFromSettings, isLeadAgent, dispatchPermission, disabledAgent, ensureDataDir, readMovingMarker, recoverInterruptedMoveSync,
+  isEntryScript,
 } from './lib/common.mjs';
 import { recent, STATE_ZH } from './lib/journal.mjs';
 import { relayIds } from './lib/relays.mjs';
@@ -838,11 +839,7 @@ export async function startStdioServer(argv = []) {
   return 0;
 }
 
-// 直接运行时才起服务（被测试 import 时不起）。路径里有链接（/tmp、链接过去的仓库）时 argv[1] 和 import.meta.url 对不上，按真实路径比
-const isMain = () => {
-  if (!process.argv[1]) return false;
-  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return import.meta.url === pathToFileURL(process.argv[1]).href; }
-};
-if (isMain()) {
+// 被其他模块导入时不启动服务。
+if (isEntryScript(import.meta.url)) {
   startStdioServer(process.argv.slice(2)).then(async code => { await new Promise(r => process.stdout.write('', r)); process.exit(code); });
 }

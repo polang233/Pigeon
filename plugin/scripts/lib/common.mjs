@@ -8,8 +8,16 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { normRelay } from './relays.mjs';
 import { t } from './i18n.mjs';
+
+// Foundation 可能把 /private/tmp 简写成 /tmp，Node 则会解析入口路径上的链接。
+export function isEntryScript(url) {
+  if (!process.argv[1]) return false;
+  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(url)); }
+  catch { return false; }
+}
 
 export const HOME = os.homedir();
 export const homeDir = () => process.env.HOME || HOME;
