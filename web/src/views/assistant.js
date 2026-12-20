@@ -365,8 +365,8 @@ export function mountAssistant(root,store) {
     const id=s.provider;
     if (id==='local') {
       if (intentOf(text)==='grok') s.cloudKind=/源码|原始碼|源代[码碼]|\bsource\b|verify-macos\.sh|verify\.ps1/i.test(text)?'source':'installer';
-      if (intentOf(text)==='grok' && /windows|\\bwin(?:10|11)?\\b/i.test(text)) s.cloudOS='Windows';
-      else if (intentOf(text)==='grok' && /macos|\\bmac\\b/i.test(text)) s.cloudOS='macOS';
+      if (intentOf(text)==='grok' && /windows|\bwin(?:10|11)?\b/i.test(text)) s.cloudOS='Windows';
+      else if (intentOf(text)==='grok' && /macos|\bmac\b/i.test(text)) s.cloudOS='macOS';
       record(s,{intent:intentOf(text),target:agentIn(text),text});clearInput(); paint(true);return;
     }
     if (!reviewers(st).includes(id)) return show('unavailable');

@@ -79,7 +79,7 @@ class Pigeon : Form {
             if (line != "queue 0") tray.ShowBalloonTip(3000, "Pigeon", "有任务等你确认", ToolTipIcon.Info);
         } else if (login && line.StartsWith("login ")) {
             login = false;
-            if (web.Source.AbsoluteUri == home) web.CoreWebView2.PostWebMessageAsString(line.Substring(6));
+            if (web.Source?.AbsoluteUri == home) web.CoreWebView2.PostWebMessageAsString(line.Substring(6));
         }
     }
     async Task Start() {
@@ -120,7 +120,8 @@ class Pigeon : Form {
                 e.Handled = true;
                 if (leaving || !e.IsUserInitiated || core.Source != home) return;
                 if (!System.Text.RegularExpressions.Regex.IsMatch(e.Uri,
-                    @"\Ahttps://github\.com/polang233/Pigeon(?:/releases(?:/tag/v\d+\.\d+\.\d+)?|/issues/new|/blob/main/(?:LICENSE|CHANGELOG\.md))?\z")) return;
+                    @"\Ahttps://github\.com/polang233/Pigeon(?:/releases(?:/tag/v\d+\.\d+\.\d+)?|/issues/new|/blob/main/(?:LICENSE|CHANGELOG\.md))?\z",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return; // 网页里仓库名用小写，GitHub 不分大小写
                 try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch {}
             };
             core.DownloadStarting += (s, e) => e.Cancel = true;

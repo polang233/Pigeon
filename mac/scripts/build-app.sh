@@ -20,7 +20,7 @@ CONTENTS="$APP/Contents"
 ARCHS="${PIGEON_ARCHS:-arm64 x86_64}"
 SIGN_ID="${PIGEON_SIGN_IDENTITY:-}"
 
-# 安装器、状态栏和插件使用同一开发版标记。系统版本键仅放数字。
+# 安装器、状态栏和插件使用同一版本号（含预发布后缀）。系统版本键仅放数字。
 VERSION="$(/usr/bin/plutil -extract version raw -o - "$ROOT_DIR/plugin/.claude-plugin/plugin.json")"
 MARKET_VERSION="$(/usr/bin/plutil -extract plugins.0.version raw -o - "$ROOT_DIR/.claude-plugin/marketplace.json")"
 if [[ "$VERSION" != "$MARKET_VERSION" || ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
