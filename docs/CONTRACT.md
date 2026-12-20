@@ -836,10 +836,10 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 |---|---|
 | `POST /api/notch` | 请求体 `{ "state": "idle" \| "overview" \| "queue" \| "reply" \| "compose", "target": "codex@local", "session": "", "band": "", "demo": false }`。网页定位 `queue` 项时在 `band` 传审批 `id`。`demo: true` 仅展示示例。状态非法回 `400`，否则先回 `{ "ok": true }` 再打开面板 |
 
-### 版本和手动更新
+### 版本和检查更新
 
-- `GET /api/version` 只读本机版本，返回 `{ app, build, plugin, claudePlugin }`。仅用户点击检查时发送同源 `POST /api/version/check`，请求体为 JSON 空对象，最多 64 字节，不带查询参数。来源不符回 `403`，格式不符回 `400`。
-- 应用只查询固定 GitHub 仓库的最新正式发布，按三段数字比较。HTTP `200` 返回 `{ ok, status, latestVersion, releaseURL, dmgName?, sha256? }`。状态为 `available`、`current`、`ahead` 或本机版本不可比较的 `unknown`。匹配唯一安装包才附文件名，摘要仅供手动核对，不证明签名或公证。默认启动后可自动检查并提示新版本，也可手动检查。只提供发布页，不自动下载安装或覆盖应用。
+- `GET /api/version` 只读本机版本，返回 `{ app, build, plugin, claudePlugin }`。用户点击检查或启动后的自动检查（每次启动最多一次，设置 `updates.autoCheck` 为假时不查）发送同源 `POST /api/version/check`，请求体为 JSON 空对象，最多 64 字节，不带查询参数。来源不符回 `403`，格式不符回 `400`。
+- 应用只查询固定 GitHub 仓库的最新正式发布，按三段数字比较。HTTP `200` 返回 `{ ok, status, latestVersion, releaseURL, dmgName?, sha256? }`。状态为 `available`、`current`、`ahead` 或本机版本不可比较的 `unknown`。匹配唯一安装包才附文件名，摘要仅供手动核对，不证明签名或公证。查到新版时网页在侧栏「设置」上挂红点，并给一条能打开「关于」的提示。只提供发布页，不自动下载安装或覆盖应用。
 - 检查失败同样回 `200`，`ok` 为假，`code` 为 `busy`、`rate_limited`、`invalid` 或 `unavailable`。全进程至少间隔 60 秒，限流回 `retryAfter`（秒）。不跟随重定向，不自动重试。
 
 ### 谁能调本机服务

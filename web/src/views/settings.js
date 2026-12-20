@@ -18,7 +18,7 @@ import { dataHTML, initData } from './datapanel.js';
 import { integrationsHTML, initIntegrations } from './integrations.js';
 import { checkRelease, releaseHTML } from './release.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 
 // 刘海那一类的演示按钮：看刘海的五种状态（应用里是原生刘海用内置的示例内容演示，不动真数据）
@@ -324,21 +324,23 @@ export function initSettings(s) {
     set: ({ d }) => after(store.setSetting(d.k, d.v)),
     // 界面语言：选了马上换（main.js 订阅 settings.lang，换词表、整页重画），应用模式下存进设置文件的 language
     'set-lang': [({ value }) => after(store.setSetting('lang', value)), 'change'],
-    'hud-demo': ({ d }) => after(store.notchDemo(d.state), msg => { if (msg) toast(msg); }),
-    'autostart-sw': ({ el }) => after(store.setAutostart(el.getAttribute('aria-checked') !== 'true'), msg => { if (msg) toast(msg); }),
+    // 下面这些写设置的：结果回来前同一个开关再点不算（连点会开了又关、请求排队）
+    'hud-demo': guard(({ d }) => after(store.notchDemo(d.state), msg => { if (msg) toast(msg); }), ({ d }) => `hud-demo:${d.state}`),
+    'autostart-sw': guard(({ el }) => after(store.setAutostart(el.getAttribute('aria-checked') !== 'true'), msg => { if (msg) toast(msg); })),
     'hk-rec': () => { recording = !recording; redraw(); },
-    'hk-reset': () => {
+    'hk-reset': guard(() => {
       recording = false;
-      after(store.setServer(['perch', 'hotkeySpec'], DEFAULT_HOTKEY), () => toast(t('set.hotkey.resetDone', { key: formatHotkey(DEFAULT_HOTKEY) })));
+      const r = after(store.setServer(['perch', 'hotkeySpec'], DEFAULT_HOTKEY), () => toast(t('set.hotkey.resetDone', { key: formatHotkey(DEFAULT_HOTKEY) })));
       redraw();
-    },
+      return r;
+    }),
     // 演示：那台断开 / 连上
     'demo-offline': ({ d }) => store.setOnline(d.dev, !online(st, d.dev)),
     // 演示：换成全新安装的样子，或者换回示例数据（整页重新打开）
     'demo-fresh': ({ d }) => { const u = new URL(location.href); if (d.v) u.searchParams.set('fresh', '1'); else u.searchParams.delete('fresh'); location.assign(u.href); },
     // 应用设置里的开关、数字、下拉（通知、交给 Codex 的活、中继对话……）：data-path 是“notify.done”这样的路径
-    'srv-sw': ({ d, el }) => after(store.setServer(d.path.split('.'), el.getAttribute('aria-checked') !== 'true')),
-    'srv-seg': ({ d }) => after(store.setServer(d.k.split('.'), d.v)),
+    'srv-sw': guard(({ d, el }) => after(store.setServer(d.path.split('.'), el.getAttribute('aria-checked') !== 'true'))),
+    'srv-seg': guard(({ d }) => after(store.setServer(d.k.split('.'), d.v)), ({ d }) => `srv-seg:${d.k}:${d.v}`),
     'srv-num': [({ d, el }) => {
       // 可以空着的（比如 Codex 的超时：空着按任务类型）：清空就删掉这一项，用默认
       if (d.optional && !el.value.trim()) { after(store.setServer(d.path.split('.'), null)); return; }

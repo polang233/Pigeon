@@ -18,12 +18,12 @@ import { mcpPresent } from '../backend/adapt.js';
 import { addForCheck, receiverRow, setupLinks, verifyRow } from './first-order.js';
 import { clientGuideHTML } from './client-guide.js';
 import { setupStatus, codexState, nodeState, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
 import { outputsKeep, KEEP_CHOICES } from '../core/outputs.js';
-import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents, grokStatus, acpScope } from './agents.js';
+import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents, closeAdd, grokStatus, acpScope } from './agents.js';
 
 export { fmtTokens };
 
@@ -835,6 +835,35 @@ function sheetHTML() {
     </div></div>`;
 }
 
+/* ---------- 浮层（添加设备、移除确认）：焦点放进去，Tab 不出去，Esc 一次只关最上面一层 ---------- */
+const focusables = box => [...box.querySelectorAll('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, summary, [tabindex="0"]')].filter(el => el.getClientRects().length);
+function trapTab(e, box) {
+  const items = focusables(box), index = items.indexOf(document.activeElement);
+  if (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
+    e.preventDefault();
+    items.at(e.shiftKey ? -1 : 0)?.focus();
+  }
+}
+// 焦点不在浮层里就放进去：移除确认放主按钮，添加设备放选中的那种连法
+function focusLayer(name) {
+  const box = $(`[data-part="${name}"] .sheet`);
+  if (!box || box.contains(document.activeElement)) return;
+  ($('[data-focus="rm-ok"], .opt.on', box) || focusables($('.sheet-body', box) || box)[0] || focusables(box)[0])?.focus({ preventScroll: true });
+}
+// 关浮层后焦点还给打开它的元素；那个元素不在了（比如设备删掉了）就给 fallback
+function focusBack(from, fallback) {
+  const el = from?.isConnected && from !== document.body ? from : fallback;
+  el?.focus({ preventScroll: true });
+}
+// Esc：关掉最上面那层（移除确认盖在添加设备上面），关了返回 true
+export function escTop() {
+  // 浮层只画在接入页；在别的页按 Esc 不去关看不见的东西
+  if (ui?.view !== 'conn') return false;
+  if (ui?.conn.rm) { store.cancelRemove(); return true; }
+  if (ui?.conn.sheet) { store.closeSheet(); return true; }
+  return false;
+}
+
 export function mountConn(main) {
   // 搜索时保留输入法组合和光标。切换开关、模型时只给新展开的行加动效。
   const agents = ch => {
@@ -886,7 +915,14 @@ export function mountConn(main) {
     lastStep = step;
   };
   const sheetKeys = e => {
-    if (!ui.conn.add || e.isComposing) return;
+    if (e.isComposing) return;
+    // 添加设备、移除确认：Tab 在里面转（Esc 由 main.js 一层层关）
+    if (!ui.conn.add && e.key === 'Tab') {
+      const box = $(`[data-part="${ui.conn.rm ? 'rm' : 'sheet'}"] .sheet`, main);
+      if (box && (ui.conn.rm || ui.conn.sheet)) trapTab(e, box);
+      return;
+    }
+    if (!ui.conn.add) return;
     const dialog = $('.access-sheet', main);
     if (!dialog) return;
     if (e.key === 'Escape') {
@@ -894,26 +930,41 @@ export function mountConn(main) {
       e.stopPropagation();
       $('button[data-action="ag-close"]', dialog)?.click();
     } else if (e.key === 'Tab') {
-      const items = [...dialog.querySelectorAll('button:enabled, input:enabled, summary, [tabindex="0"]')].filter(el => el.getClientRects().length);
-      const index = items.indexOf(document.activeElement);
-      if (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
-        e.preventDefault();
-        items.at(e.shiftKey ? -1 : 0)?.focus();
-      }
+      trapTab(e, dialog);
     } else if (e.key === 'Enter' && e.target.dataset.action === 'ag-search') {
       e.preventDefault();
       ($('.access-options button', dialog) || $('.access-other', dialog))?.click();
     }
   };
   document.addEventListener?.('keydown', sheetKeys, true);
+  // 打开时记下焦点在哪，关了还回去
+  let lastRm = ui.conn.rm || '', rmFrom = null, lastSheet = !!ui.conn.sheet, sheetFrom = null;
+  const rm = ch => {
+    const now = ui.conn.rm || '';
+    if (now && !lastRm) rmFrom = document.activeElement;
+    part(main, 'rm', rmHTML());
+    if (now && store.touched(ch, 'ui.conn.rm')) focusLayer('rm');
+    if (lastRm && !now && !ui.conn.sheet && !ui.conn.add) focusBack(rmFrom, $(`[data-action="rm-dev"][data-dev="${lastRm}"]`, main) || $('[data-action="adddev"]', main));
+    lastRm = now;
+  };
+  const sheet = () => {
+    const open = !!ui.conn.sheet;
+    if (open && !lastSheet) sheetFrom = document.activeElement;
+    part(main, 'sheet', sheetHTML());
+    if (open) focusLayer('sheet');
+    else if (lastSheet && !ui.conn.rm && !ui.conn.add) focusBack(sheetFrom, $('[data-action="adddev"]', main));
+    lastSheet = open;
+  };
   if (!st.AGS && !st.agentLoad) store.reloadAgents?.();
   part(main, 'head', headHTML()); setup(); agents(); devs(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); mpart(main, 'usage', usageHTML(st, ui)); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
+  // 从别的页带着开着的浮层翻过来：焦点放进去
+  if (ui.conn.rm || ui.conn.sheet) { sheetFrom = rmFrom = $('[data-action="adddev"]', main); focusLayer(ui.conn.rm ? 'rm' : 'sheet'); }
   if (st.SETUP?.capabilities?.codexHooks !== false) store.loadCodexHooks?.();
   if (ui.conn.dp) store.loadRelay();
   const offs = [
     store.on(['SUB', 'DEV'], () => part(main, 'head', headHTML())),
     // 确认框打开时把焦点放到主按钮上
-    store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], ch => { part(main, 'rm', rmHTML()); if (store.touched(ch, 'ui.conn.rm')) $('[data-focus="rm-ok"]', main)?.focus(); }),
+    store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], rm),
     store.on(['DEV', 'paused', 'SUB', 'ui.conn.search', 'ui.conn.rmag', 'ui.conn.leadOpen', 'ui.conn.claudeLogin', 'ui.conn.scanning', 'ui.conn.plan', 'ui.conn.mp', 'ui.conn.open', 'SRV', 'HOOKS', 'RELAY', 'SETUP', 'lead', 'MCP', 'STORAGE'], agents),
     store.on(['STORAGE', 'SRV', 'ui.conn.open', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr', 'ui.conn.recoveringStorage', 'ui.conn.storageAbandonRes'], storage),
     store.on(['CHG', 'ui.conn.chg', 'ui.conn.open', 'DEV', 'STORAGE'], chg),
@@ -921,7 +972,7 @@ export function mountConn(main) {
     store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
     store.on(['SETUP', 'HOOKS', 'S', 'T', 'DEV', 'lead', 'ui.conn.open', 'ui.conn.checking', 'ui.conn.checkLead', 'ui.conn.checkAgent'], setup),
     store.on(['RULES2'], () => part(main, 'rules2', rules2HTML())),
-    store.on(['ui.conn.sheet', 'SUB', 'DEV', 'SRV', 'RELAY'], () => part(main, 'sheet', sheetHTML())),
+    store.on(['ui.conn.sheet', 'SUB', 'DEV', 'SRV', 'RELAY'], sheet),
     store.on(['USAGE', 'AGY_QUOTA', 'SUB', 'DEV', 'S', 'T', 'ui.conn.up', 'ui.conn.um'], () => mpart(main, 'usage', usageHTML(st, ui))),
     // 输入框打字：只改“添加”按钮能不能点
     store.on(['sheetText'], () => { const b = $('[data-action="sheetdone"]', main); if (b && ui.conn.sheet) b.disabled = !sheetReady(ui.conn.sheet); }),
@@ -939,12 +990,25 @@ export function initConn(s) {
   initAgents(s);
   const said = c => { const v = { name: AG[c.a].name, dev: shortDev(st, mpKey().d, true), model: c.model || t('conn.toast.ownModel') }; return TH[c.think] ? t('conn.toast.modelThink', { ...v, effort: TH[c.think][0] }) : t('conn.toast.model', v); };
   const say = v => after(v, msg => { if (msg) toast(msg); });
-  const flash = el => { if (!el) return; el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh'); setTimeout(() => el.classList.remove('fresh'), 900); };
+  // 连着跳：先收掉上一下的闪烁和定时器，免得旧定时器提前把新的闪烁去掉
+  let flashT, flashEl;
+  const flash = el => {
+    if (!el) return;
+    clearTimeout(flashT); flashEl?.classList.remove('fresh'); flashEl = el;
+    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh');
+    flashT = setTimeout(() => el.classList.remove('fresh'), 900);
+  };
   registerAll({
+    // 已经开着就留在原来那一步，只把焦点放回去；三个浮层（添加设备、移除确认、添加 agent）同时只开一个
     adddev: () => {
-      store.openSheet();
-      store.sheetSet({ apps: ui.conn.sheet.apps.filter(remoteAgent) });
+      if (!ui.conn.sheet) {
+        if (ui.conn.add?.saving) return;
+        closeAdd(); if (ui.conn.rm) store.cancelRemove();
+        store.openSheet();
+        store.sheetSet({ apps: ui.conn.sheet.apps.filter(remoteAgent) });
+      }
       if (ui.view !== 'conn') store.setView('conn');
+      else focusLayer('sheet');
     },
     'ag-refresh': async () => {
       if (ui.conn.scanning) return;
@@ -955,7 +1019,7 @@ export function initConn(s) {
       } catch (e) { toast(e.message || String(e)); }
       finally { store.set('ui.conn.scanning', false); }
     },
-    'refresh-local': () => after(store.refreshLocal().then(async msg => { if (ui.conn.dp || ui.conn.sheet) await store.loadRelay(); return msg; }), msg => { if (msg) toast(msg); }),
+    'refresh-local': guard(() => after(store.refreshLocal().then(async msg => { if (ui.conn.dp || ui.conn.sheet) await store.loadRelay(); return msg; }), msg => { if (msg) toast(msg); })),
     'check-lead': [({ value }) => store.set('ui.conn.checkLead', value), 'change'],
     'check-agent': [({ value }) => store.set('ui.conn.checkAgent', value), 'change'],
     'setup-toggle': () => store.toggleConnSetup(),
@@ -981,7 +1045,7 @@ export function initConn(s) {
       store.toggleConnAg(d.a);
     },
     'dev-card-toggle': ({ d }) => { const willOpen = !ui.conn.open?.dev?.[d.dev]; store.toggleConnDev(d.dev); if (willOpen && d.dev !== st.home) store.loadRelay?.(); },
-    'setup-cx-hooks': () => after(store.setCodexHooks(true), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksFail'))),
+    'setup-cx-hooks': guard(() => after(store.setCodexHooks(true), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksFail'))), 'cx-hooks'),
     'copy-cmd': ({ d }) => { navigator.clipboard?.writeText(d.v || '').then(() => toast(t('conn.toast.copied')), () => toast(t('conn.toast.copyManual'))); },
     'conn-jump': ({ d }) => {
       if (d.v === 'sec-storage') { store.toggleConnStorage(true); store.flush(); }
@@ -996,7 +1060,7 @@ export function initConn(s) {
     sheetback: () => store.sheetSet({ step: 1 }),
     sheetdone: () => { const n = store.addDevice(); toast(t('conn.toast.added', { name: n })); },
     // 应用模式的“添加设备”：经中继对话重新读一次远程电脑
-    'sheet-refresh': () => after(store.refreshRemote(), msg => { store.closeSheet(); toast(msg); }),
+    'sheet-refresh': guard(() => after(store.refreshRemote(), msg => { store.closeSheet(); toast(msg); })),
     'sheet-link': ({ d }) => store.sheetSet({ link: d.link, only: d.link === 'codex' }),
     'sheet-found': ({ d }) => store.sheetSet({ name: d.name }),
     'sheet-mp': ({ d }) => store.sheetSet({ mp: d.id }),
@@ -1004,42 +1068,48 @@ export function initConn(s) {
     'sheet-only': () => store.sheetSet({ only: !ui.conn.sheet.only }),
     'sheet-text': [({ d, value }) => store.sheetText(d.f, value), 'input'],
     rename: ({ d, el }) => startRename(store, d.dev, el),
-    'rm-dev': ({ d }) => store.askRemove(d.dev),
+    'rm-dev': ({ d }) => {
+      if (ui.conn.add?.saving) return;
+      closeAdd(); if (ui.conn.sheet) store.closeSheet();
+      store.askRemove(d.dev);
+    },
     'rm-cancel': () => store.cancelRemove(),
-    'rm-dev-ok': ({ d }) => after(store.removeDevice(d.dev), n => { if (n) toast(live() ? t('conn.toast.removedLive', { name: n }) : t('conn.toast.removed', { name: n })); }),
-    'restore-dev': ({ d }) => after(store.restoreDevice(d.dev), n => toast(t('conn.toast.restored', { name: n }))),
-    'pause-dev': ({ d }) => { const n = st.DEV[d.dev].name; after(store.togglePauseDev(d.dev), r => toast(r.paused ? t('conn.toast.paused', { name: n }) : r.sent ? t('conn.toast.resumedSent', { name: n, n: r.sent }) : t('conn.toast.resumed', { name: n }))); },
+    // 确认框已经收起（第一下生效了）就不再删一遍
+    'rm-dev-ok': guard(({ d }) => ui.conn.rm === d.dev && after(store.removeDevice(d.dev), n => { if (n) toast(live() ? t('conn.toast.removedLive', { name: n }) : t('conn.toast.removed', { name: n })); })),
+    'restore-dev': guard(({ d }) => after(store.restoreDevice(d.dev), n => toast(t('conn.toast.restored', { name: n })))),
+    'pause-dev': guard(({ d }) => { const n = st.DEV[d.dev].name; return after(store.togglePauseDev(d.dev), r => toast(r.paused ? t('conn.toast.paused', { name: n }) : r.sent ? t('conn.toast.resumedSent', { name: n, n: r.sent }) : t('conn.toast.resumed', { name: n }))); }),
     plan: () => store.togglePlan(),
     // 一键接入（演示）：改完给一个“撤回”
     apply: () => { const before = store.applyPlan(); toast(t('conn.toast.applied', { n: st.PLAN.length, agents: (st.CONN[st.home] || []).length }), { label: t('conn.toast.undo'), run: () => { store.undoPlan(before); toast(t('conn.toast.undone')); } }); },
     // 多个指挥：点一下勾选或取消（支持带接入位置 place 和不在线/远程设备）；保留旧的 set-lead 兼容
-    'toggle-lead': ({ d }) => {
+    'toggle-lead': guard(({ d }) => {
       const dev = d.dev || st.home, place = d.place || '';
       if (d.a === 'claude' && place === 'cli') return;
       const baseName = st.DEV[dev] ? nameOf(st, `${d.a}@${dev}`) : `${AG[d.a]?.name || d.a}（${shortDev(st, dev)}）`;
       const disp = place ? `${baseName} (${place})` : baseName;
-      after(store.toggleLead(d.a, dev, place), r => {
+      return after(store.toggleLead(d.a, dev, place), r => {
         if (!r?.ok) return;
         if (r.on && dev === st.home) store.set('ui.conn.checkLead', d.a === 'claude' && place === 'desktop' ? 'claude:desktop' : d.a);
         toast(t(r.on ? 'conn.toast.leadOn' : 'conn.toast.leadOff', { name: disp }));
       });
-    },
+    }, ({ d }) => `toggle-lead:${d.a}@${d.dev || ''}:${d.place || ''}`),
     'set-lead': [({ value }) => after(store.setLead(value === 'you' ? { kind: 'you' } : { kind: 'agent', agent: agOf(value), dev: dvOf(value) }), ok => { if (ok) toast(value === 'you' ? t('conn.toast.leadYou') : t('conn.toast.lead', { name: nameOf(st, value) })); }), 'change'],
     'model-panel': ({ d }) => store.toggleModelPanel(`${d.dev}:${d.a}`),
-    'conn-model': ({ d }) => { const { d: dv, a } = mpKey(); after(store.setConnModel(dv, a, d.m), c => { if (c) toast(said(c)); }); },
+    'conn-model': guard(({ d }) => { const { d: dv, a } = mpKey(); return after(store.setConnModel(dv, a, d.m), c => { if (c) toast(said(c)); }); }, ({ d }) => `conn-model:${ui.conn.mp}:${d.m}`),
     'conn-think': ({ d }) => { const { d: dv, a } = mpKey(); after(store.setConnThink(dv, a, d.t), c => { if (c) toast(said(c)); }); },
-    'conn-on': ({ d }) => after(store.toggleConn(d.dev, d.a)),
+    'conn-on': guard(({ d }) => after(store.toggleConn(d.dev, d.a)), ({ d }) => `conn-on:${d.a}@${d.dev}`),
     'ag-panel': ({ d }) => store.toggleAgentPanel(d.a),
     'dev-panel': ({ d }) => { store.toggleDevPanel(d.dev); if (ui.conn.dp) store.loadRelay(); },
     'relay-pick': [({ d, value }) => say(store.relayDo('use', value, d.host)), 'change'],
-    'relay-use': ({ d }) => say(store.relayDo('use', d.id, d.host)),
-    'relay-arch': ({ d }) => say(store.relayDo(d.v, d.id)),
+    // 中继对话的几样写操作共用一把锁：一次只改一处
+    'relay-use': guard(({ d }) => say(store.relayDo('use', d.id, d.host)), 'relay'),
+    'relay-arch': guard(({ d }) => say(store.relayDo(d.v, d.id)), 'relay'),
     'relay-del': ({ d }) => store.askRelayDelete(d.id),
-    'relay-del-ok': ({ d }) => { store.askRelayDelete(''); say(store.relayDo('delete', d.id)); },
+    'relay-del-ok': guard(({ d }) => { if (ui.conn.rdel !== d.id) return; store.askRelayDelete(''); return say(store.relayDo('delete', d.id)); }, 'relay'),
     'relay-open': ({ d }) => say(store.openRelay(d.id)),
     'conn-model-add': [({ el }) => { const v = el.value.trim(); if (!v) return; const { d: dv, a } = mpKey(); el.value = ''; say(store.addCustomModel(dv, a, v)); }, 'change'],
     'conn-model-rm': ({ d }) => { const { d: dv, a } = mpKey(); say(store.removeCustomModel(dv, a, d.m)); },
-    'cx-hooks': ({ el }) => after(store.setCodexHooks(el.getAttribute('aria-checked') !== 'true'), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksOff'))),
+    'cx-hooks': guard(({ el }) => after(store.setCodexHooks(el.getAttribute('aria-checked') !== 'true'), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksOff'))), 'cx-hooks'),
     'srv-set': ({ d }) => after(store.setServer(d.path.split('.'), d.num ? Number(d.v) : d.v)),
     'storage-datadir-input': [({ el }) => {
       ui.conn.storageDraft = el.value;
@@ -1130,7 +1200,7 @@ export function initConn(s) {
         throw e;
       }), msg => { if (msg) toast(msg); });
     },
-    reconnect: ({ d }) => say(store.reconnect(d.dev)),
+    reconnect: guard(({ d }) => say(store.reconnect(d.dev))),
     rule2: ({ d }) => store.toggleRule2(d.id),
     'rule2-pick': [({ d, value }) => store.setRule2(d.id, +value), 'change'],
   });

@@ -48,7 +48,7 @@
 
 ### P2 · MCP 与跨工具接力
 
-以下为 0.9.0 的进度。
+以下为 1.0.0 的进度。
 
 - `pigeon mcp` 提供 12 个工具。首单从所选本机指挥调用 `pigeon_whoami`、`pigeon_verify`，在同一 MCP 连接用 `pigeon_wait` 取回并核对口令。配置检查、入口自测或历史握手都不能代替首单。
 - 本机 Codex、DeepSeek Harness、Antigravity 可接活。Claude Code 和 MiniMax 支持本机单轮文字。ACP 入口默认新开，OpenCode 可明确允许原项目续聊。

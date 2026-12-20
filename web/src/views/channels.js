@@ -19,7 +19,7 @@ import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, 
 import { whyChip, whyHTML, ctxHTML, retryBtn, stopBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull, taskResultHTML } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
 import { mountTimeline, timelineShell } from './timeline.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { forwardDialog, quotedDraft } from './forward.js';
 import { destination, pathKey, recipientIssue, sameSession } from '../core/destination.js';
 import { recipientId, recipientsHTML, editRecipient } from './channel-composer.js';
@@ -887,13 +887,14 @@ export function initChannels(s) {
   registerAll({
     chan: ({ d }) => { store.setChan(d.id); sidebar.closeDrawer(); },
     'chan-sidebar': () => sidebar.toggleList(),
-    'chan-new': () => {
+    // 和“派活”同一把锁：打开派活面板的请求回来前再点不算
+    'chan-new': guard(() => {
       if (!st.SETUP?.capabilities?.projectChannels) return toast(t('chan.list.createUnavailable'));
-      after(store.compose(), msg => {
+      return after(store.compose(), msg => {
         if (ui.view === 'tasks' && ui.chan.id) sidebar?.closeDrawer();
         if (msg) toast(msg, { label:t('conn.agents.add'), run:() => store.setView('conn') });
       });
-    },
+    }, 'compose:'),
     'chan-people': () => setPeople(!ui.chan.people, true),
     'chan-view': ({ d }) => {
       if (!['list', 'timeline'].includes(d.view) || ui.chan.view === d.view) return;

@@ -45,6 +45,7 @@
   "about.release.title": "Pigeon 更新",
   "about.release.auto": "自动检查更新",
   "about.release.autoTip": "启动后自动检查稳定版。只提示新版本，不会自动下载、安装或替换当前应用。",
+  "about.release.view": "查看",
   "about.release.unknown": "最新发布的是 v{version}，无法与本机版本比较。",
   "about.releases": "发布页",
   "about.report": "报问题时附上",

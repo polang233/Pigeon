@@ -10,7 +10,7 @@ import { part, patch } from '../dom.js';
 import { AG, REASON, TS, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
 import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
 import { mdToHtml, looksMd, mdPreview } from '../core/md.js';
@@ -262,7 +262,8 @@ export function initTasks(s) {
     // 点开一件任务：在看“全部”就展开它，在看某个频道就翻到它所在的频道、滚过去
     'open-task': ({ d }) => { store.openTask(d.id); store.chanFocus(d.id, d.step); if (ui.view !== 'tasks') store.setView('tasks'); },
     'task-filter': ({ d }) => store.setTaskFilter(d.f),
-    'review-task': ({ d }) => after(store.reviewTask(d.id, d.accept === 'yes')),
+    // 采纳 / 不采纳：结果回来前同一件再点不算
+    'review-task': guard(({ d }) => after(store.reviewTask(d.id, d.accept === 'yes'))),
     'copy-read': ({ d }) => {
       const cmd = readCommand(d.id, st.SETUP?.pigeonScript);
       if (cmd) copyResult(cmd, 'tasks.review.readCopied');
@@ -274,7 +275,7 @@ export function initTasks(s) {
     'confirm-retry': ({ d }) => store.confirmRetry?.(d.id),
     'retry-task': ({ d }) => canRetry(tById(st, d.id)) && after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
     // 停下：第一下只是“确认停止”，几秒内再点一下才真停
-    'stop-task': ({ d }) => {
+    'stop-task': guard(({ d }) => {
       clearTimeout(armTimer);
       if (armed !== d.id) {
         armed = d.id; store.emit('T');
@@ -282,8 +283,8 @@ export function initTasks(s) {
         return;
       }
       armed = ''; store.emit('T');
-      after(store.stopTask(d.id), r => { if (r) toast(r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done')); });
-    },
+      return after(store.stopTask(d.id), r => { if (r) toast(r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done')); });
+    }),
     // 在分派规则里看：把这件的标题填进试算框
     'see-rule': ({ d }) => { store.setTry(tById(st, d.id).title); store.setView('route'); },
     // 照这件加一条规则：交给的就是这件交给的那家，接着去写“当任务是”和关键词

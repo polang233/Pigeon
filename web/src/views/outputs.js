@@ -6,7 +6,7 @@ import { html, raw } from '../html.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { patch } from '../dom.js';
-import { registerAll } from '../actions.js';
+import { registerAll, cool } from '../actions.js';
 import { by } from '../core/names.js';
 import { outputsView, canCopy, baseOf, copiedDir } from '../core/outputs.js';
 import { toast, after } from './toast.js';
@@ -87,7 +87,8 @@ export function initOutputs(s) {
     'out-open': ({ d }) => openBox(d.id, d.i),
     'out-close': () => closeBox(),
     'out-step': ({ d }) => { if (box) { const n = outputsView(st.T.find(x => x.id === box.id)?.out).imgs.length || 1; box.i = (box.i + Number(d.v) + n) % n; drawBox(); } },
-    'out-reveal': ({ d }) => after(store.revealOutput?.(d.id, d.p), msg => { if (msg) toast(msg); }),
+    // 在访达中显示：连点会开好几个窗口，冷却一下
+    'out-reveal': cool(({ d }) => after(store.revealOutput?.(d.id, d.p), msg => { if (msg) toast(msg); }), 800, ({ d }) => `out-reveal:${d.id}:${d.p}`),
     'out-copy': ({ d }) => {
       if (copying.has(d.id) || !store.copyOutputs) return;
       const task = st.T.find(x => x.id === d.id), cwd = task ? cwdOf(task) : '';

@@ -1,7 +1,7 @@
 // 设置 → 连接。开关走现有的 srv-sw，演示后端只改页面内存。
 import { html, bool } from '../html.js';
 import { t } from '../i18n.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { magpieEnabled } from '../core/quota.js';
 import { refreshAgyQuota } from '../data/magpie.js';
 import { toast } from './toast.js';
@@ -51,16 +51,17 @@ export function integrationsHTML(st) {
 
 export function initIntegrations(store) {
   registerAll({
-    'disable-magpie-advisor': async () => {
+    'disable-magpie-advisor': guard(async () => {
       try { await store.setServer(['advisor','magpie'],false); }
       catch { toast(t('assistant.failed')); }
-    },
+    }),
     'open-integrations': () => {
       store.hud('idle');
       store.set('ui.set.cat', 'integrations');
       store.setView('settings');
     },
-    'refresh-magpie': () => store.emit('refresh-magpie'),
+    // 正在检查时再点会中断重来，直接忽略
+    'refresh-magpie': () => { if (!store.state.magpieChecking) store.emit('refresh-magpie'); },
     'refresh-agy-quota': () => {
       if (store.state.mode !== 'live') toast(t('integrations.agy.demo'));
       return refreshAgyQuota(store);

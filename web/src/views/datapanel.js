@@ -4,7 +4,7 @@
 // 演示模式用一份编的清单，点清理只提示，不真做。
 // 设置页只用这两个导出：dataHTML() 画内容，initData(store) 注册它要的动作。
 import { html, bool } from '../html.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { api } from '../backend/live.js';
 import { toast } from './toast.js';
 import { t, tk, lazy, fmtNum, locale } from '../i18n.js';
@@ -124,11 +124,14 @@ export function dataHTML() {
 export function initData(s) {
   store = s; st = s.state;
   registerAll({
-    'data-reload': () => { S.inv = null; S.err = ''; S.ask = false; S.done = null; load(); redraw(); },
+    // 正在读、正在清时不重读（清理中途把确认框换掉会再发一遍）
+    'data-reload': () => { if (S.loading || S.busy || S.quitting) return; S.inv = null; S.err = ''; S.ask = false; S.done = null; load(); redraw(); },
     'data-opt': ({ d }) => { S.opt[d.id] = !S.opt[d.id]; redraw(); },
     'data-ask': () => { S.ask = true; redraw(); },
     'data-cancel': () => { S.ask = false; redraw(); },
-    'data-go': async () => {
+    // 破坏性操作：入口同步拦住连点，清完（应用在退出）也不再发
+    'data-go': guard(async () => {
+      if (S.busy || S.done) return;
       if (!live()) { toast(t('data.demo.noCleanup')); S.ask = false; redraw(); return; }
       S.busy = true; redraw();
       try {
@@ -136,6 +139,6 @@ export function initData(s) {
         S.done = r.results || []; S.quitting = r.quitting !== false;
       } catch (e) { toast(t('data.cleanError', { error: e.message || e })); }
       S.busy = false; S.ask = false; redraw();
-    },
+    }),
   });
 }

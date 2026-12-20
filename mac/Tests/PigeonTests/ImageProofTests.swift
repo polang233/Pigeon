@@ -7,8 +7,13 @@ import Testing
 struct ImageProofTests {
     private let id = "pg-abc123"
     private let fm = FileManager.default
-    private let root = TestEnv.temporaryDirectory.resolvingSymlinksInPath()
-        .appendingPathComponent("image-proof-\(UUID().uuidString)")
+    // resolvingSymlinksInPath 会把 /private/var 缩回 /var（/var 本身是符号链接），
+    // 而 ImageProof 用 O_NOFOLLOW_ANY 拒绝路径上任何链接，所以这里用 realpath 取真实路径。
+    private let root: URL = {
+        let tmp = TestEnv.temporaryDirectory.path
+        let real = realpath(tmp, nil).map { defer { free($0) }; return String(cString: $0) } ?? tmp
+        return URL(fileURLWithPath: real, isDirectory: true).appendingPathComponent("image-proof-\(UUID().uuidString)")
+    }()
     private var box: URL { root.appendingPathComponent("outputs/\(id)") }
     private var meta: URL { root.appendingPathComponent("runs/\(id).meta.json") }
 

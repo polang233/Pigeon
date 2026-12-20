@@ -6,6 +6,13 @@ const path = 'ui.set.release';
 const tag = 'https://github.com/polang233/Pigeon/releases/tag/v';
 const stable = /^(?:0|[1-9]\d{0,19})(?:\.(?:0|[1-9]\d{0,19})){2}$/;
 
+// a 比 b 旧（都是三段十进制）
+const older = (a, b) => {
+  const x = a.split('.').map(BigInt), y = b.split('.').map(BigInt);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i];
+  return false;
+};
+
 function failure(body) {
   if (body?.ok === false) {
     if (body.code === 'busy') return { status: 'busy' };
@@ -43,6 +50,11 @@ export async function checkRelease(store) {
   let result;
   try {
     result = summary(await store.checkRelease());
+    // 纵深防御：本机版本已经不旧于发布页时，不显示「发现新版本」
+    const mine = (store.state.VERSION || store.state.SETUP?.version)?.app;
+    if (result.status === 'available' && typeof mine === 'string' && stable.test(mine) && !older(mine, result.version)) {
+      result.status = mine === result.version ? 'current' : 'ahead';
+    }
   } catch (error) {
     // live.api 对 ok:false 也会抛错。只读错误码和等待时间，不展示原文。
     result = failure(error?.body);
@@ -56,15 +68,27 @@ export async function checkRelease(store) {
 }
 
 // 自动更新只做安全的版本检查。下载和替换仍由用户从 GitHub 发布页确认，
-// 避免在没有公证或用户正在工作时悄悄覆盖应用。
-export function scheduleAutoCheck(store, delay = 5000) {
-  if (store.state.mode !== 'live' || store.state.SRV?.updates?.autoCheck === false) return () => {};
-  let cancelled = false;
-  const timer = setTimeout(() => {
-    if (!cancelled && !store.state.ui.set.release) checkRelease(store);
+// 避免在没有公证或用户正在工作时悄悄覆盖应用。每次启动最多自动查一次，
+// 改别的设置不会再触发；查到新版由 onFound 提示（侧栏红点和一条可点的提示）。
+let autoDone = false;
+export function scheduleAutoCheck(store, { delay = 5000, onFound = () => {} } = {}) {
+  if (autoDone || store.state.mode !== 'live' || store.state.SRV?.updates?.autoCheck === false) return () => {};
+  let started = false;
+  const timer = setTimeout(async () => {
+    if (autoDone) return;
+    autoDone = started = true;
+    // 用户启动后已经手动查过，就不再自动查、也不再重复提示
+    if (store.state.ui.set.release) return;
+    await checkRelease(store);
+    const r = store.state.ui.set.release;
+    // 查的途中用户关掉了自动检查，就不提示
+    if (r?.status === 'available' && store.state.SRV?.updates?.autoCheck !== false) onFound(r);
   }, Math.max(0, Number(delay) || 0));
-  return () => { cancelled = true; clearTimeout(timer); };
+  // 已经开始查的不取消：设置变了（SRV）会重排，但不该吞掉这次的结果
+  return () => { if (!started) clearTimeout(timer); };
 }
+// 只给测试用：模拟重新启动
+export const resetAutoCheck = () => { autoDone = false; };
 
 function message(r) {
   const version = r.version;

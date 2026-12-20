@@ -138,9 +138,11 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   /* ---------- 设置、页面 ---------- */
   const views = {
     setView(v) {
-      if (!v || ui.view === v) return false;
-      ui.view = v;
+      if (!v) return false;
+      // 点了当前页也算用户自己碰过导航：之后读到的检查结果不再把人跳去接入页
       ui.moved = true;
+      if (ui.view === v) return false;
+      ui.view = v;
       emit('ui.view');
       return true;
     },

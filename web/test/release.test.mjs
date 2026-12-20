@@ -14,7 +14,8 @@ globalThis.matchMedia ??= () => ({ matches: false });
 const { initSettings, mountSettings } = await import('../src/views/settings.js');
 if (!media) delete globalThis.matchMedia;
 
-const url = 'https://github.com/polang233/Pigeon/releases/tag/v1.10.0';
+const tagURL = 'https://github.com/polang233/Pigeon/releases/tag/v';
+const url = tagURL + '1.10.0';
 const hash = 'aB09'.repeat(16);
 const release = { ok: true, status: 'available', latestVersion: '1.10.0', releaseURL: url, dmgName: 'Pigeon-1.10.0.dmg', sha256: hash };
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -152,24 +153,36 @@ test('演示不调用后端、不联网也不提供外链', async ctx => {
   assert.equal(check.mock.callCount() + fetch.mock.callCount(), 0);
 });
 
-test('自动检查更新默认开启，可在设置中关闭且不下载应用', async ctx => {
-  const { scheduleAutoCheck } = await import('../src/views/release.js');
-  let calls = 0;
-  const liveStore = {
-    state: { mode: 'live', SRV: {}, ui: { set: { release: null } } },
+test('自动检查更新默认开启，每次启动只查一次，有新版才提示，关闭后不查', async ctx => {
+  const { scheduleAutoCheck, resetAutoCheck } = await import('../src/views/release.js');
+  let calls = 0, latest = '1.0.0';
+  const make = SRV => ({
+    state: { mode: 'live', SRV, ui: { set: { release: null } } },
+    clock: () => 0,
     set(path, value) { this.state.ui.set.release = value; },
-    checkRelease() { calls++; return Promise.resolve({ ok: true, status: 'current', latestVersion: '1.0.0', releaseURL: url }); },
-  };
-  const old = globalThis.setTimeout;
+    checkRelease() { calls++; return Promise.resolve({ ok: true, status: latest === '1.0.0' ? 'current' : 'available', latestVersion: latest, releaseURL: tagURL + latest }); },
+  });
   ctx.mock.method(globalThis, 'setTimeout', fn => { queueMicrotask(fn); return 1; });
-  const cancel = scheduleAutoCheck(liveStore, 0);
-  await tick();
-  cancel();
+  const found = [];
+  resetAutoCheck();
+  scheduleAutoCheck(make({}), { delay: 0, onFound: r => found.push(r.version) });
+  await tick(); await tick();
+  assert.equal(calls, 1);
+  assert.deepEqual(found, []);
+  // 同一次启动里改别的设置（SRV 变了）再排一次，不会再查
+  scheduleAutoCheck(make({}), { delay: 0, onFound: r => found.push(r.version) });
+  await tick(); await tick();
   assert.equal(calls, 1);
 
-  const off = { ...liveStore, state: { ...liveStore.state, SRV: { updates: { autoCheck: false } } } };
-  scheduleAutoCheck(off, 0);
-  await tick();
-  assert.equal(calls, 1);
-  globalThis.setTimeout = old;
+  resetAutoCheck();
+  latest = '9.9.9';
+  scheduleAutoCheck(make({}), { delay: 0, onFound: r => found.push(r.version) });
+  await tick(); await tick();
+  assert.equal(calls, 2);
+  assert.deepEqual(found, ['9.9.9']);
+
+  resetAutoCheck();
+  scheduleAutoCheck(make({ updates: { autoCheck: false } }), { delay: 0 });
+  await tick(); await tick();
+  assert.equal(calls, 2);
 });

@@ -30,7 +30,7 @@ import { setupStatus, nodeState } from '../core/setup.js';
 import { drawStageInspector } from './stage-inspector.js';
 import { gridFields, initStageGrid, stageStroke } from './stage-grid.js';
 import { plainFace, preloadPets } from './faces.js';
-import { registerAll, onKey } from '../actions.js';
+import { registerAll, onKey, guard } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { stageOverview } from './livebar.js';
@@ -786,8 +786,9 @@ export function initStage(s) {
       if (old && G && old.length === G.b.length) G.b.forEach((o, k) => { const [x, y] = [o.x, o.y]; [o.x, o.y] = old[k]; glide(G, i, k, x, y); });
       $$(`.relayout[data-dev="${CSS.escape(d.dev)}"]`, root).forEach(b => { b.hidden = true; });
     },
-    lead: ({ d }) => after(store.toggleLead(d.a, d.dev), r => { if (r && r.ok) toast(t(r.on ? 'stage.insp.leaderSet' : 'stage.insp.leaderUnset', { name: agentName(d.a), device: shortDev(st, d.dev, true) })); }),
-    'retry-session': ({ d }) => after(store.retrySession(d.id), ok => toast(t(ok ? 'stage.error.retried' : 'stage.error.retryFailed'))),
+    // 设 / 取消指挥：和接入页的同一把锁，结果回来前再点不算
+    lead: guard(({ d }) => after(store.toggleLead(d.a, d.dev), r => { if (r && r.ok) toast(t(r.on ? 'stage.insp.leaderSet' : 'stage.insp.leaderUnset', { name: agentName(d.a), device: shortDev(st, d.dev, true) })); }), ({ d }) => `toggle-lead:${d.a}@${d.dev || ''}:`),
+    'retry-session': guard(({ d }) => after(store.retrySession(d.id), ok => toast(t(ok ? 'stage.error.retried' : 'stage.error.retryFailed')))),
   });
   // 左右方向键翻页
   onKey(e => {

@@ -1,4 +1,4 @@
-// 仅处理手动检查。不开下载、不跟随重定向，不把客户端版本或用户信息发给 GitHub。
+// 处理手动检查和启动后的一次自动检查。不开下载、不跟随重定向，不把客户端版本或用户信息发给 GitHub。
 import https from 'node:https';
 import { readJson } from '../plugin/scripts/lib/common.mjs';
 import { fileURLToPath } from 'node:url';

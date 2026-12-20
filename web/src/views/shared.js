@@ -1,6 +1,6 @@
 // 几个页面都用的动作：切页、全部暂停、跳回对话、派活、给它发消息、放行和拦下等你的那件。
 // 方法来自 store 的后端（演示马上有结果，应用返回 Promise），用 after() 一样处理，出错就提示。
-import { registerAll, onKey } from '../actions.js';
+import { registerAll, onKey, guard } from '../actions.js';
 import { by, keyOf, secsLeft, isCut, cutNote } from '../core/names.js';
 import { $$ } from '../dom.js';
 import { t } from '../i18n.js';
@@ -49,12 +49,13 @@ export function initShared(store) {
   registerAll({
     // 切页。从刘海、详情里跳过去的顺手收起刘海；点侧栏的不动刘海
     nav: ({ d }) => { if (!d.side) store.hud('idle'); store.setView(d.v); },
-    pause: () => after(store.togglePause(), r => toast(r.paused ? t('shared.paused')
-      : r.sent ? t('shared.resumedSent', { n: r.sent }) : t('shared.resumed'))),
+    // 全部暂停 / 继续：结果回来前再点不算（连点会暂停又继续）
+    pause: guard(() => after(store.togglePause(), r => toast(r.paused ? t('shared.paused')
+      : r.sent ? t('shared.resumedSent', { n: r.sent }) : t('shared.resumed')))),
     // 跳回发起的对话：回到它自己的应用里
     jump: ({ d }) => say(store.openSession(d.s)),
     // 派活：指挥台的“派活”、总览里的“派活”。应用模式打开原生刘海
-    compose: () => say(store.compose()),
+    compose: guard(() => say(store.compose())),
     // 详情里的“给它发消息”（发给这个对话）和“新开对话派活”（对象选好，新开一个对话）
     msg: ({ d }) => { const s2 = by(st, d.s); if (s2) say(store.compose({ target: keyOf(s2), mode: 'msg', session: s2.id })); },
     new: ({ d }) => say(store.compose({ target: `${d.a}@${d.dev}`, mode: 'new' })),

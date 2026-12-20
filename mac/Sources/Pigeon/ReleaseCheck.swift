@@ -1,7 +1,7 @@
 import Foundation
 
-/// 仅供用户点击「检查更新」时调用。不要挂到启动、刷新或 GET /api/version。
-/// 全进程共用一个检查器，不持久化结果，也不重试。只返回发布页，不提供下载或安装入口。
+/// 供「关于」里的检查按钮和启动后的自动检查调用（网页每次启动最多自动查一次，设置里能关）。
+/// 不要挂到刷新或 GET /api/version。全进程共用一个检查器，不持久化结果，也不重试。只返回发布页，不提供下载或安装入口。
 actor ReleaseCheck {
     static let shared = ReleaseCheck()
     private static let endpoint = URL(string: "https://api.github.com/repos/polang233/Pigeon/releases/latest")!

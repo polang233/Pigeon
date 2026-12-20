@@ -11,7 +11,7 @@ import { isLead, leadsOf, canLead, canTake, acpEnabled, claudeEnabled, canReceiv
   GROK_ACP_PLACE, acpSetupPlace, isAcpPlace, legacyAcpAvailable } from '../core/names.js';
 import { lineDiff, hunks, diffCount } from '../core/diff.js';
 import { whenZh } from '../core/time.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 import { toWire, fromWire, mcpPresent } from '../backend/adapt.js';
 import { t, tk, lazy } from '../i18n.js';
@@ -515,19 +515,25 @@ async function replan() {
   ad.busy = false; store.emit('ui.conn.add');
 }
 
+let nameT;
+// 收起添加面板（正在保存时不收）。接入页的“添加设备”、“移除设备”打开前也用它，三个浮层同时只开一个
+export function closeAdd() {
+  if (!ui?.conn.add || ui.conn.add.saving) return;
+  clearTimeout(nameT);
+  store.set('ui.conn.add', null);
+}
+
 export function initAgents(s) {
   store = s; st = s.state; ui = st.ui;
   ui.conn.test ??= {};
   const set = patch => { Object.assign(ui.conn.add, patch); store.emit('ui.conn.add'); };
-  let nameT;
-  const close = () => {
-    if (ui.conn.add?.saving) return;
-    clearTimeout(nameT);
-    store.set('ui.conn.add', null);
-  };
+  const close = closeAdd;
   const choose = (id, place, setup = '', query = '') => {
     const f = famOf(fromWire(id));
     if (ui.conn.add?.saving || (id !== 'other' && !f) || (place && !f?.places.some(p => p.id === place))) return;
+    // 和添加设备、移除确认互斥：从卡片、快捷接入进来时也先收起它们
+    if (ui.conn.sheet) store.closeSheet();
+    if (ui.conn.rm) store.cancelRemove();
     clearTimeout(nameT);
     const previous = f?.added && (hasPrefs(f) || f.claudeCode) ? f.prefs : null;
     ui.conn.add = { step: 'confirm', setup, query, agent: id, places: place ? [place] : defaultPlaces(f, setup),
@@ -541,8 +547,15 @@ export function initAgents(s) {
     (selector ? el?.querySelector(selector) : el)?.focus({ preventScroll: true });
   };
   registerAll({
+    // 已经开着就留在原来那一步（不回到第一步），只把焦点放回面板里
     'ag-open': ({ d } = {}) => {
-      if (ui.conn.add?.saving) return;
+      if (ui.conn.add) {
+        if (ui.view !== 'conn') store.setView('conn');
+        else if (!document.querySelector?.('.access-sheet')?.contains(document.activeElement)) document.querySelector?.('#access-title')?.focus({ preventScroll: true });
+        return;
+      }
+      if (ui.conn.sheet) store.closeSheet();
+      if (ui.conn.rm) store.cancelRemove();
       store.set('ui.conn.add', { step: 'pick', setup: d?.setup || '', query: d?.query || '' });
       if (ui.view !== 'conn') store.setView('conn');
       if (!st.AGS) store.reloadAgents?.();
@@ -620,23 +633,24 @@ export function initAgents(s) {
       scrollTo('setup-h');
     },
     'ag-readd': ({ d }) => choose(d.id, d.place),
-    'ag-opencode-resume': ({ d }) => {
+    // 下面几个写操作：结果回来前再点不算
+    'ag-opencode-resume': guard(({ d }) => {
       if (!live() || !acpEnabled(famOf('opencode')) || d.on !== String(resumeOn())) return;
       if (!resumeOn() && !canEnableResume()) return;
-      after(store.setServer(['agents', 'opencode', 'resume'], !resumeOn()));
-    },
+      return after(store.setServer(['agents', 'opencode', 'resume'], !resumeOn()));
+    }),
     'ag-claude-login': loginClaude,
-    'ag-claude-off': () => {
+    'ag-claude-off': guard(() => {
       if (!claudeEnabled(famOf('claude'))) return;
-      after(store.removeAgent({ agent: 'claude', places: ['cli'] }), r =>
+      return after(store.removeAgent({ agent: 'claude', places: ['cli'] }), r =>
         toast(r?.ok ? t('agents.claude.disabled') : t('agents.remove.failed', { error: r?.error })));
-    },
-    'ag-acp-off': ({ d }) => after(store.removeAgent({ agent: d.id, places: [d.place === GROK_ACP_PLACE ? d.place : 'acp'] }), r => {
+    }),
+    'ag-acp-off': guard(({ d }) => after(store.removeAgent({ agent: d.id, places: [d.place === GROK_ACP_PLACE ? d.place : 'acp'] }), r => {
       if (r?.ok === false) return toast(t('agents.remove.failed', { error: r.error }));
       delete ui.conn.test[`${d.id}:acp`];
       delete ui.conn.test[`${d.id}:${GROK_ACP_PLACE}`];
       toast(t('agents.acp.disabled'));
-    }),
+    })),
     'ag-rm': ({ d }) => store.set('ui.conn.rmag', removalKey(d)),
     'ag-rm-ok': ({ d }) => {
       if (ui.conn.rmag !== removalKey(d)) return;

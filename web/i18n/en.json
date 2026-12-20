@@ -45,6 +45,7 @@
   "about.release.title": "Pigeon updates",
   "about.release.auto": "Check for updates automatically",
   "about.release.autoTip": "Check for stable releases after launch. Pigeon only shows an update notice and never downloads, installs, or replaces the app automatically.",
+  "about.release.view": "View",
   "about.release.unknown": "The latest release is v{version}. Your local version couldn’t be compared.",
   "about.releases": "Releases",
   "about.report": "For bug reports",

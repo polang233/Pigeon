@@ -13,6 +13,33 @@ final class ChromeWebView: WKWebView {
         lastMouseDown = event
         super.mouseDown(with: event)
     }
+
+    /// 右键菜单只留复制、粘贴、查询这类文字操作，去掉重新载入、检查元素、前进后退和在新窗口打开。
+    private static let browserItems: [String] = [
+        "Reload", "GoBack", "GoForward", "OpenLink", "OpenImage", "OpenFrame",
+        "OpenMediaInNewWindow", "DownloadLinkedFile", "DownloadImage", "DownloadMedia", "CopyLink",
+        "CopyImage", "ShowHideMediaControls", "ToggleFullScreen", "EnterVideoFullscreen", "Share",
+    ] + release
+    // 调试版留着「检查元素」，和 isInspectable 一致
+    #if DEBUG
+    private static let release: [String] = []
+    #else
+    private static let release: [String] = ["InspectElement"]
+    #endif
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        for item in menu.items where Self.browserItems.contains(where: { item.identifier?.rawValue.contains($0) == true }) {
+            menu.removeItem(item)
+        }
+        // 去掉删完后留在头尾或连在一起的分隔线
+        while let first = menu.items.first, first.isSeparatorItem { menu.removeItem(first) }
+        while let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
+        var prevSeparator = false
+        for item in menu.items {
+            if item.isSeparatorItem, prevSeparator { menu.removeItem(item) } else { prevSeparator = item.isSeparatorItem }
+        }
+    }
 }
 
 /// 网页发来的窗口操作。只认两种：drag（拖窗口）和 zoom（双击标题行，照系统设置缩放或最小化）
@@ -46,7 +73,9 @@ final class WindowChrome: NSObject, WKScriptMessageHandler {
         let view = ChromeWebView(frame: .zero, configuration: config)
         // userContentController 强引用处理器，处理器只弱引用网页，不成环；丢掉网页时还是显式拿掉
         config.userContentController.add(WindowChrome(webView: view), name: name)
+        #if DEBUG
         view.isInspectable = true
+        #endif
         view.underPageBackgroundColor = background
         view.setValue(false, forKey: "drawsBackground")
         return view
