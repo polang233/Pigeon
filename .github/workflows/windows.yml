@@ -25,7 +25,9 @@ jobs:
         id: build
         shell: pwsh
         run: |
-          $setup = (& .\windows\build.ps1 | Select-Object -Last 1)
+          # Tee 保留编译器的完整输出，失败时能在日志里看到报错
+          & .\windows\build.ps1 | Tee-Object -Variable lines
+          $setup = $lines | Select-Object -Last 1
           if (!(Test-Path -LiteralPath $setup)) { throw "没有生成安装包：$setup" }
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item -LiteralPath $setup out\PigeonSetup.exe
