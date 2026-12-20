@@ -112,7 +112,7 @@ test('run：没登录时不派活、不占位，记录失败，设置 API key �
   assert.ok(e.calls().some(c => c.argv[0] === 'exec' && c.argv.at(-1).startsWith('检查登录')));
 });
 
-test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 done', async t => {
+test('run：生图没产出时提示并退出 4，记录和 end 事件均标记未交付', async t => {
   const e = makeEnv({ settings: { codex: { imageDir: '测试图片' } } });
   t.after(e.cleanup);
   const app = await fakeApp();
@@ -129,7 +129,7 @@ test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 don
   assert.equal(j.code, 4, j.stdout + j.stderr);
   const result = JSON.parse(j.stdout);
   assert.equal(result.warning, 'no_images');
-  assert.equal(result.status, 'done');
+  assert.equal(result.status, 'failed');
   assert.deepEqual(result.files, []);
   assert.deepEqual([result.outputs, result.copied, result.raw], [[], [], []]);
   // 什么都没产出：空的收件箱不留，项目里也没建图片目录
@@ -139,8 +139,8 @@ test('run：生图没产出时提示并退出 4，记录和 end 事件仍是 don
   const runs = path.join(e.pigeonHome, 'runs');
   const metas = fs.readdirSync(runs).filter(f => f.endsWith('.meta.json'));
   assert.equal(metas.length, 2);
-  for (const f of metas) assert.equal(JSON.parse(fs.readFileSync(path.join(runs, f), 'utf8')).status, 'done');
-  assert.deepEqual(app.events.filter(ev => ev.hook_event_name === 'PigeonRun' && ev.phase === 'end').map(ev => ev.status), ['done', 'done']);
+  for (const f of metas) assert.equal(JSON.parse(fs.readFileSync(path.join(runs, f), 'utf8')).status, 'failed');
+  assert.deepEqual(app.events.filter(ev => ev.hook_event_name === 'PigeonRun' && ev.phase === 'end').map(ev => ev.status), ['failed', 'failed']);
 });
 
 test('run：产图时正常完成，新记录仅自己可读写', async t => {
@@ -153,7 +153,7 @@ test('run：产图时正常完成，新记录仅自己可读写', async t => {
   const image = path.join(e.root, '.local/generated/test.png');
   assert.ok(r.stdout.includes(image), r.stdout);
 
-  const id = e.calls()[0].env.PIGEON_TASK_ID;
+  const id = e.calls().find(c => c.argv[0] === 'exec').env.PIGEON_TASK_ID;
   const runs = path.join(e.pigeonHome, 'runs');
   assert.equal(fs.statSync(runs).mode & 0o777, 0o700);
   assert.equal(fs.statSync(path.join(e.pigeonHome, 'outputs', id)).mode & 0o777, 0o700);

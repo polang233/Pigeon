@@ -3,6 +3,65 @@ import Foundation
 /// 分派规则的匹配。纯函数，和网页 `web/src/core/route.js` 跑同一份用例 `tests/fixtures/dispatch-cases.json`。
 /// 交给的正好是指挥自己：这条的意思是“指挥自己做”，不管在不在能接活的名单里都算数，不问用户，提示里写成“你自己做”。
 enum Dispatch {
+    // 与 connect.mjs 的 placeStatus 对齐。轮询只读对应位置的文件，不启动 CLI。
+    private enum ClaudeEvidence {
+        typealias Object = [String: Any]
+
+        static func read(_ file: URL, json5: Bool = false) -> Object {
+            guard let data = try? Data(contentsOf: file),
+                  let obj = try? JSONSerialization.jsonObject(with: data, options: json5 ? [.json5Allowed] : []) as? Object
+            else { return [:] }
+            return obj
+        }
+
+        static func plugin(home: URL, inferred: Bool) -> Bool {
+            let root = home.appendingPathComponent(".claude")
+            let settings = ["settings.json", "settings.local.json"].map { read(root.appendingPathComponent($0)) }
+            func pigeon(_ key: String) -> Bool {
+                key.range(of: #"^pigeon(?:@[^@\s]+)?$"#, options: .regularExpression) != nil
+            }
+            for item in settings {
+                let flags = item["enabledPlugins"] as? Object ?? [:]
+                if flags.contains(where: { pigeon($0.key) && $0.value as? Bool == false }) { return false }
+            }
+            guard inferred else { return true }
+            let registry = read(root.appendingPathComponent("plugins/installed_plugins.json"))
+            for (key, value) in registry["plugins"] as? Object ?? registry where pigeon(key) {
+                for case let item as Object in value as? [Any] ?? [value] {
+                    if ["version", "installPath"].contains(where: {
+                        (item[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    }) { return true }
+                }
+            }
+            let forward = #"(?i)(?:/pigeon(?:\.app)?(?:/[^\n]*)?|\$\{CLAUDE_PLUGIN_ROOT\})/scripts/forward\.sh(?:["'\s]|$)"#
+            for item in settings {
+                for case let groups as [Any] in (item["hooks"] as? Object ?? [:]).values {
+                    for case let group as Object in groups {
+                        for case let hook as Object in group["hooks"] as? [Any] ?? [] {
+                            if hook["type"] as? String == "command", let command = hook["command"] as? String,
+                               command.range(of: forward, options: .regularExpression) != nil { return true }
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        static func desktop(home: URL, wrapper: URL?, inferred: Bool) -> Bool {
+            let config = read(home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json"), json5: true)
+            guard let entry = (config["mcpServers"] as? Object)?["pigeon"] as? Object else { return !inferred }
+            if let enabled = entry["enabled"], enabled as? Bool != true { return false }
+            if let disabled = entry["disabled"], disabled as? Bool != false { return false }
+            guard inferred else { return true }
+            let file = wrapper ?? MCPInstall.wrapperURL
+            guard entry["command"] as? String == file.path, FileManager.default.isExecutableFile(atPath: file.path),
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  entry["url"] == nil, entry["serverUrl"] == nil, entry["type"] == nil || entry["type"] as? String == "stdio",
+                  let args = entry["args"] as? [String] else { return false }
+            return args == ["--client", "claude", "--place", "desktop"] || args == ["--place", "desktop", "--client", "claude"]
+        }
+    }
+
     /// 接入清单和安装检测是两件事。插件迁移完成后只认已添加的项，移除时 added 会变成 null。
     struct Roster: Equatable, Sendable {
         private let migrated: Bool
@@ -12,17 +71,27 @@ enum Dispatch {
         private let off: [String: [String]]
         private let hidden: Set<String>
 
-        init(_ settings: [String: Any]) {
+        init(_ settings: [String: Any], home: URL = Paths.home, wrapper: URL? = nil) {
             migrated = ((settings["connect"] as? [String: Any])?["v"] as? Int ?? 0) >= 1
             let agents = settings["agents"] as? [String: Any] ?? [:]
             let entries = agents.compactMapValues { ($0 as? [String: Any])?["added"] }
             added = Set(entries.filter { $0.value is [String: Any] }.keys)
             removed = Set(entries.keys).subtracting(added)
             // 同一家可以只增删一个位置。把位置也记进快照，轮询才能发现这类变化。
-            places = entries.filter { $0.key == "claude" || ACPAgent(rawValue: $0.key) != nil }.compactMapValues { entry in
+            var locations = entries.filter { $0.key == "claude" || ACPAgent(rawValue: $0.key) != nil }.compactMapValues { entry -> Set<String>? in
                 guard let places = (entry as? [String: Any])?["places"] as? [Any] else { return nil }
                 return Set(places.compactMap { $0 as? String })
             }
+            if let claude = entries["claude"] as? [String: Any] {
+                let changed = claude["changedAt"] as? NSNumber
+                let revised = changed.map { CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue > 0 } ?? false
+                let inferred = claude["by"] as? String == "migrated" && !revised
+                var selected = locations["claude"] ?? ["plugin", "desktop"]
+                if selected.contains("plugin"), !ClaudeEvidence.plugin(home: home, inferred: inferred) { selected.remove("plugin") }
+                if selected.contains("desktop"), !ClaudeEvidence.desktop(home: home, wrapper: wrapper, inferred: inferred) { selected.remove("desktop") }
+                locations["claude"] = selected
+            }
+            places = locations
             let devices = settings["devices"] as? [String: Any] ?? [:]
             off = devices["off"] as? [String: [String]] ?? [:]
             hidden = Set(devices["hidden"] as? [String] ?? [])
@@ -52,9 +121,16 @@ enum Dispatch {
             guard allows(agent, loft: loft) else { return false }
             if agent == "claude" {
                 guard place == nil || place == "plugin" || place == "desktop" else { return false }
+                if loft != "local" { return true }
                 guard let added = places[agent] else { return true } // 旧设置没有位置
                 if let place { return added.contains(place) }
                 return added.contains("plugin") || added.contains("desktop")
+            }
+            if agent == "copilot" {
+                guard place == nil || place == "config" || place == "cli-mcp" else { return false }
+                guard let added = places[agent] else { return true }
+                if let place { return added.contains(place) }
+                return added.contains("config") || added.contains("cli-mcp")
             }
             return places[agent]?.contains("config") ?? true
         }
@@ -115,9 +191,14 @@ enum Dispatch {
         }
     }
 
-    /// 关键词按空格、顿号、逗号分开
+    /// 双引号保留完整短语，避免将 generate an image 拆成三个独立触发词。
     static func keywords(_ kw: String) -> [String] {
-        kw.components(separatedBy: CharacterSet(charactersIn: " \t\n、，,；;")).map { $0.lowercased() }.filter { !$0.isEmpty }
+        let sep = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "、，,；;"))
+        let chunks = kw.lowercased().components(separatedBy: "\"")
+        return chunks.enumerated().flatMap { i, chunk -> [String] in
+            if i % 2 == 1 && i < chunks.count - 1 { return [chunk.trimmingCharacters(in: .whitespacesAndNewlines)] }
+            return chunk.components(separatedBy: sep)
+        }.filter { !$0.isEmpty }
     }
 
     static func matches(_ text: String, _ kw: String) -> Bool {
@@ -203,9 +284,9 @@ enum Dispatch {
     /// 设置里的 `leads`（数组，兼容旧的单 `lead`）换成 "agent@设备" 列表；
     /// 只要 `leads` 这个键存在就以它为准（非数组返回空、格式不对的项丢掉），不再退回旧的 `lead`；
     /// 没写指挥就留空。即使检测到 Claude Code 或已经接入插件，也不代表用户选了它。
-    static func leadKeys(settings: [String: Any]) -> [String] {
+    static func leadKeys(settings: [String: Any], roster: Roster? = nil) -> [String] {
         var seen = Set<String>()
-        return leadsJSON(settings: settings).compactMap { lead in
+        return leadsJSON(settings: settings, roster: roster).compactMap { lead in
             guard let agent = lead["agent"], let loft = lead["loft"] else { return nil }
             let key = "\(agent)@\(loft)"
             return seen.insert(key).inserted ? key : nil
@@ -219,8 +300,8 @@ enum Dispatch {
 
     /// 设置里明确写出的指挥数组（写进 dispatch.json 用，保留 place；只要 `leads` 键存在就以它为准，不再退回旧的 `lead`；
     /// 既没写 leads 也没写 lead 时为空，不给 MCP 凭空多出免确认指挥）
-    static func leadsJSON(settings: [String: Any]) -> [[String: String]] {
-        let roster = Roster(settings)
+    static func leadsJSON(settings: [String: Any], roster: Roster? = nil) -> [[String: String]] {
+        let roster = roster ?? Roster(settings)
         return configuredLeadsJSON(settings: settings).filter { lead in
             guard let agent = lead["agent"], let loft = lead["loft"], lead["place"] != "acp" else { return false }
             // 旧版没写 place 的 Claude 指挥专指插件。桌面 MCP 需要显式选 desktop。
@@ -274,9 +355,11 @@ enum Dispatch {
 
     /// 生成写进数据目录的 `dispatch.json` 供指定指挥读取的派活建议文本，脱离主窗口 WebView 也能独立计算。
     static func promptText(settings: [String: Any], alive: Set<String>, quota: [String: Double] = [:],
-                           low: Double? = nil, loftNames: [String: String] = [:], forLead: String? = nil) -> String {
-        let roster = Roster(settings)
-        guard let me = forLead ?? leadKey(settings: settings), roster.canLeadKey(me) else { return "" }
+                           low: Double? = nil, loftNames: [String: String] = [:], forLead: String? = nil,
+                           roster: Roster? = nil) -> String {
+        let roster = roster ?? Roster(settings)
+        let keys = leadKeys(settings: settings, roster: roster)
+        guard let me = forLead ?? keys.first, keys.contains(me) else { return "" }
         let devices = settings["devices"] as? [String: Any] ?? [:]
         let customNames = devices["names"] as? [String: String] ?? [:]
         let post = settings["post"] as? [String: Any] ?? [:]
@@ -366,10 +449,11 @@ enum Dispatch {
         }
 
         mutating func rebuildPrompts(settings: [String: Any], loftNames: [String: String] = [:]) {
-            let keys = Dispatch.leadKeys(settings: settings)
+            let roster = Roster(settings)
+            let keys = Dispatch.leadKeys(settings: settings, roster: roster)
             texts = Dictionary(uniqueKeysWithValues: keys.map { key in
                 (key, Dispatch.promptText(settings: settings, alive: alive ?? [], quota: quota,
-                                          low: low, loftNames: loftNames, forLead: key))
+                                          low: low, loftNames: loftNames, forLead: key, roster: roster))
             })
             text = keys.first.flatMap { texts[$0] } ?? ""
         }
@@ -392,6 +476,6 @@ enum Dispatch {
         })
         return Context(rules: rules, low: input.low ?? lowSetting ?? 20, quota: input.quota,
                        alive: candidates.filter { roster.canReceiveKey($0) && ($0 != "claude@local" || input.claude.canSuggest) },
-                       confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings)))
+                       confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings, roster: roster)))
     }
 }

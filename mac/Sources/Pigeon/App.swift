@@ -394,7 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         addSubmenu(edit, title: tr("menu.edit"), to: main)
 
         let view = NSMenu(title: tr("menu.view"))
-        view.addItem(withTitle: tr("menu.reload"), action: #selector(reloadPage(_:)), keyEquivalent: "r").target = self
+        // 重新载入留着排障用，但不占 ⌘R：桌面应用里误按一下不该整页刷新、丢掉没发的草稿
+        view.addItem(withTitle: tr("menu.reload"), action: #selector(reloadPage(_:)), keyEquivalent: "").target = self
         view.addItem(withTitle: tr("menu.detect"), action: #selector(detectConnections(_:)), keyEquivalent: "d").target = self
         view.addItem(withTitle: tr("menu.showInNotch"), action: #selector(toggleNotch(_:)), keyEquivalent: "").target = self
         view.addItem(.separator())
@@ -436,6 +437,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        // 拖进窗口的本地文件（含 file://localhost/…）不是要打开的链接：既不让网页跳走，也不交给别的应用打开
+        if navigationAction.request.url?.isFileURL == true { return (.cancel, preferences) }
         guard let url = navigationAction.request.url,
               navigationAction.targetFrame?.isMainFrame ?? true,
               !Self.isLocal(url) else { return (.allow, preferences) }
@@ -445,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url { NSWorkspace.shared.open(url) }
+        if let url = navigationAction.request.url, !url.isFileURL { NSWorkspace.shared.open(url) }
         return nil
     }
 }

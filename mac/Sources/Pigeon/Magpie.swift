@@ -116,12 +116,6 @@ enum Magpie {
     }
 
     /// 真正去连 magpie。3 秒超时，不走代理，不带任何认证。
-    static let liveFetch: @Sendable (String) async throws -> Data = { path in
-        guard let route = Route.allCases.first(where: { $0.upstream == path }) else { throw Failure(message: "地址不对") }
-        let number = port(env: ProcessInfo.processInfo.environment, home: Paths.home)
-        return try await fetch(route, port: number)
-    }
-
     static func fetch(_ route: Route, port number: Int) async throws -> Data {
         guard let url = URL(string: "http://127.0.0.1:\(number)\(route.upstream)") else { throw Failure(message: "地址不对") }
         let cfg = URLSessionConfiguration.ephemeral

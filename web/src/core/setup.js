@@ -34,12 +34,12 @@ export const localSessions = st => Math.max(Number(st.SETUP?.localSessions) || 0
 
 // 不在界面生成口令。只有指挥从 Pigeon 发起的专用任务才会带 verification。
 const localAgent = (st, a) => (st.AGS?.list || []).find(f => f.a === a) || st.AGS?.custom?.find(f => f.a === a);
-function verificationOf(st, lead, receiver, place, via) {
+export function verificationOf(st, lead, receiver, place, via, purpose = 'lead') {
   const since = Math.max(...[lead, receiver].map(id => {
     const added = localAgent(st, id)?.added;
     return Number(added?.changedAt || added?.at) || 0;
   }));
-  const same = v => v && lead && receiver && v.lead === lead && v.agent === receiver
+  const same = v => v && (v.purpose || 'lead') === purpose && lead && receiver && v.lead === lead && v.agent === receiver
     && (!place || place === v.place) && v.via === via;
   const saved = st.SETUP.checked?.find(v => same(v) && v.started >= since && v.at >= v.started);
   let task = null;
@@ -66,6 +66,15 @@ export function checkRoute(st) {
     if (l.agent === 'claude' && (l.place === 'cli' || (!desktop && !local.find(c => c.a === 'claude')?.how?.includes('plugin')))) continue;
     if (desktop && !f?.places?.some(p => p.id === 'desktop' && p.st?.configured)) continue;
     const via = l.agent === 'claude' && !desktop ? 'cli' : 'mcp';
+    if (l.agent === 'copilot') {
+      const places = (f?.places || []).filter(p => ['config','cli-mcp'].includes(p.id) && p.st?.configured && !p.st.disabled &&
+        (!l.place || p.id === l.place));
+      for (const p of places) {
+        const key = p.id === 'cli-mcp' ? 'copilot:cli-mcp' : 'copilot';
+        leads.set(key, { key,agent:l.agent,place:p.id,via:'mcp' });
+      }
+      continue;
+    }
     const place = l.place || (via === 'cli' ? 'plugin' : f?.places?.find(p => p.st?.configured)?.id || '');
     const key = desktop ? 'claude:desktop' : l.agent;
     leads.set(key, { key, agent: l.agent, place, via });
@@ -101,7 +110,7 @@ export function setupStatus(st) {
   steps.forEach(s => { s.ok = DONE.has(s.state); });
   const pending = steps.filter(s => !s.ok).length, sessN = localSessions(st);
   const opt = [];
-  if ((st.CONN?.[st.home] || []).some(c => c.a === 'codex')) opt.push({ id: 'hooks', ok: !!st.HOOKS?.installed });
+  if (st.SETUP?.capabilities?.codexHooks !== false && (st.CONN?.[st.home] || []).some(c => c.a === 'codex')) opt.push({ id: 'hooks', ok: !!st.HOOKS?.installed });
   if (st.AGS) opt.push({ id: 'mcp', ok: (st.AGS.list || []).some(f => f.added && mcpPresent(f)) });
   opt.push({ id: 'sessions', ok: sessN > 0 });
   return { known: true, steps, pending, ok: pending === 0, opt, sessN, tried, route };

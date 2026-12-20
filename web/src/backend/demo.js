@@ -3,11 +3,13 @@
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
 import { AGENTS, AG, APP, catText, isAcp, ACP_COMMANDS, LIVE } from '../core/labels.js';
 import { briefTitle } from '../core/md.js';
+import { destination } from '../core/destination.js';
 import { singleTurn, channelParams, channelName } from '../core/channels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, leadsOf, isLead, askOn, isPaused, online, endOf, removalImpact, validLead, validLeads, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
 import { targets, takes, routeOf } from '../core/route.js';
-import { kindsIn } from '../core/secrets.js';
+import { kindsIn, maskSecrets } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
+import { IMAGE_ID, IMAGE_WORDS, intentOf } from '../core/assistant.js';
 import { setAt, agentsFromWire, fromWire, toWire, mcpPresent, acpConn, claudeConn } from './adapt.js';
 import { CATALOG, FILES, WRAPPER, demoAfter, demoAgents, demoChanges } from '../data/agents-demo.js';
 import { outputsKeep, baseOf } from '../core/outputs.js';
@@ -16,6 +18,7 @@ const DEMO_IMG = { 'empty-state-1.png': 'art/manor/hall-day.jpg', 'empty-state-2
   'pigeon-mark.png': 'assets/mark.png', 'codex-done.png': 'art/manor/codex/done.png', 'claude-work.png': 'art/manor/claude/work.png',
   'cursor-idle.png': 'art/manor/cursor/idle.png', 'codex-think.png': 'art/manor/codex/think.png' };
 import { setupStatus } from '../core/setup.js';
+import { GROK_ACP_PLACE, GROK_ACP_PROVIDER, isAcpPlace } from '../core/names.js';
 
 // 界面重画时按当前语言取词，保留状态里原有的字符串接口。
 function setText(row, field, key, vars) {
@@ -25,6 +28,7 @@ function setText(row, field, key, vars) {
 export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m }) {
   let seq = 0;
   const fresh = !!st.DEMO?.fresh; // ?fresh=1：全新安装，只有 Claude Code 和 Codex，还没改过别的应用的文件
+  const grok = st.DEMO?.grok === true || new URLSearchParams(globalThis.location?.search).get('grok') === '1';
   // 应用模式也借用这个后端的规则编辑方法，示例变更只填给演示里的两件任务。
   if (st.mode === 'demo') {
     st.MODELS.claude = [];
@@ -232,7 +236,27 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 
   const ruleAt = id => st.RULES.find(r => r.id === id);
 
+  // 旧演示调用传下标，只认初始样例的 ID，队列变化后不能用旧下标批准补位项。
+  const sampleIDs = st.Q.map(q => q.id);
   const be = {
+    advisorEnabled(on, gateway=false) {
+      st.SRV = { ...st.SRV, advisor:{ enabled:on === true, magpie:!!(on && gateway) } };
+      emit('SRV');
+    },
+    advisorAsk({message,agent}) {
+      return {ok:true,agent,intent:intentOf(message),text:t('assistant.demoAdvice')};
+    },
+    assistantImages(action, token) {
+      const before = JSON.stringify(st.RULES), idx = st.RULES.findIndex(r=>r.id===IMAGE_ID);
+      const operation = idx < 0 ? 'add' : 'remove';
+      if (action === 'preview') return {ok:true,operation,token:before,keywords:IMAGE_WORDS};
+      if (token !== before || action !== operation) throw Error('stale');
+      if (idx < 0) st.RULES.push({id:IMAGE_ID,when:t('assistant.imageLabel'),kw:IMAGE_WORDS,
+        to:'codex@'+st.home,fb:'',ask:false,on:true,must:true,n:0,over:0});
+      else st.RULES.splice(idx,1);
+      emit('RULES');
+      return {ok:true,operation};
+    },
     /* ---------- 暂停、指挥 ---------- */
     // 全部暂停 / 继续。继续时把排着的送出去，返回 { paused, sent }
     togglePause() { st.paused.all = !st.paused.all; emit('paused'); return { paused: st.paused.all, sent: st.paused.all ? 0 : resume() }; },
@@ -376,13 +400,21 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     /* ---------- 接入 agent（演示）：在页面上模拟添加、移除、试一下和改过的文件，不碰任何文件 ---------- */
     reloadAgents() {
-      ag.wire ??= demoAgents(clock(), { fresh });
+      ag.wire ??= demoAgents(clock(), { fresh, grok });
       for (const w of ag.wire.agents) {
         if (w.claudeCode) {
           const enabled = !!w.added?.places.includes('cli');
           Object.assign(w.claudeCode, { enabled, login: enabled ? 'ok' : 'unknown' });
         }
-        if (w.acp) w.acp.enabled = !!w.added?.places.includes('acp');
+        if (w.acp) {
+          w.acp.enabled = !!w.added?.places.includes('acp');
+          if (w.id === 'cursor') {
+            const selected = w.acp.enabled && w.added?.acpProvider === GROK_ACP_PROVIDER;
+            const available = selected ? w.status[GROK_ACP_PLACE].available : !fresh && !grok;
+            w.acp = { enabled: w.acp.enabled, available, command: selected ? 'grok agent stdio' : ACP_COMMANDS.cursor,
+              ...(selected ? { provider: GROK_ACP_PROVIDER } : {}) };
+          }
+        }
         for (const s of Object.values(w.status)) if (s.kind !== 'manual') s.configured = !!s.present;
       }
       st.AGS = agentsFromWire(ag.wire);
@@ -424,6 +456,9 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
           toml: `[mcp_servers.pigeon]\ncommand = "${WRAPPER}"\nargs = ["--client", "${id}"]\n` }] };
       }
       const f = CATALOG.find(x => x.id === agent); if (!f) return { ok: false, error: t('demo.agents.unknown', { agent }) };
+      if (places.includes(GROK_ACP_PLACE) && (places.length !== 1 || agent !== 'cursor' || !grok)) {
+        return { ok: false, error: catText('agents.grokAcp.unavailable', 'Grok Build 本机接活当前不可用。') };
+      }
       const pick = f.places.filter(p => p.kind !== 'manual' && (places.length ? places.includes(p.id) : !p.optional));
       const files = pick.map(p => {
         const original = FILES[p.file] ?? null;
@@ -433,18 +468,25 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
           after, exists: already || original != null, already, same: already, restart: p.restart || '' };
       });
       const manual = f.places.filter(p => p.kind === 'manual' && (places.length ? places.includes(p.id) : !p.optional || p.id === 'mcp')).map(p => ({ id: p.id, label: p.label, how: p.how || '',
-        commands: p.id === 'cli' ? [] : p.id === 'acp' ? [ACP_COMMANDS[agent]] : f.id === 'claude' ? ['/plugin marketplace add /Applications/Pigeon.app/Contents/Resources/plugin', '/plugin install pigeon@pigeon'] : [`${WRAPPER} --client ${f.id} --place ${p.id}`] }));
+        commands: p.id === 'cli' || p.id === GROK_ACP_PLACE ? [] : p.id === 'acp' ? [ACP_COMMANDS[agent]] : f.id === 'claude' ? ['/plugin marketplace add /Applications/Pigeon.app/Contents/Resources/plugin', '/plugin install pigeon@pigeon'] : [`${WRAPPER} --client ${f.id} --place ${p.id}`] }));
       return { ok: true, agent: f.id, name: f.name, files, manual };
     },
     addAgent(body) {
       const p = be.planAgent(body); if (!p.ok) return p;
-      ag.wire ??= demoAgents(clock(), { fresh });
+      ag.wire ??= demoAgents(clock(), { fresh, grok });
       const now = clock(), places = [...p.files.map(x => x.place), ...p.manual.map(x => x.id)];
+      const grokSelected = places.includes(GROK_ACP_PLACE);
+      const storedPlaces = places.map(id => id === GROK_ACP_PLACE ? 'acp' : id);
       if (p.custom) ag.wire.custom.push({ id: p.agent, name: p.name, custom: true, color: '#9aa0a6', letter: String(p.name).slice(0, 2), receive: 'none', added: { at: now, places: [], by: 'app' }, prefs: { send: body.send || 'ask', read: body.read || 'off' }, seen: null, places: [], status: {}, snippets: p.manual[0] });
       else {
         const w = ag.wire.agents.find(x => x.id === p.agent);
-        const changed = places.some(id => !w.added?.places.includes(id)) || p.files.some(fp => !fp.same);
-        w.added = w.added ? { ...w.added, ...(changed ? { changedAt: now } : {}), places: [...new Set([...w.added.places, ...places])] } : { at: now, places, by: 'app' };
+        const provider = grokSelected ? GROK_ACP_PROVIDER : places.includes('acp') ? undefined : w.added?.acpProvider;
+        const changed = storedPlaces.some(id => !w.added?.places.includes(id)) || p.files.some(fp => !fp.same)
+          || w.added?.acpProvider !== provider;
+        w.added = w.added ? { ...w.added, ...(changed ? { changedAt: now } : {}), places: [...new Set([...w.added.places, ...storedPlaces])] }
+          : { at: now, places: storedPlaces, by: 'app' };
+        if (provider) w.added.acpProvider = provider;
+        else delete w.added.acpProvider;
         if (w.receive !== 'text' && ((!w.acp && !w.claudeCode) || p.files.length)) w.prefs = { ...w.prefs, ...(body.send ? { send: body.send } : {}), ...(body.read ? { read: body.read } : {}) };
         for (const fp of p.files.filter(fp => !fp.same)) { w.status[fp.place] = { ...w.status[fp.place], present: true }; ag.chg.unshift({ id: `demo-${++seq}`, at: now, file: fp.file, get why() { return t('demo.chg.add', { name: p.name, place: catText(`agents.${p.agent}.place.${fp.place}`, fp.label) }); }, agent: p.agent, op: 'add', effect: 'add', now: 'same', beforeText: fp.before, afterText: fp.after }); }
       }
@@ -452,7 +494,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       return { ok: true, agent: p.agent, results: p.files.map(x => ({ place: x.place, file: x.file, ok: true, changed: !x.same })), manual: p.manual };
     },
     removeAgent({ agent, places = [] }) {
-      ag.wire ??= demoAgents(clock(), { fresh });
+      ag.wire ??= demoAgents(clock(), { fresh, grok });
       const c = ag.wire.custom.findIndex(x => x.id === agent);
       if (c >= 0) {
         ag.wire.custom.splice(c, 1);
@@ -465,8 +507,10 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
           const before = FILES[fp.file] ?? '';
           ag.chg.unshift({ id: `demo-${++seq}`, at: clock(), file: fp.file, get why() { return t('demo.chg.remove', { name: w.name, place: fp.label }); }, agent, op: 'remove', effect: 'remove', now: 'same', beforeText: demoAfter(w, fp, before), afterText: before });
         }
-        const left = w.added?.places.filter(x => places.length && !places.includes(x));
+        const dropGrok = places.includes(GROK_ACP_PLACE) && w.added?.acpProvider === GROK_ACP_PROVIDER;
+        const left = w.added?.places.filter(x => places.length && !places.includes(x) && !(dropGrok && x === 'acp'));
         w.added = left?.length ? { ...w.added, changedAt: clock(), places: left } : null;
+        if (w.added && !left.includes('acp')) delete w.added.acpProvider;
       }
       const curLeads = leadsOf(st);
       const lostSender = w?.claudeCode && !w.added?.places.some(p => p === 'plugin' || p === 'desktop');
@@ -505,8 +549,10 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const { enabled, available, login } = w.claudeCode;
         return { ok: enabled && available && login === 'ok', agent, claudeCode: { ...w.claudeCode } };
       }
-      if (places?.includes('acp') || agent === 'opencode') {
+      if (places?.some(isAcpPlace) || agent === 'opencode') {
         if (!w?.acp?.enabled) return { ok: false, agent, error: t('agents.acp.disabled') };
+        if (places?.includes(GROK_ACP_PLACE) && w.acp.provider !== GROK_ACP_PROVIDER)
+          return { ok: false, agent, error: t('agents.acp.disabled') };
         if (!w.acp.available) return { ok: false, agent, error: t('agents.acp.missing', { command: w.acp.command }) };
         return { ok: true, agent, protocolVersion: 1 };
       }
@@ -514,7 +560,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     setAgentPref(id, k, v) {
       if (id === 'minimax' || id === 'opencode') return null;
-      ag.wire ??= demoAgents(clock(), { fresh });
+      ag.wire ??= demoAgents(clock(), { fresh, grok });
       const w = [...ag.wire.agents, ...ag.wire.custom].find(x => x.id === id); if (w) w.prefs = { ...w.prefs, [k]: v };
       be.reloadAgents(); return null;
     },
@@ -744,7 +790,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const given = !once && !x.fresh && x.session && by(st, x.session);
         const { model, effort } = channelParams(st, x);
         const [to, fresh] = given && keyOf(given) === k ? [given, false] : sessionFor(k, v, { m: model, t: effort || '' }, true);
-        const at = chan?.paths?.find(x => x.dev === to.dev) || (!isAcp(to.agent) && chan?.paths?.[0]);
+        const at = destination(st, chan, { ...x, fresh, dev:to.dev, agent:to.agent })?.selected;
         const textOnly = to.agent === 'minimax' || to.agent === 'claude';
         if (fresh && at && !textOnly && !to.cwd) to.cwd = at.path;
         const why = x.lead && !x.picked ? lazy({ kind: 'lead', reason: tk('demo.why.channelLeader') }) : whyFor(v, k);
@@ -757,12 +803,32 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       emit('T', 'S', 'Q');
       return { results };
     },
-    // 放行或拦下等你的第 i 件。暂停中（全部或那台）点放行：留在队里标 paused，继续后再送出。
-    // 返回 { msg 提示, fly [从谁, 到谁] 刘海上飞一只鸽子 }
-    qDo(i, ok, opt = {}) {
-      const q = st.Q[i]; if (!q) return null;
+    // 放行或拦下指定请求，暂停中放行的沿用这次选定的正文。
+    qDo(id, ok, opt = {}) {
+      if (Number.isInteger(id)) id = st.Q[id]?.id === sampleIDs[id] ? sampleIDs[id] : null;
+      const i = st.Q.findIndex(q => q.id === id), q = st.Q[i];
+      if (!id || !q || (!q.paused && q.deadline != null && q.deadline <= clock())) return { msg: t('queue.err.gone') };
+      if (opt.auto && q.kind !== 'relay') return { msg: t('queue.err.gone') };
       if (ok && isCut(q)) return { msg: cutNote(q) };
       if (ok && q.paused) return { msg: t('demo.queue.alreadyReleased') };
+      if (ok && q.kind !== 'split') {
+        const x = qInfo(st, q), text = q.text || x.text, mode = st.settings.secrets;
+        const mask = opt.mask || ((mode === 'mask' || (mode === 'warn' && !opt.raw)) && (q.secrets?.length || kindsIn(text).length));
+        if (mask) {
+          opt = { ...opt, mask: true };
+          q.text = maskSecrets(text);
+          q.preview = maskSecrets(q.preview);
+          if (x.t) {
+            x.t.body = q.text;
+            x.t.title = maskSecrets(x.t.title);
+          }
+        }
+      }
+      if (ok && q.kind === 'relay' && opt.auto) {
+        const rule = st.RULES2.find(x => x.id === 'relay');
+        if (rule) rule.on = false;
+        emit('RULES2');
+      }
       if (ok && qDevs(q).some(d => isPaused(st, d))) {
         q.paused = true; q.opt = opt;
         const task = q.band && tById(st, q.band);
@@ -772,12 +838,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       }
       st.Q.splice(i, 1);
       const r = perform(q, ok, opt);
+      if (ok && q.kind === 'relay' && opt.auto) r.msg = t('notch.queue.autoRelay.tip');
       m.clampQueue();
       emit('Q', 'T', 'S');
       return r;
     },
     // 转派以后不再问：关掉协作规矩里那一条，再放行这一件
-    qAuto(i) { const r = st.RULES2.find(x => x.id === 'relay'); if (r) r.on = false; emit('RULES2'); return be.qDo(i, true); },
+    qAuto(id) { return be.qDo(id, true, { auto: true }); },
     // 跨设备的到点没人理：不发，reason=timeout。返回超时的那几件任务
     expire(now = clock()) {
       const out = [];

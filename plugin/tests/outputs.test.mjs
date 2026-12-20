@@ -30,8 +30,8 @@ test('生图：成品放进收件箱，复制进项目的 .local/generated（新
   assert.deepEqual(res.copied, [copy]);
   assert.deepEqual(res.files, [copy]);
   assert.deepEqual(res.raw, []);
-  assert.equal(fs.readFileSync(copy, 'utf8'), '假成品：icon.png');
-  assert.equal(fs.readFileSync(path.join(outDir, 'icon.png'), 'utf8'), '假成品：icon.png', '收件箱留着一份');
+  assert.equal(fs.readFileSync(copy).subarray(0,8).toString('hex'), '89504e470d0a1a0a');
+  assert.deepEqual(fs.readFileSync(path.join(outDir, 'icon.png')), fs.readFileSync(copy), '收件箱留着一份');
   assert.equal(fs.readFileSync(path.join(e.root, '.local/.gitignore'), 'utf8'), '*\n');
 
   // --add-dir 指向收件箱；说明里只让它放进收件箱，不提项目里的图片目录
@@ -83,7 +83,9 @@ test('生图：收件箱是空的，从 Codex 缓存（generated_images/<会话i
   assert.deepEqual(res.copied, [path.join(e.root, '.local/generated/codex-0199ffff.png'), path.join(e.root, '.local/generated/codex-0199ffff-2.png')]);
   assert.deepEqual(res.files, res.copied);
   assert.deepEqual(res.raw, [], 'keepRaw 没开，不另留原图草稿');
-  assert.deepEqual(res.copied.map(f => fs.readFileSync(f, 'utf8')), ['假原图 1', '假原图 2']);
+  assert.equal(res.copied.length, 2);
+  assert.notDeepEqual(...res.copied.map(f => fs.readFileSync(f)));
+  assert.deepEqual(res.copied.map(f => fs.readFileSync(f)), res.outputs.map(f => fs.readFileSync(f)));
 
   const text = await pigeon(['run', '--kind', 'image', '--cwd', e.root, '--', '画'], { ...e.env, FAKE_CODEX_RAW: '1' });
   assert.match(text.stdout, /Codex 没往收件箱放成品，用的是它生成的原图/);
@@ -98,7 +100,7 @@ test('生图：keepRaw 开着时把原图草稿留在收件箱的 raw/，不当�
   assert.deepEqual(res.outputs, [path.join(res.out_dir, 'icon.png')]);
   assert.deepEqual(res.raw, [path.join(res.out_dir, 'raw/ig_1.png'), path.join(res.out_dir, 'raw/ig_2.png')]);
   assert.deepEqual(res.copied, [path.join(e.root, '.local/generated/icon.png')], '原图草稿不复制进项目');
-  assert.equal(fs.readFileSync(res.raw[1], 'utf8'), '假原图 2');
+  assert.notDeepEqual(fs.readFileSync(res.raw[1]), fs.readFileSync(res.raw[0]));
 });
 
 test('生图：keepDays 为 0 时复制进项目后就删收件箱', async t => {
@@ -139,7 +141,7 @@ test('生图：imageCopy 关着时不复制进项目，files 是收件箱里的�
   assert.equal(c.code, 0, c.stdout + c.stderr);
   const copy = path.join(e.root, '.local/generated/icon.png');
   assert.deepEqual(JSON.parse(c.stdout), { ok: true, copied: [copy], files: [copy] });
-  assert.equal(fs.readFileSync(copy, 'utf8'), '假成品：icon.png');
+  assert.equal(fs.readFileSync(copy).subarray(0,8).toString('hex'), '89504e470d0a1a0a');
   assert.equal(fs.readFileSync(path.join(e.root, '.local/.gitignore'), 'utf8'), '*\n');
   const meta = metaOf(e, res.id);
   assert.deepEqual([meta.copied, meta.files, meta.outputs], [[copy], [copy], [inbox]]);

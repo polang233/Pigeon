@@ -5,10 +5,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { makeEnv, deadPort, PIGEON } from './helpers.mjs';
+import { randomInt } from 'node:crypto';
+import { makeEnv, PIGEON } from './helpers.mjs';
 
 function env0(settings = {}) {
   const e = makeEnv({ settings });
+  e.env.PIGEON_PORT = String(randomInt(49152, 65536));
+  e.env.TMPDIR = e.root;
+  for (const id of ['CLAUDE', 'CODEX', 'DSH', 'MMX']) delete e.env[`PIGEON_${id}_BIN`];
   e.env.PIGEON_APPS_DIRS = path.join(e.root, 'Applications');
   e.env.PIGEON_BIN_DIRS = path.join(e.root, 'bin');
   fs.mkdirSync(e.env.PIGEON_APPS_DIRS, { recursive: true });
@@ -128,6 +132,8 @@ test('空的配置文件、新建的文件、链接：移除后和原来一样',
     // Cursor 的配置是个链接，指到别处
     fs.mkdirSync(e.file('dotfiles'));
     fs.writeFileSync(e.file('dotfiles/cursor-mcp.json'), '{\n  "mcpServers": {}\n}\n', { mode: 0o640 });
+    // umask 077 会收窄创建权限。明确建立原来就可供同组读取的夹具，再断言添加、移除都不改变它。
+    fs.chmodSync(e.file('dotfiles/cursor-mcp.json'), 0o640);
     fs.mkdirSync(e.file('.cursor'));
     fs.symlinkSync(e.file('dotfiles/cursor-mcp.json'), e.file('.cursor/mcp.json'));
     for (const a of ['antigravity', 'cursor', 'gemini']) assert.equal(e.cli('agents', 'add', a, '--json').json.ok, true, a);
@@ -138,6 +144,7 @@ test('空的配置文件、新建的文件、链接：移除后和原来一样',
     for (const a of ['antigravity', 'cursor', 'gemini']) e.cli('agents', 'remove', a, '--json');
     assert.equal(fs.readFileSync(e.file('.gemini/config/mcp_config.json'), 'utf8'), '');
     assert.equal(fs.readFileSync(e.file('dotfiles/cursor-mcp.json'), 'utf8'), '{\n  "mcpServers": {}\n}\n');
+    assert.equal(fs.statSync(e.file('dotfiles/cursor-mcp.json')).mode & 0o777, 0o640);
     assert.ok(!fs.existsSync(e.file('.gemini/settings.json')), '新建的文件删掉');
   } finally { e.cleanup(); }
 });
@@ -161,14 +168,18 @@ test('旧版的 .pigeon-bak 挪进台账，只能确认后整份换回', () => {
   } finally { e.cleanup(); }
 });
 
-test('旧开关的用户：已经在用的自动算已添加，原来的设置不动', async () => {
+test('旧开关的用户：已经在用的自动算已添加，原来的设置不动', () => {
   const e = env0({ devices: { off: { local: ['deepseek'] } }, agents: { deepseek: { timeoutMin: 7 } } });
   try {
-    e.env.PIGEON_PORT = String(await deadPort());
-    delete e.env.PIGEON_CLAUDE_BIN;
     fs.mkdirSync(e.env.PIGEON_BIN_DIRS);
     fs.writeFileSync(e.file('bin/claude'), '#!/bin/sh\ntouch "$HOME/unexpected-login"\n', { mode: 0o755 });
-    for (const a of ['ChatGPT.app', 'DeepSeek Harness.app']) fs.mkdirSync(path.join(e.env.PIGEON_APPS_DIRS, a));
+    fs.mkdirSync(e.file('.claude/plugins'), { recursive: true });
+    fs.writeFileSync(e.file('.claude/plugins/installed_plugins.json'), JSON.stringify({ plugins: { 'pigeon@pigeon': [{ version: '0.9.1' }] } }));
+    for (const bin of ['ChatGPT.app/Contents/Resources/codex-cli/bin/codex', 'DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh']) {
+      const file = path.join(e.env.PIGEON_APPS_DIRS, bin);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    }
     fs.mkdirSync(e.file('.cursor'));
     fs.writeFileSync(e.file('.cursor/mcp.json'), '{"mcpServers":{"pigeon":{"command":"/x/.pigeon/pigeon-mcp","args":["--client","cursor"]}}}');
     const r = e.cli('agents', 'list', '--json').json;
@@ -361,4 +372,164 @@ test('只补接 ACP 不改初次添加时间，重复添加不让刚通过的验
     assert.equal(place('remove').ok, true);
     assert.ok(e.settings().agents.cursor.added.changedAt > changedAt);
   } finally { e.cleanup(); }
+});
+
+function evidenceEnv(t, settings) {
+  const e = env0(settings);
+  t.after(e.cleanup);
+  e.env.CODEX_HOME = e.file('.codex');
+  const write = (name, data, mode = 0o600) => {
+    const file = e.file(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, typeof data === 'string' ? data : JSON.stringify(data), { mode });
+  };
+  const list = () => {
+    const r = e.cli('agents', 'list', '--json');
+    assert.equal(r.code, 0, r.err);
+    return { ...r.json, get: id => r.json.agents.find(a => a.id === id) };
+  };
+  return { ...e, write, list };
+}
+
+const builtins = ['claude', 'codex', 'deepseek', 'antigravity'];
+const migrated = id => ({ at: 5, by: 'migrated', places: id === 'claude' ? ['plugin'] : [] });
+const leads = builtins.map(agent => ({ agent, loft: 'local' }));
+
+test('空目录、无关文件、同名命令目录和外部同名 MCP 不得触发自动添加或指挥', t => {
+  const e = evidenceEnv(t, { leads });
+  for (const name of ['.codex', '.claude', '.dsh', '.gemini/antigravity', '.cursor', '.codeium/windsurf',
+    'Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev', '.gemini/settings.json',
+    'Applications/ChatGPT.app', 'Applications/Codex.app', 'bin/codex', 'bin/dsh', 'bin/agy', 'bin/claude']) {
+    fs.mkdirSync(e.file(name), { recursive: true });
+  }
+  const empty = e.list();
+  assert.deepEqual(empty.agents.filter(a => a.detected || a.added).map(a => a.id), []);
+  assert.deepEqual(empty.leads, []);
+  assert.equal(e.settings().connect.v, 1);
+  e.write('settings.json', { leads });
+  e.write('.claude/settings.json', { note: 'pigeon/scripts/forward.sh' });
+  e.write('.claude/plugins/installed_plugins.json', { plugins: { 'not-pigeon@pigeon': [{}], 'pigeon@pigeon': [] } });
+  e.write('.dsh/.DS_Store', 'noise');
+  e.write('.codex/config.toml', 'model = "x"\n');
+  e.write('.cursor/mcp.json', { mcpServers: { pigeon: { command: '/custom', args: ['--client', 'cursor'] } } });
+  const next = e.list();
+  assert.ok(next.get('cursor').status.config.present);
+  assert.deepEqual(next.agents.filter(a => a.added).map(a => a.id), []);
+});
+
+test('旧幽灵只在列表收起，证据恢复后可见，明确添加和移除优先', t => {
+  const agents = Object.fromEntries(builtins.map(id => [id, { added: migrated(id) }]));
+  const e = evidenceEnv(t, { connect: { v: 1 }, agents, leads, lead: leads[0] });
+  const before = fs.readFileSync(e.settingsFile);
+  const ghost = e.list();
+  assert.deepEqual(ghost.agents.filter(a => a.added), []);
+  assert.deepEqual(ghost.leads, []);
+  assert.equal(ghost.lead, null);
+  assert.deepEqual(fs.readFileSync(e.settingsFile), before);
+  e.write('bin/codex', '#!/bin/sh\nexit 1\n', 0o755);
+  e.write('.claude/settings.local.json', { hooks: { Stop: [{ hooks: [{ type: 'command', command: '"/repo/pigeon/plugin/scripts/forward.sh"' }] }] } });
+  const restored = e.list();
+  assert.deepEqual(restored.get('codex').added, agents.codex.added);
+  assert.deepEqual(restored.leads, [leads[0]]);
+  assert.deepEqual(fs.readFileSync(e.settingsFile), before);
+  e.write('settings.json', { agents: { claude: { added: null }, codex: { added: null },
+    deepseek: { added: { at: 1, by: 'app', places: [] } } } });
+  const explicit = e.list();
+  assert.equal(explicit.get('claude').added, null);
+  assert.equal(explicit.get('codex').added, null);
+  assert.equal(explicit.get('deepseek').added.by, 'app');
+  assert.equal(e.settings().agents.codex.added, null);
+});
+
+test('只找到 Claude CLI 不代装插件，补接收件不继承旧迁移的插件指挥', t => {
+  const e = evidenceEnv(t, { leads });
+  e.write('bin/claude', '#!/bin/sh\necho invoked >> "$HOME/calls"\necho \'{"loggedIn":false}\'\n', 0o755);
+  const f = e.list().get('claude');
+  assert.equal(f.detected, true);
+  assert.equal(f.claudeCode.available, true);
+  assert.equal(f.added, null);
+  assert.equal(fs.existsSync(e.file('calls')), false);
+  e.write('settings.json', { connect: { v: 1 }, agents: { claude: { added: migrated('claude') } }, leads });
+  assert.equal(e.list().get('claude').added, null);
+  assert.equal(e.cli('agents', 'add', 'claude', '--places', 'cli', '--json').json.ok, true);
+  const after = e.list();
+  assert.deepEqual(after.get('claude').added.places, ['cli']);
+  assert.equal(after.get('claude').claudeCode.login, 'loggedOut');
+  assert.deepEqual(after.leads, []);
+  assert.deepEqual(e.settings().leads, leads);
+});
+
+test('显式偏好、握手与禁用保留管理记录，均不证明 MCP 配置可用', t => {
+  const e = evidenceEnv(t, { connect: { v: 1 }, leads, agents: {
+    codex: { added: migrated('codex'), mcp: { send: 'no', read: 'bad' } },
+    deepseek: { added: migrated('deepseek'), mcp: { read: 'off' } },
+    antigravity: { added: migrated('antigravity'), mcp: null },
+    claude: { added: migrated('claude') },
+  } });
+  e.write('pigeon/mcp-seen.json', { antigravity: { at: 1, from: 'config', place: 'config' } });
+  e.write('.claude/plugins/installed_plugins.json', { plugins: { 'pigeon@pigeon': [{ version: '1' }] } });
+  e.write('.claude/settings.json', { enabledPlugins: { 'pigeon@pigeon': false } });
+  const r = e.list();
+  assert.ok(builtins.every(id => r.get(id).added));
+  assert.deepEqual(r.get('codex').prefs, { send: 'no', read: 'off' });
+  assert.deepEqual(r.get('codex').explicitPrefs, { send: 'no' });
+  assert.deepEqual(r.get('deepseek').explicitPrefs, { read: 'off' });
+  assert.deepEqual(r.get('antigravity').explicitPrefs, {});
+  assert.equal(r.get('antigravity').seen.at, 1);
+  assert.equal(r.get('antigravity').status.config.configured, false);
+  assert.equal(r.get('claude').status.plugin.disabled, true);
+  assert.deepEqual(r.leads, []);
+});
+
+test('桌面 MCP 单独迁移，禁用后保留配置，不授予插件或收件能力', t => {
+  const desktop = { agent: 'claude', loft: 'local', place: 'desktop' };
+  const e = evidenceEnv(t, { leads: [leads[0], desktop] });
+  const config = 'Library/Application Support/Claude/claude_desktop_config.json';
+  const command = e.file('pigeon/pigeon-mcp');
+  e.write('pigeon/pigeon-mcp', '#!/bin/sh\nexit 1\n', 0o755);
+  const entry = { command, args: ['--client', 'claude', '--place', 'desktop'] };
+  e.write(config, { mcpServers: { pigeon: entry } });
+  const current = e.list();
+  assert.deepEqual(current.get('claude').added.places, ['desktop']);
+  assert.equal(current.get('claude').claudeCode.enabled, false);
+  assert.deepEqual(current.leads, [desktop]);
+  e.write(config, { mcpServers: { pigeon: { ...entry, disabled: true } } });
+  const off = e.list();
+  assert.deepEqual(off.leads, []);
+  assert.equal(off.get('claude').status.desktop.disabled, true);
+  assert.deepEqual(off.get('claude').added.places, ['desktop']);
+});
+
+test('应用和收件命令分开核对，DSH 与 Antigravity 实际执行路径也拒绝目录', t => {
+  const e = evidenceEnv(t);
+  const pathOf = id => e.file('bin/' + id);
+  Object.assign(e.env, { PIGEON_AGY_AGENTAPI: pathOf('agentapi'), PIGEON_AGY_BIN: pathOf('agy'), PIGEON_DSH_BIN: pathOf('dsh') });
+  for (const app of ['Codex', 'DeepSeek Harness', 'Antigravity']) e.write('Applications/' + app + '.app/Contents/Info.plist', 'app');
+  for (const id of ['dsh', 'agy', 'agentapi']) fs.mkdirSync(pathOf(id), { recursive: true });
+  const absent = e.list();
+  for (const id of ['codex', 'deepseek', 'antigravity']) {
+    assert.equal(absent.get(id).detected, true);
+    assert.equal(absent.get(id).receiverAvailable, false);
+  }
+  const entry = new URL('../scripts/lib/agents.mjs', import.meta.url).href;
+  const commands = () => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `import { dshBin, agyCliBin, agentapiBin } from ${JSON.stringify(entry)}; console.log(JSON.stringify([dshBin(), agyCliBin(), agentapiBin()]));`],
+    { env: e.env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  assert.deepEqual(commands(), ['', '', '']);
+  for (const id of ['dsh', 'agentapi']) {
+    fs.rmdirSync(pathOf(id));
+    e.write('bin/' + id, '#!/bin/sh\nexit 1\n', 0o755);
+  }
+  assert.deepEqual(commands(), [pathOf('dsh'), '', pathOf('agentapi')]);
+  const active = e.list();
+  assert.equal(active.get('deepseek').receiverAvailable, true);
+  assert.equal(active.get('antigravity').receiverAvailable, true);
+  const settings = e.settings();
+  settings.agents.antigravity.via = 'cli';
+  e.write('settings.json', settings);
+  assert.equal(e.list().get('antigravity').receiverAvailable, false);
 });

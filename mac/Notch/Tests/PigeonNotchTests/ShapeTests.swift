@@ -13,7 +13,7 @@ private func lerp(_ t: CGFloat) -> Frame {
     Frame(w: idle.w + (open.w - idle.w) * t, h: idle.h + (open.h - idle.h) * t, bottom: idle.bottom + (open.bottom - idle.bottom) * t)
 }
 
-@Test func notchShapeStaysInsideAndTouchesTop() {
+@Test func notchShapeStaysInsideAndTouchesTop() throws {
     for i in 0...10 {
         let f = lerp(CGFloat(i) / 10)
         let r = CGRect(x: 0, y: 0, width: f.w, height: f.h)
@@ -25,8 +25,25 @@ private func lerp(_ t: CGFloat) -> Frame {
         #expect(p.contains(CGPoint(x: r.midX, y: 1)))
         #expect(!p.contains(CGPoint(x: NotchGeometry.flare + 1, y: r.maxY - 1)))
         #expect(!p.contains(CGPoint(x: r.maxX - NotchGeometry.flare - 1, y: r.maxY - 1)))
-        // 顶上反弯：最外侧靠下一点是空的
-        #expect(!p.contains(CGPoint(x: 1, y: NotchGeometry.flare)))
+        // 反弯在 y = flare 处接上直边。避免让 contains 的水平射线恰好穿过两侧的曲线端点。
+        // 在接点上、下半个点各取样，两翼的外侧必须空，靠内的直边必须实。
+        let edge = NotchGeometry.flare
+        for y in [edge - 0.5, edge + 0.5] {
+            for x in [CGFloat(1), r.width - 1] {
+                #expect(!p.contains(CGPoint(x: x, y: y)), "第 \(i) 帧反弯外侧 \(x), \(y)")
+            }
+            for x in [edge + 1, r.width - edge - 1] {
+                #expect(p.contains(CGPoint(x: x, y: y)), "第 \(i) 帧反弯内侧 \(x), \(y)")
+            }
+        }
+        var ends: [CGPoint] = []
+        p.forEach { element in
+            if case .curve(let end, _, _) = element { ends.append(end) }
+        }
+        #expect(ends.first == CGPoint(x: edge, y: edge))
+        let right = try #require(ends.last)
+        // SwiftUI 路径可能按单精度保存分数宽度。容差小于千分之一点。
+        #expect(abs(right.x - r.maxX) < 0.001 && right.y == r.minY)
     }
 }
 

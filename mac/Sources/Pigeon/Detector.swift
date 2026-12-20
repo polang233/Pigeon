@@ -29,22 +29,45 @@ enum ACPAgent: String, CaseIterable, Sendable {
 
     var executable: String { self == .cursor ? "cursor-agent" : rawValue }
 
-    func available(env: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+    func available(env: [String: String] = ProcessInfo.processInfo.environment, settings: [String: Any]? = nil) -> Bool {
         let home = env["HOME"] ?? Paths.home.path
         let dirs = env["PIGEON_BIN_DIRS"]?.split(separator: ":").map(String.init)
             ?? ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.opencode/bin"]
-        return dirs.contains { dir in
-            guard dir.hasPrefix("/") else { return false }
-            let file = URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent(executable).standardizedFileURL
-            return FileManager.default.isExecutableFile(atPath: file.path)
-                && (try? file.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        let legacyAvailable = dirs.contains { dir in
+            guard let target = Self.executableTarget(executable, in: dir) else { return false }
+            return self != .cursor || target.lastPathComponent == executable
         }
+        guard self == .cursor else { return legacyAvailable }
+        let agents = (settings ?? Settings.object())["agents"] as? [String: Any]
+        let cursor = agents?["cursor"] as? [String: Any]
+        let added = cursor?["added"] as? [String: Any]
+        let places = added?["places"] as? [String]
+        guard places?.contains("acp") == true, added?["acpProvider"] as? String == "grok-build" else { return legacyAvailable }
+        guard !legacyAvailable else { return false }
+        let grokHome = env["GROK_HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? "\(home)/.grok"
+        let downloads = URL(fileURLWithPath: grokHome).appendingPathComponent("downloads").resolvingSymlinksInPath().path
+        let grokDirs = env["PIGEON_BIN_DIRS"] == nil ? dirs + ["\(grokHome)/bin"] : dirs
+        let targets = grokDirs.compactMap { Self.executableTarget("grok", in: $0) }.filter { target in
+            target.deletingLastPathComponent().path == downloads && target.lastPathComponent.range(
+                of: #"^agent-host-2\.\d+\.\d+-(macos|linux)-(aarch64|x86_64)$"#, options: .regularExpression) != nil
+        }
+        return Set(targets.map(\.path)).count == 1
+    }
+
+    private static func executableTarget(_ name: String, in dir: String) -> URL? {
+        guard dir.hasPrefix("/") else { return nil }
+        let file = URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent(name).standardizedFileURL
+        let target = file.resolvingSymlinksInPath()
+        guard FileManager.default.isExecutableFile(atPath: file.path),
+              (try? target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return target
     }
 }
 
 enum Detector {
     static let codexBundleID = "com.openai.codex"
     static let cursorBundleID = "com.todesktop.230313mzl4w4u92"
+    static let cursorNightlyBundleID = "co.anysphere.cursor.nightly"
     static let claudeBundleID = "com.anthropic.claudefordesktop"
     static let deepseekBundleID = "com.deepseek.dsh"
     static let antigravityBundleID = "com.google.antigravity"
@@ -56,14 +79,15 @@ enum Detector {
     }
 
     static func detect(runningIDs: Set<String>, lastHookAt: Date?, now: Date = Date()) -> Agents {
-        Agents(
+        let acpAvailable = Set(ACPAgent.allCases.filter { $0.available() }.map(\.rawValue))
+        return Agents(
             claude: detectClaude(runningIDs: runningIDs, lastHookAt: lastHookAt, now: now),
             codex: detectCodex(runningIDs: runningIDs),
-            cursor: detectCursor(runningIDs: runningIDs),
+            cursor: detectCursor(runningIDs: runningIDs, acpAvailable: acpAvailable.contains(ACPAgent.cursor.rawValue)),
             deepseek: detectDeepSeek(runningIDs: runningIDs),
             antigravity: detectAntigravity(runningIDs: runningIDs),
             minimax: detectMiniMax(),
-            acpAvailable: Set(ACPAgent.allCases.filter { $0.available() }.map(\.rawValue))
+            acpAvailable: acpAvailable
         )
     }
 
@@ -118,11 +142,24 @@ enum Detector {
         return AgentStatus(installed: cli || framework || codexApp || running, running: running, detail: detail)
     }
 
-    private static func detectCursor(runningIDs: Set<String>) -> AgentStatus {
-        let installed = appExists("Cursor.app") || which("cursor") != nil
-        let running = runningIDs.contains(cursorBundleID)
-        let detail = running ? tr("detect.running", ["name": "Cursor"]) : (installed ? tr("detect.installedClosed") : tr("detect.notFound", ["name": "Cursor"]))
-        return AgentStatus(installed: installed || running, running: running, detail: detail)
+    static func detectCursor(runningIDs: Set<String>, acpAvailable: Bool,
+                             appDirs: [String] = ["/Applications", "\(currentHomePath)/Applications"]) -> AgentStatus {
+        let legacyApps = ["Cursor.app", "Cursor Nightly.app"]
+        func appPaths(_ name: String) -> [String] { appDirs.map { "\($0)/\(name)" } }
+        func installedApp(_ name: String) -> Bool { appPaths(name).contains(where: exists) }
+        let grok = installedApp("Grok Build.app") || installedApp("Grok Build Nightly.app")
+            || legacyApps.contains { app in
+                appPaths(app).contains { appPath in
+                    let launcher = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Resources/app/bin/grok-build")
+                    return FileManager.default.isExecutableFile(atPath: launcher.path)
+                        && (try? launcher.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                }
+            }
+        let running = runningIDs.contains(cursorBundleID) || runningIDs.contains(cursorNightlyBundleID)
+        let installed = running || grok || legacyApps.contains(where: installedApp) || acpAvailable || which("cursor") != nil
+        let name = grok ? "Grok Build" : "Cursor"
+        let detail = running ? tr("detect.running", ["name": name]) : (installed ? tr("detect.installedClosed") : tr("detect.notFound", ["name": name]))
+        return AgentStatus(installed: installed, running: running, detail: detail)
     }
 
     private static func detectDeepSeek(runningIDs: Set<String>) -> AgentStatus {

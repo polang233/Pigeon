@@ -7,6 +7,7 @@ import { t } from '../i18n.js';
 // 预置的七条规则（backend/adapt.js 的 seedRules 写进设置的）在设置里存的是简体原文，按需生成的规则文本也使用原文。
 // 显示时：规则还是预置那句话就按界面语言显示（rule.seed.*），用户改过的就照用户写的
 export const SEED_WHEN = {
+  'pigeon-image': '生成图片或插画',
   'seed-image': '生图、改图（插画、图标、头图、像素图、抠图）',
   'seed-audio-make': '做声音：音效、提示音、配乐、配音、语音（要能听成品）',
   'seed-audio': '听音频、分析音频：有几段、有没有爆音、听感怎么样',
@@ -15,11 +16,13 @@ export const SEED_WHEN = {
   'seed-quick': '简单、要快的小活',
   'seed-plan': '规划、统筹、拆解任务：定方案、排步骤、把大活拆成几件分给别人',
 };
-export const whenOf = r => (r && SEED_WHEN[r.id] && r.when === SEED_WHEN[r.id] ? t(`rule.${r.id}`) : r?.when || '');
+export const whenOf = r => (r && SEED_WHEN[r.id] && r.when === SEED_WHEN[r.id] ? t(r.id === 'pigeon-image' ? 'assistant.imageLabel' : `rule.${r.id}`) : r?.when || '');
 
-// 关键词按空格、顿号、逗号分开，任意一个出现就算命中（不分大小写）。没写关键词的规则永远不命中
+// 双引号可保留短语里的空格。空白、顿号、逗号、分号分开其他关键词。与 Claude 插件和 Swift 试算保持一致。
+export const kwList = kw => String(kw || '').split('"').flatMap((x, i, parts) =>
+  i % 2 && i < parts.length - 1 ? [x] : x.split(/[\s,，、;；]+/)).map(s => s.trim().toLowerCase()).filter(Boolean);
 export const kwRe = r => {
-  const w = r.kw.split(/[\s、，,]+/).filter(Boolean);
+  const w = kwList(r.kw);
   return w.length ? new RegExp(w.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') : null;
 };
 export const qLeft = (st, k) => st.SUB[k]?.left;

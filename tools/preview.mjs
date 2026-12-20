@@ -61,11 +61,12 @@ function checkOffline(file, source) {
   check(!bad, `web/${file} 仍有外部访问入口：${bad?.[0]}`);
 }
 
-function offlineJS(file, images) {
+function offlineJS(file, images, assistant) {
   let js = text(file);
   const edit = (pattern, value) => { js = once(file, js, pattern, value); };
   switch (file) {
     case 'src/main.js':
+      if (assistant) edit('const st = store.state;', "import { ASSISTANT } from './core/assistant.js';\nconst st = store.state;\nif (workspace) { st.ui.view='tasks'; st.ui.chan.id=ASSISTANT; }");
       edit("import { probeLive, connectLive } from './backend/live.js';", '');
       edit(/^const lofts = await probeLive\(\);[\s\S]*?^if \(chrome\) \{[\s\S]*?^}/gm,
         "const live = false;\ndocument.documentElement.dataset.mode = 'demo';");
@@ -142,7 +143,7 @@ function offlineJS(file, images) {
   return js;
 }
 
-function bundle() {
+function bundle(assistant) {
   const images = {};
   const poses = ['happy', 'idle-living', 'notification', 'sleeping', 'working-building', 'working-conducting',
     'working-confused', 'working-juggling', 'working-thinking', 'working-typing'];
@@ -164,8 +165,8 @@ function bundle() {
     const key = 'pigeon/' + file;
     if (key in imports) return key;
     imports[key] = null;
-    let js = offlineJS(file, images);
-    const statement = /^import ([^'"\n]+) from '(\.\.?\/[\w./-]+\.js)';$/gm;
+    let js = offlineJS(file, images, assistant);
+    const statement = /^import (\{[\w$,\s]+\}|[\w* ]+) from '(\.\.?\/[\w./-]+\.js)';$/gm;
     const dynamic = 'import(`../skins/${name}.js`)';
     let rest = js.replace(statement, '');
     if (file === 'src/views/stage.js') {
@@ -191,7 +192,7 @@ function style(file) {
   return `<style>\n${css}\n</style>`;
 }
 
-export function buildPreview() {
+export function buildPreview({ assistant = false } = {}) {
   const index = 'index.html';
   let html = text(index);
   const edit = (pattern, value) => { html = once(index, html, pattern, value); };
@@ -208,7 +209,7 @@ export function buildPreview() {
     new Script(js, { filename: file });
     edit(`<script src="${file}"></script>`, `<script>\n${js}\n</script>`);
   }
-  edit('<script type="module" src="src/main.js"></script>', bundle());
+  edit('<script type="module" src="src/main.js"></script>', bundle(assistant));
   check(!/<link(?! rel="icon" href="data:)|<script[^>]*\bsrc=|<(?:img|iframe|source|base)\b|<a\b[^>]*\bhref=/i.test(html),
     'web/index.html 有未处理的资源引用');
   return html;

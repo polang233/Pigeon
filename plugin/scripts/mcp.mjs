@@ -12,23 +12,25 @@ import { isRunId } from './lib/proc.mjs';
 import { readRun } from './lib/run-read.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   pigeonDir, codexHome, isBand, parseArgs, loadSettings, readJson, normalizeAgentName,
   leadsFromSettings, isLeadAgent, dispatchPermission, disabledAgent, ensureDataDir, readMovingMarker, recoverInterruptedMoveSync,
+  isEntryScript, pigeonPathOverrides,
 } from './lib/common.mjs';
-import { recent, STATE_ZH } from './lib/journal.mjs';
+import { dispatchReceipt, readReceipt } from './lib/receipt.mjs';
+import { getNote, recent, STATE_ZH } from './lib/journal.mjs';
 import { relayIds } from './lib/relays.mjs';
 import { buildLofts } from './lib/lofts.mjs';
 import { agyModelsCached } from './lib/agents.mjs';
-import { claudeCodeStatus, claudeCodeError } from './lib/claude.mjs';
-import { mmxBin } from './lib/minimax.mjs';
-import { ACP_IDS, acpStatus } from './lib/acp-agents.mjs';
+import { mcpRoster } from './lib/mcp-roster.mjs';
+import { ACP_IDS } from './lib/acp-agents.mjs';
 import { matchingRules, hitLine } from './lib/hint.mjs';
-import { handoff, receiverId, DELIVERABLES } from './lib/handoff.mjs';
-import { familyOf, canonId, familyFromClientName, isCustomId } from './lib/catalog.mjs';
+import { DELIVERABLES } from './lib/handoff.mjs';
+import { familyOf, familyFromClientName } from './lib/catalog.mjs';
 import { readConversation, logRead } from './lib/convo.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
+import { CHECK_RECONNECT, dispatchCheckPermission, mcpCheckNeedsReconnect } from './lib/verification.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PIGEON_SCRIPT = path.join(HERE, 'pigeon.mjs');
@@ -115,22 +117,37 @@ export function cliJson(text) {
   return lastJsonLine(t);
 }
 
-function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', checkClient = '', cwd = '', timeoutMs = 60000, signal } = {}) {
+function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', checkClient = '', startedAt, cwd = '', timeoutMs = 60000, signal } = {}) {
   return new Promise(resolve => {
     // 经 MCP 来的都标上 PIGEON_VIA_MCP、PIGEON_FROM_SOURCE、PIGEON_FROM_PLACE：
     // 认不出或仅凭握手自报客户端名的不能免确认（见 common.mjs 的 isRelayFrom）
-    const env = { ...process.env, PIGEON_VIA_MCP: '1', PIGEON_FROM_SOURCE: source || 'unknown' };
+    const env = { ...process.env, ...pigeonPathOverrides(), PIGEON_VIA_MCP: '1', PIGEON_FROM_SOURCE: source || 'unknown' };
+    const configured = source === 'config' && !!client;
+    const outerAgent = normalizeAgentName(env.PIGEON_FROM_AGENT);
+    const worker = normalizeAgentName(env.PIGEON_WORKER_AGENT);
+    const sameWorker = configured && worker === client;
     if (checkClient) env.PIGEON_CHECK_CLIENT = checkClient;
     else delete env.PIGEON_CHECK_CLIENT;
+    if (startedAt !== undefined) env.PIGEON_FROM_MCP_STARTED_AT = String(startedAt);
+    else delete env.PIGEON_FROM_MCP_STARTED_AT;
     if (client) env.PIGEON_FROM_AGENT = client;
     else delete env.PIGEON_FROM_AGENT;
     if (place) env.PIGEON_FROM_PLACE = place;
     else delete env.PIGEON_FROM_PLACE;
     // 不把启动服务的外层对话误当成本次工具调用的发件会话。
-    if (env.PIGEON_FROM_AGENT !== process.env.PIGEON_FROM_AGENT) {
+    if (!configured || outerAgent !== client) {
       delete env.PIGEON_FROM_SESSION;
       delete env.PIGEON_FROM_TITLE;
       delete env.PIGEON_FROM_CWD;
+    }
+    if (!sameWorker) {
+      delete env.PIGEON_WORKER_AGENT;
+      delete env.PIGEON_BAND;
+      delete env.PIGEON_TASK_ID;
+    }
+    if (!configured || client !== 'codex' || (outerAgent && outerAgent !== client) || (worker && !sameWorker)) {
+      delete env.CODEX_THREAD_ID;
+      delete env.CODEX_SESSION_ID;
     }
     if (client !== 'claude') delete env.CLAUDE_CODE_SESSION_ID;
     if (cwd) env.PIGEON_FROM_CWD = cwd;
@@ -167,7 +184,7 @@ export function buildInstructions(who, raw = {}) {
     (send === 'no' ? '禁止外派。' : send === 'ask' ? '派活须等用户放行。' : '可直接派活，跨设备和规则确认按设置执行。')
       + (read ? '可读脱敏对话。' : '无权读别家对话。'),
     send !== 'no' && '用户指示优先。考虑分工时先用 pigeon_rules(prompt) 查当前任务，按需用 pigeon_agents 查接收方。新开用 pigeon_new，续聊用 pigeon_send。写清目标、范围、验收，理由放 reason。转达原话照录，勿附聊天记录。',
-    send !== 'no' && '仅分派子任务时把收到的任务编号（b-… 或 pg-…）填入 parent_id，与 reply_to 互斥。用 pigeon_wait 等 b-…，核实回信，勿自行重发。',
+    send !== 'no' && '仅分派子任务时把收到的任务编号（b-… 或 pg-…）填入 parent_id，与 reply_to 互斥。用 pigeon_wait 等 b-…，只采信 outcome=answered 的 answer，勿自行重发。',
     '接活后在原任务本轮最终回复中交回结果，不另发消息。',
   ].filter(Boolean).join('\n');
 }
@@ -180,14 +197,15 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_verify',
-    description: '仅应用户明确要求验证接入。先用 pigeon_whoami 核对指挥，再向另一家本机 agent 发随机口令（消耗额度）。同连接 pigeon_wait 查 verification.matched，勿自动重试。',
+    description: '仅应用户明确要求验证接入。先用 pigeon_whoami 核对身份，默认由指挥向另一家本机 agent 发随机口令（消耗额度）。普通发件人用 mode=dispatch，按原权限审批。同连接 pigeon_wait 查 verification.matched，勿自动重试。',
     inputSchema: { type: 'object', additionalProperties: false, required: ['agent'], properties: {
       agent: { type: 'string', enum: ['codex', 'claude', 'dsh', 'antigravity', 'minimax', ...ACP_IDS] },
+      mode: { type: 'string', enum: ['dispatch'], description: '仅限已配置的非指挥 Antigravity 或 Gemini CLI 验证发往本机 codex。指挥省略此项。' },
     } },
   },
   {
     name: 'pigeon_agents',
-    description: '列接入和可用性。传 agent 查交接限制，可按交付物取简短建议。',
+    description: '列本机接入。传 agent 查入口、权限、续聊与跨设备限制，可按交付物取建议。',
     inputSchema: { type: 'object', properties: {
       agent: { type: 'string', description: '本机 id，dsh 也可写 deepseek' },
       deliverable: { type: 'string', enum: DELIVERABLES },
@@ -214,7 +232,7 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_new',
-    description: '新任务返回 band。跨设备仅 Codex，需 project。Claude Code CLI、MiniMax 仅本机单次文本。ACP 仅本机一轮。限制查 pigeon_agents。',
+    description: '新任务返回 band。跨设备仅 Codex，需 project。Claude Code CLI、MiniMax 仅本机单次文本。ACP 在本机单轮执行，OpenCode 可选续聊。限制查 pigeon_agents。',
     inputSchema: {
       type: 'object',
       required: ['title', 'message'],
@@ -231,14 +249,14 @@ export const TOOLS = [
         reason: { type: 'string', description: '给用户看的一句理由' },
         wait: { type: 'boolean', description: '等到回信再返回（默认 false，之后用 pigeon_wait）' },
         timeout_min: { type: 'number', description: 'wait=true 时最多等几分钟' },
-        parent_id: { type: 'string', description: '子任务填上游 b-… 或 pg-…，与 reply_to 互斥' },
+        parent_id: { type: 'string', description: '子任务填本会话收到的上游 b-… 或 pg-…，需要会话匹配或工作进程上下文，与 reply_to 互斥' },
         reply_to: { type: 'string', description: '回信链上一张 b-…' },
       },
     },
   },
   {
     name: 'pigeon_send',
-    description: '续聊仅本机 Codex、DSH、Antigravity 或远程 Codex。忙时排队，返回 band。',
+    description: '续聊支持本机 Codex、DSH、Antigravity、已开启续聊的 OpenCode（用原任务编号），以及远程 Codex。忙时排队，返回 band。',
     inputSchema: {
       type: 'object',
       required: ['to', 'message'],
@@ -248,7 +266,7 @@ export const TOOLS = [
         reason: { type: 'string', description: '一句话：为什么交给它' },
         wait: { type: 'boolean', description: '等到回信再返回（默认 false）' },
         timeout_min: { type: 'number', description: 'wait=true 时最多等几分钟' },
-        parent_id: { type: 'string', description: '子任务填上游 b-… 或 pg-…，与 reply_to 互斥' },
+        parent_id: { type: 'string', description: '子任务填本会话收到的上游 b-… 或 pg-…，需要会话匹配或工作进程上下文，与 reply_to 互斥' },
         reply_to: { type: 'string', description: '回信链上一张 b-…' },
         cwd: { type: 'string', description: '可选：你现在的工作目录（Pigeon 按它把消息归到项目频道）' },
       },
@@ -256,7 +274,7 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_wait',
-    description: '等 b-…，支持进度通知。核对 state 和回信 answer，ok 不代表完成。超时勿重发。',
+    description: '等 b-…，支持进度通知。仅 outcome=answered 有回信 answer。超时或失败查原编号，勿重发。',
     inputSchema: {
       type: 'object',
       required: ['band'],
@@ -268,12 +286,13 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_read',
-    description: '按 b-… 或 pg-… 读状态和结果，不重发。',
+    description: '按 b-… 或 pg-… 查结果。readOk 只表示读到记录，仅 outcome=answered 有回信。勿重发。',
     inputSchema: {
       type: 'object',
       required: ['band'],
       properties: {
         band: { type: 'string', description: '任务编号，形如 b-3f9a02c1d7 或 pg-…' },
+        full: { type: 'boolean', description: '手动查看原文、过程等 details，不能当作回信' },
       },
     },
   },
@@ -348,10 +367,15 @@ function toolText(obj, isError = false) {
   };
 }
 
+function receiptText(receipt) {
+  return toolText(JSON.stringify(receipt), !receipt.ok && receipt.outcome !== 'waiting');
+}
+
 // client、place：配置里写的 --client、--place；probe：Pigeon 自己“试一下”时，不记握手；notify：往客户端发通知（进度、资源变了）
-export function createMcpHandler({ client = '', place = '', probe = false, cliRunner = runPigeonCli, notify = () => {}, watchIntervalMs = 2000 } = {}) {
-  let connection = '', identified = false;
-  let activeClient = normalizeAgentName(client) || normalizeAgentName(process.env.PIGEON_FROM_AGENT) || '';
+export function createMcpHandler({ client: configuredClient = '', place = '', probe = false, startedAt = Date.now(),
+  cliRunner = runPigeonCli, notify = () => {}, watchIntervalMs = 2000 } = {}) {
+  let connection = '', identified = '';
+  let activeClient = normalizeAgentName(configuredClient) || normalizeAgentName(process.env.PIGEON_FROM_AGENT) || '';
   const who = { agent: activeClient, place: String(place || ''), from: activeClient ? 'config' : '', clientName: '', clientVersion: '' };
   const subs = new Set();
   let watchTimer = null;
@@ -443,7 +467,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
   async function sendRefused() {
     const raw = await settingsRaw();
     if (permission(raw, who) !== 'no') return null;
-    return toolText({ ok: false, error: `用户设置了 ${agentLabel(who.agent, raw)} 不能往外派活。要改的话，请用户在 Pigeon 的“接入”页里改它的“能不能派活”。` }, true);
+    return receiptText(dispatchReceipt({ ok: false, reason: 'blocked', error: `用户设置了 ${agentLabel(who.agent, raw)} 不能往外派活。` }));
   }
 
   // 等回信时报进度：每 10 秒读一次任务记录，告诉客户端现在是排队、在做还是已送达
@@ -462,9 +486,50 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
 
   // 每次调用自己的 signal：客户端发 notifications/cancelled 时停掉正在跑的子进程，后面的等回信、读回信也不再做
   async function callTool(name, args = {}, signal, progressToken) {
+    const current = connection, checkedAs = identified;
     const run = async (a, o = {}) => {
       if (signal && signal.aborted) throw new Error('已取消');
-      return cliRunner(a, { place: who.place, source: who.from || 'unknown', checkClient: identified ? connection : '', ...o, signal });
+      // 普通验证只在发起和原连接主动等待时传入连接标记。单独查看、等待后的补读都不补记验证。
+      const dispatchCheck = checkedAs === 'dispatch' && (name === 'pigeon_verify' || (name === 'pigeon_wait' && a[0] === 'wait'));
+      const checkClient = current === connection && (checkedAs === 'lead' || dispatchCheck) ? current : '';
+      return cliRunner(a, { place: who.place, source: who.from || 'unknown', checkClient,
+        ...(dispatchCheck && { startedAt }), ...o, signal });
+    };
+    const minutes = Number(args.timeout_min);
+    const timeoutMin = Number.isFinite(minutes) && minutes > 0 ? minutes : 0;
+    // execFile 的 timeout 必须是整数毫秒，小数分钟相加会产生浮点误差。
+    const waitMs = Math.min(2147483647, Math.ceil((timeoutMin || 10) * 60000) + 240000);
+    const readResult = async (band, wait = false) => {
+      let waited;
+      if (wait) {
+        const cmd = ['wait', band];
+        if (timeoutMin > 0) cmd.push(`--timeout=${timeoutMin}`);
+        waited = await progressWhile(band, progressToken, run(cmd, { client: activeClient, timeoutMs: waitMs }));
+      }
+      // wait 的文本可能包含任意回信，不作 JSON 解析。超时后也查一次，处理刚到的回信。
+      const read = await run(['read', band, '--json'], { client: activeClient, timeoutMs: 30000 });
+      const data = cliJson(read.stdout);
+      // read --json 未包含暂停标记和拒绝原因，只从同一状态的记录补这两项。
+      if (data?.band === band && ['queued', 'refused'].includes(data.state)) {
+        const note = getNote(band);
+        if (note?.state === data.state) {
+          data.paused ??= note.paused;
+          data.reason ??= note.reason;
+        }
+      }
+      const receipt = readReceipt(band, data, { read, waited, full: !wait && args.full === true });
+      if (receipt.verification?.purpose === 'dispatch' && receipt.outcome === 'unconfirmed')
+        receipt.next = '请在原发件连接用 pigeon_wait 核对，勿重发。';
+      return receiptText(receipt);
+    };
+    const dispatch = async (cliArgs, message) => {
+      const wait = args.wait === true;
+      const r = await run(cliArgs, { stdinText: message, client: activeClient,
+        cwd: typeof args.cwd === 'string' && args.cwd.trim() ? path.resolve(args.cwd.trim()) : '', timeoutMs: wait ? waitMs : 180000 });
+      const data = cliJson(r.stdout);
+      const receipt = dispatchReceipt(data, { wait, code: r.code, timedOut: r.timedOut });
+      if (receipt.outcome === 'waiting' && !receipt.paused) return readResult(receipt.band, true);
+      return receiptText(receipt);
     };
     switch (name) {
       case 'pigeon_whoami': {
@@ -472,7 +537,14 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         const leads = leadsFromSettings(raw);
         const isLead = isLeadOf(raw, who);
         const trusted = who.from === 'config' && !!who.agent;
-        identified = Boolean(connection && trusted && isLead && !probe);
+        if (current === connection) {
+          identified = '';
+          if (connection && trusted && !probe) {
+            if (isLead) identified = 'lead';
+            else if (configuredClient === who.agent && dispatchCheckPermission(raw, who.agent, who.place, startedAt) !== 'no')
+              identified = 'dispatch';
+          }
+        }
         const client = who.clientName ? `${who.clientName} ${who.clientVersion}`.trim() : '';
         return toolText({
           you: who.agent
@@ -488,39 +560,36 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
       }
 
       case 'pigeon_verify': {
-        if (!identified || !connection || probe || !isLeadOf(await settingsRaw(), who))
-          return toolText({ ok: false, error: '请从已配置的本机指挥调用 pigeon_whoami 核对身份。入口自测不能派验证任务。' }, true);
+        const ordinary = args.mode === 'dispatch';
+        if (args.mode !== undefined && !ordinary) return toolText({ ok: false, error: '普通发件验证用 mode=dispatch，指挥请省略 mode。' }, true);
+        const identify = { ok: false, error: ordinary
+          ? '请从已配置并启用的非指挥 Antigravity 或 Gemini CLI 连接调用 pigeon_whoami 核对身份，再验证发往本机 codex。'
+          : '请从已配置的本机指挥调用 pigeon_whoami 核对身份。入口自测不能派验证任务。' };
+        if (!connection || probe || who.from !== 'config') return toolText(identify, true);
+        const raw = await settingsRaw();
+        if (current !== connection) return toolText(identify, true);
+        if (mcpCheckNeedsReconnect(raw, who.agent, who.place, startedAt))
+          return toolText({ ok: false, error: CHECK_RECONNECT }, true);
+        if (ordinary) {
+          if (permission(raw, who) === 'no') return receiptText(dispatchReceipt({ reason: 'blocked', error: '接入设置禁止这个发件人派活。' }));
+          if (checkedAs !== 'dispatch' || args.agent !== 'codex' || dispatchCheckPermission(raw, who.agent, who.place, startedAt) === 'no')
+            return toolText(identify, true);
+          if (!raw.agents?.codex?.added || disabledAgent(raw, 'codex'))
+            return receiptText(dispatchReceipt({ reason: 'blocked', error: '请在本机添加并启用 Codex。' }));
+        } else if (checkedAs !== 'lead' || !isLeadOf(raw, who)) return toolText(identify, true);
         if (typeof args.agent !== 'string' || !args.agent) return toolText({ ok: false, error: '请选择接收方。' }, true);
-        const r = await run(['verify', '--agent=' + args.agent, '--json'], { client: activeClient, timeoutMs: 180000 });
-        const result = cliJson(r.stdout) || { ok: false, error: '没有收到派活结果。请先检查频道记录，避免重复发送。' };
-        return toolText(result.ok ? { ...result, next: '在此连接用 pigeon_wait 取回回信，确认 verification.matched 为 true。' } : result, !result.ok);
+        const cmd = ['verify', '--agent=' + args.agent, '--json'];
+        if (ordinary) cmd.push('--mode=dispatch');
+        const r = await run(cmd, { client: activeClient, startedAt, timeoutMs: 180000 });
+        const result = dispatchReceipt(cliJson(r.stdout), r);
+        if (result.ok) result.next = '在此连接用 pigeon_wait 取回回信，确认 verification.matched 为 true。勿重发。';
+        return receiptText(result);
       }
 
       case 'pigeon_agents': {
-        const raw = await settingsRaw(), A = raw.agents || {};
-        const id = canonId(args.agent);
-        if (args.agent != null && (!id || !A[id]?.added)) return toolText({ ok: false, error: '未接入该 agent。' }, true);
-        const { alive } = readDispatchFile();
-        const leads = leadsFromSettings(raw);
-        const claudeCode = (!id || id === 'claude') && A.claude?.added && !disabledAgent(raw, 'claude')
-          ? await claudeCodeStatus(raw) : null;
-        const agents = Object.keys(A).filter(k => A[k]?.added && (!id || id === k) && (familyOf(k) || isCustomId(k))).map(k => {
-          const type = familyOf(k)?.receive || 'none';
-          const acp = acpStatus(raw, k);
-          const cli = k === 'claude' ? claudeCode : null;
-          const canTakeWork = k === 'claude' ? !!cli && !claudeCodeError(cli) : acp ? acp.enabled : type !== 'none';
-          const available = type === 'none' ? null : disabledAgent(raw, k) ? false
-            : cli ? canTakeWork : acp ? acp.enabled && acp.available : type === 'text' ? !!mmxBin()
-            : Array.isArray(alive) ? alive.includes(k + '@local') : null;
-          const how = cli && !canTakeWork ? claudeCodeError(cli) : !canTakeWork ? (acp ? '未启用 ACP 接活' : '不能接活')
-            : 'agent=' + receiverId(k) + (acp ? '，本机 ACP 单轮' : cli || type === 'text' ? '，本机单次文本' : '，可续聊');
-          return {
-            id: k, name: agentLabel(k, raw), ...(acp && { acp }), ...(id && cli && { claudeCode:cli }), canTakeWork, how, available,
-            isLead: leads.some(l => l.agent === k && l.loft === 'local'), isYou: k === who.agent,
-            ...(id && canTakeWork && { handoff: handoff(k, raw, args.deliverable) }),
-          };
-        });
-        return toolText(JSON.stringify({ agents, note: '本机 available 为 null 表示未确认。跨设备查 pigeon_lofts。' }));
+        const raw = await settingsRaw();
+        const roster = await mcpRoster(raw, who.agent, permission(raw, who), args);
+        return toolText(JSON.stringify(roster), roster.ok === false);
       }
 
       case 'pigeon_conversation': {
@@ -557,23 +626,12 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         if (refused) return refused;
         const to = String(args.to || '').trim();
         const message = typeof args.message === 'string' ? args.message : '';
-        if (!to || !message.trim()) return toolText({ ok: false, error: 'to 和 message 不能为空' }, true);
+        if (!to || !message.trim()) return receiptText(dispatchReceipt({ ok: false, error: 'to 和 message 不能为空' }));
         const cliArgs = ['send', `--to=${to}`, '--stdin', '--json'];
         if (typeof args.reason === 'string' && args.reason.trim()) cliArgs.push(`--reason=${args.reason.trim()}`);
         if (typeof args.reply_to === 'string' && args.reply_to.trim()) cliArgs.push(`--reply-to=${args.reply_to.trim()}`);
         if (typeof args.parent_id === 'string' && args.parent_id.trim()) cliArgs.push(`--parent-id=${args.parent_id.trim()}`);
-        const timeoutMs = args.wait ? Math.max(60000, ((Number(args.timeout_min) || 10) + 4) * 60000) : 180000;
-        const r = await run(cliArgs, { stdinText: message, client: activeClient, cwd: typeof args.cwd === 'string' ? args.cwd : '', timeoutMs });
-        const res = cliJson(r.stdout) || { ok: false, error: r.stderr.trim() || r.stdout.trim() || `发送失败（退出码 ${r.code}）` };
-        if (res.ok && args.wait && res.band && !res.paused) {
-          const wArgs = ['wait', res.band];
-          if (Number(args.timeout_min) > 0) wArgs.push(`--timeout=${Number(args.timeout_min)}`);
-          await progressWhile(res.band, progressToken, run(wArgs, { client: activeClient, timeoutMs }));
-          const rr = await run(['read', res.band, '--json'], { client: activeClient, timeoutMs: 30000 });
-          const readRes = cliJson(rr.stdout);
-          if (readRes) return toolText({ ...res, ...readRes });
-        }
-        return toolText(res, !res.ok);
+        return dispatch(cliArgs, message);
       }
 
       case 'pigeon_new': {
@@ -581,11 +639,11 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         if (refused) return refused;
         const title = String(args.title || '').trim();
         const message = typeof args.message === 'string' ? args.message : '';
-        if (!title || !message.trim()) return toolText({ ok: false, error: 'title 和 message 不能为空' }, true);
+        if (!title || !message.trim()) return receiptText(dispatchReceipt({ ok: false, error: 'title 和 message 不能为空' }));
         const cliArgs = ['new', `--title=${title}`, '--stdin', '--json'];
         if (typeof args.agent === 'string' && args.agent.trim()) cliArgs.push(`--agent=${args.agent.trim()}`);
         if (typeof args.loft === 'string' && args.loft.trim()) cliArgs.push(`--loft=${args.loft.trim()}`);
-        if (typeof args.cwd === 'string' && args.cwd.trim()) cliArgs.push(`--cwd=${args.cwd.trim()}`);
+        if (typeof args.cwd === 'string' && args.cwd.trim()) cliArgs.push(`--cwd=${path.resolve(args.cwd.trim())}`);
         if (typeof args.project === 'string' && args.project.trim()) cliArgs.push(`--project=${args.project.trim()}`);
         if (typeof args.model === 'string' && args.model.trim()) cliArgs.push(`--model=${args.model.trim()}`);
         if (typeof args.effort === 'string' && args.effort.trim()) cliArgs.push(`--effort=${args.effort.trim()}`);
@@ -593,30 +651,13 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         if (typeof args.reason === 'string' && args.reason.trim()) cliArgs.push(`--reason=${args.reason.trim()}`);
         if (typeof args.reply_to === 'string' && args.reply_to.trim()) cliArgs.push(`--reply-to=${args.reply_to.trim()}`);
         if (typeof args.parent_id === 'string' && args.parent_id.trim()) cliArgs.push(`--parent-id=${args.parent_id.trim()}`);
-        const timeoutMs = args.wait ? Math.max(60000, ((Number(args.timeout_min) || 10) + 4) * 60000) : 180000;
-        const r = await run(cliArgs, { stdinText: message, client: activeClient, cwd: typeof args.cwd === 'string' ? args.cwd : '', timeoutMs });
-        const res = cliJson(r.stdout) || { ok: false, error: r.stderr.trim() || r.stdout.trim() || `新开对话失败（退出码 ${r.code}）` };
-        if (res.ok && args.wait && res.band && !res.paused) {
-          const wArgs = ['wait', res.band];
-          if (Number(args.timeout_min) > 0) wArgs.push(`--timeout=${Number(args.timeout_min)}`);
-          await progressWhile(res.band, progressToken, run(wArgs, { client: activeClient, timeoutMs }));
-          const rr = await run(['read', res.band, '--json'], { client: activeClient, timeoutMs: 30000 });
-          const readRes = cliJson(rr.stdout);
-          if (readRes) return toolText({ ...res, ...readRes });
-        }
-        return toolText(res, !res.ok);
+        return dispatch(cliArgs, message);
       }
 
       case 'pigeon_wait': {
         const band = String(args.band || '').trim();
         if (!isBand(band)) return toolText({ ok: false, error: 'band 格式不对（形如 b-3f9a02c1d7）' }, true);
-        const wArgs = ['wait', band];
-        if (Number(args.timeout_min) > 0) wArgs.push(`--timeout=${Number(args.timeout_min)}`);
-        const timeoutMs = Math.max(60000, ((Number(args.timeout_min) || 10) + 4) * 60000);
-        await progressWhile(band, progressToken, run(wArgs, { client: activeClient, timeoutMs }));
-        const rr = await run(['read', band, '--json'], { client: activeClient, timeoutMs: 30000 });
-        const res = cliJson(rr.stdout) || { ok: false, band, error: rr.stderr.trim() || rr.stdout.trim() || '读取失败' };
-        return toolText(res, !res.ok);
+        return readResult(band, true);
       }
 
       case 'pigeon_read': {
@@ -625,13 +666,11 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
           const raw = await settingsRaw();
           const run = who.from === 'config' && !disabledAgent(raw, who.agent) && !probe && readRun(band);
           if (!run || !(isLeadOf(raw, who) || run.from?.agent === who.agent))
-            return toolText({ ok: false, error: '没有这件任务，或当前客户端无权读取。' }, true);
-          return toolText(run);
+            return receiptText(readReceipt(band, { error: '没有这件任务，或当前客户端无权读取。' }));
+          return receiptText(readReceipt(band, run, { full: args.full === true }));
         }
         if (!isBand(band)) return toolText({ ok: false, error: '请输入 b-… 或 pg-… 任务编号。' }, true);
-        const rr = await run(['read', band, '--json'], { client: activeClient, timeoutMs: 30000 });
-        const res = cliJson(rr.stdout) || { ok: false, band, error: rr.stderr.trim() || rr.stdout.trim() || '读取失败' };
-        return toolText(res, !res.ok);
+        return readResult(band);
       }
 
       case 'pigeon_log': {
@@ -680,8 +719,8 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
     switch (req.method) {
       case 'initialize': {
         const params = req.params && typeof req.params === 'object' ? req.params : {};
-        connection = probe ? '' : randomUUID();
-        identified = false;
+        connection = probe || isNotification ? '' : randomUUID();
+        identified = '';
         who.clientName = String(params.clientInfo?.name || '').slice(0, 80);
         who.clientVersion = String(params.clientInfo?.version || '').slice(0, 40);
         if (!activeClient) {
@@ -725,6 +764,7 @@ export function createMcpHandler({ client = '', place = '', probe = false, cliRu
         return reply({ tools: TOOLS });
       case 'tools/call': {
         const params = req.params && typeof req.params === 'object' ? req.params : {};
+        if (isNotification && ['pigeon_whoami', 'pigeon_verify', 'pigeon_wait'].includes(params.name)) return null;
         if (!params.name) return fail(-32602, 'Missing tool name');
         try {
           return reply(await callTool(String(params.name), params.arguments || {}, signal, params._meta?.progressToken));
@@ -779,7 +819,7 @@ export async function startStdioServer(argv = []) {
     if (!obj) return;
     process.stdout.write(JSON.stringify(obj) + '\n');
   };
-  handle = createMcpHandler({ client, place, probe: !!args.probe, notify: obj => writeLine(obj) });
+  handle = createMcpHandler({ client, place, probe: !!args.probe, startedAt: performance.timeOrigin, notify: obj => writeLine(obj) });
 
   const processLine = line => {
     const trimmed = line.trim();
@@ -830,11 +870,7 @@ export async function startStdioServer(argv = []) {
   return 0;
 }
 
-// 直接运行时才起服务（被测试 import 时不起）。路径里有链接（/tmp、链接过去的仓库）时 argv[1] 和 import.meta.url 对不上，按真实路径比
-const isMain = () => {
-  if (!process.argv[1]) return false;
-  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return import.meta.url === pathToFileURL(process.argv[1]).href; }
-};
-if (isMain()) {
+// 被其他模块导入时不启动服务。
+if (isEntryScript(import.meta.url)) {
   startStdioServer(process.argv.slice(2)).then(async code => { await new Promise(r => process.stdout.write('', r)); process.exit(code); });
 }

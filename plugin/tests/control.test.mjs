@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { makeEnv, pigeon, until, PIGEON, T } from './helpers.mjs';
+import { makeEnv, fixtureEnv, pigeon, until, PIGEON, T } from './helpers.mjs';
 import { canMove, TERMINAL } from '../scripts/lib/journal.mjs';
 import { stepOf, lastText } from '../scripts/lib/run.mjs';
 
@@ -23,7 +23,7 @@ const slots = e => { try { return fs.readdirSync(path.join(e.pigeonHome, 'runnin
 function hangingRun(e, extra = []) {
   const gcFile = path.join(e.root, `gc-${Date.now()}.pid`);
   const env = { ...e.env, FAKE_CODEX_MODE: 'hang', FAKE_CODEX_GRANDCHILD: gcFile };
-  const child = spawn(process.execPath, [PIGEON, 'run', '--kind', 'code', '--title', '挂着的活', '--cwd', e.root, ...extra, '--', '一直跑'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [PIGEON, 'run', '--kind', 'code', '--title', '挂着的活', '--cwd', e.root, ...extra, '--', '一直跑'], { env: fixtureEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', c => { out += c; });
   child.stderr.on('data', c => { out += c; });
@@ -265,5 +265,25 @@ test('pigeon stop b-…：已经排进 Codex 队列的撤不回，照实说；�
     assert.match(j.detail, /撤不回/);
     assert.equal(e.journal().notes.find(x => x.band === band).state, 'stopped');
     assert.equal((await pigeon(['stop', 'nope', '--json'], e.env)).code, 64);
+  } finally { e.cleanup(); }
+});
+
+for (const cmd of ['run','new']) test(cmd + ' 重发前若项目软链接已经改指另一目录，保留旧任务并拒绝启动', async () => {
+  const e=makeEnv();
+  try {
+    const cwd=path.join(e.root,'current');
+    for (const d of ['A','B']) fs.mkdirSync(path.join(e.root,d));
+    fs.symlinkSync('A',cwd,'dir');
+    const r=await pigeon([cmd,'--cwd',cwd,'--json','--','检查目录'],e.env);
+    assert.equal(r.code,0,r.stderr);
+    const {id,band}=lastJSON(r.stdout);
+    if (band) await pigeon(['wait',band,'--timeout','8','--json'],e.env);
+    const count=e.calls().filter(c=>c.argv[0]==='exec').length;
+    assert.equal(count,1);
+    fs.unlinkSync(cwd); fs.symlinkSync('B',cwd,'dir');
+    const retry=await pigeon(['resend',id||band,'--json'],e.env);
+    assert.equal(retry.code,1);
+    assert.equal(lastJSON(retry.stdout).code,'project_changed');
+    assert.equal(e.calls().filter(c=>c.argv[0]==='exec').length,count);
   } finally { e.cleanup(); }
 });

@@ -22,7 +22,8 @@ enum Settings {
         var broken = false
     }
 
-    private static let lock = NSLock()
+    // 条件写入需要把比较与保存放在同一个临界区，current 和 save 也会获取这把锁。
+    private static let lock = NSRecursiveLock()
     nonisolated(unsafe) private static var cache: Cache?
 
     private static func stamp() -> Stamp? {
@@ -51,6 +52,16 @@ enum Settings {
     }
 
     static func load() -> Data { current().data }
+
+    /// 仅写入用户刚预览的状态。配置在预览之后被改过或无法解析时，调用方必须重新预览。
+    static func save(_ body: Data, ifUnchanged original: Data) throws(SaveError) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = current()
+        guard !value.broken, value.data == original else { return false }
+        try save(body)
+        return true
+    }
 
     static func save(_ body: Data) throws(SaveError) {
         guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { throw .notObject }
@@ -85,6 +96,8 @@ enum Settings {
     /// 改一处字段再存回去，其余字段（包括不认识的）原样保留。返回存下的内容。
     @discardableResult
     static func update(_ change: (inout [String: Any]) -> Void) throws(SaveError) -> Data {
+        lock.lock()
+        defer { lock.unlock() }
         var root = object()
         change(&root)
         let data: Data

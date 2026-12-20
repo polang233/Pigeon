@@ -1,15 +1,17 @@
 // pigeon agents …（添加、移除 agent）和 pigeon changes …（Pigeon 改过的文件：列出来、看对比、还原）。
 // 应用的 /api/agents*、/api/changes* 调的也是这里，都带 --json。
+import { GROK_ACP_PLACE } from './acp-agents.mjs';
 import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore } from './connect.mjs';
 import { listChanges, showChange, restoreChange, lineDiff, hunks } from './ledger.mjs';
 import { CATALOG, familyOf, canonId, isCustomId } from './catalog.mjs';
-import { patchSettings, readSettingsFile, leadsFromSettings } from './common.mjs';
+import { parseArgs, patchSettings, readSettingsFile, isEntryScript } from './common.mjs';
 import { storageSnapshot, transportOf, fmtSize } from './storage.mjs';
 import { mcpItems, legacyBackups } from './reset.mjs';
 import { changesDir } from './ledger.mjs';
 import fs from 'node:fs';
+import path from 'node:path';
 import { claudeCodeError } from './claude.mjs';
-import { t } from './i18n.mjs';
+import { catText, t } from './i18n.mjs';
 
 const out = (args, obj, text) => { if (args.json) console.log(JSON.stringify(obj)); else console.log(text()); return obj && obj.ok === false ? 1 : 0; };
 const csv = v => (typeof v === 'string' && v.trim() ? v.split(',').map(s => s.trim()).filter(Boolean) : []);
@@ -52,8 +54,7 @@ async function showAgent(rawId, args) {
   const r = await list();
   const item = r.agents.find(a => a.id === cid) || r.custom.find(c => c.id === cid) || null;
   const raw = readSettingsFile().raw || {};
-  const leads = leadsFromSettings(raw);
-  const isLead = item?.receive !== 'text' && leads.some(l => l.agent === cid);
+  const isLead = r.leads.some(l => l.agent === cid && l.loft === 'local');
   const tr = transportOf(cid, raw);
   const storage = storageSnapshot(raw);
   const name = item?.name || familyOf(cid)?.name || cid;
@@ -92,7 +93,7 @@ export async function agentsCmd(args) {
         const lines = [t('cli.agents.list.header')];
         for (const a of r.agents) {
           const st = loginLabel(a) || Object.entries(a.status).filter(([, s]) => s.kind !== 'manual').map(([p, s]) => `${p}:${configLabel(s)}`).join(' ');
-          const detail = [st, a.claudeCode && claudeLabel(a.claudeCode)].filter(Boolean).join('  ');
+          const detail = [st, a.receiverError, a.claudeCode && claudeLabel(a.claudeCode)].filter(Boolean).join('  ');
           lines.push(`${a.added ? '*' : ' '}${a.detected ? '·' : ' '} ${a.id.padEnd(12)} ${a.name}${detail ? '  ' + detail : ''}${a.seen ? '  ' + t('cli.agents.list.seen', { when: when(a.seen.at), client: a.seen.clientName || t('cli.agents.noClientName') }) : ''}`);
         }
         for (const c of r.custom) lines.push(`*  ${c.id.padEnd(12)} ${t('cli.agents.list.custom', { name: c.name })}`);
@@ -118,7 +119,11 @@ export async function agentsCmd(args) {
     }
     case 'add': {
       if (!id) { console.error(t('cli.agents.usage.add')); return 64; }
-      const r = await add(id, { places: csv(args.places), name: args.name, send: args.send, read: args.read, by: by() });
+      const r = await add(id, { places: csv(args.places), name: args.name, send: args.send, read: args.read, by: by(), preview: args.preview });
+      if (r.code === 'invalid_preview') {
+        out(args, r, () => r.error);
+        return 64;
+      }
       return out(args, r, () => (r.ok ? [t('cli.agents.add.done', { name: r.agent }), ...r.results.map(x => (x.ok ? `✓ ${x.file}${x.changed ? t('cli.agents.logged', { id: x.change }) : t('cli.agents.add.already')}` : `✗ ${t('cli.agents.fileError', { file: x.file, error: x.error })}`)), ...(r.manual || []).map(m => m.id === 'cli' ? t('cli.claude.enabled') : t('cli.agents.add.manual', { label: m.label }))].join('\n') : t('cli.agents.add.failed', { error: r.error })));
     }
     case 'remove': {
@@ -138,15 +143,29 @@ export async function agentsCmd(args) {
       if (!id) { console.error(t('cli.agents.usage.test')); return 64; }
       const cid = canonId(id) || (isCustomId(id) ? id : '');
       if (cid === 'minimax') return out(args, { ok: false, agent: cid, error: t('conn.how.minimax.out') }, () => t('conn.how.minimax.out'));
-      if (cid === 'claude' && (csv(args.places).includes('cli') || args.place === 'cli')) {
+      const places = csv(args.places);
+      if (args.place) places.push(args.place);
+      if (cid === 'copilot' && (places.length > 1 || places.some(key => !familyOf(cid).places.some(p => p.id === key))))
+        return out(args, { ok: false, error: t('cli.agents.err.place') }, () => t('cli.agents.err.place'));
+      if (cid === 'claude' && places.includes('cli')) {
         const r = await probe(cid, 'cli');
         return out(args, { ...r, agent: cid }, () => r.ok ? t('cli.claude.ok') : r.error);
       }
-      if (cid === 'opencode' || csv(args.places).includes('acp') || args.place === 'acp') {
-        const r = await probe(cid, 'acp');
-        return out(args, { ...r, agent: cid }, () => r.ok ? t('cli.acp.ok') : r.error);
+      const grok = places.includes(GROK_ACP_PLACE);
+      if (grok && cid !== 'cursor') return out(args, {ok:false, error:t('cli.agents.err.place')}, () => t('cli.agents.err.place'));
+      if (grok || cid === 'opencode' || places.includes('acp')) {
+        const r = await probe(cid, grok ? GROK_ACP_PLACE : 'acp');
+        return out(args, { ...r, agent: cid }, () => r.ok ? [
+          t('cli.acp.ok'),
+          r.agentCapabilities.loadSession === true
+            ? catText('agents.acp.loadDeclared', 'agent 声明支持加载会话（session/load）。')
+            : catText('agents.acp.loadAbsent', 'agent 未声明支持加载会话（session/load）。'),
+          catText('agents.acp.singleTurn', '未验证本机续聊。当前版本的 Pigeon 仅支持 ACP 单轮对话。'),
+        ].join('\n') : r.error);
       }
-      const r = await probe(cid || id), seen = readSeen()[cid] || null;
+      const place = cid === 'copilot' ? places[0] || '' : '';
+      const r = await probe(cid || id, place), last = readSeen()[cid];
+      const seen = last && (!place || last.place === place) ? last : null;
       const res = { ...r, agent: cid, seen };
       return out(args, res, () => [r.ok ? `✓ ${t('cli.agents.test.ok', { n: (r.tools || []).length })}` : `✗ ${r.error}`,
         seen ? t('cli.agents.test.seen', { name: familyOf(cid)?.name || cid, when: when(seen.at), client: `${seen.clientName || t('cli.agents.noClientName')} ${seen.clientVersion || ''}`.trim() }) : t('cli.agents.test.never')].join('\n'));
@@ -196,4 +215,9 @@ export async function changesCmd(args) {
     default:
       console.error(t('cli.changes.usage')); return 64;
   }
+}
+
+// 应用的预览和携带预览的写入直接走这里，跳过 CLI 启动时可能改客户端配置的旧目录迁移。
+if (path.basename(process.argv[1] || '') === 'agentscmd.mjs' && isEntryScript(import.meta.url)) {
+  process.exitCode = await agentsCmd(parseArgs(process.argv.slice(2)));
 }

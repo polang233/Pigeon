@@ -69,7 +69,7 @@ final class Hub: @unchecked Sendable {
     // 测试里可以换掉的外部依赖
     var pluginScriptsOverride: URL?
     var opener: @Sendable ([String]) -> (Bool, String) = Hub.defaultOpener
-    var magpieFetch: @Sendable (String) async throws -> Data = Magpie.liveFetch
+    var magpieFetch: (@Sendable (String) async throws -> Data)?
     var antigravityUsageRun: AntigravityQuota.Run = { AntigravityQuota.run(executable: Hub.agyPath()) }
     var antigravityUsageWaiters: [@Sendable (Data) -> Void] = []
     /// 清理数据后退出（设置 → 数据）。测试里换成不退出的，免得把测试进程退掉
@@ -238,6 +238,9 @@ final class Hub: @unchecked Sendable {
 
     func handle(_ req: HTTPRequest, on conn: HTTPConnection, keepAlive: Bool) {
         let path = req.path
+        if path == AdvisorAPI.path {
+            return handleAdvice(req, conn: conn, keepAlive: keepAlive)
+        }
         func forbidden(_ reason: String) {
             if path == AntigravityQuota.path {
                 return respondStatus(conn, 403, AntigravityQuota.Failure.invalid.body, keepAlive: false)
@@ -278,6 +281,10 @@ final class Hub: @unchecked Sendable {
             }
         case (_, "/api/detect"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case ("POST", ImageTrial.path):
+            handleImageTrial(req, conn: conn, keepAlive: keepAlive)
+        case ("POST", ImageRoute.path):
+            handleImageRoute(req, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/settings"):
             respondJSON(conn, Settings.load(), keepAlive: keepAlive)
         case ("PUT", "/api/settings"):
@@ -395,6 +402,8 @@ final class Hub: @unchecked Sendable {
                     self.respondJSON(conn, self.setupStatus(node: node, codex: codex), keepAlive: keepAlive)
                 }
             }
+        case ("POST", "/api/version/check"):
+            handleReleaseCheck(req, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/version"):
             respondJSON(conn, versionBody(), keepAlive: keepAlive)
         case ("GET", "/api/lang"):
@@ -616,10 +625,14 @@ final class Hub: @unchecked Sendable {
     /// 数据目录里留着派活原文（`bodies/<编号>.order.json`）的加 `retryable: true`：不管是应用、命令行还是别的 agent 派的，重启以后也算
     static func notesBody() -> Data {
         func updated(_ n: [String: Any]) -> Double { (n["updated"] as? NSNumber)?.doubleValue ?? 0 }
-        var notes = Array(readJournal().sorted { updated($0) > updated($1) }.prefix(100))
+        let journal = readJournal()
+        var notes = Array(journal.sorted { updated($0) > updated($1) }.prefix(100))
         let bodies = Paths.dataDir.appendingPathComponent("bodies")
         for i in notes.indices {
             notes[i]["review"] = taskReview(notes[i]["band"] as? String ?? "", in: bodies)
+            if var track = notes[i]["track"] as? [String: Any], track.removeValue(forKey: "acpBinding") != nil {
+                notes[i]["track"] = track
+            }
         }
         for i in notes.indices where hasOrder(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }
         // 任务记录里不放正文；回信存在 answers/ 里，带上开头一小段，页面刷新、应用重启后频道卡片上照样看得到回信
@@ -628,6 +641,7 @@ final class Hub: @unchecked Sendable {
                   let t = answerHead(Paths.dataDir.appendingPathComponent("answers/\(band).md")) else { continue }
             notes[i]["answer_preview"] = t
         }
+        attachChangeOverlaps(to: &notes, notes: journal)
         let body: [String: Any] = ["notes": notes]
         return (try? JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes])) ?? Data(#"{"notes":[]}"#.utf8)
     }
@@ -727,6 +741,7 @@ final class Hub: @unchecked Sendable {
         for i in recent.indices {
             recent[i]["review"] = taskReview(recent[i]["id"] as? String ?? "", in: dir)
         }
+        attachChangeOverlaps(to: &recent, runs: runs)
         let out: [String: Any] = ["runs": recent]
         return (try? JSONSerialization.data(withJSONObject: out, options: [.withoutEscapingSlashes])) ?? Data(#"{"runs":[]}"#.utf8)
     }

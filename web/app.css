@@ -93,7 +93,27 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: var(--wall); -webkit-font-smoothing: antialiased; }
+body {
+  font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  color: var(--text);
+  background: var(--wall);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Pigeon 是桌面应用。普通标签、卡片和导航不应像网页一样拖出选区。
+   任务正文、Markdown、命令和表单仍可复制或编辑。 */
+:is(input, textarea, [contenteditable="true"], pre, code, .mono, .md, .mtext, .rbody,
+  .msg-section-body, .task-review, .task-changes, .trail, .qnote, .snote, .why-p,
+  .cmdlist, .cmdbox, .snip, .foldsec-body, .reply, .diff, .si-caption, figcaption, .dp-paths,
+  .errbox, p.note, p.bad, small.bad, p.warn, small.warn, .warn-t, .vnote) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+img, a { -webkit-user-drag: none; }
+/* 滚到头不要整页橡皮筋回弹，内部滚动区也不把滚动带给外层 */
+html, body { overscroll-behavior: none; }
+main, .insp, .stream, .sheet, .pa-scroll { overscroll-behavior: contain; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible, [tabindex]:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 h1, h2, h3, p { margin: 0; }
@@ -1653,9 +1673,9 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .cmdlist { width: 100%; display: grid; gap: 6px; margin-top: 6px; padding-left: 18px; }
 .conn [data-part="setup"] + [data-part="agents"] .sechead { margin-top: 20px; }
 /* 侧栏“接入”旁边：连接检查还差几步 */
-nav button .ndot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--wait); flex: none; }
+nav button .ndot, .setbtn .ndot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--wait); flex: none; }
 nav button .count + .ndot { margin-left: 6px; }
-@media (max-width: 1010px) { nav button { position: relative; } nav button .ndot { position: absolute; top: 5px; right: 5px; margin: 0; } }
+@media (max-width: 1010px) { nav button, .setbtn { position: relative; } nav button .ndot, .setbtn .ndot { position: absolute; top: 5px; right: 5px; margin: 0; } }
 /* 指挥台：没装 Node 时顶上的提示条；只有本机时左下角的下一步 */
 .nodebar { background: color-mix(in srgb, var(--wait) 12%, var(--card)); border-color: color-mix(in srgb, var(--wait) 40%, transparent); }
 .nodebar svg { color: var(--wait); }

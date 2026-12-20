@@ -162,22 +162,18 @@ final class NotchBridge {
     }
 
     private func send(_ request: SendRequest) async -> SendOutcome {
-        // 派活面板打开后，插件可能已经移除了原来选中的对象。
-        guard request.to.agent != .claude, Hub.receivers.contains(request.to.agent.rawValue),
-              Dispatch.Roster(Settings.object()).canReceiveKey(request.to.description) else {
-            return .failed(tr("compose.notConnected", ["name": request.to.agent.displayName]))
-        }
-        var body: [String: Any] = [
-            "to": ["loft": request.to.device, "agent": request.to.agent.rawValue, "session": request.session],
-            "text": request.text, "model": request.model, "effort": request.effort?.rawValue ?? "",
-            "why": ["reason": "你在 Pigeon 里自己派的"],
-        ]
-        if request.session.isEmpty {
-            if !request.cwd.isEmpty { body["cwd"] = request.cwd }
-            if let project = defaultProject(loft: request.to.device) { body["project"] = project }
-        }
         let hub = self.hub
-        let payload = Self.data(body)
+        if request.to.device != "local" {
+            // 不等下一次轮询，直接重读生成 /api/lofts 的本机清单。失败也要让面板看到新选项。
+            let latest: Data = await withCheckedContinuation { c in hub.currentLofts { c.resume(returning: $0) } }
+            update(lofts: latest)
+        }
+        let payload: Data
+        do {
+            payload = try Self.sendPayload(request, settings: Settings.object(), lofts: lofts)
+        } catch {
+            return .failed(error.message)
+        }
         let out: Data = await withCheckedContinuation { c in hub.send(payload) { c.resume(returning: $0) } }
         let reply = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] ?? [:]
         if reply["ok"] as? Bool == true { return .sent(band: reply["band"] as? String ?? "") }
@@ -195,15 +191,57 @@ final class NotchBridge {
         return key
     }
 
-    /// 在别的电脑上新开对话要说放进哪个项目：用那台最近用过的对话所在的项目，没有就用第一个。本机不用说
-    private func defaultProject(loft id: String) -> String? {
-        guard id != "local", let loft = lofts.first(where: { $0["id"] as? String == id }) else { return nil }
-        let projects = (loft["projects"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-        let recent = (loft["sessions"] as? [[String: Any]] ?? [])
-            .sorted { Self.number($0["updated"]) > Self.number($1["updated"]) }
-            .compactMap { $0["projectId"] as? String }
-            .first { projects.contains($0) }
-        return recent ?? projects.first
+    struct SendFailure: Error {
+        let message: String
+    }
+
+    /// 与 Hub.send 之间的最后一道检查。只接受面板明确带来的选择，绝不在这里补项目。
+    static func sendPayload(_ request: SendRequest, settings: [String: Any], lofts: [[String: Any]]) throws(SendFailure) -> Data {
+        let to = request.to
+        guard to.agent != .claude, Hub.receivers.contains(to.agent.rawValue),
+              Dispatch.Roster(settings).canReceiveKey(to.description) else {
+            throw SendFailure(message: tr("compose.notConnected", ["name": to.agent.displayName]))
+        }
+        var body: [String: Any] = [
+            "to": ["loft": to.device, "agent": to.agent.rawValue, "session": request.session],
+            "text": request.text, "model": request.model, "effort": request.effort?.rawValue ?? "",
+            "why": ["reason": "你在 Pigeon 里自己派的"],
+        ]
+        if to.device == "local" {
+            if request.session.isEmpty, !request.cwd.isEmpty { body["cwd"] = request.cwd }
+        } else {
+            let matches = lofts.filter { ($0["id"] as? String)?.lowercased() == to.device.lowercased() }
+            guard to.agent == .codex, matches.count == 1, let loft = matches.first,
+                  remoteID(loft) == to.device else { throw SendFailure(message: tr("compose.pickTarget")) }
+            guard loft["online"] as? Bool != false else {
+                throw SendFailure(message: tr("compose.offline", ["name": text(loft["name"]) ?? to.device]))
+            }
+            if request.session.isEmpty {
+                guard let pick = request.remoteProject, pick.matches(device: to.device, projects: remoteProjects(loft)) else {
+                    throw SendFailure(message: tr("compose.projectChanged"))
+                }
+                body["project"] = pick.project.id
+            } else {
+                let sessions = loft["sessions"] as? [[String: Any]] ?? []
+                guard sessions.contains(where: { $0["id"] as? String == request.session && $0["agent"] as? String == to.agent.rawValue
+                    && $0["relay"] as? Bool != true }) else { throw SendFailure(message: tr("compose.sessionGone")) }
+            }
+        }
+        return data(body)
+    }
+
+    /// 插件 findLoft 会把空白和本机别名解析到本机。
+    private static func remoteID(_ loft: [String: Any]) -> String? {
+        guard let id = text(loft["id"]), id == id.trimmingCharacters(in: .whitespacesAndNewlines),
+              !["local", "这台 mac"].contains(id.lowercased()), !id.contains("@"), !id.contains("\0") else { return nil }
+        return id
+    }
+
+    private static func remoteProjects(_ loft: [String: Any]) -> [RemoteProject] {
+        // 保留缺 ID 的行参与计数，防止把残缺的多项目清单误当成单项目。
+        (loft["projects"] as? [[String: Any]] ?? []).map {
+            RemoteProject(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "", path: $0["path"] as? String ?? "")
+        }
     }
 
     // MARK: 拼成刘海要的样子
@@ -347,7 +385,7 @@ final class NotchBridge {
                 }
                 compose.append(ComposeDevice(id: id, name: deviceName(id), isLocal: true, agents: list + acp))
             } else {
-                guard !Set(off[id] ?? []).contains("codex") else { continue }
+                guard remoteID(loft) != nil, !Set(off[id] ?? []).contains("codex") else { continue }
                 let saved = defaults["codex@\(id)"] ?? [:]
                 let mine = (customModels["codex@\(id)"] ?? [])
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -356,9 +394,15 @@ final class NotchBridge {
                 let remoteModels = modelOptions + mine
                 let defModel = Self.text(saved["model"]) ?? remoteModels.first?.id ?? ""
                 let defEffort = Effort(rawValue: Self.text(saved["effort"]) ?? "")
-                compose.append(ComposeDevice(id: id, name: deviceName(id), isLocal: false, online: loft["online"] as? Bool ?? true,
-                                             agents: [ComposeAgent(agent: .codex, models: remoteModels, defaultModel: defModel, defaultEffort: defEffort, sessions: refs(id))]))
+                compose.append(ComposeDevice(id: id, name: deviceName(id, fallback: id), isLocal: false, online: loft["online"] as? Bool ?? true,
+                                             agents: [ComposeAgent(agent: .codex, models: remoteModels, defaultModel: defModel, defaultEffort: defEffort, sessions: refs(id))],
+                                             remoteProjects: remoteProjects(loft)))
             }
+        }
+        // 两台机器可能用了相同的显示名。让对象按钮和项目菜单都能区分它们。
+        let names = Dictionary(grouping: compose, by: \.name)
+        for i in compose.indices where !compose[i].isLocal && (names[compose[i].name]?.count ?? 0) > 1 {
+            compose[i].name += " · " + compose[i].id
         }
         var localProjects: [ProjectRef] = []
         var seenPaths: Set<String> = []
@@ -379,8 +423,7 @@ final class NotchBridge {
             }
         }
         let hasLocalCodex = compose.first { $0.isLocal }?.agents.contains { $0.agent == .codex && $0.enabled } ?? false
-        let firstRemote = compose.first { !$0.isLocal }?.id
-        let defaultTarget = hasLocalCodex ? TargetKey(agent: .codex, device: "local") : firstRemote.map { TargetKey(agent: .codex, device: $0) }
+        let defaultTarget = hasLocalCodex ? TargetKey(agent: .codex, device: "local") : nil
 
         let leadKeys = Dispatch.leadKeys(settings: settings)
         let lead: Lead

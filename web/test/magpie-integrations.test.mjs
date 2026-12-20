@@ -22,7 +22,7 @@ const settings = enabled => ({ dispatch: { seeded: 99 }, integrations: { magpie:
 const sample = {
   quotas: { data: [{ ...card('gemini'), extra: 'omit' }, { ...card('claude'), from: 'remote' }] },
   hello: { version: '1.2.3' },
-  models: { data: [{ id: 'group/sample', context_window: 200000 }, { id: 'm' }, { id: 'other' }] },
+  models: { localPort: 43425, data: [{ id: 'group/sample', context_window: 200000 }, { id: 'm' }, { id: 'other' }] },
 };
 const usage = { ok: true, readAt: iso, groups: [{ id: 'gemini', windows: [{ window: 'weekly', remaining: 0, resetsAt: '' }] },
   { id: '3p', windows: [{ window: '5h', remaining: 99.5, resetsAt: iso }] }] };
@@ -132,6 +132,7 @@ test('默认开启，真实检查只读本机卡、版本与模型。关闭后�
   assert.equal(st.MPQ.cards, 1);
   assert.deepEqual(st.MPQ.quotaCards, [card('gemini')]);
   assert.equal(st.MAGPIE.modelCount, 2);
+  assert.deepEqual(st.MP_GATEWAY, { port:43425, ids:['group/sample','m','other'] });
   assert.equal(st.MAGPIE.groups.length, 1);
   assert.equal(st.CTXW['group/sample'], 200000);
   assert.equal(st.SUB['gemini@local'].left, 83);
@@ -147,6 +148,7 @@ test('默认开启，真实检查只读本机卡、版本与模型。关闭后�
   assert.deepEqual(st.MPQ.quotaCards, []);
   assert.deepEqual(st.SUB, {});
   assert.deepEqual(st.MAGPIE.groups, []);
+  assert.equal(st.MP_GATEWAY, null);
   assert.deepEqual(st.CTXW, {});
   assert.deepEqual(st.USAGE, before);
   assert.equal(st.SRV.integrations.other, true);
@@ -244,5 +246,5 @@ test('预览与全新安装不探测真实服务，示例开关与手动查询�
     assert.equal(st.AGY_QUOTA.state, 'ready');
     assert.deepEqual(st.AGY_QUOTA.groups.map(g => g.id), ['gemini', '3p']);
   }
-  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0, fetch.mock.calls.map(c => c.arguments[0] + ' ' + c.error?.stack).join('\n'));
 });

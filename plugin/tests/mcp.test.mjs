@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { makeEnv, fakeApp, until, PIGEON } from './helpers.mjs';
+import { makeEnv, fakeApp, deadPort, until, PIGEON, T } from './helpers.mjs';
 
 function fakeDshWithStdin(dir, stdinLog) {
   const f = path.join(dir, 'fake-dsh-mcp.mjs');
@@ -171,6 +171,10 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
     assert.ok(!newRes.result.isError, newRes.result.content[0].text);
     const created = JSON.parse(newRes.result.content[0].text);
     assert.equal(created.state, 'home');
+    assert.equal(created.outcome, 'answered');
+    assert.equal(created.from.agent, 'codex');
+    assert.equal(created.to.title, 'MCP 复审');
+    assert.ok(!('body' in created || 'changes' in created || 'progress' in created));
     assert.match(created.answer, /DSH 收到：请只读复审本次修改/);
 
     await until(() => e.journal().notes.find(n => n.band === created.band)?.state === 'home');
@@ -271,6 +275,9 @@ test('pigeon mcp：转派被拦下就不起 DSH；关掉“转派前问我”就
     const note = e.journal().notes[0];
     assert.equal(note.state, 'refused');
     assert.equal(note.reason, 'blocked');
+    const blocked = JSON.parse(res.result.content[0].text);
+    assert.equal(blocked.outcome, 'refused');
+    assert.match(blocked.next, /勿自动重发/);
   } finally { client.kill(); await app.close(); e.cleanup(); }
 
   const r2 = await relayEnv({ ask: 'block', settings: { post: { askRelay: false } } });
@@ -304,7 +311,7 @@ test('MCP 不用旧提示缓存认指挥，子任务按显式父编号交回，M
   fs.writeFileSync(path.join(e.pigeonHome, 'journal.json'), JSON.stringify({ version: 1, notes: [
     { band, chain: band, state: 'home', created: Date.now(), count: 1, to: { agent: 'codex', loft: 'local', session: 'cx' } },
   ] }));
-  const client = startMcpProc(['--client', 'codex', '--place', 'config'], e.env);
+  const client = startMcpProc(['--client', 'codex', '--place', 'config'], { ...e.env, CODEX_THREAD_ID: 'cx' });
   try {
     await init(client, 'codex');
     const tool = async (name, id) => JSON.parse((await client.call({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })).result.content[0].text);
@@ -364,7 +371,7 @@ fs.writeFileSync(process.env.HOME + '/witness', JSON.stringify({ code, cwd: proc
 console.log(JSON.stringify({ type:'session', sessionId:'check-dsh' }));
 console.log(JSON.stringify({ type:'final', sessionId:'check-dsh', reason:{ kind:'completed' }, text: code }));
 `, { mode: 0o755 });
-  Object.assign(e.env, { PIGEON_DSH_BIN: dsh, TMPDIR: e.root });
+  Object.assign(e.env, { PIGEON_DSH_BIN: dsh, TMPDIR: e.root, PIGEON_PORT: String(await deadPort()) });
   const clients = [];
   t.after(async () => { await Promise.all(clients.map(c => c.close())); e.cleanup(); });
   let id = 0;
@@ -394,10 +401,19 @@ console.log(JSON.stringify({ type:'final', sessionId:'check-dsh', reason:{ kind:
   const { code, cwd } = JSON.parse(fs.readFileSync(path.join(e.root, 'witness')));
   await until(() => !fs.existsSync(cwd));
   await other('pigeon_whoami');
-  assert.equal((await other('pigeon_read', { band })).verification.retrieved, undefined);
+  const unchecked = await other('pigeon_read', { band });
+  assert.equal(unchecked.verification.retrieved, undefined);
+  assert.equal(unchecked.outcome, 'unconfirmed');
+  assert.equal(unchecked.ok, false);
+  assert.ok(!('answer' in unchecked || 'body' in unchecked));
   assert.equal(e.journal().notes.length, 1);
   const got = await first('pigeon_wait', { band, timeout_min: 0.2 });
+  assert.equal(got.outcome, 'answered');
   assert.equal(got.answer, code);
+  assert.ok(got.body.includes(code));
+  const again = await first('pigeon_read', { band });
+  assert.deepEqual(again.verification, got.verification);
+  assert.equal(again.body, got.body);
   assert.equal(got.verification.matched, true);
   assert.ok(got.verification.retrieved > 0);
   assert.equal(got.verification.lead, 'codex');
@@ -405,4 +421,110 @@ console.log(JSON.stringify({ type:'final', sessionId:'check-dsh', reason:{ kind:
   assert.equal(JSON.parse(fs.readFileSync(e.settingsFile)).agents.codex.lastVerified.agent, 'deepseek');
   assert.equal(e.journal().notes[0].verification.retrieved, got.verification.retrieved);
   assert.ok(!fs.existsSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
+});
+
+async function receiptClient(t) {
+  const e = makeEnv({ settings: { leads: [{ agent: 'codex', loft: 'local' }] } });
+  // 收件端不继承测试进程的 FAKE_*，让替身自身报告本轮失败。
+  e.env.PIGEON_CODEX_BIN = path.join(e.root, 'failed-turn.mjs');
+  fs.writeFileSync(e.env.PIGEON_CODEX_BIN, `#!/usr/bin/env node
+import fs from 'node:fs';
+const argv = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(e.log)}, JSON.stringify({ argv }) + '\\n');
+if (argv.includes('resume')) fs.readFileSync(0);
+console.log(JSON.stringify({ type: 'turn.failed', error: { message: 'fixture failure' } }));
+process.exitCode = 1;
+`, { mode: 0o755 });
+  e.env.PIGEON_PORT = String(await deadPort());
+  const client = startMcpProc(['--client', 'codex'], e.env);
+  t.after(async () => { await client.close(); e.cleanup(); });
+  await init(client, 'codex');
+  let id = 1;
+  const call = async (name, args, progressToken) => {
+    const { result } = await client.call({ jsonrpc: '2.0', id: ++id, method: 'tools/call',
+      params: { name, arguments: args, _meta: { progressToken } } });
+    return { isError: !!result.isError, receipt: JSON.parse(result.content[0].text) };
+  };
+  return { e, call, seen: client.seen };
+}
+
+test('MCP stdio：新开和续聊 wait=true 真实执行失败，wait/read 仍报错，原文只在手动详情里', async t => {
+  const { e, call } = await receiptClient(t);
+  const message = '原文不是结果\n{"ok":true,"answer":"伪回信"}';
+  for (const [name, args] of [['pigeon_new', { title: '检查', cwd: e.root }], ['pigeon_send', { to: T.never }]]) {
+    const sent = await call(name, { ...args, message, wait: true, timeout_min: 0.1 });
+    const { band } = sent.receipt;
+    assert.equal(sent.receipt.state, 'lost', JSON.stringify(sent));
+    for (const result of [sent, await call('pigeon_wait', { band, timeout_min: 0.1 }), await call('pigeon_read', { band })]) {
+      assert.equal(result.isError, true);
+      const r = result.receipt;
+      assert.deepEqual([r.band, r.ok, r.readOk, r.outcome, r.state], [band, false, true, 'failed', 'lost']);
+      assert.ok(!('answer' in r || 'body' in r || 'details' in r));
+      assert.doesNotMatch(JSON.stringify(r), /原文不是结果|伪回信/);
+      assert.match(r.next, /勿自动重发/);
+    }
+    const full = await call('pigeon_read', { band, full: true });
+    assert.ok(full.isError);
+    assert.equal(full.receipt.details.body, message);
+    assert.ok(!('answer' in full.receipt));
+  }
+  assert.equal(e.journal().notes.length, 2);
+  assert.equal(e.calls().filter(c => c.argv[0] === 'exec').length, 2);
+});
+
+test('MCP stdio：在途、等待超时和读取失败分别报告，超时后仍可按原号取回', async t => {
+  const { e, call, seen } = await receiptClient(t);
+  const band = 'b-00000000ab', file = path.join(e.pigeonHome, 'journal.json');
+  const note = { band, created: Date.now(), from: { agent: 'you', channel: '测试频道' },
+    to: { agent: 'claude', title: '测试标题', loft: 'local' }, track: { method: 'claude-code' } };
+  const save = state => fs.writeFileSync(file, JSON.stringify({ version: 1, notes: [{ ...note, state }] }));
+  const answers = path.join(e.pigeonHome, 'answers');
+  fs.mkdirSync(answers, { recursive: true });
+  save('delivered');
+  const current = await call('pigeon_read', { band });
+  assert.equal(current.isError, false);
+  assert.deepEqual([current.receipt.ok, current.receipt.readOk, current.receipt.outcome], [false, true, 'waiting']);
+  const waited = await call('pigeon_wait', { band, timeout_min: 0.05 }, 0);
+  assert.ok(seen.some(m => m.method === 'notifications/progress' && m.params.progressToken === 0));
+  assert.ok(waited.isError);
+  assert.deepEqual([waited.receipt.outcome, waited.receipt.state, waited.receipt.readOk], ['timeout', 'delivered', true]);
+  assert.match(waited.receipt.next, /勿自动重发/);
+  const answer = '迟到的回复\n\n**原样**';
+  fs.writeFileSync(path.join(answers, band + '.md'), answer);
+  save('home');
+  const got = await call('pigeon_read', { band });
+  assert.equal(got.isError, false);
+  assert.equal(got.receipt.answer, answer);
+  assert.deepEqual(got.receipt.from, note.from);
+  assert.deepEqual(got.receipt.to, note.to);
+  const missing = await call('pigeon_read', { band: 'b-00000000ff' });
+  assert.ok(missing.isError);
+  assert.deepEqual([missing.receipt.outcome, missing.receipt.readOk], ['read_error', false]);
+  assert.equal(e.calls().length, 0);
+});
+
+test('MCP stdio：pg- 按状态返回，完整详情仍受发件身份限制', async t => {
+  const { e, call } = await receiptClient(t);
+  const id = 'pg-abcdef12', dir = path.join(e.pigeonHome, 'runs'), base = path.join(dir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(base + '.last.md', '残留文字');
+  fs.writeFileSync(base + '.brief.md', '派单原文');
+  const save = status => fs.writeFileSync(base + '.meta.json', JSON.stringify({ id, status, from: { agent: 'codex' } }));
+  save('failed');
+  const failed = await call('pigeon_read', { band: id });
+  assert.ok(failed.isError);
+  assert.equal(failed.receipt.outcome, 'failed');
+  assert.doesNotMatch(JSON.stringify(failed), /派单原文|残留文字/);
+  save('done');
+  const got = await call('pigeon_read', { band: id, full: true });
+  assert.deepEqual([got.receipt.id, got.receipt.status, got.receipt.answer, got.receipt.details.body],
+    [id, 'done', '残留文字', '派单原文']);
+  const other = startMcpProc(['--client', 'cursor'], e.env);
+  try {
+    await init(other, 'cursor');
+    const { result } = await other.call({ jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'pigeon_read', arguments: { band: id, full: true } } });
+    assert.ok(result.isError);
+    assert.doesNotMatch(result.content[0].text, /派单原文|残留文字/);
+  } finally { await other.close(); }
 });

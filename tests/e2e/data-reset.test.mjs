@@ -14,7 +14,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const BIN = process.env.PIGEON_TEST_BIN || path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
 const skip = fs.existsSync(BIN) ? false : '没有 mac/.build/debug/Pigeon，先 cd mac && swift build';
 // 每次起应用前向系统要一个空闲端口（固定的端口号会撞上本机开着的别的服务，比如演示页、假后端）
-const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); }); });
+const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port === 47321 ? freePort() : port)); }); });
 
 const USER_TOML = `# 我自己的 Codex 配置
 model = "gpt-6.2-sol"
@@ -26,7 +26,7 @@ const USER_HOOKS = { hooks: { Stop: [{ hooks: [{ type: 'command', command: '/usr
 
 function setup() {
   const e = makeEnv();
-  const env = { ...e.env, HOME: e.root, PIGEON_HEADLESS: '1', PIGEON_WEB_ROOT: path.join(ROOT, 'web'), PIGEON_PLUGIN_ROOT: path.join(ROOT, 'plugin') };
+  const env = { ...e.env, HOME: e.root, CFFIXED_USER_HOME:e.root, PIGEON_HEADLESS: '1', PIGEON_WEB_ROOT: path.join(ROOT, 'web'), PIGEON_PLUGIN_ROOT: path.join(ROOT, 'plugin') };
   // 和真用户一样：数据在 HOME/.config/pigeon（老用户在 HOME/.pigeon），设置在 HOME/Library/Application Support/Pigeon
   for (const k of ['PIGEON_HOME', 'PIGEON_SETTINGS_FILE', 'PIGEON_APP_RUNNING', 'CLAUDE_CODE_SESSION_ID', 'MAGPIE_PORT', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME']) delete env[k];
   fs.writeFileSync(path.join(e.codexHome, 'config.toml'), USER_TOML);
@@ -36,7 +36,7 @@ function setup() {
 
 async function start(env) {
   const port = await freePort();
-  const penv = { ...env, PIGEON_PORT: String(port) };
+  const penv = { ...env, PIGEON_PORT: String(port), MAGPIE_PORT:'1' };
   const child = spawn(BIN, [], { env: penv, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = ''; child.stderr.on('data', d => (err += d));
   const exited = new Promise(r => child.once('exit', code => r(code)));
@@ -46,7 +46,7 @@ async function start(env) {
     const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
     return { status: r.status, json, text };
   };
-  await until(async () => { try { return (await fetch(base + '/api/settings')).ok; } catch { return false; } }, 15000, 100)
+  await until(async () => { try { return child.exitCode === null && err.includes(base + '/') && (await fetch(base + '/api/settings')).ok; } catch { return false; } }, 15000, 100)
     .catch(() => { child.kill(); throw new Error('应用没起来：' + err); });
   return { port, penv, call, exited, child, stop: async () => { child.kill(); await exited; } };
 }
@@ -56,12 +56,16 @@ const has = p => fs.existsSync(p);
 test('清理并退出：清单全、清得干净、用户自己的配置一个字不少、再开和新用户一样', { skip, timeout: 90000 }, async () => {
   const { e, env } = setup();
   const H = e.root, codex = e.codexHome;
+  // macOS 可能给未打包的 Pigeon 建这个缓存。普通名称的残留仅在明确勾选后删除。
+  const untouched = path.join(H, 'Library/Caches/Pigeon/keep-this');
+  fs.mkdirSync(path.dirname(untouched),{recursive:true});
+  fs.writeFileSync(untouched,'user data');
   let app = await start(env);
   try {
     // 造数据：开两个 Codex 开关、存设置、推派活建议、跑两次假 Codex
     assert.equal((await app.call('POST', '/api/mcp', { client: 'codex', enable: true })).status, 200);
     assert.equal((await app.call('POST', '/api/codex/hooks', { enable: true })).status, 200);
-    assert.equal((await app.call('PATCH', '/api/settings', { notify: { done: false } })).status, 200);
+    assert.equal((await app.call('PATCH', '/api/settings', { language: 'zh-Hans', notify: { done: false } })).status, 200);
     assert.equal((await app.call('PUT', '/api/dispatch', { text: '派活建议', quota: {} })).status, 200);
     const brief = path.join(H, 'brief.md'); fs.writeFileSync(brief, '写个函数');
     for (let i = 0; i < 2; i++) {
@@ -79,12 +83,22 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     assert.equal(inv.testHome, true);
     const by = Object.fromEntries(inv.items.map(i => [i.id, i]));
     for (const id of ['data', 'settings', 'mcp-codex', 'codex-hooks', 'changes']) assert.equal(by[id].exists, true, id);
+    assert.equal(by['data-custom'], undefined, '默认目录不因 /private 路径别名重复计入清理项');
     assert.equal(by.changes.count, 2, '开 MCP、开事件回调各记了一笔');
     assert.match(by.data.detail, /派活记录 2 份/);
     assert.equal(by.login.action, 'manual', '测试环境不动登录项');
     assert.equal(by.images.action, 'keep');
     assert.ok(by['claude-plugin'].commands.length === 2);
-    for (const it of inv.items) for (const p of it.paths) if (it.action !== 'manual' && it.action !== 'keep') assert.ok(p.startsWith(H) || p.startsWith('/private' + H), `${it.id} 的路径不在 HOME 里：${p}`);
+    // 清单里可能含尚未建立的子目录。核实每个可删除项的父目录确实在同一临时 HOME 内。
+    const insideHome = p => {
+      if (!path.isAbsolute(p)) return false;
+      let parent = path.dirname(p);
+      while (!fs.existsSync(parent) && parent !== '/') parent = path.dirname(parent);
+      const relative = path.relative(fs.realpathSync(H), fs.realpathSync(parent));
+      return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('../');
+    };
+    for (const it of inv.items) for (const p of it.paths)
+      if (!['manual','keep'].includes(it.action)) assert.ok(insideHome(p), `${it.id} 的路径不在 HOME 里：${p}`);
 
     // 没带确认的请求不做
     assert.equal((await app.call('POST', '/api/data/reset', {})).status, 400);
@@ -112,7 +126,12 @@ test('清理并退出：清单全、清得干净、用户自己的配置一个�
     assert.equal((await app.call('GET', '/api/codex/hooks')).json.installed, false);
     assert.equal((await app.call('GET', '/api/mcp')).json.clients.codex.installed, false);
     const again = (await app.call('GET', '/api/data')).json;
-    for (const it of again.items) if (['delete', 'strip', 'unregister'].includes(it.action) && it.id !== 'data') assert.equal(it.exists, false, it.id);
+    const optional = again.items.find(it=>it.id==='devleftover');
+    assert.equal(optional?.optional,true);
+    assert.equal(optional.on,false);
+    assert.equal(fs.readFileSync(untouched,'utf8'),'user data');
+    for (const it of again.items) if (['delete','strip','unregister'].includes(it.action) &&
+      !['data','devleftover'].includes(it.id)) assert.equal(it.exists, false, it.id);
     assert.equal((await app.call('GET', '/api/notes')).json.notes.length, 0);
 
     // 应用开着时命令行把清理交给应用，应用清完退出

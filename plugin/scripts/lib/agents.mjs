@@ -1,3 +1,4 @@
+import { mcpArgs } from './windows.mjs';
 // 本机接收方的名称与能力。这里实现能续聊的 DeepSeek Harness（DSH）和 Antigravity，单轮接收由 claude.mjs、minimax.mjs、acp.mjs 处理。
 //
 // DSH：自带命令行 dsh。headless 档案跑一件事就退出：--json 一行一个事件，--session-id 接着已有对话，正文从标准输入读（`-`）。
@@ -11,9 +12,10 @@ import zlib from 'node:zlib';
 import { spawnSync, execFileSync } from 'node:child_process';
 import {
   HOME, homeDir, pidAlive, pigeonDir, entryDir, DSH_PATCH_FILE, readJson, writeJsonAtomic,
-  waitIfStorageMovingSync, ensureDataDir,
+  waitIfStorageMovingSync, ensureDataDir, receiverEnv,
 } from './common.mjs';
-import { ensureWrapper, wrapperPath } from './connect.mjs';
+import { ensureWrapper, wrapperPath, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
+export { dshBin, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
 import { ACP_IDS, isAcp } from './acp-agents.mjs';
 import { familyOf } from './catalog.mjs';
 
@@ -31,24 +33,13 @@ export const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', [DSH]: 'DeepS
 export const AGY_TIERS = ['flash_lite', 'flash', 'pro'];
 
 /* ---------- DSH ---------- */
-const DSH_CLI = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
 export const dshHome = () => process.env.DSH_HOME || path.join(homeDir(), '.dsh');
-export function dshBin() {
-  const cands = [
-    process.env.PIGEON_DSH_BIN,
-    DSH_CLI,
-    path.join(homeDir(), 'Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'),
-    ...(process.env.PATH || '').split(':').filter(Boolean).map(d => path.join(d, 'dsh')),
-  ];
-  for (const c of cands) if (c) { try { fs.accessSync(c, fs.constants.X_OK); return c; } catch {} }
-  return '';
-}
 const yamlSingleQuote = s => `'${String(s).replace(/'/g, "''")}'`;
 
 // Pigeon 为 DSH headless 生成和维护的 MCP 补丁文件（放在入口目录里，入口位置变化时自动重写）
 export const dshPatchFile = () => path.join(entryDir(), DSH_PATCH_FILE);
 export function dshPatchYaml(wrapper = wrapperPath()) {
-  return `- insert:\n    - id: mcp-pigeon\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: pigeon\n        transport: stdio\n        command: ${yamlSingleQuote(wrapper)}\n        args: ['--client', 'deepseek', '--place', 'mcp']\n`;
+  return `- insert:\n    - id: mcp-pigeon\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: pigeon\n        transport: stdio\n        command: ${yamlSingleQuote(wrapper)}\n        args: [${mcpArgs().map(s => yamlSingleQuote(s) + ', ').join('')}'--client', 'deepseek', '--place', 'mcp']\n`;
 }
 export function ensureDshPatch({ wrapper } = {}) {
   const w = wrapper || ensureWrapper();
@@ -167,13 +158,6 @@ export function dshEvent(line) {
 // 要人批准的操作在这种模式下不会停下来等，而是跳过（soft-deny），说明打在错误输出里；退出码照样是 0，所以要看 status 和错误输出。
 // 对话存在 ~/.gemini/antigravity-cli/conversations/，概况在 conversation_summaries.db；默认不显示在桌面应用里。
 export const agyCliHome = () => process.env.PIGEON_AGY_CLI_HOME || path.join(HOME, '.gemini', 'antigravity-cli');
-export function agyCliBin() {
-  // 写了 PIGEON_AGY_BIN（测试时）就只认它，写空串表示没装
-  if (process.env.PIGEON_AGY_BIN !== undefined) { const c = process.env.PIGEON_AGY_BIN; try { if (c) { fs.accessSync(c, fs.constants.X_OK); return c; } } catch {} return ''; }
-  const cands = [ path.join(HOME, '.local', 'bin', 'agy'), ...(process.env.PATH || '').split(':').filter(Boolean).map(d => path.join(d, 'agy'))];
-  for (const c of cands) if (c) { try { fs.accessSync(c, fs.constants.X_OK); return c; } catch {} }
-  return '';
-}
 // mode：accept-edits 能直接改文件、plan 只出方案、auto；空串用它自己的默认
 export const AGY_CLI_MODES = ['accept-edits', 'auto', 'plan'];
 // timeoutMin：0 是不限，等它这一轮做完（agy 自己的默认也是不限）
@@ -245,7 +229,7 @@ export function agyCliModels() {
   const bin = agyCliBin();
   if (!bin) return null;
   let out = '';
-  try { out = execFileSync(bin, ['models'], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { return null; }
+  try { out = execFileSync(bin, ['models'], { env: receiverEnv(AGY), encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { return null; }
   const fams = new Map();
   for (const line of out.split('\n')) {
     const [id, name] = line.split('\t').map(s => (s || '').trim());
@@ -264,11 +248,6 @@ export function agyCliModels() {
 }
 
 /* ---------- Antigravity ---------- */
-export const agyHome = () => process.env.PIGEON_AGY_HOME || path.join(HOME, '.gemini', 'antigravity');
-export const agentapiBin = () => {
-  const c = process.env.PIGEON_AGY_AGENTAPI || path.join(agyHome(), 'bin', 'agentapi');
-  try { fs.accessSync(c, fs.constants.X_OK); return c; } catch { return ''; }
-};
 // 它本机服务的地址和令牌：daemon 目录下最新的 hub_*.json，进程还活着才算
 export function agyHub() {
   const dir = path.join(agyHome(), 'daemon');
@@ -286,14 +265,14 @@ export function agyHub() {
   return null;
 }
 export const HINT_AGY = 'Antigravity 没开：请先打开 Antigravity 应用，再重新发送。';
-const agyEnv = hub => ({ ...process.env, ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${hub.port}`, ANTIGRAVITY_CSRF_TOKEN: hub.token });
+const agyEnv = hub => ({ ...receiverEnv(AGY), ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${hub.port}`, ANTIGRAVITY_CSRF_TOKEN: hub.token });
 
 // 调它本机服务的接口。用 curl，令牌经标准输入给（不出现在进程列表里）。读不到回 null
 export function agyRpc(hub, method, body = {}) {
   if (!hub) return null;
   const cfg = `header = "x-codeium-csrf-token: ${hub.token}"\nheader = "content-type: application/json"\n`;
-  const r = spawnSync('curl', ['-s', '-m', '15', '-X', 'POST', '-K', '-', '--data-binary', JSON.stringify(body),
-    `http://127.0.0.1:${hub.port}/exa.language_server_pb.LanguageServerService/${method}`], { input: cfg, encoding: 'utf8', timeout: 20000 });
+  const r = spawnSync('curl', ['-q', '--noproxy', '*', '-s', '-m', '15', '-X', 'POST', '-K', '-', '--data-binary', JSON.stringify(body),
+    `http://127.0.0.1:${hub.port}/exa.language_server_pb.LanguageServerService/${method}`], { env: receiverEnv(AGY), input: cfg, encoding: 'utf8', timeout: 20000 });
   if (r.status !== 0) return null;
   try { return JSON.parse(r.stdout); } catch { return null; }
 }

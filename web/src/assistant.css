@@ -1,0 +1,90 @@
+/* 固定的 Pigeon 频道。留出右栏折叠按钮的位置，不接管项目时间线的滚动。 */
+#chan .pa-pin { flex:none; font-weight:600; margin-bottom:7px; }
+.pa-pin > svg { width:14px; height:14px; color:var(--mut); }
+#chan.slim .pa-pin > svg { display:none; }
+.pa-pin .chface > *, .pa-label > *, .pa-picker > :first-child { width:20px; height:20px; }
+.pa-pin .chface svg, .pa-logo svg, .pa-label svg, .pa-picker svg { width:100%; height:100%; }
+#chan .chmain.pa { --pa-width:690px; background:var(--win); display:flex; flex-direction:column; font-size:14px; line-height:1.52; }
+.pa .sp { flex:1; }
+.pa-head, .pa-label, .pa-between, .pa-tools, .pa-picker, .pa-buttons, .pa-row { display:flex; align-items:center; gap:8px; }
+.pa-head { min-height:48px; padding:0 20px; border-bottom:1px solid var(--line); }
+#chan:is(.ch-closed,.ch-narrow) .pa-head { padding-right:var(--ch-room); }
+.pa-label { font-size:14px; font-weight:650; }
+.pa-label > :first-child, .pa-picker > :first-child { width:20px; height:20px; flex:none; }
+.pa-label small { font-weight:400; width:auto; }
+.pa small, .pa p, .pa-privacy { color:var(--mut); }
+.pa small, .pa-privacy, .pa-notice { font-size:12px; }
+.pa p { margin:7px 0 10px; }
+.pa-scroll { flex:1; min-height:0; overflow:auto; padding:20px clamp(12px,4cqi,40px); display:flex; flex-direction:column; }
+.pa-welcome, .pa-thread, .pa-foot { width:100%; max-width:var(--pa-width); margin-inline:auto; }
+.pa-welcome { max-width:518px; margin-block:auto; text-align:center; }
+.pa-logo { display:grid; place-items:center; margin:0 auto 10px; width:46px; height:46px; }
+.pa-logo > * { width:100%; height:100%; }
+.pa-welcome h2 { font-size:22px; margin:0; letter-spacing:-.03em; }
+.pa-prompts { margin-top:22px; text-align:left; }
+.pa-prompts button { display:flex; width:100%; align-items:center; gap:14px; text-align:start; color:var(--text); background:none;
+  padding:13px 10px; border:0; border-bottom:1px solid var(--line); font:inherit; transition:background .16s, padding .16s; }
+.pa-prompts button:last-child { border:0; }
+.pa-prompts button:hover { border-radius:9px; background:var(--sel); padding-left:16px; }
+.pa-prompts button svg { width:17px; height:17px; color:var(--accent); flex:none; }
+.pa-prompts button svg:last-child { width:13px; margin-left:auto; color:var(--mut); }
+.pa-thread { overflow-wrap:anywhere; margin-top:auto; }
+.pa-user { white-space:pre-wrap; max-width:83%; margin:0 0 18px auto; border-radius:16px 16px 4px 16px;
+  background:color-mix(in srgb,var(--accent) 9%,var(--card)); padding:9px 14px; width:fit-content; }
+.pa-said, .pa-response { margin-bottom:16px; white-space:normal; }
+.pa-said > div { margin-top:5px; white-space:pre-wrap; }
+.pa-response .pa-label { margin-bottom:10px; }
+.pa-list { margin-block:12px; padding:4px 14px; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.pa-row { padding-block:9px; border-bottom:1px solid var(--line); font-size:13px; }
+.pa-row:last-child { border:0; }
+.pa-row i { width:7px; height:7px; border-radius:50%; background:var(--faint); flex:none; }
+.pa-row i.ok { background:#258855; }
+.pa-row b { font-weight:500; margin-left:auto; text-align:right; color:var(--mut); }
+.pa-box { margin-block:14px; padding:14px; border-radius:12px; border:1px solid var(--line2); background:var(--card); }
+.pa-between { justify-content:space-between; flex-wrap:wrap; }
+.pa-box summary { font-size:13px; cursor:pointer; }
+.pa pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:150px; margin:10px 0; padding:10px; font-size:12px; background:var(--sel); border-radius:8px; }
+.pa-confirm { border-color:color-mix(in srgb,var(--accent) 48%,var(--line)); }
+.pa-confirm small { display:block; margin-bottom:8px; }
+.pa-buttons { flex-wrap:wrap; gap:6px; }
+.pa-box .pa-buttons { margin-top:10px; }
+.pa .ghost, .pa .btn { cursor:pointer; white-space:normal; }
+.pa :is(button,input,select,textarea):disabled { opacity:.56; cursor:default; }
+.pa button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.pa-foot { flex:none; padding:0 16px 12px; max-width:calc(var(--pa-width) + 32px); }
+.pa-notice:not(:empty) { color:var(--text); padding:6px 10px; background:var(--sel); margin:0 0 6px; border-radius:6px; }
+.pa-shortcuts:not(:empty) { padding-bottom:8px; }
+.pa-shortcuts .pa-buttons { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+.pa-shortcuts .ghost { white-space:nowrap; flex:none; border-radius:100px; }
+.pa-input { padding:10px 12px; background:var(--card); border:1px solid var(--line2); border-radius:15px; box-shadow:0 2px 8px #00000006; }
+.pa-input:focus-within { border-color:color-mix(in srgb,var(--accent) 62%,var(--line2)); }
+.pa-input textarea { display:block; resize:none; width:100%; background:transparent; outline:0; border:none; padding:2px; font:inherit; color:var(--text); }
+.pa-tools { flex-wrap:wrap; margin-top:8px; gap:6px; }
+.pa-picker, .pa-model { background:var(--sel); border-radius:7px; padding:4px 7px; font-size:12px; max-width:100%; border:0; color:var(--text); }
+.pa-picker select { color:var(--text); border:0; background:transparent; font:inherit; }
+.pa-model { width:155px; height:28px; }
+.pa-tools .btn svg { width:13px; height:13px; }
+.pa-privacy { text-align:center; margin-top:6px; line-height:1.4; }
+@container chmain (max-width: 480px) {
+  .pa-scroll { padding:12px; }
+  .pa-head { padding-left:12px; }
+  .pa-head .ghost { font-size:11px; }
+  .pa-foot { padding:0 10px 8px; }
+  .pa-prompts { margin-top:12px; }
+  .pa-prompts button { padding:10px 4px; gap:9px; }
+  .pa-tools small { display:none; }
+  .pa-box { padding:10px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pa-welcome, .pa-confirm { animation:pa-in .17s ease-out; }
+  @keyframes pa-in { from { opacity:.25; transform:translateY(4px); } }
+}
+
+.pa-local-models > summary { cursor:pointer; font-weight:600; }
+.pa-local-models label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; }
+.pa-local-models .pa-model { flex:1; width:auto; min-width:130px; text-overflow:ellipsis; }
+.pa-local-models small { display:block; margin-top:8px; }
+
+.pa-pictures { display:flex; flex-wrap:wrap; gap:12px; }
+.pa-pictures figure { margin:0; text-align:center; color:var(--mut); font-size:12px; }
+.pa-pictures img { display:block; border-radius:10px; object-fit:contain; background:var(--sel); margin-block:6px; }

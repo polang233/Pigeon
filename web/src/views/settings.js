@@ -8,7 +8,7 @@ import { html, bool, raw, fill } from '../html.js';
 import { t, tk, lazy, lang, LANGS, LANG_NAME } from '../i18n.js';
 import { demoClock } from '../core/time.js';
 import { icon } from '../icons.js';
-import { $, patch, part, reduce } from '../dom.js';
+import { $, patch, part, mpart, reduce } from '../dom.js';
 import { PALETTES, SKINS, AG } from '../core/labels.js';
 import { online, shortDev } from '../core/names.js';
 import { DEFAULT_HOTKEY, normalizeHotkey, formatHotkey, keyEventToSpec } from '../core/hotkey.js';
@@ -16,8 +16,9 @@ import { LIGHTS, LIGHT_WHEN, EARS, SHAPES, DEVICES, SCENES, geometry, earPlan, c
 import { gridFields, lineFields } from './stage-grid.js';
 import { dataHTML, initData } from './datapanel.js';
 import { integrationsHTML, initIntegrations } from './integrations.js';
+import { checkRelease, releaseHTML } from './release.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 
 // 刘海那一类的演示按钮：看刘海的五种状态（应用里是原生刘海用内置的示例内容演示，不动真数据）
@@ -170,6 +171,7 @@ const notchHTML = () => {
 /* ---------- 外观：顶上切界面和刘海 ---------- */
 const tabOf = () => (ui.set.tab === 'notch' ? 'notch' : 'ui');
 const lookHTML = () => {
+  if (st.SETUP?.capabilities?.notch === false) return uiHTML();
   const tab = tabOf();
   return html`<div class="settabs seg" role="tablist" aria-label="${t('set.tab.aria')}">${TABS.map(([k, l]) => html`<button type="button" role="tab" id="settab-${k}" aria-controls="settab-body" aria-selected="${bool(tab === k)}" aria-pressed="${bool(tab === k)}" tabindex="${tab === k ? '0' : '-1'}" data-action="set-tab" data-tab="${k}">${l}</button>`)}</div>
     <div class="settab-body" id="settab-body" role="tabpanel" aria-labelledby="settab-${tab}">${tab === 'notch' ? notchHTML() : uiHTML()}</div>`;
@@ -236,18 +238,21 @@ const aboutHTML = () => {
   <div class="abhead"><div class="ablogo" aria-hidden="true"><i class="ablogo-g"></i></div><div><h2>Pigeon${lang() === 'en' ? '' : html` <span>${t('about.cnName')}</span>`}</h2>
     <p>${t('about.tagline')}</p></div></div>
   ${sec(t('about.version'), html`${verHTML(V)}
+    ${live() ? row(t('about.release.auto'), t('about.release.autoTip'), sw('updates.autoCheck', srv(st, ['updates', 'autoCheck'], true), t('about.release.auto'))) : ''}
+    ${st.SETUP?.capabilities?.versionCheck === false ? '' : releaseHTML(st, ext)}
     ${row(t('about.report'), t('about.report.tip'), html`<button type="button" class="ghost sm" data-action="copy-ver">${icon('copy')}${t('about.report.copy')}</button>`)}`)}
   ${sec(t('about.project'), html`
     ${row(t('about.source'), t('about.source.tip'), ext(REPO, 'polang233/pigeon'))}
     ${row(t('about.feedback'), t('about.feedback.tip'), ext(REPO + '/issues/new', t('about.feedback.link')))}
     ${row(t('about.changelog'), t('about.changelog.tip'), html`<span class="links">${ext(REPO + '/blob/main/CHANGELOG.md', t('about.changelog'))}${ext(REPO + '/releases', t('about.releases'))}</span>`)}
     ${row(t('about.license'), t('about.license.tip'), ext(REPO + '/blob/main/LICENSE', 'MIT'))}`)}
-  ${sec(t('about.data'), row(t('about.data.where'), t('about.data.where.tip'), html`<button type="button" class="ghost sm" data-action="set-cat" data-cat="data">${icon('storage')}${t('about.data.go')}</button>`))}
+  ${visible('data') ? html`${sec(t('about.data'), row(t('about.data.where'), t('about.data.where.tip'), html`<button type="button" class="ghost sm" data-action="set-cat" data-cat="data">${icon('storage')}${t('about.data.go')}</button>`))}` : ''}
   ${sec(t('about.credits'), html`<div class="credit-p">${credit()}</div>`)}`;
 };
 
 const PAGE = { look: lookHTML, desk: deskHTML, alert: alertHTML, integrations: () => integrationsHTML(st), safe: safeHTML, data: () => dataHTML(), about: aboutHTML };
-const catOf = () => (PAGE[ui.set.cat] ? ui.set.cat : 'look');
+const visible = k => st.SETUP?.capabilities?.[({ desk:'shortcuts', alert:'notifications', data:'dataReset' })[k]] !== false;
+const catOf = () => (PAGE[ui.set.cat] && visible(ui.set.cat) ? ui.set.cat : 'look');
 // 刘海那一半在不在眼前（预览、横条只在这时重画）
 const notchShown = () => catOf() === 'look' && tabOf() === 'notch';
 
@@ -261,7 +266,7 @@ export function mountSettings(main) {
     const cat = catOf();
     patch(main, html`<div class="head"><h1>${t('set.title')}</h1></div>
       <div class="body setpage">
-        <div class="setcats" role="tablist" aria-label="${t('set.cats.aria')}" aria-orientation="vertical">${CATS.map(([k, l, ic]) => html`<button type="button" role="tab" id="setcat-${k}" aria-controls="setmain" aria-selected="${bool(cat === k)}" tabindex="${cat === k ? '0' : '-1'}" data-action="set-cat" data-cat="${k}">${icon(ic)}<span>${l}</span></button>`)}</div>
+        <div class="setcats" role="tablist" aria-label="${t('set.cats.aria')}" aria-orientation="vertical">${CATS.filter(([k]) => visible(k)).map(([k, l, ic]) => html`<button type="button" role="tab" id="setcat-${k}" aria-controls="setmain" aria-selected="${bool(cat === k)}" tabindex="${cat === k ? '0' : '-1'}" data-action="set-cat" data-cat="${k}">${icon(ic)}<span>${l}</span></button>`)}</div>
         <div class="setmain" id="setmain" role="tabpanel" aria-labelledby="setcat-${cat}">${PAGE[cat]()}</div>
       </div>`);
   };
@@ -271,6 +276,7 @@ export function mountSettings(main) {
   const offs = [
     store.on(['settings', 'DEV', 'SRV', 'AUTOSTART', 'SETUP', 'VERSION', 'ui.set.cat', 'ui.set.tab', 'lang'], draw),
     store.on(['SUB', 'MP_CHECK'], () => { if (catOf() === 'integrations') draw(); }),
+    store.on('ui.set.release', () => { if (catOf() === 'about') mpart(main, 'release', releaseHTML(st, ext)); }),
     // 换预览的机型、场面只重画预览那一块
     store.on(['ui.set.dev', 'ui.set.scene'], () => { if (notchShown()) part(main, 'nprev', previewHTML()); }),
   ];
@@ -309,6 +315,7 @@ export function initSettings(s) {
       return moved;
     },
     'bar-reset': () => { after(store.setSetting('bars', [])); toast(t('set.bars.resetDone')); },
+    'check-release': () => checkRelease(store),
     'copy-ver': () => {
       const text = verText(live() ? st.VERSION || st.SETUP?.version : null);
       (navigator.clipboard?.writeText(text) || Promise.reject(new Error(t('common.cantCopy')))).then(() => toast(t('about.report.copied')), () => toast(text));
@@ -317,21 +324,23 @@ export function initSettings(s) {
     set: ({ d }) => after(store.setSetting(d.k, d.v)),
     // 界面语言：选了马上换（main.js 订阅 settings.lang，换词表、整页重画），应用模式下存进设置文件的 language
     'set-lang': [({ value }) => after(store.setSetting('lang', value)), 'change'],
-    'hud-demo': ({ d }) => after(store.notchDemo(d.state), msg => { if (msg) toast(msg); }),
-    'autostart-sw': ({ el }) => after(store.setAutostart(el.getAttribute('aria-checked') !== 'true'), msg => { if (msg) toast(msg); }),
+    // 下面这些写设置的：结果回来前同一个开关再点不算（连点会开了又关、请求排队）
+    'hud-demo': guard(({ d }) => after(store.notchDemo(d.state), msg => { if (msg) toast(msg); }), ({ d }) => `hud-demo:${d.state}`),
+    'autostart-sw': guard(({ el }) => after(store.setAutostart(el.getAttribute('aria-checked') !== 'true'), msg => { if (msg) toast(msg); })),
     'hk-rec': () => { recording = !recording; redraw(); },
-    'hk-reset': () => {
+    'hk-reset': guard(() => {
       recording = false;
-      after(store.setServer(['perch', 'hotkeySpec'], DEFAULT_HOTKEY), () => toast(t('set.hotkey.resetDone', { key: formatHotkey(DEFAULT_HOTKEY) })));
+      const r = after(store.setServer(['perch', 'hotkeySpec'], DEFAULT_HOTKEY), () => toast(t('set.hotkey.resetDone', { key: formatHotkey(DEFAULT_HOTKEY) })));
       redraw();
-    },
+      return r;
+    }),
     // 演示：那台断开 / 连上
     'demo-offline': ({ d }) => store.setOnline(d.dev, !online(st, d.dev)),
     // 演示：换成全新安装的样子，或者换回示例数据（整页重新打开）
     'demo-fresh': ({ d }) => { const u = new URL(location.href); if (d.v) u.searchParams.set('fresh', '1'); else u.searchParams.delete('fresh'); location.assign(u.href); },
     // 应用设置里的开关、数字、下拉（通知、交给 Codex 的活、中继对话……）：data-path 是“notify.done”这样的路径
-    'srv-sw': ({ d, el }) => after(store.setServer(d.path.split('.'), el.getAttribute('aria-checked') !== 'true')),
-    'srv-seg': ({ d }) => after(store.setServer(d.k.split('.'), d.v)),
+    'srv-sw': guard(({ d, el }) => after(store.setServer(d.path.split('.'), el.getAttribute('aria-checked') !== 'true'))),
+    'srv-seg': guard(({ d }) => after(store.setServer(d.k.split('.'), d.v)), ({ d }) => `srv-seg:${d.k}:${d.v}`),
     'srv-num': [({ d, el }) => {
       // 可以空着的（比如 Codex 的超时：空着按任务类型）：清空就删掉这一项，用默认
       if (d.optional && !el.value.trim()) { after(store.setServer(d.path.split('.'), null)); return; }

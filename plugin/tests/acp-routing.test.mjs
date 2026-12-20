@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { makeEnv, pigeon, until, FIX } from './helpers.mjs';
+import { deadPort, makeEnv, pigeon, until, FIX } from './helpers.mjs';
 
 function sandbox(t, mode = 'stream') {
   const e = makeEnv();
@@ -13,7 +13,7 @@ function sandbox(t, mode = 'stream') {
   fs.mkdirSync(dir);
   fs.mkdirSync(cwd);
   const log = path.join(e.root, 'acp.log');
-  const env = { ...e.env, FAKE_ACP_LOG: log, PIGEON_BIN_DIRS: dir, PIGEON_APPS_DIRS: dir };
+  const env = { ...e.env, PIGEON_BIN_DIRS: dir, PIGEON_APPS_DIRS: dir };
   const json = async (...args) => {
     const r = await pigeon([args[0], '--json', ...args.slice(1)], env);
     assert.ok(r.stdout, r.stderr);
@@ -21,7 +21,7 @@ function sandbox(t, mode = 'stream') {
     return JSON.parse(r.stdout);
   };
   function install(name, before = '') {
-    fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n' + before + '\nexec "' + process.execPath + '" "' +
+    fs.writeFileSync(path.join(dir, name), '#!/bin/sh\nexport FAKE_ACP_LOG="$HOME/acp.log"\n' + before + '\nexec "' + process.execPath + '" "' +
       path.join(FIX, 'fake-acp.mjs') + '" ' + mode + ' "$@"\n', { mode: 0o755 });
   }
   return { ...e, env, json, cwd, install, records: () => fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
@@ -29,6 +29,7 @@ function sandbox(t, mode = 'stream') {
 
 test('只添加 ACP 不创建入口、不改 MCP，四家按固定参数握手，探测与真实派活分开', async t => {
   const e = sandbox(t), { json } = e;
+  e.env.PIGEON_PORT = String(await deadPort());
   for (const [id, cmd, ...args] of [['cursor', 'cursor-agent', 'acp'], ['gemini', 'gemini', '--acp'],
     ['copilot', 'copilot', '--acp', '--stdio'], ['opencode', 'opencode', 'acp']]) {
     e.install(cmd);
@@ -37,13 +38,32 @@ test('只添加 ACP 不创建入口、不改 MCP，四家按固定参数握手�
     const f = (await json('agents', 'list')).agents.find(x => x.id === id);
     assert.deepEqual(f.acp, { enabled: true, available: true, command: [cmd, ...args].join(' ') });
     assert.deepEqual(f.added.places, ['acp']);
-    assert.equal((await json('agents', 'test', id, '--places', 'acp')).protocolVersion, 1);
+    const before = fs.readFileSync(e.settingsFile, 'utf8');
+    assert.deepEqual(await json('agents', 'test', id, '--places', 'acp'), {
+      ok: true, agent: id, protocolVersion: 1, agentCapabilities: { loadSession: true }, singleTurn: true,
+    });
+    assert.equal(fs.readFileSync(e.settingsFile, 'utf8'), before);
     assert.deepEqual(e.records().filter(x => x.pid).at(-1).args, args);
   }
   assert.equal(e.records().filter(x => x.method === 'initialize').length, 4);
   assert.equal(e.records().filter(x => x.method?.startsWith('session/')).length, 0);
   for (const rel of ['pigeon/pigeon-mcp', '.cursor/mcp.json', '.gemini/settings.json', 'Library/Application Support/Code/User/mcp.json', 'pigeon/mcp-seen.json']) {
     assert.ok(!fs.existsSync(path.join(e.root, rel)), rel);
+  }
+});
+
+test('OpenCode 默认自测分开说明握手、加载声明和本机单轮限制', async t => {
+  for (const mode of ['stream', 'minimal']) {
+    const e = sandbox(t, mode);
+    e.env.PIGEON_PORT = String(await deadPort());
+    e.install('opencode');
+    assert.ok((await e.json('agents', 'add', 'opencode')).ok);
+    const { code, stdout } = await pigeon(['agents', 'test', 'opencode'], e.env);
+    assert.equal(code, 0);
+    assert.match(stdout, mode === 'stream' ? /agent 声明支持加载会话/ : /agent 未声明支持加载会话/);
+    assert.match(stdout, /未验证本机续聊.*仅支持 ACP 单轮/);
+    assert.doesNotMatch(stdout, /fake-secret/);
+    assert.deepEqual(e.records().filter(x => x.method).map(x => x.method), ['initialize']);
   }
 });
 

@@ -10,10 +10,11 @@ import { part, patch } from '../dom.js';
 import { AG, REASON, TS, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
 import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
-import { registerAll } from '../actions.js';
+import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
 import { mdToHtml, looksMd, mdPreview } from '../core/md.js';
+import { changeOverlap } from './channel-details.js';
 import { outputsHTML } from './outputs.js';
 
 let store, st, ui, shown = '';
@@ -26,6 +27,15 @@ export function canRetry(task) {
   const to = by(st, task.to);
   if (to?.agent === 'claude' && (to.dev !== st.home || cross(st, task) || !takes(st, keyOf(to)))) return false;
   return ['lost', 'stopped', 'failed'].includes(task.state) || (task.state === 'refused' && ['timeout', 'offline'].includes(task.reason));
+}
+// 频道和全部任务共享同一份重发状态；核对只解锁，不会触发请求。
+export function retryBtn(task, cls = 'btn') {
+  if (!canRetry(task)) return '';
+  const pending = ui.tasks.retries.get(task.id);
+  if (pending === 'unknown') return html`<span class="co-uncertain" role="status">${t('chan.order.unknown')}
+    <button class="${cls}" type="button" data-action="confirm-retry" data-id="${task.id}" data-tip="${t('chan.order.checkFirst')}">${t('chan.order.checked')}</button></span>`;
+  if (pending) return html`<button class="${cls}" type="button" disabled>${t('compose.sending')}</button>`;
+  return html`<button class="${cls}" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>`;
 }
 // 能停下的：排队、进行中、已送达
 export const canStop = t => STOPPABLE.includes(t.state);
@@ -147,19 +157,7 @@ function changesHTML(task, section) {
   const recorded = c && c.state !== 'unavailable';
   const files = recorded ? c.files.filter(f => f && typeof f.path === 'string' && f.path && typeof f.kind === 'string' && Object.hasOwn(changeKind, f.kind)) : [];
   const partial = recorded && (c.state === 'partial' || files.length !== c.files.length);
-  // 对方可能仍在运行，或已不在最近任务里。只有双方都有记录才指出具体重叠文件。
-  const ids = new Set(Array.isArray(c?.concurrent) ? c.concurrent.filter(id => typeof id === 'string' && id !== task.id) : []);
-  const overlaps = new Map();
-  for (const other of st.T) {
-    if (other.id === task.id || !other.changes) continue;
-    if (Array.isArray(other.changes.concurrent) && other.changes.concurrent.includes(task.id)) ids.add(other.id);
-    if (!ids.has(other.id) || other.changes.state === 'unavailable') continue;
-    for (const f of other.changes.files) {
-      if (!f?.path) continue;
-      if (!overlaps.has(f.path)) overlaps.set(f.path, []);
-      overlaps.get(f.path).push(other.id);
-    }
-  }
+  const { ids, overlaps, notice } = changeOverlap(task, st.T);
   const sep = t('common.listSeparator');
   const summary = !recorded ? t('tasks.changes.unavailable') : files.length ? t('tasks.changes.count', { n: files.length })
     : partial || c.truncated ? '' : t('tasks.changes.none');
@@ -167,13 +165,13 @@ function changesHTML(task, section) {
   const list = () => html`<div class="task-changes">
     ${summary ? html`<span class="mut">${summary}</span>` : ''}
     ${warning ? html`<p>${warning}</p>` : ''}
-    ${ids.size && !(section && files.length) ? html`<p>${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}
+    ${ids.size && !(section && files.length) ? html`<p>${notice}</p>` : ''}
     ${files.length ? html`<ul>${files.map(f => html`<li><span>${changeKind[f.kind]}</span><div><code>${f.path}</code>
       ${f.preexisting ? html`<small>${t('tasks.changes.preexisting')}</small>` : ''}
       ${overlaps.has(f.path) ? html`<small>${t('tasks.changes.overlap', { ids: overlaps.get(f.path).join(sep) })}</small>` : ''}</div></li>`)}</ul>` : ''}
   </div>`;
   if (section && files.length) return html`${section('files',t('tasks.changes.title'),[summary,warning].filter(Boolean).join(' · '),list)}
-    ${ids.size ? html`<p class="note">${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}`;
+    ${ids.size ? html`<p class="note">${notice}</p>` : ''}`;
   return html`<h4>${t('tasks.changes.title')}</h4>${list()}`;
 }
 // 频道、任务抽屉共用。验收不改变“已回信”状态，也不触发派活或握手。
@@ -233,7 +231,7 @@ function drawerHTML(task) {
     ${lastStepsHTML(task)}
     ${(o => (o ? html`<h4>${t('outputs.title')}</h4>${o}` : ''))(outputsHTML(task))}
     ${whyHTML(task)}${ctxHTML(task)}
-    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${canRetry(task) ? html`<button class="btn" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>` : ''}${b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
+    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${retryBtn(task)}${st.SETUP?.capabilities?.agentWindow === false || b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
 }
 
@@ -264,7 +262,8 @@ export function initTasks(s) {
     // 点开一件任务：在看“全部”就展开它，在看某个频道就翻到它所在的频道、滚过去
     'open-task': ({ d }) => { store.openTask(d.id); store.chanFocus(d.id, d.step); if (ui.view !== 'tasks') store.setView('tasks'); },
     'task-filter': ({ d }) => store.setTaskFilter(d.f),
-    'review-task': ({ d }) => after(store.reviewTask(d.id, d.accept === 'yes')),
+    // 采纳 / 不采纳：结果回来前同一件再点不算
+    'review-task': guard(({ d }) => after(store.reviewTask(d.id, d.accept === 'yes'))),
     'copy-read': ({ d }) => {
       const cmd = readCommand(d.id, st.SETUP?.pigeonScript);
       if (cmd) copyResult(cmd, 'tasks.review.readCopied');
@@ -273,9 +272,10 @@ export function initTasks(s) {
       const text = fullOf(d.id)?.answer || tById(st, d.id)?.reply;
       if (text) copyResult(`${d.id}\n${text}`, 'tasks.review.copied');
     },
+    'confirm-retry': ({ d }) => store.confirmRetry?.(d.id),
     'retry-task': ({ d }) => canRetry(tById(st, d.id)) && after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
     // 停下：第一下只是“确认停止”，几秒内再点一下才真停
-    'stop-task': ({ d }) => {
+    'stop-task': guard(({ d }) => {
       clearTimeout(armTimer);
       if (armed !== d.id) {
         armed = d.id; store.emit('T');
@@ -283,8 +283,8 @@ export function initTasks(s) {
         return;
       }
       armed = ''; store.emit('T');
-      after(store.stopTask(d.id), r => { if (r) toast(r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done')); });
-    },
+      return after(store.stopTask(d.id), r => { if (r) toast(r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done')); });
+    }),
     // 在分派规则里看：把这件的标题填进试算框
     'see-rule': ({ d }) => { store.setTry(tById(st, d.id).title); store.setView('route'); },
     // 照这件加一条规则：交给的就是这件交给的那家，接着去写“当任务是”和关键词

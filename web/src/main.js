@@ -31,7 +31,8 @@ import { initStage, mountStage } from './views/stage.js';
 import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
 import { initRoute, mountRoute } from './views/route.js';
-import { initConn, mountConn } from './views/conn.js';
+import { initConn, mountConn, escTop } from './views/conn.js';
+import { scheduleAutoCheck } from './views/release.js';
 
 /* ---------- 谁打开的页面 ---------- */
 const lofts = await probeLive();
@@ -156,14 +157,17 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 
 /* ---------- 动作和按键 ---------- */
 listen(document);
+// 从访达拖进来的文件：不让窗口把它当网页打开。页面内部的拖动排序不带 Files，照常进行。
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+for (const type of ['dragover', 'drop']) {
+  window.addEventListener(type, e => { if (hasFiles(e)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; } });
+}
 setFallback(() => toast(live ? t('app.notWired') : t('demo.notWired')));
 initShared(store);
-// Esc：收起添加设备的面板和刘海
+// Esc 一次只关最上面一层：接入页的浮层（移除确认、添加设备）先关，都没开才收起刘海
 onKey(e => {
   if (e.key !== 'Escape') return false;
-  if (st.ui.conn.sheet) store.closeSheet();
-  if (st.ui.conn.rm) store.cancelRemove();
-  store.hud('idle');
+  if (!escTop()) store.hud('idle');
   return true;
 });
 
@@ -175,18 +179,27 @@ mountNav(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的
 
 const main = $('#main');
-let unmount = null, shown = null;
+let unmount = null, shown = null, paging = null, navSeq = 0;
 // 设置在侧栏最底下，排在四页后面
 const ORDER = [...NAV.map(([v]) => v), 'settings'];
 const quiet = matchMedia('(prefers-reduced-motion: reduce)');
 // 换页：往下翻（侧栏里更靠下的一页）新页从下面滑进来，往上翻从上面；减少动态效果时直接换
 function show() {
-  const swap = () => { unmount?.(); unmount = PAGES[st.ui.view](main) || null; main.scrollTop = 0; };
+  // 快速连换时，只让最后一次的 swap 生效（skipTransition 只跳过动画，排着的 swap 照样会跑）
+  const seq = ++navSeq;
+  const swap = () => { if (seq !== navSeq) return; unmount?.(); unmount = PAGES[st.ui.view](main) || null; main.scrollTop = 0; };
   const from = shown; shown = st.ui.view;
   // WKWebView 隐藏时动画帧会暂停，给新页加淡入效果可能让内容一直停在透明的第一帧。
-  if (!from || from === shown || quiet.matches || document.hidden) return swap();
+  if (!from || from === shown || quiet.matches || document.hidden) { paging?.skipTransition(); return swap(); }
   document.documentElement.dataset.nav = ORDER.indexOf(shown) > ORDER.indexOf(from) ? 'down' : 'up';
-  if (document.startViewTransition) { document.startViewTransition(swap).ready.catch(() => {}); return; }
+  // 快速连换几页时先跳过还没播完的那次，免得旧动画的 swap 晚到、把刚挂好的页面又换掉
+  if (document.startViewTransition) {
+    paging?.skipTransition();
+    const vt = paging = document.startViewTransition(swap);
+    vt.ready.catch(() => {});
+    vt.finished.catch(() => {}).finally(() => { if (paging === vt) paging = null; });
+    return;
+  }
   swap();
   main.classList.remove('page-in'); void main.offsetWidth; main.classList.add('page-in');
 }
@@ -202,3 +215,23 @@ window.PigeonApp = {
   },
 };
 startMagpie(store);
+// 自动检查更新：每次启动最多查一次。查到新版在侧栏「设置」上挂红点，并给一条能直接打开「关于」的提示
+const openAbout = () => { store.set('ui.set.cat', 'about'); store.setView('settings'); };
+const markRelease = () => {
+  const b = $('#settings');
+  if (!b) return;
+  const on = st.ui.set.release?.status === 'available';
+  let dot = b.querySelector('.ndot');
+  if (on && !dot) { dot = document.createElement('i'); dot.className = 'ndot'; dot.setAttribute('aria-hidden', 'true'); b.append(dot); }
+  if (!on) dot?.remove();
+};
+store.on(['ui.set.release'], markRelease);
+let cancelAutoRelease = () => {};
+const armAutoRelease = () => {
+  cancelAutoRelease();
+  cancelAutoRelease = scheduleAutoCheck(store, {
+    onFound: r => toast(t('about.release.available', { version: r.version }), { label: t('about.release.view'), run: openAbout }),
+  });
+};
+store.on(['SRV'], armAutoRelease);
+armAutoRelease();

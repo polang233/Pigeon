@@ -156,7 +156,7 @@ export function usageHTML(st, ui = st.ui) {
     <div class="panel usage-pair">${tokensHTML(st, ui?.conn || {})}${tasksHTML(st)}</div>
     <section class="panel usage-quota" aria-labelledby="usage-quota">
       <h3 id="usage-quota">${t('usage.quota.title')}</h3>
-      ${agyHTML(st)}${magpieHTML(st.MPQ)}
+      ${st.SETUP?.capabilities?.agyQuota === false ? '' : agyHTML(st)}${magpieHTML(st.MPQ)}
     </section>
   </div>`;
 }

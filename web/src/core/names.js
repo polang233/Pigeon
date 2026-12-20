@@ -72,19 +72,29 @@ export const leadOptions = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] ||
 export const canTake = c => !!c && c.on && (c.a === 'claude' ? c.inn === 'yes' : c.inn !== 'nope');
 export const claudeEnabled = f => f?.id === 'claude' && f.receive === 'claude-code'
   && Array.isArray(f.added?.places) && f.added.places.includes('cli') && f.claudeCode?.enabled === true;
+export const GROK_ACP_PLACE = 'grok-acp';
+export const GROK_ACP_PROVIDER = 'grok-build';
+export const isAcpPlace = place => place === 'acp' || place === GROK_ACP_PLACE;
 // ACP 接收和 MCP 外派互相独立。添加过编辑器或找到命令都不能代替显式启用。
 export const acpEnabled = f => isAcp(f?.id) && f.receive === 'acp' && f.acp?.enabled === true
   && Array.isArray(f.added?.places) && f.added.places.includes('acp');
+export const legacyAcpAvailable = f => f?.acp?.available === true && f.added?.acpProvider !== GROK_ACP_PROVIDER
+  && f.acp.provider !== GROK_ACP_PROVIDER;
+export const acpSetupPlace = f => legacyAcpAvailable(f) ? 'acp'
+  : f?.grokAcp?.setupSupported && f.grokAcp.available === true ? GROK_ACP_PLACE : '';
 // 照 catalog.mjs 的 receive 决定卡片上写“可接活”还是“只往外派”
 export function canReceiveAgent(a, rows = [], fam = null) {
+  if (a === 'dsh' && fam?.receiverAvailable === false) return false;
   if (a === 'claude') return claudeEnabled(fam) && fam.claudeCode.available === true && fam.claudeCode.login === 'ok';
-  if (fam?.receive === 'acp') return acpEnabled(fam) && fam.acp.available === true;
+  if (fam?.receive === 'acp') return acpEnabled(fam) && (fam.added.acpProvider === GROK_ACP_PROVIDER
+    ? fam.grokAcp?.enabled === true && fam.grokAcp.available === true : legacyAcpAvailable(fam));
   if (fam?.receive === 'text') return fam.detected;
   if (fam && typeof fam.receive === 'string') return fam.receive !== 'none';
   return rows.some(([, c]) => c && c.inn !== 'nope');
 }
 // 读进来的指挥还能不能用：Pigeon（无 agent 指挥），或者还接着、能发出的那个 agent
-export const validLead = (st, l) => !!l && (l.kind === 'you' || (l.kind === 'agent' && !(l.agent === 'claude' && l.place === 'cli') && canLead(st, l.agent, l.dev)));
+export const validLead = (st, l) => !!l && (l.kind === 'you' || (l.kind === 'agent' && !isAcpPlace(l.place)
+  && !(l.agent === 'claude' && l.place === 'cli') && canLead(st, l.agent, l.dev)));
 export function validLeads(st, list) {
   if (!Array.isArray(list)) return [];
   const seen = new Set(), out = [];

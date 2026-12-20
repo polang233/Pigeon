@@ -31,7 +31,9 @@ export function pickLang(setting, system = []) {
 // 设置文件里写的 language（和 common.mjs 的 settingsFiles 一样找：PIGEON_SETTINGS_FILE，或者 HOME 下应用的设置）
 function settingLang() {
   const home = process.env.HOME || os.homedir();
-  const f = process.env.PIGEON_SETTINGS_FILE || path.join(home, 'Library/Application Support/Pigeon/settings.json');
+  const f = process.env.PIGEON_SETTINGS_FILE || (process.platform === 'win32'
+    ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming'), 'Pigeon/settings.json')
+    : path.join(home, 'Library/Application Support/Pigeon/settings.json'));
   try { return JSON.parse(fs.readFileSync(f, 'utf8'))?.language; } catch { return undefined; }
 }
 

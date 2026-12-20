@@ -6,13 +6,6 @@ import { parseArgs, recoverInterruptedMoveSync, dataDirState, sender, loadSettin
 import { familyOf } from './lib/catalog.mjs';
 import { placeStatus, readSeen } from './lib/connect.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
-import { run, settingsCmd, doctor, liveRuns } from './lib/run.mjs';
-import { outputsCmd } from './lib/outputs.mjs';
-import { sendCmd, newCmd, verifyCmd, waitCmd, readCmd, fetchCmd, logCmd, loftsCmd, relayCmd, modelsCmd, trailCmd, watch, reapCmd } from './lib/post.mjs';
-import { startStdioServer } from './mcp.mjs';
-import { dataCmd } from './lib/reset.mjs';
-import { agentsCmd, changesCmd } from './lib/agentscmd.mjs';
-import { stopCmd, resendCmd } from './lib/control.mjs';
 import { t } from './lib/i18n.mjs';
 
 // 帮助是给人看的，跟着界面语言走（lib/i18n.mjs）；原文在 plugin/i18n/zh-Hans.json 的 cli.help
@@ -55,10 +48,12 @@ export async function main(argv) {
   const isAbandonMove = cmd === 'data' && args._[0] === 'move' && !!args.abandon;
   const isMigrateDefault = cmd === 'data' && args._[0] === 'migrate-default';
   const isReset = cmd === 'data' && !!args.reset;
-  if (!isAbandonMove && !isMigrateDefault && !isReset) {
+  // 入口自测不触发目录迁移，也不恢复或重写上一次迁移记录。
+  const selfTest = cmd === 'agents' && args._[0] === 'test';
+  if (!selfTest && !isAbandonMove && !isMigrateDefault && !isReset) {
     try { await autoMigrateDefaultDir(); } catch {}
   }
-  if (!isAbandonMove) {
+  if (!selfTest && !isAbandonMove) {
     recoverInterruptedMoveSync({ waitForLock: false });
   }
   if (!NO_DATADIR_CMDS.has(cmd)) {
@@ -69,35 +64,37 @@ export async function main(argv) {
       return 1;
     }
   }
+  // 首次列出接入时仅加载对应命令，避免先初始化派活、图片和 MCP 模块。
   switch (cmd) {
-    case 'run': return run(args);
-    case 'outputs': return outputsCmd(args);
-    case 'settings': return settingsCmd();
-    case 'doctor': return doctor();
-    case 'data': return dataCmd(args);
-    case 'agents': return agentsCmd(args);
-    case 'changes': return changesCmd(args);
+    case 'image-check': return (await import('./lib/image-trial.mjs')).imageTrial(args);
+    case 'run': return (await import('./lib/run.mjs')).run(args);
+    case 'outputs': return (await import('./lib/outputs.mjs')).outputsCmd(args);
+    case 'settings': return (await import('./lib/run.mjs')).settingsCmd();
+    case 'doctor': return (await import('./lib/run.mjs')).doctor();
+    case 'data': return (await import('./lib/reset.mjs')).dataCmd(args);
+    case 'agents': return (await import('./lib/agentscmd.mjs')).agentsCmd(args);
+    case 'changes': return (await import('./lib/agentscmd.mjs')).changesCmd(args);
     case 'open':
       if (!args._[0]) { console.error(t('cli.usage.open')); return 64; }
       execFileSync('open', [`codex://threads/${args._[0]}`]);
       return 0;
-    case 'lofts': return loftsCmd(args);
-    case 'send': return sendCmd(args);
-    case 'new': return newCmd(args);
-    case 'verify': return verifyCmd(args);
-    case 'wait': return waitCmd(args);
-    case 'read': return readCmd(args);
-    case 'fetch': return fetchCmd(args);
-    case 'stop': return stopCmd(args);
-    case 'resend': return resendCmd(args);
-    case 'log': return logCmd(args);
-    case 'trail': return trailCmd(args);
-    case 'relay': return relayCmd(args);
-    case 'models': return modelsCmd(args);
-    case 'mcp': return startStdioServer(rest);
-    case '_watch': return watch(args._[0]);
+    case 'lofts': return (await import('./lib/post.mjs')).loftsCmd(args);
+    case 'send': return (await import('./lib/post.mjs')).sendCmd(args);
+    case 'new': return (await import('./lib/post.mjs')).newCmd(args);
+    case 'verify': return (await import('./lib/post.mjs')).verifyCmd(args);
+    case 'wait': return (await import('./lib/post.mjs')).waitCmd(args);
+    case 'read': return (await import('./lib/post.mjs')).readCmd(args);
+    case 'fetch': return (await import('./lib/post.mjs')).fetchCmd(args);
+    case 'stop': return (await import('./lib/control.mjs')).stopCmd(args);
+    case 'resend': return (await import('./lib/control.mjs')).resendCmd(args);
+    case 'log': return (await import('./lib/post.mjs')).logCmd(args);
+    case 'trail': return (await import('./lib/post.mjs')).trailCmd(args);
+    case 'relay': return (await import('./lib/post.mjs')).relayCmd(args);
+    case 'models': return (await import('./lib/post.mjs')).modelsCmd(args);
+    case 'mcp': return (await import('./mcp.mjs')).startStdioServer(rest);
+    case '_watch': return (await import('./lib/post.mjs')).watch(args._[0]);
     // 顺手收没人管了的 run：命令被 SIGKILL 之类来不及收拾的，停掉它起的 Codex 进程组、记成已停止
-    case '_reap': try { liveRuns(); } catch {} return reapCmd();
+    case '_reap': try { (await import('./lib/run.mjs')).liveRuns(); } catch {} return (await import('./lib/post.mjs')).reapCmd();
     case undefined: case 'help': case '--help': case '-h':
       console.log(HELP()); return 0;
     default:

@@ -34,8 +34,36 @@ export const T = {
 
 const q = s => "'" + String(s).replace(/'/g, "''") + "'";
 
+// 替身的行为由测试固定在临时启动脚本里，不靠 Pigeon 把发件端的测试变量透传给收件工具。
+// 每次调用单独生成，避免同一个 HOME 下的并发任务互相改写场景。
+const fixtureRoots = new Set();
+function fixtureBin(root, bin, options) {
+  const quote = s => "'" + String(s).replaceAll("'", "'\\''") + "'";
+  const file = path.join(fs.mkdtempSync(path.join(root, 'fixture-')), 'cli');
+  const vars = Object.entries(options).map(([k, v]) =>
+    `[ -n "$${k}" ] || export ${k}=${quote(v)}`).join('\n');
+  fs.writeFileSync(file, `#!/bin/sh\n${vars}\nexec ${quote(bin)} "$@"\n`, { mode: 0o700 });
+  return file;
+}
+
+export function fixtureEnv(env) {
+  if (!fixtureRoots.has(env.HOME)) return env;
+  const next = { ...env };
+  for (const [bin, keys] of [
+    ['PIGEON_CODEX_BIN', ['FAKE_CODEX_MODE', 'FAKE_CODEX_DELAY_MS', 'FAKE_CODEX_GRANDCHILD', 'FAKE_CODEX_LOGIN',
+      'FAKE_CODEX_RESUME_BUSY', 'FAKE_CODEX_OUT', 'FAKE_CODEX_RAW', 'FAKE_EXEC', 'TEST_RESULT']],
+    ['PIGEON_DSH_BIN', ['FAKE_DSH_LOG', 'FAKE_DSH_FAIL']],
+    ['PIGEON_AGY_BIN', ['FAKE_AGY_LOG', 'FAKE_AGY_DENY', 'FAKE_AGY_STATUS', 'FAKE_AGY_STEP_MS', 'FAKE_EVENTS']],
+  ]) {
+    const options = keys.filter(k => env[k] !== undefined).map(k => [k, env[k]]);
+    if (env[bin] && options.length) next[bin] = fixtureBin(env.HOME, env[bin], Object.fromEntries(options));
+  }
+  return next;
+}
+
 export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-test-'));
+  fixtureRoots.add(root);
   const codexHome = path.join(root, 'codex');
   const day = path.join(codexHome, 'sessions', '2026', '11', '11');
   fs.mkdirSync(day, { recursive: true });
@@ -70,7 +98,7 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
     PIGEON_PORT: '1',
     CODEX_HOME: codexHome,
     OPENAI_API_KEY: '',
-    PIGEON_CODEX_BIN: path.join(FIX, 'fake-codex.mjs'),
+    PIGEON_CODEX_BIN: fixtureBin(root, path.join(FIX, 'fake-codex.mjs'), { FAKE_CODEX_LOG: log, FAKE_CODEX_MODE: mode }),
     PIGEON_NO_WAKE: '1',
     // 不碰真的 DeepSeek Harness 和 Antigravity
     DSH_HOME: path.join(root, 'dsh-home'),
@@ -83,8 +111,6 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
     PIGEON_SETTINGS_FILE: settingsFile,
     PIGEON_APP_RUNNING: '1',
     PIGEON_POLL_MS: '100',
-    FAKE_CODEX_MODE: mode,
-    FAKE_CODEX_LOG: log,
     CLAUDE_CODE_SESSION_ID: 'claude-session-test',
   };
   return { root, codexHome, day, env, settingsFile, log, pigeonHome: env.PIGEON_HOME,
@@ -93,6 +119,7 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
     calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
     confirms: () => (fs.existsSync(confirmLog) ? fs.readFileSync(confirmLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
     cleanup: () => {
+      fixtureRoots.delete(root);
       // 若测试结束时还有后台 _watch 子进程未退出，先温和停掉再删临时目录，并重试避免 macOS ENOTEMPTY
       // 发信号前用 ps 确认命令行/环境里确有 _watch 且属于本次测试临时根目录，绝不误杀 PID 复用后的无关进程
       try {
@@ -182,7 +209,7 @@ export async function deadPort() {
 
 export function pigeon(args, env, script = PIGEON) {
   return new Promise(resolve => {
-    execFile(process.execPath, [script, ...args], { env, timeout: 60000, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(process.execPath, [script, ...args], { env: fixtureEnv(env), timeout: 60000, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
     });
   });
@@ -191,7 +218,7 @@ export function pigeon(args, env, script = PIGEON) {
 // 带标准输入的版本（--stdin 用）
 export function pigeonIn(args, env, input) {
   return new Promise(resolve => {
-    const child = execFile(process.execPath, [PIGEON, ...args], { env, timeout: 60000, encoding: 'utf8' }, (err, stdout, stderr) => {
+    const child = execFile(process.execPath, [PIGEON, ...args], { env: fixtureEnv(env), timeout: 60000, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
     });
     child.stdin.on('error', () => {});

@@ -349,6 +349,50 @@ public struct ComposeAgent: Sendable, Hashable, Codable {
     }
 }
 
+/// 远程项目按 ID 派活。保留原始路径，不在本机解析另一台电脑的路径。
+public struct RemoteProject: Sendable, Hashable, Identifiable, Codable {
+    public let id: String
+    public let name: String
+    public let path: String
+
+    public init(id: String, name: String = "", path: String = "") {
+        self.id = id
+        self.name = name
+        self.path = path
+    }
+
+    /// 插件的 resolveProject 同时按 ID、名称、路径匹配，不能把有歧义的 ID 交给它。
+    public static func options(_ projects: [Self]) -> [Self] {
+        var seen = Set<String>(), ambiguous = Set<String>()
+        for p in projects {
+            for key in Set([p.id, p.name, p.path]) where !seen.insert(key).inserted {
+                ambiguous.insert(key)
+            }
+        }
+        return projects.filter {
+            !$0.id.isEmpty && $0.id == $0.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                && !$0.id.contains("\0") && !ambiguous.contains($0.id)
+        }
+    }
+}
+
+/// 记住用户看到的目的地。自动选中的项目在发送时仍须是这台设备唯一的项目。
+public struct RemoteProjectPick: Sendable, Hashable, Codable {
+    public let device: String
+    public let project: RemoteProject
+    public let automatic: Bool
+
+    public init(device: String, project: RemoteProject, automatic: Bool = false) {
+        self.device = device
+        self.project = project
+        self.automatic = automatic
+    }
+
+    public func matches(device: String, projects: [RemoteProject]) -> Bool {
+        self.device == device && (!automatic || projects.count == 1) && RemoteProject.options(projects).contains(project)
+    }
+}
+
 /// 派活对象按设备分行
 public struct ComposeDevice: Sendable, Hashable, Identifiable, Codable {
     public var id: String
@@ -356,13 +400,15 @@ public struct ComposeDevice: Sendable, Hashable, Identifiable, Codable {
     public var isLocal: Bool
     public var online: Bool
     public var agents: [ComposeAgent]
+    public var remoteProjects: [RemoteProject]?
 
-    public init(id: String, name: String, isLocal: Bool, online: Bool = true, agents: [ComposeAgent]) {
+    public init(id: String, name: String, isLocal: Bool, online: Bool = true, agents: [ComposeAgent], remoteProjects: [RemoteProject]? = nil) {
         self.id = id
         self.name = name
         self.isLocal = isLocal
         self.online = online
         self.agents = agents
+        self.remoteProjects = remoteProjects
     }
 }
 
@@ -370,7 +416,7 @@ public struct ComposeData: Sendable, Hashable, Codable {
     public var devices: [ComposeDevice]
     /// 本机新开对话时可选的工作目录
     public var projects: [ProjectRef]
-    /// 没指定对象时先选它；为 nil 时选第一个能选的
+    /// 没指定对象时先选它；为 nil 时优先本机，多台远程设备由用户选择
     public var defaultTarget: TargetKey?
     /// 跨设备发送要不要再确认一次（契约 post.confirmRemote），只影响底下那句说明
     public var crossNeedsConfirm: Bool
@@ -394,14 +440,16 @@ public struct SendRequest: Sendable, Hashable, Codable {
     public var effort: Effort?
     /// 本机新开对话时选的工作目录（空串用默认）
     public var cwd: String
+    public var remoteProject: RemoteProjectPick?
 
-    public init(to: TargetKey, session: String, text: String, model: String, effort: Effort?, cwd: String = "") {
+    public init(to: TargetKey, session: String, text: String, model: String, effort: Effort?, cwd: String = "", remoteProject: RemoteProjectPick? = nil) {
         self.to = to
         self.session = session
         self.text = text
         self.model = model
         self.effort = effort
         self.cwd = cwd
+        self.remoteProject = remoteProject
     }
 }
 

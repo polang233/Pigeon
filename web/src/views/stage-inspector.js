@@ -149,7 +149,9 @@ function fold(id, title, content) {
 function sessionRow(st, s, device) {
   const note = s.state === 'error' ? s.error : doingOf(s);
   const sub = note && note !== ST[s.state][0] && note !== s.title ? note : cwdOf(st, s);
-  return html`<button class="si-session" type="button" id="si-session-${s.id}" data-si-session="${s.id}">
+  // 失败的临时 run 只有任务详情，不能把占位编号当成可以继续的对话。
+  const target = s.failedTask ? html`data-action="open-task" data-id="${s.failedTask}" data-step="task"` : html`data-si-session="${s.id}"`;
+  return html`<button class="si-session" type="button" id="si-session-${s.id}" ${target}>
     ${g(s.agent, 'sm')}<span><b>${s.title}</b>${device ? html`<small>${devName(st, s.dev)}</small>` : ''}${sub ? html`<small>${sub}</small>` : ''}</span>${stTag(s.state)}
   </button>`;
 }
@@ -179,7 +181,7 @@ function deviceHTML(st, d, pages) {
 }
 
 function sessionInfo(st, s) {
-  const once = singleTurn(st, s), parent = s.parent && by(st, s.parent);
+  const once = st.SETUP?.capabilities?.agentWindow === false || singleTurn(st, s), parent = s.parent && by(st, s.parent);
   const act = s.state === 'run' && ACT[s.activity];
   const model = s.model && TH[s.think] ? t('common.modelThinking', { model: s.model, effort: TH[s.think][0] }) : s.model;
   const note = doingOf(s);
@@ -242,7 +244,8 @@ function bodyHTML(st, flow, pages, choice) {
   }
   if (scope.t === 'missing') return html`<h2 tabindex="-1">${t('stage.inspector.missing')}</h2>`;
   const { a, d, session } = scope, you = scope.t === 'you';
-  const sessions = st.S.filter(s => matchesScope(scope, s) && !s.stub);
+  const scoped = st.S.filter(s => matchesScope(scope, s));
+  const sessions = scoped.filter(s => !s.stub);
   const busy = new Set(current.flatMap(r => [r.from.id, r.to.id]));
   const rank = s => ['wait','error'].includes(s.state) ? 0 : busy.has(s.id) || s.state === 'run' ? 1 : 2;
   sessions.sort((x,y) => rank(x) - rank(y) || (y.updated || 0) - (x.updated || 0));
@@ -250,8 +253,12 @@ function bodyHTML(st, flow, pages, choice) {
   const others = session && !session.parent && isLead(st, a, d)
     ? leadSessions(st).filter(s => s !== session && s.agent === a && s.dev === d && !s.stub) : [];
   const showSessions = !session && !you && sessions.length && (choice.tab === 'sessions' || !related.length);
+  // 默认打开的是任务路径。对话本身报错时，直接给出入口，不把该错误归给所选任务。
+  const failed = !session && !you && ((!showSessions && sessions.find(s => s.state === 'error')) ||
+    scoped.find(s => s.failedTask && (showSessions || s.failedTask !== flow.step?.id)));
   return html`
-    ${you ? youHTML() : profile(st, pages, scope, sessions, current)}
+    ${you ? youHTML() : profile(st, pages, scope, scoped, current)}
+    ${failed ? sessionRow(st, failed, !d) : ''}
     ${!session && !you && sessions.length && related.length ? html`<div class="si-tabs">
       <button type="button" data-si-tab="path" aria-pressed="${bool(!showSessions)}">${t('flow.paths')}<small>${fmtNum(related.length)}</small></button>
       <button type="button" data-si-tab="sessions" aria-pressed="${bool(showSessions)}">${t('stage.insp.sessions')}<small>${fmtNum(sessions.length)}</small></button></div>` : ''}

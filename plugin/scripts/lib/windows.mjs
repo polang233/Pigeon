@@ -1,0 +1,75 @@
+// Windows 只认安装目录里的入口。npm 的 .cmd/.ps1 是发现线索，执行时直接给 Node 传脚本参数。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export const windows = process.platform === 'win32';
+export const roaming = () => process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming');
+export const mcpArgs = () => windows ? [fileURLToPath(new URL('../mcp.mjs', import.meta.url))] : [];
+const runner = fileURLToPath(new URL('../../../Pigeon.Job.exe', import.meta.url));
+const packages = new Map([['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai']]);
+const isFile = file => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+
+function directories() {
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local');
+  return process.env.PIGEON_BIN_DIRS?.split(';') ?? [
+    path.join(os.homedir(), '.local/bin'), path.join(roaming(), 'npm'),
+    path.join(local, 'Microsoft/WinGet/Links'), path.join(os.homedir(), '.opencode/bin'),
+    path.join(process.env.ProgramFiles || 'C:/Program Files', 'nodejs'),
+  ];
+}
+
+export function findCommand(name, args = [], dirs = directories()) {
+  if (!/^[a-z][\w-]*$/i.test(name)) return null;
+  for (const dir of dirs) {
+    if (!path.isAbsolute(dir) || dir.startsWith('\\\\') || path.resolve(dir) === process.cwd()) continue;
+    const exe = path.join(dir, name + '.exe');
+    if (isFile(exe)) {
+      try {
+        const target = fs.realpathSync(exe);
+        if (path.dirname(target) !== process.cwd() && /\.exe$/i.test(target)) return { command: target, args };
+      } catch {}
+    }
+    // 官方 npm 的 Windows 发行包把原生 Codex 放在平台依赖里。只找本机架构。
+    if (name === 'codex' && process.arch === 'x64' && ['.cmd', '.ps1'].some(ext => isFile(path.join(dir, name + ext)))) {
+      const modules = path.join(dir, 'node_modules');
+      for (const parent of [modules, path.join(modules, '@openai/codex/node_modules')]) {
+        const vendor = path.join(parent, '@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc');
+        for (const folder of ['bin', 'codex']) {
+          const candidate = path.join(vendor, folder, 'codex.exe');
+          if (isFile(candidate)) return { command: fs.realpathSync(candidate), args };
+        }
+      }
+    }
+    const pkg = packages.get(name);
+    if (!pkg || !['.cmd', '.ps1'].some(ext => isFile(path.join(dir, name + ext)))) continue;
+    try {
+      const root = fs.realpathSync(path.join(dir, 'node_modules', pkg));
+      const info = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+      const script = typeof info.bin === 'string' ? info.bin : info.bin?.[name];
+      if (info.name !== pkg || !script) continue;
+      const file = fs.realpathSync(path.resolve(root, script));
+      if (!file.startsWith(root + path.sep) || !isFile(file)) continue;
+      if (/\.exe$/i.test(file)) return { command: file, args };
+      if (/\.[cm]?js$/i.test(file)) return { command: process.execPath, args: [file, ...args] };
+    } catch {}
+  }
+  return null;
+}
+
+// 宿主包内按任务启动独立的作业。进程退出时内核关闭最后一个句柄并终止所有后代。
+export function spawnJob(command, args, options) {
+  if (!windows) return spawn(command, args, options);
+  if (!path.isAbsolute(command) || !/\.exe$/i.test(command)) throw new Error('需要 Windows 可执行文件');
+  return spawn(runner, [command, ...args], { ...options, detached: false, windowsHide: true, shell: false });
+}
+export function inspectJob(pid, stop = false) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 1 || n === process.pid) return 0;
+  const result = spawnSync(runner, [stop ? '--stop' : '--inspect', String(n)], {
+    encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  return result.status === 0 ? Number(result.stdout) : 0;
+}

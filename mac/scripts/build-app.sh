@@ -20,6 +20,14 @@ CONTENTS="$APP/Contents"
 ARCHS="${PIGEON_ARCHS:-arm64 x86_64}"
 SIGN_ID="${PIGEON_SIGN_IDENTITY:-}"
 
+# 安装器、状态栏和插件使用同一版本号（含预发布后缀）。系统版本键仅放数字。
+VERSION="$(/usr/bin/plutil -extract version raw -o - "$ROOT_DIR/plugin/.claude-plugin/plugin.json")"
+MARKET_VERSION="$(/usr/bin/plutil -extract plugins.0.version raw -o - "$ROOT_DIR/.claude-plugin/marketplace.json")"
+if [[ "$VERSION" != "$MARKET_VERSION" || ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+  echo '插件版本无效或与市场清单不一致。' >&2
+  exit 1
+fi
+
 cd "$MAC_DIR"
 ARCH_ARGS=()
 if [ "$ARCHS" != "native" ]; then
@@ -100,9 +108,11 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.9.0</string>
+    <string>${VERSION%%-*}</string>
+    <key>PigeonVersion</key>
+    <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>9</string>
+    <string>12</string>
 $ICON_KEY
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
@@ -132,9 +142,8 @@ if [ -n "$SIGN_ID" ]; then
   echo "已用 $SIGN_ID 签名（hardened runtime）。还要公证：mac/scripts/build-dmg.sh 会做"
 else
   codesign --force --deep -s - "$APP"
-  echo "注意：这是 ad-hoc 签名，没有公证。自己用没问题；发给别人时，对方要在"
-  echo "      系统设置 → 隐私与安全性 里点“仍要打开”，或者运行"
-  echo "      xattr -dr com.apple.quarantine /Applications/Pigeon.app"
+  echo "这是 ad-hoc 签名的本地测试包，没有经过 Apple 公证。"
+  echo "      分发前请核对来源和摘要，参阅 https://support.apple.com/zh-cn/102445"
   echo "      要正式发布，设 PIGEON_SIGN_IDENTITY（Developer ID）再打包，见 mac/scripts/build-dmg.sh"
 fi
 echo "已生成 $APP"

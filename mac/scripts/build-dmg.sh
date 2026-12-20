@@ -48,7 +48,8 @@ if [ ! -f "$PLIST" ]; then
   exit 1
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST" 2>/dev/null || echo '0.9.0')"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :PigeonVersion' "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo '版本号无效' >&2; exit 1; }
 DMG="$BUILD_DIR/Pigeon-$VERSION.dmg"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pigeon-dmg.XXXXXX")"
@@ -153,6 +154,5 @@ if [ "$NOTARIZED" -eq 0 ]; then
   echo "注意：这个安装包没有公证。别人下载后打开 Pigeon 会被系统拦下，要这样放行（dmg 里的“打不开时看这里 Read Me First.rtf”写了同样的步骤）："
   echo "  1. 把 Pigeon 拖进“应用程序”，双击打开一次，看到提示后点“完成”；"
   echo "  2. 打开 系统设置 → 隐私与安全性，拉到最下面，在 Pigeon 那一行点“仍要打开”，输入密码；"
-  echo "  或者在终端运行：xattr -dr com.apple.quarantine /Applications/Pigeon.app"
   echo "  （macOS 15 起，右键“打开”已经不能绕过这个提示）"
 fi

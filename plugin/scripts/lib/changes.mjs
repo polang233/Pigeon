@@ -28,12 +28,13 @@ async function git(cwd, args, b) {
   const timeout = Math.ceil(b.end - performance.now());
   if (timeout <= 0) throw new RangeError();
   // cwd 是接活的项目，不能用它或调用方的 PATH 查找 Git。系统 Git 不可用就放弃比对。
-  const { stdout } = await exec('/usr/bin/git', [
+  const git = process.platform === 'win32' ? path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git/cmd/git.exe') : '/usr/bin/git';
+  const { stdout } = await exec(git, [
     '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
     '-c', 'core.untrackedCache=false', ...args,
   ], {
-    cwd, timeout, killSignal: 'SIGKILL', maxBuffer: 8 * MiB,
-    env: { PATH: '/usr/bin:/bin', HOME, XDG_CONFIG_HOME, GIT_CEILING_DIRECTORIES, LC_ALL: 'C',
+    cwd, timeout, windowsHide: true, killSignal: 'SIGKILL', maxBuffer: 8 * MiB,
+    env: { PATH: process.platform === 'win32' ? path.dirname(git) : '/usr/bin:/bin', HOME, XDG_CONFIG_HOME, GIT_CEILING_DIRECTORIES, LC_ALL: 'C',
       GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' },
   });
   return stdout;

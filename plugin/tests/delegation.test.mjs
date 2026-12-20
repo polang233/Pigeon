@@ -73,11 +73,13 @@ test('Claude → Codex → 反重力，后台转派带父编号和真实身份�
   e.env.PIGEON_CODEX_BIN = e.fake('cx', `
     import { execFileSync } from 'node:child_process';
     console.log(JSON.stringify({type: 'thread.started', thread_id: 'cx-child'}));
+    console.log(JSON.stringify({type: 'turn.started'}));
     const out = JSON.parse(execFileSync(process.execPath, [${JSON.stringify(PIGEON)}, 'new', '--agent', 'antigravity', '--json', '--', '看设计'],
       { encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: 'cx-child' } }));
     if (!out.ok) process.exit(3);
     execFileSync(process.execPath, [${JSON.stringify(PIGEON)}, 'wait', out.band, '--timeout', '0.1']);
     console.log(JSON.stringify({type: 'item.completed', item: {type: 'agent_message', text:'已核对'}}));
+    console.log(JSON.stringify({type: 'turn.completed', usage: {input_tokens: 3, cached_input_tokens: 0, output_tokens: 2}}));
   `);
   const { band } = await e.send('codex');
   const n = await e.wait(band);
@@ -138,6 +140,8 @@ test('MiniMax 缺少命令、没有正文、命令出错时不报成功，也不
   assert.equal(a.reason, 'offline');
   assert.equal((await e.wait(a.band)).state, 'refused');
   assert.equal(mmxAnswer({content:[{type:'thinking', text:'PRIVATE'}]}), '');
+  assert.equal(mmxAnswer({content:[{type:'text',text:'{"te'}, {type:'thinking',text:'PRIVATE'},
+    {type:'text',text:'xt":"ok"}'}]}), '{"text":"ok"}');
   assert.equal(mmxAnswer({error:{}, content:[{type:'text', text:'PRIVATE'}]}), '');
   e.env.PIGEON_MMX_BIN = e.fake('mmx', "console.error('PRIVATE'); process.exit(3);");
   const b = await e.send('minimax');

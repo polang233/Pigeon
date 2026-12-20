@@ -44,3 +44,26 @@ test('复制到哪：项目里的写相对路径', () => {
   assert.equal(copiedDir([`${proj}/a.png`], '/q'), proj);
   assert.equal(copiedDir([], '/p/x'), '');
 });
+
+test('部分交付与试画分开处理，收件箱警示不显示内部路径，补齐后消失',async()=>{
+  const {runOut}=await import('../src/backend/adapt.js');
+  const media=globalThis.matchMedia;
+  let outputsHTML;
+  try {
+    globalThis.matchMedia=()=>({matches:true});
+    ({outputsHTML}=await import('../src/views/outputs.js'));
+  } finally {
+    if(media) globalThis.matchMedia=media;
+    else delete globalThis.matchMedia;
+  }
+  const outputs=[box+'/one.png',box+'/two.png'],copied=[proj+'/one.png'];
+  const o=runOut({},{outputs,copied,copy_errors:['/private/should-not-render']});
+  assert.equal(o.copyIncomplete,true);
+  assert.equal(runOut(o,{copy_errors:[]}).copyIncomplete,false);
+  const partial={id:'test',toCwd:'/p/x',out:{outputs,copied,incomplete:true}};
+  const body=String(outputsHTML(partial));
+  assert.match(body,/role="status"/);
+  assert.match(body,/data-action="out-copy"/);
+  assert.doesNotMatch(body,/should-not-render/);
+  assert.doesNotMatch(String(outputsHTML({id:'trial',out:{outputs},imageCheck:true})),/data-action="out-copy"/);
+});

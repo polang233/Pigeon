@@ -448,3 +448,39 @@ test('双指挥示例每个分支有自己的对话与进度，文字复核不�
     assert.equal(timeline.steps.some(n=>n.k === 'tool'),false);
   }
 });
+
+test('删除最后一个收件人不会把未确认的草稿投给默认指挥，换频道、重新选择也需先核对', async () => {
+  const {targetsOf} = await import('../src/core/channels.js');
+  const s = fresh(), st = s.state;
+  const ch = { id:'p:review', lead:'s2', members:['s2'] };
+  const [dest] = targetsOf(st, ch, []);
+  assert.ok(dest);
+  s.setChan(ch.id); s.chanDraft('只发一遍');
+  s.setPicks([{...dest, uncertain:true}]);
+  s.chanUnpick(0);
+  assert.deepEqual(targetsOf(st,ch,s.picksOf()),[]);
+  s.setChan('p:else');
+  assert.equal(targetsOf(st,{...ch,id:'p:else'},[]).length,1);
+  s.setChan(ch.id);
+  s.chanPick(dest);
+  assert.equal(s.picksOf()[0].uncertain,true);
+  s.confirmRecipient(0);
+  assert.equal(s.picksOf()[0].uncertain,false);
+  s.chanUnpick(0);
+  assert.deepEqual(targetsOf(st,ch,s.picksOf()),[]);
+  s.clearDraft();
+  assert.equal(targetsOf(st,ch,s.picksOf()).length,1);
+});
+
+test('重复点击当前导航页不会重复发出 ui.view', async () => {
+  const s = fresh(), got = [];
+  s.on(['ui.view'], () => got.push(s.state.ui.view));
+  assert.equal(s.setView('stage'), false);
+  s.flush();
+  assert.deepEqual(got, []);
+  assert.equal(s.setView('tasks'), true);
+  s.flush();
+  assert.equal(s.setView('tasks'), false);
+  s.flush();
+  assert.deepEqual(got, ['tasks']);
+});

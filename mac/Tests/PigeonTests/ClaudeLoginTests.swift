@@ -115,7 +115,45 @@ struct ClaudeLoginTests {
         #expect(ClaudeLoginCommand.result(23) == .timeout)
     }
 
-    @Test(.enabled(if: TestEnv.hasNode), arguments: [false, true])
+    @Test func nodeSearchUsesTrustedInstallations() throws {
+        let fm = FileManager.default
+        let root = TestEnv.temporaryDirectory.appendingPathComponent("pigeon-login-paths-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        defer { try? fm.removeItem(at: root) }
+
+        func node(in dir: URL) throws -> URL {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = dir.appendingPathComponent("node")
+            try Data("#!/bin/sh\nexit 99\n".utf8).write(to: file)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            return file
+        }
+
+        let outside = root.appendingPathComponent("outside/bin")
+        let outsideNode = try node(in: outside)
+        let local = try node(in: home.appendingPathComponent("bin"))
+        let nvm = try node(in: home.appendingPathComponent(".nvm/versions/node/v24.24.0/bin"))
+        let miseRoot = home.appendingPathComponent(".local/share/mise/installs/node")
+        let mise = try node(in: miseRoot.appendingPathComponent("24.24.0/bin"))
+        let alias = miseRoot.appendingPathComponent("latest/bin")
+        _ = try node(in: alias)
+        let redirected = miseRoot.appendingPathComponent("24.24.1")
+        try fm.createSymbolicLink(at: redirected, withDestinationURL: outside.deletingLastPathComponent())
+        let linked = miseRoot.appendingPathComponent("24.24.2/bin")
+        try fm.createDirectory(at: linked, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linked.appendingPathComponent("node"), withDestinationURL: outsideNode)
+
+        for selected in [nvm, mise] {
+            let search = [".", outside.path, alias.path, redirected.appendingPathComponent("bin").path,
+                          linked.path, selected.deletingLastPathComponent().path, local.deletingLastPathComponent().path]
+                .joined(separator: ":")
+            let launch = try #require(ClaudeLoginCommand.launchPaths(home: home, path: search))
+            #expect(launch.node.path == selected.path)
+            #expect(!launch.path.split(separator: ":").contains(Substring(outside.path)))
+        }
+    }
+
+    @Test(arguments: [false, true])
     nonisolated func nativeCommandUsesPrivateHelper(hang: Bool) async throws {
         let fm = FileManager.default
         let home = TestEnv.temporaryDirectory.appendingPathComponent("pigeon-auth-test-\(UUID().uuidString)")
@@ -125,6 +163,8 @@ struct ClaudeLoginTests {
         let settings = home.appendingPathComponent("Library/Application Support/Pigeon/settings.json")
         try fm.createDirectory(at: bin, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: home) }
+        let node = try #require(Detector.which("node"), "登录夹具需要可直接执行的 Node.js")
+        try fm.createSymbolicLink(at: bin.appendingPathComponent("node"), withDestinationURL: URL(fileURLWithPath: node))
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         try fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
         let raw = Data(#"{"agents":{"claude":{"added":{"places":["cli"]}}}}"#.utf8)
@@ -152,15 +192,14 @@ struct ClaudeLoginTests {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
         try #require(fm.isExecutableFile(atPath: cli.path))
         let result = await ClaudeLoginCommand.run(home: home, tmp: tmp, path: bin.path, timeout: hang ? 2 : 8)
+        try #require(result == (hang ? .timeout : .ok))
         let calls = try String(contentsOf: home.appendingPathComponent("calls"), encoding: .utf8)
         if hang {
-            #expect(result == .timeout)
             #expect(calls == "auth status --json\nauth login --claudeai\n")
             let id = try String(contentsOf: home.appendingPathComponent("pid"), encoding: .utf8)
             let pid = try #require(Int32(id.trimmingCharacters(in: .whitespacesAndNewlines)))
             #expect(pid > 1 && kill(-pid, 0) == -1 && errno == ESRCH)
         } else {
-            #expect(result == .ok)
             #expect(calls == "auth status --json\nauth login --claudeai\nauth status --json\n")
         }
         #expect(try Data(contentsOf: settings) == raw)

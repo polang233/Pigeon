@@ -278,6 +278,18 @@ test('远程新开对话：需要项目，经中继站 create_thread', async () 
     assert.match(q.argv[4], /create_thread/);
     assert.match(q.argv[4], /"projectId":"p-1"/);
     assert.match(q.argv[4], /"title":"新任务"/);
+    const band = bandOf(r.stdout);
+    const order = JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
+    assert.equal(order.args.project, 'p-1');
+    // 旧项目消失，只剩一个名字恰好等于旧编号的新项目。无明确目标与重发都不能转到它。
+    lofts.lofts[0].projects = [{id:'other',name:'p-1',path:'D:/Other'}];
+    fs.writeFileSync(path.join(e.pigeonHome, 'lofts.json'), JSON.stringify(lofts));
+    const before = e.calls().filter(c => c.argv[0] === 'queue').length;
+    for (const cmd of [['new', '--loft', 'DESKTOP-TEST01', 'hi'], ['resend', band]]) {
+      const blocked = await pigeon(cmd, e.env);
+      assert.equal(blocked.code, 64, blocked.stdout + blocked.stderr);
+    }
+    assert.equal(e.calls().filter(c => c.argv[0] === 'queue').length, before);
   } finally { await done(); }
 });
 

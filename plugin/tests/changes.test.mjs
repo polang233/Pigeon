@@ -296,6 +296,8 @@ test('run 完成、失败、被停止或超时时，CLI、元数据与 PigeonRun
   record();
   const bin = path.join(e.root, '测试工具');
   fs.writeFileSync(bin, '#!/usr/bin/env node\n'
+    + "if (process.argv[2] === 'login') { console.log('Logged in'); process.exit(0); }\n"
+    + "if (process.argv[2] !== 'exec' || !process.env.PIGEON_TASK_ID) process.exit(64);\n"
     + "require('node:fs').writeFileSync('a', process.env.TEST_RESULT);\n"
     + "if (['stopped', 'timeout'].includes(process.env.TEST_RESULT)) setTimeout(() => process.exit(1), 15000);\n"
     + "else process.exit(process.env.TEST_RESULT === 'failed' ? 1 : 0);\n", { mode: 0o700 });

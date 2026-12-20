@@ -3,8 +3,10 @@
 // 把执行过程实时报给 Pigeon 应用（PigeonRun 事件），最后只把精简结果交还给派活方。
 // 生图活给 Codex 开一个收件箱（lib/outputs.mjs），它只往那里放成品，跑完由 Pigeon 复制进项目。
 import { t } from './i18n.mjs';
+import { windows, inspectJob, spawnJob } from './windows.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { dshRuntime } from './dsh-runtime.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { whyOf, toKeyOf } from './meta.mjs';
@@ -16,13 +18,13 @@ import { findLegacyPathRefs, findLegacyDirRemaining, findLegacyPending, legacyNo
 import { tilde } from './catalog.mjs';
 import { openOutbox, finishOutputs, imageDirOf } from './outputs.mjs';
 import { beginChanges, finishChanges, discardChanges } from './changes.mjs';
-import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, saveOrder, readOrder, readRunMeta, writeRunMeta, isRunId, isPigeonProc, signalPigeon } from './proc.mjs';
+import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, cwdStamp, saveOrder, readOrder, readRunMeta, writeRunMeta, isRunId, isPigeonProc, signalPigeon } from './proc.mjs';
 import {
   HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome,
   pigeonDir, entryDir, runsDir, runningDir, outputsDir, codexAppRunning, withLockSync, LockBusy,
   TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir,
   readMovingMarker, localHostname, isSameHost, pidAlive, procStartTimeMs, OUTPUTS_DEFAULTS,
-  sender, delegationContext, childAgentEnv,
+  sender, delegationContext, childAgentEnv, receiverEnv,
 } from './common.mjs';
 
 const ASPECT = { square: '正方形（1:1）', landscape: '横版（3:2）', portrait: '竖版（2:3）' };
@@ -206,7 +208,7 @@ export function buildPrompt(kind, brief, s, outDir) {
         ? `用 imagegen 技能的 CLI 模式生成（用户已确认走 API），模型 ${s.imageModel}，质量 ${s.imageQuality}。`
         : '用内置的图片生成能力（image_gen）生成。';
     }
-    parts.push(`\n生图要求：${how}${req.join('；')}。最终成品（包括你用脚本处理过的）放到 ${outDir}，不要写进项目目录；处理过的不用再另放一份处理前的原图；文件名用简短的英文小写加连字符。`);
+    parts.push(`\n生图要求：${how}${req.join('；')}。使用 PNG、JPEG、WebP 或 GIF 格式，每张不超过 32 MiB。最终成品（包括你用脚本处理过的）放到 ${outDir}，不要写进项目目录；处理过的不用再另放一份处理前的原图；文件名用简短的英文小写加连字符。`);
   }
   parts.push('\n完成后用简短中文回复：做了什么；产出了哪些文件（写绝对路径）；还有哪些地方没把握。不要提交 git，不要改任务没提到的文件。');
   return parts.join('\n');
@@ -248,15 +250,21 @@ export function lastText(steps, lastMsg) {
   return parts.length ? parts.join(t('cli.run.last.sep')) : t('cli.run.last.none');
 }
 
-// Codex 登没登录：有 auth.json 或 OPENAI_API_KEY 就算；没有再问 codex login status（凭据放在钥匙串里的也认得）。
-// true 登录了，false 明确没登录，null 判断不了（这时不拦，让 Codex 自己报）
+// 用接活时可见的登录环境。文件和钥匙串都由 Codex 判断，避免读取凭据或把残留文件当成登录。
+// 和 Mac 的 CodexLogin.check 保持一致。探测失败返回 null，仍需照常放行，交给 Codex 自己报错。
 export function codexLoggedIn(bin) {
-  if (process.env.OPENAI_API_KEY || fs.existsSync(path.join(codexHome(), 'auth.json'))) return true;
+  const env = receiverEnv('codex');
+  if (env.OPENAI_API_KEY?.trim()) return true;
   if (!bin) return null;
-  const r = spawnSync(bin, ['login', 'status'], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
-  const out = `${r.stdout || ''}${r.stderr || ''}`;
-  if (/not logged in/i.test(out)) return false;
-  return r.status === 0 ? true : null;
+  const r = spawnSync(bin, ['login', 'status'], {
+    env, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (r.error || ![0, 1].includes(r.status)) return null;
+  // 输出可能带账号信息，只匹配状态行。诊断里提到未登录、包装脚本空跑成功都不算。
+  const lines = [r.stdout, r.stderr].flatMap(s => s.split(/\r?\n/)).map(s => s.trim().toLowerCase());
+  if (lines.includes('not logged in')) return false;
+  const ok = lines.some(s => s === 'logged in' || s.startsWith('logged in using ') || s.startsWith('api key configured - '));
+  return r.status === 0 && ok ? true : null;
 }
 
 // 预检通过才请求放行，等待确认不占并发位。重发也按这次的发件人和设置重新判断。
@@ -278,18 +286,24 @@ async function checkRun(request, count) {
 const startupError = e => 'codex 没起来：' + oneLine(e.code || e.message, 160);
 
 /* ---------- run ---------- */
-export async function run(args) {
+export async function run(args, { imageTrial = false } = {}) {
   const kind = KINDS.includes(args.kind) ? args.kind : 'general';
   const cwd = path.resolve(args.cwd || process.cwd());
   let brief = args._.join(' ');
   if (args['brief-file']) brief = fs.readFileSync(args['brief-file'], 'utf8');
   // pigeon resend：原文从上一件的派活原文里读（不经命令行，ps 里看不到）
-  if (typeof args['brief-order'] === 'string') brief = (readOrder(args['brief-order']) || {}).text || '';
+  const old = typeof args['brief-order'] === 'string' ? readOrder(args['brief-order']) : null;
+  if (typeof args['brief-order'] === 'string') brief = old?.text || '';
+  const binding = old?.cwdStamp ?? cwdStamp(cwd);
+  const sameFolder = () => !!binding && cwdStamp(cwd) === binding;
   if (!brief.trim()) { console.error('缺少任务说明：用 --brief-file <文件> 或在 -- 后面写。'); return 64; }
 
-  const { codex: s, outputs: outputsConf, appOnline, post, raw } = await loadSettings();
+  const { codex, outputs, appOnline, post, raw } = await loadSettings();
+  const s = imageTrial ? { ...codex, imageMode:'builtin', imageAspect:'square', imageTransparent:false, imageCopy:false } : codex;
+  const outputsConf = imageTrial ? { ...outputs, keepRaw:false } : outputs;
   // --task-id 只给 pigeon resend 在后台重发时用（先定好编号好告诉应用），不能和已有的重
   const given = typeof args['task-id'] === 'string' && isRunId(args['task-id']) && !readRunMeta(args['task-id']) ? args['task-id'] : '';
+  if (imageTrial && !given) { console.error(t('cli.trial.invalid')); return 64; }
   const taskId = given || 'pg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const titleOf = text => oneLine(args.title || text.split('\n')[0], 28);
   const retryOf = typeof args['retry-of'] === 'string' && isRunId(args['retry-of']) ? args['retry-of'] : '';
@@ -297,7 +311,7 @@ export async function run(args) {
   const timeoutMs = timeoutMin * 60000;
   const t0 = Date.now();
   const from = sender();
-  const origin = { from, ...delegationContext(from), ...(retryOf ? { retry_of: retryOf } : {}) };
+  const origin = { from, ...delegationContext(from), ...(retryOf ? { retry_of: retryOf } : {}), ...(imageTrial ? { imageCheck:true } : {}) };
 
   waitIfStorageMovingSync();
   ensureDataDir(pigeonDir());
@@ -318,8 +332,8 @@ export async function run(args) {
   if (preflight.bin) brief = preflight.text;
   const title = titleOf(brief);
   // 派活原文：pigeon resend 和应用里的“重发”从这里读（只有自己能读，跟着 runs 目录清）
-  const savedOrder = saveOrder(taskId, {
-    cmd: 'run', text: brief,
+  const savedOrder = !imageTrial && saveOrder(taskId, {
+    cmd: 'run', text: brief, cwdStamp:binding,
     args: {
       kind, cwd, title: typeof args.title === 'string' ? args.title : '', reason: typeof args.reason === 'string' ? args.reason : '',
       ...(args.temp ? { temp: true } : {}), ...(args.keep ? { keep: true } : {}),
@@ -334,7 +348,7 @@ export async function run(args) {
     title,
     kind,
     prompt: oneLine(brief, 160),
-    cwd,
+    cwd, cwdStamp:binding,
     model: model || '',
     temp: !keep,
     status: 'running',
@@ -415,6 +429,7 @@ export async function run(args) {
     if (slot === 'stopped' || stopSig) return early(5, t('cli.run.stoppedQueued'));
     if (!slot) return early(2, `Codex 排队超时：等了 ${Math.round(queueMs / 60000)} 分钟仍没有空位。`);
 
+    if (!sameFolder()) return early(1, t('cli.order.projectChanged'));
     // 拿到名额才开收件箱，不给排队中止的生图任务创建目录。
     if (kind === 'image') {
       outDir = openOutbox(taskId);
@@ -431,11 +446,12 @@ export async function run(args) {
     if (s.effort) cliArgs.push('-c', `model_reasoning_effort="${s.effort}"`);
     if (!keep) cliArgs.push('--ephemeral');
     if (outDir) cliArgs.push('--add-dir', outDir);
-    cliArgs.push(prompt);
+    cliArgs.push(windows ? '-' : prompt);
 
     // 放行并拿到名额才取基准。扫描期间也可能被停止，此时不能再启动 Codex。
     await beginChanges({ id: taskId, cwd });
     if (stopSig || readRunMeta(taskId)?.status === 'stopped') return early(5, t('cli.run.stoppedQueued'));
+    if (!sameFolder()) return early(1, t('cli.order.projectChanged'));
     if (kind === 'image') queueReport({ phase: 'activity', task_id: taskId, activity: 'image' });
 
     log = fs.createWriteStream(logFile, { mode: 0o600 });
@@ -443,8 +459,9 @@ export async function run(args) {
     // stdin 必须关掉，否则 codex exec 会一直等“更多输入”
     // PIGEON_TASK_ID 给 Codex 自己的 hook 认任务
     // detached：Codex 自成一个进程组（组号就是它的 pid），停的时候连它起的孙进程（vite 之类）一起停
-    child = spawn(bin, cliArgs, { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: childAgentEnv('codex', taskId) });
-    if (child.pid) saveMeta({ pgid: child.pid, spawnedAt: Date.now() });
+    child = spawnJob(bin, cliArgs, { cwd, stdio: [windows ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true, env: childAgentEnv('codex', taskId) });
+    if (windows) { child.stdin.on('error', () => {}); child.stdin.end(prompt); }
+    if (child.pid) saveMeta({ pgid: child.pid, spawnedAt: windows ? inspectJob(child.pid) : Date.now() });
     if (stopSig && child.pid) killGroup(child.pid).catch(() => {});
     const killer = setTimeout(() => { timedOut = true; if (child.pid) killGroup(child.pid, { graceMs: 5000 }).catch(() => {}); }, timeoutMs);
 
@@ -458,7 +475,7 @@ export async function run(args) {
         if (ev.type === 'thread.started') {
           threadId = ev.thread_id; saveMeta({ thread: threadId }); queueReport({ phase: 'thread', task_id: taskId, thread_id: threadId });
           // 一开始就打开：Codex 应用的列表不列 Pigeon 派的对话，只能靠链接打开；-g 不抢焦点
-          if (keep && openWhen === 'start') { try { spawn('open', ['-g', `codex://threads/${threadId}`], { stdio: 'ignore', detached: true }).unref(); } catch {} }
+          if (keep && !windows && openWhen === 'start') { try { spawn('open', ['-g', `codex://threads/${threadId}`], { stdio: 'ignore', detached: true }).unref(); } catch {} }
         }
         const it = ev.item || {};
         const st = stepOf(ev, cwd);
@@ -502,30 +519,38 @@ export async function run(args) {
   const none = { files: [], outputs: [], copied: [], raw: [], out_dir: outDir, errors: [] };
   let out = none;
   if (kind === 'image') {
-    try { out = finishOutputs({ outDir, threadId, cwd, codex: s, outputs: outputsConf }); }
+    try {
+      const canCopy = sameFolder();
+      out = finishOutputs({ outDir, threadId, cwd, codex: canCopy ? s : { ...s, imageCopy:false }, outputs: outputsConf });
+      if (!canCopy && s.imageCopy !== false) out.errors.push(t('cli.order.projectChanged'));
+    }
     catch (e) { out = { ...none, errors: [`整理产出失败：${e?.message || e}`] }; }
   }
-  const { files, outputs, copied, raw: originals, out_dir } = out;
-  const changes = await finishChanges({ id: taskId, cwd });
-  const result = { files, outputs, copied, raw: originals, out_dir, changes };
+  const { files, outputs: products, copied, raw: originals, out_dir } = out;
+  const changes = sameFolder() ? await finishChanges({ id: taskId, cwd }) : discardChanges(taskId);
+  const result = { files, outputs: products, copied, raw: originals, out_dir, changes,
+    ...(out.errors.length ? { copy_errors: out.errors } : {}) };
   // Codex 有时这一轮失败了还是退出码 0：看到 turn.failed / error 就算出错。被停下的不算失败
   const stopped = !timedOut && code !== 0 && (!!stopSig || readRunMeta(taskId)?.stopped_by === 'stop');
-  const ok = code === 0 && !timedOut && !failed && !stopped;
+  const completed = code === 0 && !timedOut && !failed && !stopped;
+  const noImages = completed && kind === 'image' && files.length === 0;
+  const ok = completed && !noImages;
   const status = ok ? 'done' : stopped ? 'stopped' : 'failed';
-  const noImages = ok && kind === 'image' && files.length === 0;
+  if (noImages) result.warning = 'no_images';
+  const imageWarning = ok && out.errors.length ? t('cli.outputs.incomplete') : '';
   // 超时、停下：说清楚做到哪了（最后几步命令、改了哪些文件，和它最后说的话）
   const summary = oneLine(timedOut ? t('cli.run.summary.timeout', { min: timeoutMin, last: lastText(steps, lastMsg) })
     : stopped ? t('cli.run.summary.stopped', { dur: fmtDur(Date.now() - t0), last: lastText(steps, lastMsg) })
-    : ok ? lastMsg : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
+    : noImages ? t('cli.outputs.noImages') : ok ? [imageWarning, lastMsg].filter(Boolean).join(' ')
+      : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
 
   saveMeta({ status, summary, ...result, thread: threadId || meta.thread, ended: Date.now(), last_steps: [...steps], ...(usage ? { usage } : {}), ...(model ? { model } : {}) });
   release();
   await queueReport({ phase: 'end', task_id: taskId, status, summary, ...result, thread_id: threadId, usage, model, last_steps: [...steps] });
-  if (ok && threadId && keep && openWhen === 'end') { try { execFileSync('open', [`codex://threads/${threadId}`]); } catch {} }
+  if (ok && threadId && keep && !windows && openWhen === 'end') { try { execFileSync('open', [`codex://threads/${threadId}`]); } catch {} }
 
   if (args.json) {
-    console.log(JSON.stringify({ id: taskId, status, summary, ...result, thread_id: threadId, usage, log_file: logFile, last_steps: [...steps],
-      ...(out.errors.length ? { copy_errors: out.errors } : {}), ...(noImages ? { warning: 'no_images' } : {}) }));
+    console.log(JSON.stringify({ id: taskId, status, summary, ...result, thread_id: threadId, usage, log_file: logFile, last_steps: [...steps] }));
   } else {
     const outcome = noImages ? 'Codex 结束了，但没有产出图片' : ok ? 'Codex 完成' : timedOut ? 'Codex 超时' : stopped ? t('cli.run.stopped') : 'Codex 出错';
     const lines = [
@@ -589,7 +614,7 @@ export async function stopRun(id, { waitMs = 10000 } = {}) {
 }
 
 // 生图结果给 Claude 看的几行：项目里的副本、Pigeon 留的那份、原图草稿
-const keepDaysText = d => (d < 0 ? '一直留着' : d === 0 ? `先留 ${OUTPUTS_DEFAULTS.keepDays} 天（还没都复制进项目）` : `留 ${d} 天`);
+const keepDaysText = d => (d < 0 ? '一直留着' : d === 0 ? `先留 ${OUTPUTS_DEFAULTS.keepDays} 天` : `留 ${d} 天`);
 function outputLines(out, s, oc, taskId) {
   const list = fs => fs.map(f => '  ' + f).join('\n');
   const lines = [];
@@ -650,7 +675,7 @@ export async function doctor() {
   const { post } = await loadSettings();
   const zstdOk = typeof zlib.zstdDecompressSync === 'function';
   const claude = claudeSetup();
-  const dsh = dshBin();
+  const dsh = dshBin(), dshError = dshRuntime(dsh).error;
   const agy = agyCliBin();
   const agyApp = agentapiBin();
   const agyLive = agyApp ? agyHub() : null;
@@ -664,6 +689,7 @@ export async function doctor() {
     t('cli.doctor.codexLogin', { v: { true: t('cli.doctor.loggedIn'), false: t('cli.doctor.loggedOut'), null: t('cli.doctor.unknown') }[String(codexLoggedIn(bin))] }),
     t('cli.doctor.codexApp', { v: codexAppRunning() ? t('cli.doctor.running') : t('cli.doctor.codexAppOff') }),
     t('cli.doctor.dsh', { v: dsh || t('cli.doctor.notDetected') }),
+    ...(dshError ? ['! ' + dshError] : []),
     t('cli.doctor.agy', { cli: agy || t('cli.doctor.notInstalled'), app: agyApp ? (agyLive ? t('cli.doctor.running') : t('cli.doctor.installedClosed')) : t('cli.doctor.notInstalled') }),
     t('cli.doctor.app', { v: app ? t('cli.doctor.running') : t('cli.doctor.appOff') }),
     t('cli.doctor.relay', { v: post.relayThread || t('cli.doctor.relayNone') }),

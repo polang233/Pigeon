@@ -1,6 +1,8 @@
+import { windows, roaming, findCommand } from './windows.mjs';
 // Pigeon 的公共小工具：路径、参数解析、和应用通信、读设置、找 codex 命令。
 // 所有路径都可以用环境变量改，测试靠这个把读写引到临时目录，不碰真实的 ~/.codex、~/.config/pigeon 和 ~/.pigeon。
-import { canonId } from './catalog.mjs';
+import { canonId, familyOf } from './catalog.mjs';
+import { createRequire } from 'node:module';
 import { isAcp } from './acp-agents.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,11 +10,19 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { normRelay } from './relays.mjs';
 import { t } from './i18n.mjs';
 
+// Foundation 可能把 /private/tmp 简写成 /tmp，Node 则会解析入口路径上的链接。
+export function isEntryScript(url) {
+  if (!process.argv[1]) return false;
+  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(url)); }
+  catch { return false; }
+}
+
 export const HOME = os.homedir();
-export const homeDir = () => process.env.HOME || HOME;
+export const homeDir = () => windows ? HOME : process.env.HOME || HOME;
 export const DATA_MARKER_FILE = '.pigeon-data';
 export const MOVED_MARKER_FILE = '.pigeon-moved';
 export const MOVING_MARKER_FILE = '.pigeon-moving.json';
@@ -561,10 +571,10 @@ export const outputsDir = () => path.join(pigeonDir(), 'outputs');
 export const runningDir = () => path.join(pigeonDir(), 'running');
 export const settingsFiles = () => process.env.PIGEON_SETTINGS_FILE
   ? [process.env.PIGEON_SETTINGS_FILE]
-  : [path.join(homeDir(), 'Library/Application Support/Pigeon/settings.json')];
+  : [windows ? path.join(roaming(), 'Pigeon/settings.json') : path.join(homeDir(), 'Library/Application Support/Pigeon/settings.json')];
 
 export const LOCAL = 'local';
-export const LOCAL_NAME = '这台 Mac';
+export const LOCAL_NAME = windows ? '这台 Windows 电脑' : '这台 Mac';
 
 /* ---------- 文字 ---------- */
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1474,25 +1484,32 @@ export function backupBad(file) {
 }
 
 /* ---------- Codex ---------- */
-export function codexBin() {
-  const cands = [
-    process.env.PIGEON_CODEX_BIN,
-    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
-    path.join(HOME, 'Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'),
-    '/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex',
-    path.join(HOME, 'Applications/Codex.app/Contents/Resources/codex-cli/bin/codex'),
-    '/opt/homebrew/bin/codex', '/usr/local/bin/codex', path.join(HOME, '.local/bin/codex'),
-  ].filter(Boolean);
-  for (const c of cands) { try { fs.accessSync(c, fs.constants.X_OK); return c; } catch {} }
-  for (const dir of (process.env.PATH || '').split(':')) {
-    const c = path.join(dir, 'codex');
-    try { fs.accessSync(c, fs.constants.X_OK); return c; } catch {}
+export function codexBin(env = process.env) {
+  if (windows) return findCommand('codex')?.command || null;
+  const dirs = s => (s || '').split(path.delimiter).filter(d => path.isAbsolute(d));
+  const apps = env.PIGEON_APPS_DIRS == null ? ['/Applications', path.join(HOME,'Applications')] : dirs(env.PIGEON_APPS_DIRS);
+  const bins = env.PIGEON_BIN_DIRS == null ?
+    ['/opt/homebrew/bin','/usr/local/bin',path.join(HOME,'.local/bin'),...dirs(env.PATH)] : dirs(env.PIGEON_BIN_DIRS);
+  const candidates = [env.PIGEON_CODEX_BIN];
+  for (const app of ['ChatGPT.app','Codex.app']) for (const dir of apps) {
+    const cli = path.join(dir, app, 'Contents/Resources/codex-cli');
+    candidates.push(path.join(cli,'bin/codex'), path.join(cli,'CodexCLI.app/Contents/MacOS/codex'));
+  }
+  candidates.push(...bins.map(dir => path.join(dir,'codex')));
+  for (const file of candidates) {
+    if (!file || !path.isAbsolute(file)) continue;
+    try {
+      if (!fs.statSync(file).isFile()) continue;
+      fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch {}
   }
   return null;
 }
 
 // Codex 桌面应用开着没有。本机的 Codex 在 ChatGPT.app 里，也可能是单独的 Codex.app。
 export function codexAppRunning() {
+  if (windows) return false;
   if (process.env.PIGEON_APP_RUNNING === '1') return true;
   if (process.env.PIGEON_APP_RUNNING === '0') return false;
   try {
@@ -1538,13 +1555,35 @@ export function disabledAgent(raw, agent, loft = LOCAL) {
   return (raw?.connect?.v >= 1 || Object.hasOwn(entry || {}, 'added')) && !entry?.added;
 }
 
+// connect 也依赖 common，等同步鉴权时再取它的单位置检查，避免初始化循环和整表登录探测。
+const require = createRequire(import.meta.url);
+export function claudeSenderAvailable(added, place, status) {
+  if (place !== 'plugin' && place !== 'desktop') return false;
+  if (!added) return true; // 旧手工入口，移除和未添加由 disabledAgent 判断
+  if (Array.isArray(added.places) && !added.places.includes(place)) return false;
+  if (!status) {
+    const family = familyOf('claude');
+    status = require('./connect.mjs').placeStatus(family, family.places.find(p => p.id === place));
+  }
+  if (status.disabled) return false;
+  // 用户亲自添加或修订过的位置可以手工使用。未修订的迁移项需要本位置的证据。
+  if (added.by !== 'migrated' || (Number.isFinite(added.changedAt) && added.changedAt > 0)) return true;
+  return place === 'plugin' ? status.installed === true : status.configured === true;
+}
+
 // 仅接收的位置不能沿用指挥或 MCP 的派活权限。Claude 未指定位置的旧指挥指向插件。
-function receiveOnly(raw, agent, place = '') {
+function receiveOnly(raw, agent, place = '', loft = LOCAL) {
   if (agent === 'minimax' || agent === 'opencode') return true;
   const places = raw?.agents?.[agent]?.added?.places;
   if (agent === 'claude') {
     const sender = place || 'plugin';
-    return !['plugin', 'desktop'].includes(sender) || (Array.isArray(places) && !places.includes(sender));
+    return !claudeSenderAvailable(loft === LOCAL ? raw?.agents?.claude?.added : null, sender);
+  }
+  if (agent === 'copilot') {
+    if (place && place !== 'config' && place !== 'cli-mcp') return true;
+    if (!Array.isArray(places)) return false;
+    const senders = places.filter(p => p === 'config' || p === 'cli-mcp');
+    return place ? !senders.includes(place) : !senders.length;
   }
   return isAcp(agent) && Array.isArray(places) && !places.includes('config');
 }
@@ -1563,7 +1602,7 @@ export function leadsFromSettings(raw) {
       const loft = loftRaw || LOCAL;
       const place = typeof x.place === 'string' ? x.place.trim() : '';
       const k = `${agent}@${loft}:${place}`;
-      if (!agent || agent === 'you' || receiveOnly(raw, agent, place) || seen.has(k) || disabledAgent(raw, agent, loft)) continue;
+      if (!agent || agent === 'you' || seen.has(k) || disabledAgent(raw, agent, loft) || receiveOnly(raw, agent, place, loft)) continue;
       seen.add(k);
       out.push(place ? { agent, loft, place } : { agent, loft });
     }
@@ -1574,10 +1613,10 @@ export function leadsFromSettings(raw) {
     if (lead.kind === 'you') return [];
     const agent = normalizeAgentName(lead.agent || '');
     const place = typeof lead.place === 'string' ? lead.place.trim() : '';
-    if (!agent || agent === 'you' || receiveOnly(raw, agent, place)) return [];
+    if (!agent || agent === 'you') return [];
     const loftRaw = typeof lead.loft === 'string' ? lead.loft.trim() : typeof lead.dev === 'string' ? lead.dev.trim() : '';
     const loft = loftRaw || LOCAL;
-    if (disabledAgent(raw, agent, loft)) return [];
+    if (disabledAgent(raw, agent, loft) || receiveOnly(raw, agent, place, loft)) return [];
     return [place ? { agent, loft, place } : { agent, loft }];
   }
   return [];
@@ -1589,6 +1628,7 @@ export function isLeadAgent(raw, agent, loft = LOCAL, { viaMcp = false, place = 
   const a = normalizeAgentName(agent);
   if (!a || a === 'you') return false;
   if (a === 'claude' && place && place !== (viaMcp ? 'desktop' : 'plugin')) return false;
+  if (a === 'copilot' && receiveOnly(raw, a, place)) return false;
   if (viaMcp && source !== 'config') return false;
   return leadsFromSettings(raw).some(l => {
     if (l.agent !== a || (l.loft && l.loft !== loft)) return false;
@@ -1605,7 +1645,8 @@ export function dispatchPermission(from, raw, { viaMcp = process.env.PIGEON_VIA_
   if (!viaMcp && (!a || a === 'you')) return 'direct';
   if (!a || a === 'unknown' || a === 'you') return 'ask';
   if (a === 'claude' && place && place !== (viaMcp ? 'desktop' : 'plugin')) return 'no';
-  if (receiveOnly(raw, a, place || (viaMcp ? 'desktop' : 'plugin')) || disabledAgent(raw, a)) return 'no';
+  const senderPlace = a === 'claude' && !place ? (viaMcp ? 'desktop' : 'plugin') : place;
+  if (receiveOnly(raw, a, senderPlace) || disabledAgent(raw, a)) return 'no';
   if (!viaMcp && a === 'claude' && !raw?.connect?.v && !raw?.lead && !Object.hasOwn(raw || {}, 'leads')) return 'direct';
   if (isLeadAgent(raw, a, LOCAL, { viaMcp, place, source })) return 'direct';
   const send = raw?.agents?.[a]?.mcp?.send;
@@ -1630,25 +1671,94 @@ export function sender(env = process.env) {
     : fixed || worker || (codex ? 'codex' : env.CLAUDE_CODE_SESSION_ID ? 'claude' : 'you');
   if (agent === 'you') return { loft: LOCAL, agent, session: '', title: '' };
   const native = agent === 'codex' ? codex : agent === 'claude' && !viaMcp ? env.CLAUDE_CODE_SESSION_ID : '';
-  const session = (fixed && env.PIGEON_FROM_SESSION) || native || '';
+  // 只有 Pigeon 启动的同类工作进程能从自己的上游恢复会话。调用参数不参与署名。
+  const upstream = worker === agent && workerTaskId(env);
+  const session = (fixed && env.PIGEON_FROM_SESSION) || native ||
+    (upstream && delegationParent(upstream, agent, LOCAL)?.target.session) || '';
   return { loft: LOCAL, agent, session, title: env.PIGEON_FROM_TITLE || '', cwd: env.PIGEON_FROM_CWD || process.cwd() };
 }
 
-// 新进程要能回指收到的任务，但不能沿用派活方的身份、工作目录或权限。
-export function childAgentEnv(agent, id, env = process.env) {
-  const next = { ...env };
-  for (const key of Object.keys(next)) {
-    if (key.startsWith('PIGEON_FROM_') || ['PIGEON_CHECK_CLIENT', 'PIGEON_VIA_MCP', 'PIGEON_SEND_ID', 'PIGEON_TASK_ID', 'PIGEON_BAND',
-      'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CLAUDE_CODE_SESSION_ID'].includes(key)) delete next[key];
+// 看护进程有时直接启动收件工具（如 mmx），不能等到 childAgentEnv 才隔离。
+// 按用途列举，避免把新增的会话、凭据、脚本加载选项或 PIGEON_* 权限默认交给下游。
+const sharedEnv = [
+  'HOME', 'PATH', 'SHELL', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP', 'TERM', 'TZ',
+  'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'NO_COLOR',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR',
+  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
+  'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PATHEXT', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE',
+  'GIT_CEILING_DIRECTORIES', 'GIT_TERMINAL_PROMPT',
+  'PIGEON_HOME', 'PIGEON_SETTINGS_FILE', 'PIGEON_PORT', 'PIGEON_SYSTEM_LANGS', 'PIGEON_NO_WAKE',
+  'PIGEON_APP_RUNNING', 'PIGEON_POLL_MS', 'PIGEON_BIN_DIRS', 'PIGEON_APPS_DIRS',
+  // 接活后仍可经 Pigeon 转派，查找工具时也要遵守原来的路径及显式禁用（空串）。
+  'PIGEON_CODEX_BIN', 'PIGEON_DSH_BIN', 'PIGEON_AGY_BIN', 'PIGEON_AGY_AGENTAPI',
+  'PIGEON_CLAUDE_BIN', 'PIGEON_MMX_BIN',
+];
+const receiverConfig = {
+  codex: ['CODEX_HOME'],
+  deepseek: ['DSH_HOME'],
+  antigravity: ['PIGEON_AGY_HOME', 'PIGEON_AGY_CLI_HOME'],
+  cursor: ['CURSOR_CONFIG_DIR'],
+  gemini: ['GEMINI_CLI_HOME', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION'],
+  copilot: ['COPILOT_HOME', 'GH_CONFIG_DIR'],
+  opencode: ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR'],
+};
+// 终端可以用本家环境变量登录。MCP 客户端注入的密钥和端点不能覆盖收件方自己的登录。
+const terminalLogin = {
+  codex: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'],
+  deepseek: ['DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL'],
+  minimax: ['MINIMAX_API_KEY', 'MINIMAX_BASE_URL'],
+  cursor: ['CURSOR_API_KEY'],
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS'],
+  copilot: ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'],
+  opencode: ['OPENCODE_API_KEY'],
+};
+
+export function receiverEnv(agent, env = process.env, platform = process.platform) {
+  // Windows 键名不分大小写，统一后只给 spawn 一份 Path。Unix 的两种代理拼写可同时存在。
+  const source = platform === 'win32'
+    ? Object.fromEntries(Object.entries(env).map(([k, v]) => [k.toUpperCase(), v])) : env;
+  const keys = [...sharedEnv];
+  if (Object.hasOwn(receiverConfig, agent)) keys.push(...receiverConfig[agent]);
+  if (source.PIGEON_VIA_MCP !== '1' && Object.hasOwn(terminalLogin, agent)) keys.push(...terminalLogin[agent]);
+  const next = {};
+  for (const k of keys) if (Object.hasOwn(source, k) && source[k] !== undefined) next[k] = source[k];
+  return Object.assign(next, pigeonPathOverrides(next, platform));
+}
+
+// MCP 发件命令和收件工具都可能切换项目目录。相对地址在切换前固定，避免读写另一份设置或任务记录。
+export function pigeonPathOverrides(env = process.env, platform = process.platform) {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const next = {};
+  const home = env.PIGEON_HOME?.trim();
+  if (home && home !== '~' && !home.startsWith('~/') && !paths.isAbsolute(home)) next.PIGEON_HOME = paths.resolve(home);
+  if (env.PIGEON_SETTINGS_FILE && !paths.isAbsolute(env.PIGEON_SETTINGS_FILE)) {
+    next.PIGEON_SETTINGS_FILE = paths.resolve(env.PIGEON_SETTINGS_FILE);
   }
+  return next;
+}
+
+export function watcherEnv(agent, env = process.env) {
+  // 已投递的队列只跟踪 Codex 的本地记录，不需要登录。Cursor 看护还要复查 Grok 安装。
+  const next = receiverEnv(agent, env);
+  if (!agent && env.CODEX_HOME !== undefined) next.CODEX_HOME = env.CODEX_HOME;
+  if (agent === 'cursor' && env.GROK_HOME !== undefined) next.GROK_HOME = env.GROK_HOME;
+  if (agent === 'deepseek' && env.PIGEON_MCP_SCRIPT !== undefined) next.PIGEON_MCP_SCRIPT = env.PIGEON_MCP_SCRIPT;
+  return next;
+}
+
+// 只有能继续转派的收件进程才写入本次身份和唯一上游编号。
+export function childAgentEnv(agent, id, env = process.env) {
+  const next = receiverEnv(agent, env);
   next.PIGEON_WORKER_AGENT = agent;
   next[isBand(id) ? 'PIGEON_BAND' : 'PIGEON_TASK_ID'] = id;
   return next;
 }
 
-// 只接到确切的上游任务。多个并行任务可以共用一个客户端，不能按最近使用时间猜。
-export function delegationContext(from, id = process.env.PIGEON_BAND || process.env.PIGEON_TASK_ID) {
-  if (!id || !from || from.agent === 'you' || from.agent === 'unknown') return {};
+const workerTaskId = env => env.PIGEON_BAND || env.PIGEON_TASK_ID;
+
+function delegationParent(id, agent, loft) {
   let parent, target;
   if (isBand(id)) {
     parent = readJson(journalFile(), null)?.notes?.find(n => n.band === id);
@@ -1657,8 +1767,17 @@ export function delegationContext(from, id = process.env.PIGEON_BAND || process.
     parent = readJson(path.join(runsDir(), id + '.meta.json'), null);
     if (parent?.id === id) target = { agent: 'codex', loft: LOCAL, session: parent.thread };
   }
-  if (!target || target.agent !== from.agent || target.loft !== from.loft) return {};
+  if (target && target.agent === agent && target.loft === loft) return { parent, target };
+}
+
+// 父编号只用于连任务链。没有两端会话可比对时，只认工作进程自己的上游。
+export function delegationContext(from, id = workerTaskId(process.env)) {
+  if (!id || !from?.agent || from.agent === 'you' || from.agent === 'unknown') return {};
+  const link = delegationParent(id, from.agent, from.loft);
+  if (!link) return {};
+  const { parent, target } = link;
   if (target.session && from.session && target.session !== from.session) return {};
-  if (!from.session && target.session) from.session = target.session;
+  if ((!target.session || !from.session) &&
+      (id !== workerTaskId(process.env) || normalizeAgentName(process.env.PIGEON_WORKER_AGENT) !== from.agent)) return {};
   return { parent_id: id, chain: parent.chain || id, count: (Number(parent.count) || 1) + 1 };
 }

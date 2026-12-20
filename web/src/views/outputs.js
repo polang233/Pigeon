@@ -6,7 +6,7 @@ import { html, raw } from '../html.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { patch } from '../dom.js';
-import { registerAll } from '../actions.js';
+import { registerAll, cool } from '../actions.js';
 import { by } from '../core/names.js';
 import { outputsView, canCopy, baseOf, copiedDir } from '../core/outputs.js';
 import { toast, after } from './toast.js';
@@ -15,8 +15,8 @@ let store, st;
 let box = null; // 正在看的大图：{ id, i, from（打开前焦点在哪，关了还回去） }
 const copying = new Set();
 
-const urlOf = (id, p) => (store.outputUrl ? store.outputUrl(id, p) : '') || '';
-const cwdOf = task => by(st, task.to)?.cwd || by(st, task.from)?.cwd || '';
+const urlOf = (id, p) => (store?.outputUrl ? store.outputUrl(id, p) : '') || '';
+const cwdOf = task => task.toCwd || by(st, task.to)?.cwd || by(st, task.from)?.cwd || '';
 // 一张缩略图：有地址就是图，没有（演示里没对上）画个占位
 const thumb = (id, p, i, more = 0) => {
   const u = urlOf(id, p), name = baseOf(p);
@@ -28,12 +28,16 @@ const thumb = (id, p, i, more = 0) => {
 export function outputsHTML(task) {
   const o = task?.out;
   if (!o) return '';
-  const v = outputsView(o), copy = canCopy(o);
-  if (!v.all.length) return '';
+  const v = outputsView(o), copy = !task.imageCheck && canCopy(o);
+  const warning = o.incomplete ? html`<p class="note" role="status">${t('outputs.incomplete')}</p>` : '';
+  if (!v.all.length) return warning;
+  if (store?.state.SETUP?.capabilities?.outputActions === false) {
+    return html`<div class="outs">${warning}<div class="ofiles">${v.all.map(file => html`<code>${file}</code>`)}</div></div>`;
+  }
   const where = o.copied?.length ? t('outputs.where.project', { dir: copiedDir(o.copied, cwdOf(task)) })
     : o.outputs?.length ? t('outputs.where.pigeon') : '';
   const busy = copying.has(task.id);
-  return html`<div class="outs" id="out-${task.id}">
+  return html`<div class="outs" id="out-${task.id}">${warning}
     ${v.thumbs.length ? html`<div class="othumbs">${v.thumbs.map((p, i) => thumb(task.id, p, i, i === v.thumbs.length - 1 ? v.more : 0))}</div>` : ''}
     ${v.other.length ? html`<div class="ofiles">${v.other.map(p => html`<button type="button" class="ofile" data-action="out-reveal" data-id="${task.id}" data-p="${p}" data-tip="${t('outputs.revealTip', { path: p })}">${icon('note')}<code>${baseOf(p)}</code></button>`)}</div>` : ''}
     <div class="obar"><span class="mut owhere">${t('outputs.count', { n: v.all.length })}${where ? html` · ${where}` : ''}</span><span class="sp"></span>
@@ -83,14 +87,16 @@ export function initOutputs(s) {
     'out-open': ({ d }) => openBox(d.id, d.i),
     'out-close': () => closeBox(),
     'out-step': ({ d }) => { if (box) { const n = outputsView(st.T.find(x => x.id === box.id)?.out).imgs.length || 1; box.i = (box.i + Number(d.v) + n) % n; drawBox(); } },
-    'out-reveal': ({ d }) => after(store.revealOutput?.(d.id, d.p), msg => { if (msg) toast(msg); }),
+    // 在访达中显示：连点会开好几个窗口，冷却一下
+    'out-reveal': cool(({ d }) => after(store.revealOutput?.(d.id, d.p), msg => { if (msg) toast(msg); }), 800, ({ d }) => `out-reveal:${d.id}:${d.p}`),
     'out-copy': ({ d }) => {
       if (copying.has(d.id) || !store.copyOutputs) return;
       const task = st.T.find(x => x.id === d.id), cwd = task ? cwdOf(task) : '';
+      if (!task || task.imageCheck || !canCopy(task.out)) return;
       copying.add(d.id); store.emit('OUTS');
       const done = () => { copying.delete(d.id); store.emit('OUTS'); };
       after(Promise.resolve(store.copyOutputs(d.id)).then(r => { done(); return r; }, e => { done(); throw e; }),
-        r => toast(t('outputs.copied', { n: (r?.copied || []).length, dir: copiedDir(r?.copied, cwd) })));
+        r => toast(r?.errors?.length ? t('outputs.incomplete') : t('outputs.copied', { n: (r?.copied || []).length, dir: copiedDir(r?.copied, cwd) })));
     },
   });
   // Esc 关大图，左右键换张；开着大图时这几个键不给别处

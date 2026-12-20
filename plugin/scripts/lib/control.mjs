@@ -4,7 +4,7 @@
 // 停下记成 stopped（已停止），和失败（failed / lost）分开；重发只在用户要求时用，不自动重发。
 import { spawn } from 'node:child_process';
 import { t } from './i18n.mjs';
-import { isRunId, isBandId, readOrder } from './proc.mjs';
+import { cwdStamp, isRunId, isBandId, readOrder } from './proc.mjs';
 import { stopRun, run } from './run.mjs';
 import { stopNote, sendCmd, newCmd, PIGEON_SCRIPT } from './post.mjs';
 
@@ -44,6 +44,11 @@ export async function resendCmd(args) {
   if (!order) {
     const error = t('cli.resend.noOrder', { id });
     if (json) console.log(JSON.stringify({ ok: false, band: '', code: 'no_order', error })); else console.error(error);
+    return 1;
+  }
+  if (order.cwdStamp !== undefined && (!order.cwdStamp || cwdStamp(order.args?.cwd) !== order.cwdStamp)) {
+    const error = t('cli.order.projectChanged');
+    if (json) console.log(JSON.stringify({ ok:false, band:'', code:'project_changed', error })); else console.error(error);
     return 1;
   }
   if (order.cmd === 'run') {

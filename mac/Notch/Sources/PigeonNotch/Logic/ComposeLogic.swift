@@ -16,6 +16,7 @@ struct ComposeState: Equatable {
     var session = ""
     /// 本机新开对话时选的工作目录；空串用默认
     var cwd = ""
+    var remoteProject: RemoteProjectPick?
     var draft = ""
     var picks: [TargetKey: ComposePick] = [:]
     /// 应用按分派规则建议的对象
@@ -66,30 +67,46 @@ enum ComposeLogic {
         return lookup(key, in: data).map { defaultPick($0.agent) }
     }
 
-    /// 第一次打开时选谁：指定的、数据里的默认、第一个能选的
+    /// 没有指定对象时优先本机。多台远程设备不能按清单顺序选一台。
     static func initialTarget(preferred: TargetKey?, in data: ComposeData) -> TargetKey? {
         if let p = preferred, isSelectable(p, in: data) { return p }
         if let d = data.defaultTarget, isSelectable(d, in: data) { return d }
-        for d in data.devices { for a in d.agents where a.enabled { return TargetKey(agent: a.agent, device: d.id) } }
-        return nil
+        let choices = data.devices.compactMap { d in
+            d.agents.first(where: { $0.enabled }).map { TargetKey(agent: $0.agent, device: d.id) }
+        }
+        return choices.first(where: { $0.device == "local" }) ?? (choices.count == 1 ? choices.first : nil)
     }
 
-    /// 打开派活：target、session 是应用指定的（比如“给它发消息”）。草稿和各对象选过的模型留着
+    /// 只在确定目的地时取一次单项目快照。刷新清单不能把草稿自动转到别处。
+    private static func soleProject(_ key: TargetKey?, in data: ComposeData) -> RemoteProjectPick? {
+        guard let key, let d = lookup(key, in: data)?.device, !d.isLocal,
+              let projects = d.remoteProjects, projects.count == 1,
+              let p = RemoteProject.options(projects).first else { return nil }
+        return RemoteProjectPick(device: d.id, project: p, automatic: true)
+    }
+
+    /// 快捷键重开保留草稿，网页指定对象时按请求区分新开和续聊。
     static func open(_ s: inout ComposeState, target: TargetKey?, session: String?, in data: ComposeData) {
+        guard !s.sending else { return }
         s.error = nil
         s.sentBand = nil
-        s.sending = false
-        if let t = target, isSelectable(t, in: data) {
+        let previous = s.target
+        if let t = target {
+            // 保留旧的本机空白面板行为，但不能把定向请求回退到其他设备。
+            if t.device == "local", previous?.device == "local", s.draft.isEmpty, session == nil,
+               !isSelectable(t, in: data) { return }
             s.target = t
             s.manualTarget = true
-        } else if s.target == nil || !isSelectable(s.target!, in: data) {
+            s.session = ""
+        } else if s.target == nil {
             s.target = initialTarget(preferred: nil, in: data)
             s.manualTarget = false
-        }
-        if let id = session, let t = s.target, let a = lookup(t, in: data)?.agent, a.sessions.contains(where: { $0.id == id }) {
-            s.session = id
-        } else if session != nil || !sessionValid(s, in: data) {
             s.session = ""
+        }
+        if let session { s.session = session }
+        // 手选项目跟随有正文的草稿，不作为下一单的默认项目。
+        if previous != s.target || s.draft.isEmpty {
+            s.remoteProject = soleProject(s.target, in: data)
         }
     }
 
@@ -102,7 +119,10 @@ enum ComposeLogic {
     /// 手动选了对象：不再按建议自动换；换了对象就不是发给原来那个对话了
     static func selectTarget(_ s: inout ComposeState, _ key: TargetKey, in data: ComposeData) {
         guard isSelectable(key, in: data) else { return }
-        if s.target != key { s.session = "" }
+        if s.target != key {
+            s.session = ""
+            s.remoteProject = soleProject(key, in: data)
+        }
         s.target = key
         s.manualTarget = true
         s.error = nil
@@ -127,6 +147,24 @@ enum ComposeLogic {
     static func selectSession(_ s: inout ComposeState, _ id: String, in data: ComposeData) {
         guard id.isEmpty || (s.target.flatMap { lookup($0, in: data) }?.agent.sessions.contains { $0.id == id } ?? false) else { return }
         s.session = id
+        s.error = nil
+    }
+
+    static func projectLabel(_ project: RemoteProject, among projects: [RemoteProject]) -> String {
+        let name = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = project.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = [name, path == name ? "" : path].filter { !$0.isEmpty }.joined(separator: " · ")
+        if title.isEmpty { return project.id }
+        let duplicate = projects.contains { $0.id != project.id && $0.name == project.name && $0.path == project.path }
+        return duplicate ? "\(title) · \(project.id)" : title
+    }
+
+    static func selectProject(_ s: inout ComposeState, _ pick: RemoteProjectPick, in data: ComposeData) {
+        guard s.session.isEmpty, let t = s.target, let d = lookup(t, in: data)?.device, !d.isLocal,
+              pick.matches(device: d.id, projects: d.remoteProjects ?? []) else { return }
+        s.remoteProject = pick
+        s.manualTarget = true
+        s.error = nil
     }
 
     static func selectCwd(_ s: inout ComposeState, _ path: String, in data: ComposeData) {
@@ -134,11 +172,14 @@ enum ComposeLogic {
         s.cwd = path
     }
 
-    /// 应用给了建议：记下来；没手动选过对象、也不是发给某个对话时，直接换过去
+    /// 跨设备建议只显示切换按钮，避免打字时把草稿自动改投另一台电脑。
     static func applySuggestion(_ s: inout ComposeState, _ key: TargetKey?, in data: ComposeData) {
         let k = key.flatMap { isSelectable($0, in: data) ? $0 : nil }
         s.suggestion = k
-        if let k, !s.manualTarget, s.session.isEmpty, s.target != k { s.target = k }
+        if let k, !s.manualTarget, s.session.isEmpty, s.target != k, s.target?.device == k.device {
+            s.target = k
+            s.remoteProject = soleProject(k, in: data)
+        }
     }
 
     /// 发不出去的原因；能发返回 nil
@@ -146,6 +187,14 @@ enum ComposeLogic {
         guard let t = s.target, let (d, a) = lookup(t, in: data) else { return tr("compose.pickTarget") }
         if !a.enabled { return a.disabledReason.isEmpty ? tr("compose.cantPick", ["name": a.agent.displayName]) : a.disabledReason }
         if !d.online { return tr("compose.offline", ["name": d.name]) }
+        guard sessionValid(s, in: data) else { return tr("compose.sessionGone") }
+        if !d.isLocal && s.session.isEmpty {
+            let projects = d.remoteProjects ?? []
+            guard s.remoteProject?.matches(device: d.id, projects: projects) == true else {
+                if RemoteProject.options(projects).isEmpty { return tr("compose.noRemoteProject") }
+                return s.remoteProject == nil ? tr("compose.pickProject") : tr("compose.projectChanged")
+            }
+        }
         if s.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return tr("compose.needText") }
         return nil
     }
@@ -171,7 +220,8 @@ enum ComposeLogic {
         guard blockReason(s, in: data) == nil, let t = s.target, let found = lookup(t, in: data), let p = pick(s, for: t, in: data) else { return nil }
         let cwd = (s.session.isEmpty && found.device.isLocal) ? s.cwd : ""
         return SendRequest(to: t, session: s.session, text: s.draft.trimmingCharacters(in: .whitespacesAndNewlines),
-                           model: p.model, effort: p.effort, cwd: cwd)
+                           model: p.model, effort: p.effort, cwd: cwd,
+                           remoteProject: s.session.isEmpty && !found.device.isLocal ? s.remoteProject : nil)
     }
 
     /// 发出的对象在别的电脑上

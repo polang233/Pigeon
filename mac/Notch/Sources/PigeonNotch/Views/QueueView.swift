@@ -65,6 +65,8 @@ struct QueueRow: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             if selected {
                 QueueDetail(vm: vm, item: item, focus: focus)
+                    .onAppear { if vm.cursor.selectedID == item.id { vm.displayedQueueID = item.id } }
+                    .onDisappear { if vm.displayedQueueID == item.id { vm.displayedQueueID = nil } }
                     .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
@@ -87,10 +89,10 @@ struct QueueRow: View {
                     AgentLogo(agent: item.to.agent, size: 16)
                 }
             }
-            Text(item.preview).foregroundStyle(Theme.mut).lineLimit(1).truncationMode(.tail)
+            Text(Secrets.masked(item.preview)).foregroundStyle(Theme.mut).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 4)
             TimelineView(.periodic(from: .now, by: 1)) { c in
-                if item.kind == .cross, let d = item.deadline {
+                if let d = item.deadline {
                     Text(TimeText.countdownShort(d, now: c.date)).foregroundStyle(Theme.red).monospacedDigit()
                 } else {
                     Text(TimeText.ago(item.created, now: c.date)).foregroundStyle(Theme.faint)
@@ -128,6 +130,11 @@ struct QueueDetail: View {
             switch item.kind {
             case .cross:
                 RouteLine(from: item.from, to: item.to, device: item.to.deviceName).padding(.top, 2)
+                if !item.project.isEmpty {
+                    Label(item.project, systemImage: "folder")
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+                        .lineLimit(1).truncationMode(.middle).help(item.project).padding(.top, 4)
+                }
                 fullText(mode)
                 if let note = Secrets.note(kinds: item.secrets, found: Secrets.find(in: item.text).count, mode: mode) {
                     Label(note, systemImage: "key.fill")
@@ -208,7 +215,10 @@ struct QueueDetail: View {
         case .release, .releaseMasked: .go
         case .releaseRaw: .plain
         }
-        return Button { vm.press(b, on: item) } label: {
+        return Button {
+            if let e = NSApp.currentEvent, e.type == .leftMouseUp, e.clickCount > 1 { return }
+            vm.press(b, on: item)
+        } label: {
             if b == .jump { Label(title, systemImage: "arrow.up.right") } else { Text(title) }
         }
         .buttonStyle(.hud(style))
@@ -234,9 +244,10 @@ private func relayLine(_ item: QueueItem) -> AttributedString {
 /// 读给 VoiceOver 听的句子，以及跨设备那件的说明行
 enum QueueA11y {
     static func rowLabel(_ item: QueueItem, now: Date) -> String {
-        let to = item.kind == .split ? L10n.list(item.parts.map(\.to.displayName)) : item.to.whoText
+        var to = item.kind == .split ? L10n.list(item.parts.map(\.to.displayName)) : item.to.whoText
+        if item.kind == .cross, !item.project.isEmpty { to += " · " + item.project }
         let when = item.kind == .cross ? item.deadline.map { TimeText.countdownShort($0, now: now) } : nil
-        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": item.from.displayName, "to": to, "preview": item.preview, "when": when ?? TimeText.ago(item.created, now: now)])
+        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": item.from.displayName, "to": to, "preview": Secrets.masked(item.preview), "when": when ?? TimeText.ago(item.created, now: now)])
         return s
     }
 

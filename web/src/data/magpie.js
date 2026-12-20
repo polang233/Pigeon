@@ -50,6 +50,14 @@ export function startMagpie(store) {
   const allowed = () => magpieEnabled(st.SRV) && st.magpieReady !== false;
   let gate, active, pending, demoSub, sig = '';
   let last = snapshot('wait');
+  // 顾问之外的只读配置示例复用这次查询。只保存在本机页面内存，断开或关闭时立即失效。
+  function modelSource(list, port) {
+    const next = Array.isArray(list) && Number.isInteger(port) && port > 0 && port <= 65535
+      ? { ids: list.map(m => m.id), port } : null;
+    if (JSON.stringify(next) === JSON.stringify(st.MP_GATEWAY)) return;
+    st.MP_GATEWAY = next;
+    store.emit('MP_GATEWAY');
+  }
 
   function subscriptions() {
     if (last.state === 'disabled') return {};
@@ -83,6 +91,7 @@ export function startMagpie(store) {
   function demo(enabled) {
     const sample = enabled ? createMock(Date.now(), { fresh }) : null;
     demoSub = sample?.SUB;
+    modelSource(sample && !fresh ? [{id:'example/assistant'}, {id:'example/coding'}] : null, 3425);
     const mp = sample?.MAGPIE || { on: false, groups: [] };
     st.MAGPIE = { ...mp, modelCount: mp.on ? 8 : 0 };
     store.emit('DEV');
@@ -106,6 +115,7 @@ export function startMagpie(store) {
     if (manual) { st.magpieChecking = false; store.emit('MP_CHECK'); }
     const local = Array.isArray(quotas?.data) ? localCards(quotas.data) : null;
     const list = Array.isArray(models?.data) ? models.data.filter(m => typeof m?.id === 'string' && m.id) : null;
+    modelSource(list, models?.localPort);
     store.setMagpieModels(list);
     last = snapshot(local ? 'live' : 'off', local || [], typeof hello?.version === 'string' ? hello.version : '');
     show(manual);
@@ -117,6 +127,7 @@ export function startMagpie(store) {
     gate = next;
     active?.abort(); active = null; st.magpieChecking = false;
     if (!live) { demo(next === 'enabled'); return; }
+    modelSource(null);
     last = snapshot(next === 'enabled' ? 'wait' : next);
     show(true);
     if (next === 'enabled') read();

@@ -14,7 +14,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const BIN = process.env.PIGEON_TEST_BIN || path.join(ROOT, 'mac', '.build', 'debug', 'Pigeon');
 const skip = fs.existsSync(BIN) ? false : '没有 mac/.build/debug/Pigeon，先 cd mac && swift build';
 // 每次起应用前向系统要一个空闲端口（固定的端口号会撞上本机开着的别的服务，比如演示页、假后端）
-const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); }); });
+const freePort = () => new Promise((resolve, reject) => { const srv = net.createServer(); srv.unref(); srv.on('error', reject); srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port === 47321 ? freePort() : port)); }); });
 
 const LOFTS = { version: 1, updated: 1, lofts: [
   { id: 'local', name: '这台 Mac', online: true, sessions: [], projects: [] },
@@ -24,8 +24,8 @@ const LOFTS = { version: 1, updated: 1, lofts: [
 async function start({ mode = 'reply', settings = {}, prepare } = {}) {
   const e = makeEnv({ mode });
   const port = await freePort();
-  const env = { ...e.env, HOME: e.root, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1', PIGEON_WEB_ROOT: e.root, PIGEON_PLUGIN_ROOT: path.join(ROOT, 'plugin') };
-  delete env.PIGEON_SETTINGS_FILE; delete env.CLAUDE_CODE_SESSION_ID; delete env.MAGPIE_PORT;
+  const env = { ...e.env, HOME: e.root, CFFIXED_USER_HOME:e.root, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1', PIGEON_WEB_ROOT: e.root, PIGEON_PLUGIN_ROOT: path.join(ROOT, 'plugin') };
+  delete env.PIGEON_SETTINGS_FILE; delete env.CLAUDE_CODE_SESSION_ID; env.MAGPIE_PORT = '1';
   prepare?.(env);
   const settingsFile = path.join(e.root, 'Library', 'Application Support', 'Pigeon', 'settings.json');
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
@@ -42,7 +42,7 @@ async function start({ mode = 'reply', settings = {}, prepare } = {}) {
     let json = null; try { json = JSON.parse(text); } catch {}
     return { status: r.status, json, text };
   };
-  await until(async () => { try { return (await fetch(base + '/api/settings')).ok; } catch { return false; } }, 15000, 100).catch(() => { child.kill(); throw new Error('应用没起来：' + err); });
+  await until(async () => { try { return child.exitCode === null && err.includes(base + '/') && (await fetch(base + '/api/settings')).ok; } catch { return false; } }, 15000, 100).catch(() => { child.kill(); throw new Error('应用没起来：' + err); });
   return { e, call, settingsFile, env,
     notes: async () => (await call('GET', '/api/notes')).json.notes,
     note: async band => (await call('GET', '/api/notes')).json.notes.find(n => n.band === band),

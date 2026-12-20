@@ -1,6 +1,6 @@
 // 应用后端（backend/live.js）：请求超时怎么定、读全部和 SSE 抢先后、重发和频道派活照应用回的结果说。
 // 没有浏览器：fetch、EventSource、document 换成假的，定时器换成不跑的，接口回什么由每个测试自己定
-import test, { after } from 'node:test';
+import test from './live-case.mjs';
 import assert from 'node:assert/strict';
 import { connectLive, waitOf } from '../src/backend/live.js';
 import { createStore } from '../src/store.js';
@@ -35,15 +35,12 @@ function fake(routes) {
 }
 const later = () => { let done; const p = new Promise(r => { done = r; }); return { p, done }; };
 const settle = () => new Promise(r => setTimeout(r, 60)); // 等 rebuildSoon（40 毫秒）
-const keep = { setInterval: globalThis.setInterval, fetch: globalThis.fetch };
 async function boot(routes, opts) {
   const f = fake(routes);
   const { data, backend } = await connectLive(routes['/api/lofts'], opts);
-  globalThis.setInterval = () => 0; // 每分钟读一次这类，测试里不跑
-  try { var s = createStore(data, {}, { backend }); } finally { globalThis.setInterval = keep.setInterval; }
+  const s = createStore(data, {}, { backend });
   return { s, st: s.state, ...f };
 }
-after(() => { globalThis.fetch = keep.fetch; delete globalThis.document; delete globalThis.EventSource; });
 
 test('请求等多久：派活和经中继站读远程不限，要跑命令的 70 秒，别的 10 秒', () => {
   assert.equal(waitOf('/api/send'), 0);
@@ -162,7 +159,8 @@ test('频道派活：一件一直没回，到点记成“不确定有没有发�
 test('频道派活：某一件出了错，记成没发出，结果还是一一对应，别的照发', async () => {
   const r = BASE(), { s, sent } = await boot(r);
   r['/api/send'] = { ok: true, band: 'b-ok', state: 'flying' };
-  const bad = { k: 'codex@local', agent: 'codex', dev: 'local', get session() { throw new Error('坏了'); } };
+  // 各目标通过整批地址检查后，仍可能在组装某一单的模型参数时出错。
+  const bad = { k: 'codex@local', agent: 'codex', dev: 'local', fresh:true, get order() { throw new Error('坏了'); } };
   const targets = [bad, { k: 'codex@win', agent: 'codex', dev: 'win', session: 'th-w' }];
   const { results } = await s.chanSend({ targets, text: '跑一下', chan: { paths: [] } });
   assert.deepEqual(results.map(x => x.result), ['failed', 'flying']);
@@ -181,11 +179,13 @@ test('频道派活：应用回了 200 但不是 JSON，不当成交出去了', a
 });
 
 test('频道派活：几个一起发，整批一个时限（不是每个各等一遍），结果还是一一对应', async () => {
-  const r = BASE(), { s, sent } = await boot(r, { sendWait: 80 });
+  const r = BASE();
+  r['/api/lofts'].lofts[1].projects = [{ id:'remote-project', path:'F:\\Code\\pigeon' }];
+  const { s, sent } = await boot(r, { sendWait: 80 });
   r['/api/send'] = body => (body.to.loft === 'win' ? new Promise(() => {}) : { ok: true, band: 'b-ok', state: 'flying' });
   const targets = [{ k: 'codex@win', agent: 'codex', dev: 'win', session: 'th-w' }, { k: 'codex@local', agent: 'codex', dev: 'local', session: 'th-1' }, { k: 'codex@win', agent: 'codex', dev: 'win', session: '', fresh: true }];
   const t0 = Date.now();
-  const p = s.chanSend({ targets, text: '跑一下', chan: { paths: [] } });
+  const p = s.chanSend({ targets, text: '跑一下', chan: { paths: [{dev:'win',path:'F:\\Code\\pigeon'}] } });
   await new Promise(r => setTimeout(r, 10));
   assert.equal(sent.filter(x => x.path === '/api/send').length, 3, '不等前一个回就发下一个');
   const { results } = await p;
@@ -461,3 +461,52 @@ test('连接检查：还差几步时先到接入页；重新检查读新的；�
   await new Promise(ok => setTimeout(ok, 900));
   assert.deepEqual(setupIds(st), ['codex', 'verify']);
 });
+
+test('回执中断或服务端未确认，保留目标并阻止自动重投，明确拒绝仍可改正后发送', async () => {
+  const r = BASE(), { s } = await boot(r);
+  const target = { k:'codex@local', agent:'codex', dev:'local', fresh:true };
+  for (const response of [() => { throw Error('断网'); }, [503, {error:'服务中断'}], [200, {}],
+    [200, { ok: false, uncertain: true, error: '回执超时' }], [200, { ok:true }]]) {
+    r['/api/send'] = response;
+    const {results} = await s.chanSend({targets:[target], text:'验收', chan:{paths:[]}});
+    assert.equal(results[0].result, 'unknown');
+  }
+  r['/api/send'] = [409, {ok:false, state:'refused', reason:'blocked'}];
+  assert.equal((await s.chanSend({targets:[target], text:'验收', chan:{paths:[]}})).results[0].result,'failed');
+});
+
+for (const [id, path, ok] of [['b-1', '/api/send', { ok: true, band: 'b-next', state: 'flying' }],
+                              ['pg-run001', '/api/runs/pg-run001/resend', { ok: true, id: 'pg-another' }]]) {
+  test(`任务卡 ${id}：双击、断网或返回不完整时不重复派单，需主动核对后重试`, async () => {
+    const routes = BASE();
+    routes['/api/notes'].notes[0].state = 'lost';
+    routes['/api/runs'] = { runs: [{ id: 'pg-run001', title: '检查', kind: 'code', status: 'failed', started: NOW - 5000, updated: NOW, retryable: true }] };
+    const req = later();
+    routes[path] = () => req.p;
+    const { s, st, sent } = await boot(routes);
+    const n = () => sent.filter(x => x.path === path).length;
+    const first = s.retryTask(id);
+    const double = s.retryTask(id);
+    req.done([503, { error: '连接中断' }]);
+    assert.equal((await first).result, 'unknown');
+    assert.equal(await double, null);
+    assert.equal(n(), 1);
+    assert.equal(st.ui.tasks.retries.get(id), 'unknown');
+    s.confirmRetry('b-other');
+    assert.equal((await s.retryTask(id)).result, 'unknown');
+    assert.equal(n(), 1);
+    for (const resp of [null, {}, [408, { error: '超时' }], () => { throw new Error('断线'); }]) {
+      s.confirmRetry(id);
+      routes[path] = resp;
+      assert.equal((await s.retryTask(id)).result, 'unknown');
+      assert.equal(st.ui.tasks.retries.get(id), 'unknown');
+    }
+    s.confirmRetry(id);
+    routes[path] = [400, { ok: false, error: '缺原文' }];
+    await assert.rejects(s.retryTask(id), /缺原文/);
+    assert.equal(st.ui.tasks.retries.has(id), false);
+    routes[path] = ok;
+    assert.equal((await s.retryTask(id)).result, 'flying');
+    assert.equal(n(), 7);
+  });
+}
