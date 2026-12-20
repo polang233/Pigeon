@@ -33,14 +33,14 @@ unset CDPATH
 
 root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 temp_parent=$root
-for component in .local 0.9.1 cloud; do
+for component in .local cloud macos; do
   temp_parent=$temp_parent/$component
   [[ ! -L $temp_parent ]] || die '临时目录的路径不能包含软链接。'
   if [[ ! -d $temp_parent ]]; then
     mkdir -- "$temp_parent" || [[ -d $temp_parent && ! -L $temp_parent ]]
   fi
 done
-[[ $(cd -P -- "$temp_parent" && pwd -P) == "$temp_parent" ]] || die '临时目录必须位于当前仓库的 .local/0.9.1/cloud/。'
+[[ $(cd -P -- "$temp_parent" && pwd -P) == "$temp_parent" ]] || die '临时目录必须位于当前仓库的 .local/cloud/macos/。'
 
 run_dir=
 step_pid=

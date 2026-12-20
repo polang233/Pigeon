@@ -471,3 +471,16 @@ test('删除最后一个收件人不会把未确认的草稿投给默认指挥�
   s.clearDraft();
   assert.equal(targetsOf(st,ch,s.picksOf()).length,1);
 });
+
+test('重复点击当前导航页不会重复发出 ui.view', async () => {
+  const s = fresh(), got = [];
+  s.on(['ui.view'], () => got.push(s.state.ui.view));
+  assert.equal(s.setView('stage'), false);
+  s.flush();
+  assert.deepEqual(got, []);
+  assert.equal(s.setView('tasks'), true);
+  s.flush();
+  assert.equal(s.setView('tasks'), false);
+  s.flush();
+  assert.deepEqual(got, ['tasks']);
+});

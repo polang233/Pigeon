@@ -29,11 +29,13 @@ struct ComposeView: View {
                 }
                 if let t = s.target, let found = ComposeLogic.lookup(t, in: data) {
                     let agent = found.agent
-                    if !agent.sessions.isEmpty {
+                    let missingSession = !ComposeLogic.sessionValid(s, in: data)
+                    if !agent.sessions.isEmpty || missingSession {
                         GridRow {
                             label(tr("compose.sendTo"))
                             Picker(tr("compose.sendTo"), selection: Binding(get: { vm.compose.session },
                                                             set: { ComposeLogic.selectSession(&vm.compose, $0, in: data) })) {
+                                if missingSession { Text(tr("compose.sessionGone")).tag(s.session).disabled(true) }
                                 Text(tr("compose.newSession")).tag("")
                                 // 标题太长的截一下：这个下拉的宽度跟着最长的那一项走，不截会把面板撑宽
                                 ForEach(agent.sessions) { r in
@@ -56,6 +58,12 @@ struct ComposeView: View {
                             }
                             .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(maxWidth: fieldWidth, alignment: .leading)
                             .accessibilityLabel(tr("compose.folder.aria"))
+                        }
+                    }
+                    if s.session.isEmpty, !found.device.isLocal {
+                        GridRow {
+                            label(tr("compose.project"))
+                            remoteProject(found.device, width: fieldWidth)
                         }
                     }
                     let pick = ComposeLogic.pick(s, for: t, in: data)
@@ -89,6 +97,7 @@ struct ComposeView: View {
                     }
                 }
             }
+            .disabled(s.sending)
             TextField(tr("compose.placeholder"), text: Binding(get: { vm.compose.draft }, set: { vm.draftChanged($0) }), axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...5)
@@ -101,8 +110,8 @@ struct ComposeView: View {
                 .disabled(s.sending)
                 .padding(.top, 10).padding(.bottom, 8)
                 .accessibilityLabel(tr("compose.text.aria"))
-            suggestion
-            if let e = s.error {
+            suggestion.disabled(s.sending)
+            if let e = s.error ?? (s.target.flatMap { ComposeLogic.lookup($0, in: data) } == nil ? tr("compose.pickTarget") : nil) {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(Theme.red)
                     .padding(.bottom, 6)
             } else if s.sentBand != nil {
@@ -121,8 +130,53 @@ struct ComposeView: View {
         .onChange(of: vm.machine.keyAllowed) { _, k in if k { fieldFocused = true } }
     }
 
+    @ViewBuilder private func remoteProject(_ device: ComposeDevice, width: CGFloat) -> some View {
+        let projects = device.remoteProjects ?? []
+        let options = RemoteProject.options(projects)
+        let choice = vm.compose.remoteProject
+        let selected = choice.flatMap { $0.matches(device: device.id, projects: projects) ? $0.project : nil }
+        let name = device.name
+        let title = selected.map { ComposeLogic.projectLabel($0, among: options) }
+            ?? (choice == nil ? tr("compose.pickProject") : tr("compose.projectChanged"))
+        let destination = HStack(spacing: 5) {
+            Text(name).truncationMode(.middle).frame(maxWidth: width * 0.35, alignment: .leading)
+            Text("›").foregroundStyle(Theme.mut)
+            Text(title).truncationMode(.middle)
+        }
+        .lineLimit(1).font(.system(size: 11.5))
+        .help("\(name) · \(title)")
+        .accessibilityElement(children: .combine)
+
+        if options.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(name) · " + tr("compose.noRemoteProject"))
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+                Button(tr("conn.setup.goChan")) { vm.openMain(.tasks) }.buttonStyle(.hud(.link))
+            }
+            .frame(maxWidth: width, alignment: .leading)
+        } else if options.count == 1 && selected != nil {
+            destination.frame(maxWidth: width, alignment: .leading)
+        } else {
+            Menu {
+                ForEach(options) { project in
+                    Button {
+                        let pick = RemoteProjectPick(device: device.id, project: project)
+                        ComposeLogic.selectProject(&vm.compose, pick, in: vm.model.compose)
+                    } label: {
+                        let text = ComposeLogic.projectLabel(project, among: options)
+                        if project == selected { Label(text, systemImage: "checkmark") } else { Text(text) }
+                    }
+                }
+            } label: { destination }
+            .controlSize(.small)
+            .frame(maxWidth: width, alignment: .leading)
+            .accessibilityLabel("\(name) · \(title)")
+        }
+    }
+
     private func label(_ t: String) -> some View {
         Text(t).font(.system(size: 11)).foregroundStyle(Color(hex: 0x7d7f88)).lineLimit(1)
+            .truncationMode(.middle).help(t)
             .frame(maxWidth: labelWidth, alignment: .trailing)
             .gridColumnAlignment(.trailing)
     }

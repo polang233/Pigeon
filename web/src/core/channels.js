@@ -1,8 +1,9 @@
 // 项目频道（设计见 docs/CHANNELS.md）。纯逻辑，不碰 DOM（测试见 test/channels.test.mjs）。
 // 0.3a 不存新数据：频道从对话的项目目录推出来。目录名相同的算同一个项目（本机的 ~/Code/pigeon 和 Windows 上的
 // F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。手动拉进来的成员按频道记在 extra 里。
+import { pathKey, pinRecipient, canResumeOpenCode, openCodeInChannel, sameSession } from './destination.js';
 import { taskRows, seqOf } from './timeline.js';
-import { AG, LIVE, isAcp } from './labels.js';
+import { AG, LIVE, isAcp, catText } from './labels.js';
 import { by, leadSession, leadSessionFor, leadsOf, isLead, keyOf, isYou, canTake, customModelsOf } from './names.js';
 import { t, tk, lazy, LANGS, table } from '../i18n.js';
 
@@ -49,6 +50,7 @@ export function workerOf(st, t) {
 }
 // 一件任务在哪个目录：干活那一方的目录；它没有目录（比如经 pigeon run 新开、对话列表里没有的占位对话），就用另一头的
 function taskPlace(st, t, worker) {
+  if (t.imageCheck) return { cwd: '' };
   // 子任务可以在单独的工作目录里执行，接力仍归原任务的频道。保留实际目录供详情使用。
   if (t.parent_id) {
     const visited = new Set([t.id]);
@@ -102,7 +104,7 @@ export function channelsOf(st, extra = {}) {
     if (s === L || c.leads.includes(s.id) || c.members.includes(s.id)) return;
     c.members.push(s.id);
   };
-  const addPath = (c, s) => { const p = cwdOf(st, s); if (p && !c.paths.some(x => x.dev === s.dev && x.path === p)) c.paths.push({ dev: s.dev, path: p }); };
+  const addPath = (c, s) => { const p = cwdOf(st, s); if (p && !c.paths.some(x => x.dev === s.dev && pathKey(x.path) === pathKey(p))) c.paths.push({ dev: s.dev, path: p }); };
   for (const s of st.S) {
     if (s.parent || s.relay || !s.cwd) continue;
     const c = get(projectKey(s.cwd), s.cwd);
@@ -114,7 +116,7 @@ export function channelsOf(st, extra = {}) {
     const w = workerOf(st, t), place = taskPlace(st, t, w);
     const location = t.channel || place.cwd;
     const c = get(projectKey(location), location);
-    if (place.cwd) addPath(c, place);
+    if (place.cwd && (!t.channel || projectKey(place.cwd) === c.key)) addPath(c, place);
     c.tasks.push(t.id);
     const seq = seqOf(st, t, i);
     c.last = Math.max(c.last, seq);
@@ -122,6 +124,8 @@ export function channelsOf(st, extra = {}) {
     if (!isReply(t)) {
       const f = by(st, t.from);
       if (f) {
+        // 旧任务中的发件会话可能只记了编号。它仍然可以被明确选中，但不会自动跨项目续聊。
+        if (st.mode === 'live' && !cwdOf(st, f)) join(c, f);
         const fid = f.id === 'you' ? 'you' : topOf(st, f).id;
         if (seq > c.bossAt) { c.boss = fid; c.bossAt = seq; }
         // 多个指挥时：记下这个频道里最近派过活的那个指挥
@@ -135,6 +139,9 @@ export function channelsOf(st, extra = {}) {
     if (t.state === 'asking') c.waiting++;
     if (LIVE.includes(t.state)) c.live++;
   });
+  if (st.SETUP?.capabilities?.projectChannels) {
+    for (const path of st.ui?.chan?.folders || []) addPath(get(projectKey(path), path), { dev: st.home, cwd: path });
+  }
   for (const [id, ids] of Object.entries(extra)) {
     const c = map.get(id);
     if (c) ids.forEach(sid => join(c, by(st, sid)));
@@ -150,6 +157,7 @@ export function channelsOf(st, extra = {}) {
   const out = [...map.values()].filter(c => c.key || c.tasks.length || canStartClaude);
   out.forEach(c => {
     if (!isYou(st) && c.recentLead) c.lead = c.recentLead;
+    c.paths.sort((a, b) => (b.dev === st.home) - (a.dev === st.home) || a.dev.localeCompare(b.dev) || a.path.localeCompare(b.path));
     c.boss ||= c.lead;
     delete c.bossAt; delete c.recentLeadAt;
     const seenRun = new Set([...c.members, ...(c.lead && c.lead !== 'you' ? [c.lead] : []), ...c.leads]);
@@ -295,7 +303,11 @@ export const replyCount = msgs => msgs.filter(m => m.kind === 'reply').length;
 
 const connOf = (st, s) => s && st.CONN?.[s.dev]?.find(c => c.a === s.agent);
 // 旧演示中的远程 Cursor 对话经 Codex 中继，不是本机的 ACP 单轮任务。
-export const singleTurn = (st, s) => !!s && (s.noResume || s.agent === 'claude' || (isAcp(s.agent) && s.dev === st.home) || s.agent === 'minimax' || !!connOf(st, s)?.singleTurn);
+export function singleTurn(st, s) {
+  if (!s) return false;
+  if (s.agent === 'opencode') return !canResumeOpenCode(st, s.session && s.acpResume === true ? sameSession(st, s) : s);
+  return !!s.noResume || s.agent === 'claude' || (isAcp(s.agent) && s.dev === st.home) || s.agent === 'minimax' || !!connOf(st, s)?.singleTurn;
+}
 const newLabel = a => t(a === 'claude' ? 'agents.claude.once' : isAcp(a) ? 'agents.acp.once' : 'common.newSession');
 const asNew = m => ({ ...m, session: '', sub: newLabel(m.agent), fresh: true });
 
@@ -329,24 +341,46 @@ export function channelParams(st, target) {
   return { ...(choice?.model ? { model: choice.model } : {}), ...(choice?.effort ? { effort: choice.effort } : {}) };
 }
 
+// 全局指挥可能正好在另一个项目里，不能把它的会话当作本项目的默认工作目录。
+function belongs(st, ch, s) {
+  if (st.mode !== 'live' || !ch?.id || !s) return true;
+  if (st.ui?.chan?.extra?.[ch.id]?.includes(s.id)) return true;
+  const path = cwdOf(st, s);
+  return !path ? !ch.key : (ch.paths || []).some(p => p.dev === s.dev && pathKey(p.path) === pathKey(path));
+}
+
 // @ 的候选：先是频道里的对话（发给它），再是能接活、还不在频道里的 agent（新开一个对话）。q 是 @ 后面打的字
 export function mentionsOf(st, ch, q = '') {
   const out = [], seen = new Set();
-  const ok = s => s && !s.relay && canTake(connOf(st, s)) && !singleTurn(st, s);
   for (const id of [ch.lead, ...(ch.leads || []), ...ch.members]) {
     if (!id || id === 'you' || seen.has(id)) continue;
     seen.add(id);
     const s = by(st, id);
-    if (!ok(s)) continue;
-    out.push({ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: isLead(st, s.agent, s.dev), fresh: false });
+    if (!s || s.relay || !canTake(connOf(st, s))) continue;
+    const resume = s.agent === 'opencode';
+    if (resume) {
+      if (!openCodeInChannel(st, ch, s)) continue;
+    } else {
+      if (singleTurn(st, s)) continue;
+      // 历史只能补出缺失的目录。已知的当前位置不属于这个项目时，不能从旧任务串过去。
+      if (!belongs(st, ch, s) && (cwdOf(st, s) || !(ch.tasks || []).some(id => {
+        const task = st.T.find(x => x.id === id);
+        return task?.from === s.id || task?.to === s.id;
+      }))) continue;
+    }
+    const sub = resume ? [catText('chan.opencode.resume', '续聊'), s.title, s.wireSession || s.id, s.cwd].join(' · ') : s.title;
+    out.push({ k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub, lead: isLead(st, s.agent, s.dev), fresh: false,
+      ...(resume ? { acpResume:true, cwd:s.cwd } : {}) });
   }
   for (const d of Object.keys(st.DEV)) for (const c of st.CONN[d] || []) {
     if (!canTake(c) || !st.DEV[d] || (c.a === 'claude' && d !== st.home)) continue;
-    out.push({ k: `${c.a}@${d}`, session: '', agent: c.a, dev: d, label: AG[c.a].name, sub: newLabel(c.a), lead: false, fresh: true });
+    const sub = st.mode === 'live' && c.a === 'opencode' ? t('common.newSession') : newLabel(c.a);
+    out.push({ k: `${c.a}@${d}`, session: '', agent: c.a, dev: d, label: AG[c.a].name, sub, lead: false, fresh: true });
   }
   const w = q.trim().toLowerCase();
-  if (!w) return out;
-  return out.filter(m => [m.label, m.sub, AG[m.agent].name, st.DEV[m.dev]?.name || ''].some(x => String(x).toLowerCase().includes(w)));
+  const candidates = out.map(m => pinRecipient(st, ch, m));
+  if (!w) return candidates;
+  return candidates.filter(m => [m.label, m.sub, AG[m.agent].name, st.DEV[m.dev]?.name || ''].some(x => String(x).toLowerCase().includes(w)));
 }
 
 // 输入框里光标前面是不是正在打一个 @：返回 { at: @ 的位置, q: 后面打的字 }，不是返回 null
@@ -360,12 +394,16 @@ export function mentionAt(text, caret) {
 }
 
 // 发出去交给谁：选了 @ 的就是那几个；一个都没选就交给指挥（多个指挥时交给本频道最近派过活的，没有就第一个；没有 agent 指挥时返回空，要 @ 一个）
-export const recipientId = m => JSON.stringify([m.k, m.session || '']);
+// 同一设备上的新对话可以分别发到不同目录。已有对话以它的真实端点去重。
+export const recipientId = m => JSON.stringify([m.k, m.endpoint || m.session || '', m.fresh ? m.destinationId || '' : '']);
 export function targetsOf(st, ch, picks) {
   if (picks.length) {
-    const renew = m => singleTurn(st, m) && (!m.fresh || m.session);
+    const renew = m => !m.endpoint && !m.acpResume && !(st.mode === 'live' && m.agent === 'opencode' && m.session)
+      && singleTurn(st, m) && (!m.fresh || m.session);
     return picks.some(renew) ? picks.map(m => renew(m) ? asNew(m) : m) : picks;
   }
+  const locked = st.ui?.chan?.draftTargets?.[ch.id];
+  if (locked) return locked;
   if (st.ui?.chan?.requirePick?.[ch.id] || st.ui?.chan?.unchecked?.[ch.id]?.size) return [];
   const s = ch.lead && ch.lead !== 'you' ? by(st, ch.lead) : null;
   // 只接了 MCP 的指挥能派活，但不能默认把频道消息交给它。
@@ -373,10 +411,12 @@ export function targetsOf(st, ch, picks) {
   if ((lead?.agent === 'claude' || isAcp(lead?.agent)) && (lead.dev !== st.home || !canTake(connOf(st, lead)))) return [];
   if (s) {
     const target = { k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false };
-    return [singleTurn(st, s) ? asNew(target) : target];
+    const ambiguous = (ch.paths || []).filter(p => p.dev === s.dev).length > 1;
+    const fresh = s.agent === 'opencode' || singleTurn(st, s) || !belongs(st, ch, s) || ambiguous;
+    return [pinRecipient(st, ch, fresh ? asNew(target) : target)];
   }
   const la = ch.leadAgent;
-  if (la && !isYou(st) && AG[la.agent]) return [{ k: `${la.agent}@${la.dev}`, session: '', agent: la.agent, dev: la.dev, label: AG[la.agent].name, sub: newLabel(la.agent), lead: true, fresh: true }];
+  if (la && !isYou(st) && AG[la.agent]) return [pinRecipient(st, ch, { k: `${la.agent}@${la.dev}`, session: '', agent: la.agent, dev: la.dev, label: AG[la.agent].name, sub: newLabel(la.agent), lead: true, fresh: true })];
   return [];
 }
 

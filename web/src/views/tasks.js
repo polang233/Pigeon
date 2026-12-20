@@ -14,6 +14,7 @@ import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
 import { mdToHtml, looksMd, mdPreview } from '../core/md.js';
+import { changeOverlap } from './channel-details.js';
 import { outputsHTML } from './outputs.js';
 
 let store, st, ui, shown = '';
@@ -156,19 +157,7 @@ function changesHTML(task, section) {
   const recorded = c && c.state !== 'unavailable';
   const files = recorded ? c.files.filter(f => f && typeof f.path === 'string' && f.path && typeof f.kind === 'string' && Object.hasOwn(changeKind, f.kind)) : [];
   const partial = recorded && (c.state === 'partial' || files.length !== c.files.length);
-  // 对方可能仍在运行，或已不在最近任务里。只有双方都有记录才指出具体重叠文件。
-  const ids = new Set(Array.isArray(c?.concurrent) ? c.concurrent.filter(id => typeof id === 'string' && id !== task.id) : []);
-  const overlaps = new Map();
-  for (const other of st.T) {
-    if (other.id === task.id || !other.changes) continue;
-    if (Array.isArray(other.changes.concurrent) && other.changes.concurrent.includes(task.id)) ids.add(other.id);
-    if (!ids.has(other.id) || other.changes.state === 'unavailable') continue;
-    for (const f of other.changes.files) {
-      if (!f?.path) continue;
-      if (!overlaps.has(f.path)) overlaps.set(f.path, []);
-      overlaps.get(f.path).push(other.id);
-    }
-  }
+  const { ids, overlaps, notice } = changeOverlap(task, st.T);
   const sep = t('common.listSeparator');
   const summary = !recorded ? t('tasks.changes.unavailable') : files.length ? t('tasks.changes.count', { n: files.length })
     : partial || c.truncated ? '' : t('tasks.changes.none');
@@ -176,13 +165,13 @@ function changesHTML(task, section) {
   const list = () => html`<div class="task-changes">
     ${summary ? html`<span class="mut">${summary}</span>` : ''}
     ${warning ? html`<p>${warning}</p>` : ''}
-    ${ids.size && !(section && files.length) ? html`<p>${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}
+    ${ids.size && !(section && files.length) ? html`<p>${notice}</p>` : ''}
     ${files.length ? html`<ul>${files.map(f => html`<li><span>${changeKind[f.kind]}</span><div><code>${f.path}</code>
       ${f.preexisting ? html`<small>${t('tasks.changes.preexisting')}</small>` : ''}
       ${overlaps.has(f.path) ? html`<small>${t('tasks.changes.overlap', { ids: overlaps.get(f.path).join(sep) })}</small>` : ''}</div></li>`)}</ul>` : ''}
   </div>`;
   if (section && files.length) return html`${section('files',t('tasks.changes.title'),[summary,warning].filter(Boolean).join(' · '),list)}
-    ${ids.size ? html`<p class="note">${t('tasks.changes.concurrent', { ids: [...ids].join(sep) })}</p>` : ''}`;
+    ${ids.size ? html`<p class="note">${notice}</p>` : ''}`;
   return html`<h4>${t('tasks.changes.title')}</h4>${list()}`;
 }
 // 频道、任务抽屉共用。验收不改变“已回信”状态，也不触发派活或握手。
@@ -242,7 +231,7 @@ function drawerHTML(task) {
     ${lastStepsHTML(task)}
     ${(o => (o ? html`<h4>${t('outputs.title')}</h4>${o}` : ''))(outputsHTML(task))}
     ${whyHTML(task)}${ctxHTML(task)}
-    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${retryBtn(task)}${b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
+    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${retryBtn(task)}${st.SETUP?.capabilities?.agentWindow === false || b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
 }
 

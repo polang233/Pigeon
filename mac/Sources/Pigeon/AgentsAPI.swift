@@ -8,6 +8,18 @@ import PigeonNotch
 extension Hub {
     static let agentsTimeout: TimeInterval = 60
 
+    /// 冷启动时系统可能在加载 Node 和插件模块期间终止子进程。仅查询列表可重试一次，
+    /// 两次共享原超时预算；已有业务回执、用户写入和真正投递都不重放。
+    static func runAgentCommand(listing: Bool, timeout: TimeInterval,
+                                run: (TimeInterval) -> Runner.Result) -> Runner.Result {
+        guard listing, timeout > 0 else { return run(timeout) }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let first = run(timeout * 2 / 3)
+        guard (first.timedOut || first.status == SIGTERM), lastJSONObject(first.stdout) == nil else { return first }
+        let remaining = timeout - Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000
+        return remaining > 0 ? run(remaining) : first
+    }
+
     /// 跑插件命令并回传 JSON。退出码 0 → 200，64（用法不对）→ 400，别的非 0 → 409。
     func performPigeonJSON(_ args: [String], timeout: TimeInterval = Hub.agentsTimeout, broadcastAfter: Bool = false,
                            completion: @escaping @Sendable (Int, Data) -> Void) {
@@ -30,7 +42,9 @@ extension Hub {
         let full = [script] + (checkedAgent ? Array(args.dropFirst()) : args) + ["--json"]
         let q = queue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: timeout)
+            let r = Self.runAgentCommand(listing: listing, timeout: timeout) { budget in
+                Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: budget)
+            }
             let out = Self.lastJSONObject(r.stdout)
             let status: Int
             let body: Data

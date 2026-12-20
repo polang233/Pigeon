@@ -88,10 +88,10 @@ function localApi(origin) {
   };
 }
 
-async function withHub(baseEnv, run) {
+async function withHub(baseEnv, run, { magpiePort = 1 } = {}) {
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
-  const env = { ...baseEnv, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1', PIGEON_NO_WAKE: '1', MAGPIE_PORT:'1' };
+  const env = { ...baseEnv, PIGEON_PORT: String(port), PIGEON_HEADLESS: '1', PIGEON_NO_WAKE: '1', MAGPIE_PORT:String(magpiePort) };
   return withProcess(binary, [], env, async child => {
     // 等自己的进程确认监听成功，端口被抢占时不能向别的服务写数据。
     child.stdout.resume();
@@ -177,7 +177,7 @@ test('全新安装：Codex 指挥经 MCP 验证 Cursor ACP，人工验收后重�
     PIGEON_SYSTEM_LANGS: 'zh-Hans',
     PIGEON_BIN_DIRS: bin, PIGEON_APPS_DIRS: path.join(home, 'Applications'),
     PIGEON_APPLICATIONS_DIR: path.join(home, 'Applications'),
-    PIGEON_CONFIRM_BIN: '/usr/bin/false', PIGEON_CODEX_BIN: '/usr/bin/false', PIGEON_APP_RUNNING: '0',
+    PIGEON_CONFIRM_BIN: '/usr/bin/false', PIGEON_CODEX_BIN: path.join(bin,'not-installed'), PIGEON_APP_RUNNING: '0',
     ...(!app && { PIGEON_PLUGIN_ROOT: path.join(root, 'plugin'), PIGEON_WEB_ROOT: path.join(root, 'web') }),
   };
   const config = path.join(home, '.codex/config.toml');
@@ -432,5 +432,236 @@ test('常驻频道：预览不写盘、过期拒绝、Claude 提示命中与撤�
     assert.equal(hook('请生图'),'');
     await api('/api/settings','PATCH',{dispatch:{rules:[{...original,id:'pigeon-image'}]}});
     await api(entry,'POST',preview,{status:409});
+  });
+});
+
+test('助手试画：同源票据、模拟插件调用、真实收件箱解码、重启与重复派单保护', { skip }, async t => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-image-')));
+  t.after(() => fs.rmSync(home,{recursive:true,force:true}));
+  const bin = path.join(home,'bin'), codex = path.join(bin,'codex');
+  fs.mkdirSync(bin);
+  fs.symlinkSync(process.execPath,path.join(bin,'node'));
+  // 验证 CLI 子进程与宿主读的是同一个文件。图片内容为两像素固定夹具，不触及真实模型。
+  fs.writeFileSync(codex,String.raw`#!/usr/bin/env node
+const fs=require('node:fs'), path=require('node:path'), a=process.argv.slice(2);
+if (a[0]==='login') { console.log('Logged in using ChatGPT');process.exit(0); }
+if (a[0]!=='exec' || !a.includes('--ephemeral') || !a.includes('--add-dir')) process.exit(2);
+fs.appendFileSync(path.join(process.env.HOME,'calls'),'1');
+const folder=a[a.indexOf('--add-dir')+1];
+fs.writeFileSync(path.join(folder,'proof.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGOoaOph+M8AAAmPAobDVN1JAAAAAElFTkSuQmCC','base64'));
+console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'fixture'}}));
+console.log(JSON.stringify({type:'turn.completed'}));`,{mode:0o700});
+  const env = { HOME:home,CFFIXED_USER_HOME:home,TMPDIR:home,PATH:bin+':/usr/bin:/bin',PIGEON_CODEX_BIN:codex,
+    PIGEON_BIN_DIRS:bin,PIGEON_APPS_DIRS:bin,PIGEON_APPLICATIONS_DIR:bin,PIGEON_SYSTEM_LANGS:'zh-Hans',
+    ...(app?{}:{PIGEON_PLUGIN_ROOT:path.join(root,'plugin'),PIGEON_WEB_ROOT:path.join(root,'web')}) };
+  const route='/api/assistant/image-trial', prepare={action:'prepare'};
+  let id;
+  await withHub(env,async (api,vars)=>{
+    await api(route,'POST',prepare,{status:403,fromPage:false});
+    await api(route,'POST',{...prepare,path:'/outside'},{status:400});
+    await api(route,'POST',{action:'inspect',id:'../private'},{status:400});
+    await api('/api/version/check','POST',{},{status:403,fromPage:false});
+    await api('/api/version/check','POST',{url:'https://example.invalid/'},{status:400});
+    await api('/api/settings','PATCH',{
+      connect:{v:1},leads:[{agent:'claude',loft:'local',place:'plugin'}],
+      agents:{claude:{added:{places:['plugin']}},codex:{added:{places:['config']}}},
+      dispatch:{seeded:2,rules:[{id:'pigeon-image',when:'生图',kw:'信鸽',to:'codex@local',mode:'must',on:true,ask:false}]}});
+    const unclaimed=await api(route,'POST',prepare);
+    const cancel={action:'cancel',id:unclaimed.id};
+    await api(route,'POST',cancel);
+    await api(route,'POST',cancel,{status:409});
+    assert.throws(()=>execFileSync(process.execPath,[path.join(resources,'plugin/scripts/pigeon.mjs'),'image-check',unclaimed.id,'--json'],
+      {cwd:home,env:{...vars,CLAUDE_CODE_SESSION_ID:'fixture-session'},stdio:['ignore','pipe','pipe'],timeout:15000}),
+      error=>error.status===64);
+    ({id}=await api(route,'POST',prepare));
+    assert.match(id,/^pg-pic[a-f0-9]{16}$/);
+    const invoke=()=>execFileSync(process.execPath,[path.join(resources,'plugin/scripts/pigeon.mjs'),'image-check',id,'--json'],
+      {cwd:home,env:{...vars,CLAUDE_CODE_SESSION_ID:'fixture-session'},encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000});
+    assert.equal(fs.existsSync(path.join(home,'calls')),false);
+    const result=JSON.parse(invoke());
+    assert.equal(result.status,'done');assert.equal(result.id,id);
+    assert.equal(result.files.length,1); assert.deepEqual(result.copied,[]);
+    assert.throws(invoke,err=>err.status===64);
+    await api(route,'POST',{action:'cancel',id},{status:409});
+    assert.equal(read(path.join(home,'calls')),'1');
+    const meta=(await api('/api/runs')).runs.find(r=>r.id===id);
+    assert.equal(meta.imageCheck,true);
+    assert.equal(meta.from.agent,'claude');assert.equal(meta.temp,true);
+    assert.equal(fs.existsSync(meta.cwd),false);
+  });
+  await withHub(env,async api=>{
+    const proof=await api(route,'POST',{action:'inspect',id});
+    assert.equal(proof.state,'ready',JSON.stringify(proof).slice(0,140));
+    assert.equal(proof.images.length,1);
+    const [img]=proof.images;
+    assert.deepEqual([img.name,img.width,img.height],['proof.png',2,1]);
+    assert.match(img.thumbnail,/^data:image\/jpeg;base64,/);
+    assert.equal(JSON.stringify(proof).includes(home),false);
+    const run=(await api('/api/runs')).runs.find(r=>r.id===id);
+    fs.writeFileSync(run.outputs[0],'not a picture');
+    assert.equal((await api(route,'POST',{action:'inspect',id})).state,'invalid');
+  });
+});
+
+test('助手使用独立的模拟网关，查询许可、顾问授权和单次文本请求互相分开', {skip}, async t => {
+  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pigeon-gateway-')));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const model='fixture/text-1', events=[];
+  const port=await freePort();
+  const server=http.createServer(async (req,res)=>{
+    const chunks=[];for await(const c of req) chunks.push(c);
+    events.push({path:req.url,body:Buffer.concat(chunks).toString(),auth:req.headers.authorization});
+    const message={role:'assistant',content:JSON.stringify({intent:'connect',text:'请先查看接入页。'})};
+    res.writeHead(200,{'Content-Type':'application/json'});
+    res.end(JSON.stringify(req.url==='/v1/models'?{data:[{id:model}]}:{model,object:'chat.completion',choices:[{index:0,finish_reason:'stop',message}]}));
+  });
+  server.listen(port,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const bin=path.join(home,'bin');fs.mkdirSync(bin);fs.symlinkSync(process.execPath,path.join(bin,'node'));
+  const env={HOME:home,CFFIXED_USER_HOME:home,TMPDIR:home,PATH:bin+':/usr/bin:/bin',
+    PIGEON_BIN_DIRS:bin,PIGEON_APPS_DIRS:bin,PIGEON_APPLICATIONS_DIR:bin,PIGEON_SYSTEM_LANGS:'zh-Hans',
+    ...(app?{}:{PIGEON_PLUGIN_ROOT:path.join(root,'plugin'),PIGEON_WEB_ROOT:path.join(root,'web')})};
+  await withHub(env,async api=>{
+    const route='/api/assistant/advice',request={agent:'magpie',model,message:'如何接入？',lang:'zh-Hans',facts:['node-ready'],gatewayPort:port};
+    const patch=data=>api('/api/settings','PATCH',data);
+    await patch({integrations:{magpie:{enabled:true}},advisor:{enabled:true,magpie:false}});
+    await api(route,'POST',request,{status:403});
+    await patch({advisor:{enabled:true,magpie:true}});
+    await api(route,'POST',{...request,gatewayPort:1},{status:503});
+    assert.equal(events.length,0);
+    const result=await api(route,'POST',request);
+    assert.deepEqual([result.text,result.intent,result.agent],['请先查看接入页。','connect','magpie']);
+    assert.deepEqual(events.map(x=>x.path),['/v1/models','/v1/chat/completions']);
+    const payload=JSON.parse(events[1].body);
+    assert.equal(payload.model,model);
+    assert.equal(payload.messages.length,1);
+    assert.equal(payload.tools,undefined);
+    assert.ok(events.every(x=>!x.auth && !x.body.includes(home)));
+    await patch({integrations:{magpie:{enabled:false}}});
+    await api(route,'POST',request,{status:403});
+    assert.equal(events.length,2);
+  },{magpiePort:port});
+});
+
+test('频道 OpenCode 续聊只收根任务号，跨重启不重开，不暴露会话原号，撤权后拒收', {skip}, async t=>{
+  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pigeon-session-')));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const bin=path.join(home,'bin'), cwd=path.join(home,'demo project'), id='private-opencode-handle';
+  fs.mkdirSync(bin);fs.mkdirSync(cwd);fs.symlinkSync(process.execPath,path.join(bin,'node'));
+  fs.writeFileSync(path.join(bin,'opencode'),String.raw`#!/usr/bin/env node
+const fs=require('node:fs'),path=require('node:path');
+const sessionId='private-opencode-handle';
+const send=m=>console.log(JSON.stringify({jsonrpc:'2.0',...m}));
+const update=text=>send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});
+let resumed=false;
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {method,id,params}=JSON.parse(line);
+  fs.appendFileSync(path.join(process.env.HOME,'seen.txt'),method+'\n');
+  if (method==='initialize') return send({id,result:{protocolVersion:1,agentCapabilities:{loadSession:true}}});
+  if (method==='session/new') return send({id,result:{sessionId}});
+  if (method==='session/load') {
+    if (params.cwd!==process.cwd() || params.sessionId!==sessionId) process.exit(2);
+    resumed=true; update('old-message'); return send({id,result:{}});
+  }
+  if (method==='session/prompt') { update(resumed?'second':'first'); send({id,result:{stopReason:'end_turn'}}); }
+});`,{mode:0o700});
+  const env={HOME:home,CFFIXED_USER_HOME:home,TMPDIR:home,PATH:bin+':/usr/bin:/bin',PIGEON_BIN_DIRS:bin,
+    PIGEON_APPS_DIRS:bin,PIGEON_APPLICATIONS_DIR:bin,PIGEON_SYSTEM_LANGS:'zh-Hans',
+    ...(app?{}:{PIGEON_PLUGIN_ROOT:path.join(root,'plugin'),PIGEON_WEB_ROOT:path.join(root,'web')})};
+  const send=async (api,session='')=>{
+    const made=await api('/api/send','POST',{to:{agent:'opencode',loft:'local',session}, text:'fixture',...(session?{}:{cwd})});
+    assert.equal(made.ok,true,made.error);
+    for(let i=0;i<80;i++){
+      const notes=await api('/api/notes');
+      assert.equal(JSON.stringify(notes).includes(id),false);
+      const row=notes.notes.find(n=>n.band===made.band);
+      if (row && ['home','lost','refused','stopped'].includes(row.state)){
+        assert.equal(row.state,'home',row.error);
+        assert.equal(row.to.cwd,cwd);
+        assert.equal(row.to.acpResume,true);
+        assert.equal(row.to.session,session||row.band);
+        const full=await api('/api/notes/'+row.band);
+        assert.equal(full.answer,session?'second':'first');
+        return row.band;
+      }
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.fail('未等到本轮隔离回执');
+  };
+  let band;
+  await withHub(env,async api=>{
+    await api('/api/agents/add','POST',{agent:'opencode',places:['acp']});
+    await api('/api/settings','PATCH',{agents:{opencode:{resume:true,resumeSince:Date.now()}}});
+    await api('/api/send','POST',{to:{agent:'opencode',loft:'local',session:id},text:'no'},{status:400});
+    band=await send(api);
+  });
+  await withHub(env,async api=>{
+    await send(api,band);
+    await api('/api/settings','PATCH',{agents:{opencode:{resume:false}}});
+    await api('/api/send','POST',{to:{agent:'opencode',loft:'local',session:band},text:'no'},{status:400});
+  });
+  const calls=read(path.join(home,'seen.txt')).trim().split('\n');
+  assert.equal(calls.filter(m=>m==='session/new').length,1);
+  assert.equal(calls.filter(m=>m==='session/load').length,1);
+  assert.equal(calls.filter(m=>m==='session/prompt').length,2);
+});
+
+test('安装包冷启动：列表中断后恢复一次，空目录不冒充登录，Copilot CLI 停用不影响 VS Code', { skip }, async t => {
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'pigeon-startup-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  for(const sub of ['bin','.codex','.claude','.copilot','Library/Application Support/Code/User'])
+    fs.mkdirSync(path.join(home,sub),{recursive:true});
+  const bin=path.join(home,'bin'), attempts=path.join(home,'attempts');
+  // 只让首次查询列表的测试子进程自我终止。后续都使用随包脚本和当前 Node。
+  fs.writeFileSync(path.join(bin,'node'),`#!/bin/sh
+if [ "$2" = agents ] && [ "$3" = list ]; then
+  if [ ! -e "$HOME/attempts" ]; then
+    echo first > "$HOME/attempts"
+    kill -TERM $$
+    exit 15
+  fi
+  echo next >> "$HOME/attempts"
+fi
+exec "${process.execPath}" "$@"
+`, {mode:0o700});
+  const cli=path.join(home,'.copilot/mcp-config.json');
+  const vs=path.join(home,'Library/Application Support/Code/User/mcp.json');
+  const prefs=path.join(home,'.copilot/settings.json');
+  const other={command:'other-test',args:['example']};
+  fs.writeFileSync(vs,JSON.stringify({servers:{other}}));
+  const env={HOME:home,CFFIXED_USER_HOME:home,TMPDIR:home,PATH:bin+':/usr/bin:/bin',PIGEON_BIN_DIRS:bin,
+    PIGEON_APPS_DIRS:bin,PIGEON_APPLICATIONS_DIR:bin,PIGEON_CODEX_BIN:path.join(bin,'not-present'),
+    PIGEON_CONFIRM_BIN:'/usr/bin/false',PIGEON_APP_RUNNING:'0',PIGEON_SYSTEM_LANGS:'zh-Hans',
+    ...(!app&&{PIGEON_PLUGIN_ROOT:path.join(root,'plugin'),PIGEON_WEB_ROOT:path.join(root,'web')})};
+  const request=places=>({agent:'copilot',places});
+  const getStatus=async api=>(await api('/api/agents')).agents.find(x=>x.id==='copilot').status;
+  await withHub(env,async api=>{
+    const list=await api('/api/agents');
+    assert.deepEqual(read(attempts).trim().split('\n'),['first','next']);
+    for(const name of ['claude','codex']) assert.equal(list.agents.find(x=>x.id===name).detected,false);
+    for(const places of [['cli-mcp'],['config']]){
+      const body=request(places);
+      const plan=await api('/api/agents/plan','POST',body);
+      assert.match(plan.preview,/^[a-f0-9]{64}$/);
+      assert.equal((await api('/api/agents/add','POST',{...body,preview:plan.preview})).ok,true);
+    }
+    assert.equal((await getStatus(api))['cli-mcp'].configured,true);
+    assert.deepEqual(JSON.parse(read(vs)).servers.other,other);
+    fs.writeFileSync(prefs,JSON.stringify({disabledMcpServers:['pigeon']}));
+    const status=await getStatus(api);
+    assert.equal(status['cli-mcp'].configured,false);
+    assert.equal(status['cli-mcp'].disabled,true);
+    assert.equal(status.config.configured,true);
+    await api('/api/agents/test','POST',request(['cli-mcp']),{status:409});
+    await api('/api/assistant/advice','POST',{}, {fromPage:false,status:403});
+  });
+  await withHub(env,async api=>{
+    const status=await getStatus(api);
+    assert.equal(status.config.configured,true);
+    assert.equal(status['cli-mcp'].disabled,true);
+    await api('/api/agents/remove','POST',request(['config','cli-mcp']));
+    assert.equal(fs.existsSync(cli),false);
+    assert.deepEqual(JSON.parse(read(vs)),{servers:{other}});
+    assert.deepEqual(JSON.parse(read(prefs)),{disabledMcpServers:['pigeon']});
   });
 });

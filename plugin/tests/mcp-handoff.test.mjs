@@ -259,3 +259,49 @@ test('交接：构思、出图、代码、复核按需取一份，不能把文�
   assert.equal(await guide('codex','不应透传'),await guide('codex'));
   assert.equal(calls.length,0);
 });
+
+test('交接：new/send 等待超时、暂停或读取异常都不能退回受理成功', async t => {
+  await fixture(t);
+  const band = 'b-0123456789';
+  const json = data => ({ code: 0, stdout: JSON.stringify({ ok: true, band, ...data }) });
+  const sent = json({ state: 'flying' }), waiting = json({ state: 'delivered', body: '派出原文' });
+  const broken = { code: 1, stdout: '{"body":"派出原文"', stderr: '' };
+  for (const name of ['pigeon_new', 'pigeon_send']) {
+    for (const [replies, outcome] of [
+      [[broken], 'unconfirmed'],
+      [[{ ...broken, timedOut: true }], 'timeout'],
+      [[json({ state: 'queued', paused: true })], 'waiting'],
+      [[sent, { code: 2 }, waiting], 'timeout'],
+      [[sent, { code: 1, timedOut: true }, waiting], 'timeout'],
+      [[sent, { code: 2 }, broken], 'timeout'],
+      [[sent, { code: 0 }, broken], 'read_error'],
+      [[sent, { code: 0 }, json({ state: 'home', answer: '  ' })], 'unconfirmed'],
+      [[sent, { code: 2 }, json({ state: 'home', answer: '刚到' })], 'answered'],
+    ]) {
+      const calls = [];
+      const handle = createMcpHandler({ client: 'codex', probe: true, cliRunner: async args => {
+        calls.push(args[0]);
+        return replies[calls.length - 1];
+      } });
+      const args = { title: '检查', to: '检查', message: '派出原文', wait: true };
+      const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+      const receipt = JSON.parse(result.content[0].text);
+      assert.deepEqual(calls, [name.slice(7), 'wait', 'read'].slice(0, replies.length));
+      assert.equal(receipt.outcome, outcome);
+      assert.equal(!!result.isError, !['waiting', 'answered'].includes(outcome));
+      assert.equal(receipt.ok, outcome === 'answered');
+      assert.doesNotMatch(result.content[0].text, /派出原文/);
+      if (replies.length > 1) assert.equal(receipt.band, band);
+      if (receipt.ok) assert.equal(receipt.answer, '刚到');
+      else assert.match(receipt.next, /勿.*重发/);
+    }
+  }
+});
+
+test('MCP 新任务的相对目录只解析一次，发件归档与 CLI 收到同一绝对目录',async t=>{
+  const {tool,calls}=await fixture(t);
+  await tool('pigeon_new',{agent:'codex',title:'相对目录',message:'检查目录',cwd:'  pkg  '});
+  const call=calls.find(x=>x.args[0]==='new');
+  assert.equal(call.opts.cwd,path.resolve('pkg'));
+  assert.ok(call.args.includes('--cwd='+call.opts.cwd));
+});

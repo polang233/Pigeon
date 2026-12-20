@@ -5,10 +5,13 @@
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
 import { mapLive, mergeNote, mergeRun, runOut, runStatus, lastSteps, taskResult, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
+import { openProject } from './project.js';
 import { briefTitle } from '../core/md.js';
 import { settingsWriter } from './settings.js';
 import { magpieEnabled } from '../core/quota.js';
-import { by, tById, isPaused, validLead, validLeads, canLead, canTake, leadsOf, leadKeys, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
+import { secretsIn } from '../core/secrets.js';
+import { isCut, cutNote, by, tById, isPaused, validLead, validLeads, canLead, canTake, leadsOf, leadKeys, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
+import { destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
 import { LOOSE, channelsOf, mentionsOf, channelParams, channelName } from '../core/channels.js';
 import { APP, isAcp } from '../core/labels.js';
 import { promptText, promptTexts, targets, takes } from '../core/route.js';
@@ -112,14 +115,36 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
     const g0 = gen.detect;
     setTimeout(() => get('/api/detect').then(v => { if (gen.detect === g0 && v && typeof v === 'object') { raw.detect = v; gen.detect++; hook.soon(); } }, () => {}), 3000);
   }
+  // 新装机器上加载接入插件可能很慢。首屏只短暂等待，迟到的结果不能覆盖更晚一次检测。
+  function readCatalog() {
+    const seq = ++gen.agents;
+    if (!raw.agents) raw.agentLoad = 'loading';
+    return get('/api/agents').catch(() => null).then(v => {
+      if (seq !== gen.agents) return null;
+      const ok = Array.isArray(v?.agents);
+      if (ok) raw.agents = v;
+      raw.agentLoad = ok ? 'ready' : 'failed';
+      return ok;
+    });
+  }
+  hook.catalog = readCatalog;
+  async function initialCatalog() {
+    const pending = readCatalog();
+    let timer;
+    const late = Symbol();
+    const result = await Promise.race([pending, new Promise(resolve => { timer = setTimeout(() => resolve(late), 1200); })]);
+    clearTimeout(timer);
+    if (result === late) pending.then(ok => { if (ok !== null) hook.soon(); });
+  }
   // 全部读一遍：一开始、SSE 断了又连上时、手动刷新时。读不到的那项留着上次的；任务记录读不到再读一次。
   // 后发的先回来时，先发的那次整个不要；读的这段时间里推来过新的那几样，留着推来的
   async function loadAll() {
     const my = ++loadSeq, g0 = { ...gen };
+    const optional = (name, url) => lofts0?.capabilities?.[name] === false ? {} : { [name]: get(url) };
     const want = {
       lofts: get('/api/lofts'), detect: get('/api/detect'), settings: get('/api/settings'), notes: get('/api/notes').catch(() => new Promise(r => setTimeout(r, 1500)).then(() => get('/api/notes'))), queue: get('/api/queue'),
-      usage: get('/api/usage'), codexModels: get('/api/codex/models'), agentModels: get('/api/agents/models'),
-      setup: get('/api/setup'), runs: get('/api/runs'), autostart: get('/api/autostart'), mcp: get('/api/mcp'), agents: get('/api/agents'), storage: get('/api/storage'),
+      ...optional('usage', '/api/usage'), ...optional('codexModels', '/api/codex/models'), ...optional('agentModels', '/api/agents/models'),
+      setup: get('/api/setup'), runs: get('/api/runs'), ...optional('autostart', '/api/autostart'), ...(lofts0?.capabilities?.legacyMcp === false ? {} : { mcp: get('/api/mcp') }), agents: my === 1 ? initialCatalog() : readCatalog(), storage: get('/api/storage'),
     };
     const keys = Object.keys(want), got = await Promise.allSettled(Object.values(want)), bad = [];
     if (my !== loadSeq) return false;
@@ -143,7 +168,6 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
       else if (k === 'setup') raw.setup = v && typeof v === 'object' ? v : null;
       else if (k === 'autostart') raw.autostart = v && typeof v === 'object' ? v : null;
       else if (k === 'mcp') raw.mcp = v && typeof v === 'object' ? v : null;
-      else if (k === 'agents') raw.agents = v && typeof v === 'object' && Array.isArray(v.agents) ? v : null;
       else if (k === 'storage') raw.storage = v && typeof v === 'object' && Array.isArray(v.items) ? v : null;
     });
     if (bad.length) notify(t('live.load.partial', { items: bad.join(t('common.listSeparator')) }));
@@ -165,7 +189,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
 
   /* ---------- 整份换一遍：只发真的变了的话题；正在打字的地方先不重画 ---------- */
   const sigs = {};
-  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP', 'AGS'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead', 'leads', 'ALL_LEADS'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
+  const GROUPS = { DEV: ['DEV', 'CONN', 'NAMES', 'HIDDEN', 'MODELS', 'CODEXM', 'MAGPIE', 'CTXW', 'DEF_MODEL', 'CUSTOMM', 'AGY_CLI', 'MCP', 'AGS', 'agentLoad'], S: ['S'], T: ['T'], Q: ['Q'], RULES: ['RULES', 'LOW'], RULES2: ['RULES2'], lead: ['lead', 'leads', 'ALL_LEADS'], paused: ['paused'], SETUP: ['SETUP'], AUTOSTART: ['AUTOSTART'] };
   const noDur = (k, v) => (k === 'dur' || k === 'time' ? undefined : v);
   let held = new Set();
   const holdNow = () => { const a = document.activeElement; return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && (a.classList.contains('rename') || !!a.closest('.cpanel, .setpage, [data-part="rules"]')); };
@@ -204,6 +228,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   let soon = 0;
   const rebuildSoon = () => { if (!soon) soon = setTimeout(() => { soon = 0; rebuild(); }, 40); };
   hook.soon = rebuildSoon;
+  if (st.agentLoad !== raw.agentLoad) rebuildSoon();
   // 第一遍：记下现在的样子，免得开头就重画一次
   for (const [topic, keys] of Object.entries(GROUPS)) sigs[topic] = JSON.stringify(keys.map(k => st[k]), topic === 'T' ? noDur : undefined);
   sigs.SRV = JSON.stringify(raw.settings);
@@ -214,8 +239,14 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   let lastWritten = '';
   // agent 列表（GET /api/agents）：添加、移除、设置变了以后重读。同时来几次只认最后一次
   const obj0 = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-  let lastAgentsSig = JSON.stringify(obj0(raw.settings.agents)), agentsSeq = 0;
-  const reloadAgents = () => { const my = ++agentsSeq; return get('/api/agents').then(v => { if (my === agentsSeq && v && Array.isArray(v.agents)) { raw.agents = v; gen.agents++; rebuild(); } }, () => {}); };
+  let lastAgentsSig = JSON.stringify(obj0(raw.settings.agents));
+  const reloadAgents = async () => {
+    const pending = hook.catalog();
+    if (!raw.agents) rebuild();
+    const ok = await pending;
+    if (ok !== null) rebuild();
+    return ok === true;
+  };
   const local = new Set(); // 本机已经改了、还没写进应用的
   hook.reapply = () => local.forEach(f => f(raw.settings));
   const timers = new Map();
@@ -321,14 +352,14 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         delete p.review;
         if (ev === 'PigeonNote' && p.band) {
           notes.set(p.band, mergeNote(notes.get(p.band) || null, p, ts)); trim(); rebuildSoon();
-          if (!p.changes && ['home', 'stopped', 'failed'].includes(p.state)) refreshResults('notes');
+          if ((!p.changes || p.changes.concurrent?.length) && ['home', 'stopped', 'failed', 'lost'].includes(p.state)) refreshResults('notes');
         }
         else if (ev === 'PigeonRun' && p.task_id) {
           const r = mergeRun(runs.get(p.task_id) || null, p, ts);
           // 刚开始的活：插件一开始就存了派活原文，能重发
           if (r && p.phase === 'start') r.retryable = true;
           if (r) { runs.set(r.id, r); trim(); rebuildSoon(); }
-          if (p.phase === 'end' && (!r || !p.changes)) refreshResults('runs');
+          if (p.phase === 'end' && (!r || !p.changes || p.changes.concurrent?.length)) refreshResults('runs');
         }
         break;
       }
@@ -397,6 +428,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   // 整批一个时限，不是每个各等一遍。到点还没回的记成 unknown：不当发出了，也不当没发出
   const hardMs = () => sendWait ?? Math.max(320000, ((Number(st.settings.crossTimeoutSec) || 90) + 30) * 1000);
 
+  const resolving = new Set();
   const be = {
     // data/magpie.js 统一发起、取消三个只读请求，模型沿用 mapLive 的分组与上下文映射。
     setMagpieModels(models) {
@@ -409,7 +441,17 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // 连接检查：重读 GET /api/setup，回 core/setup.js 的 setupStatus（还差几步）
     recheckSetup() { return recheck(); },
     // 顾问不能写设置。发送、开关、固定规则确认都由用户分别触发，且不自动重试。
-    advisorEnabled(on) { return patch(s => { at(s, ['advisor']).enabled = on === true; }); },
+    advisorEnabled(on, gateway = false) {
+      return patch(s => {
+        const advisor = at(s, ['advisor']);
+        advisor.enabled = on === true;
+        if (!on || gateway) advisor.magpie = !!(on && gateway);
+      });
+    },
+    checkRelease() { return api('/api/version/check', { method:'POST', body:{} }); },
+    imageTrial(action, id) {
+      return api('/api/assistant/image-trial', { method:'POST', body:{ action, ...(id ? {id} : {}) } });
+    },
     advisorAsk(body) { return api('/api/assistant/advice', { method:'POST', body }); },
     openGrok() { return api('/api/open', { method:'POST', body:{loft:st.home,agent:'cursor',session:''} }); },
     async assistantImages(action, token) {
@@ -544,8 +586,14 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     openRelay(id) { return api('/api/open', { method: 'POST', body: { loft: 'local', agent: 'codex', session: id } }).then(() => t('live.relay.opened')); },
     openQueue(id) {
       const item = st.Q.find(q => q.id === id);
-      if (!item) return Promise.resolve();
-      return api('/api/notch', { method: 'POST', body: { state: 'queue', band: item.band || item.id, demo: false } });
+      if (!item || !raw.queue.some(q => q.id === id)) return Promise.resolve();
+      if (st.SETUP?.capabilities?.notch === false) {
+        if (item.band && st.T.some(task => task.id === item.band)) ctx.m.chanFocus(item.band, 'confirm');
+        else ctx.m.setChan('all');
+        ctx.m.setView('tasks');
+        return Promise.resolve();
+      }
+      return api('/api/notch', { method: 'POST', body: { state: 'queue', band: item.id, demo: false } });
     },
     // 设置里刘海的演示：POST /api/notch { state, demo: true }，刘海用内置的示例内容演示，不动真数据
     notchDemo(state) {
@@ -563,6 +611,10 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         ctx.m.setChan(LOOSE);
         ctx.m.setView('tasks');
         return Promise.resolve(t('agents.claude.once'));
+      }
+      if (st.SETUP?.capabilities?.projectChannels) {
+        if (mode !== 'new' || session || (target && !takes(st, target))) return no(t('chan.pick.unavailable'));
+        return openProject(ctx, path => api('/api/projects/validate', { method:'POST', body:{ path } }), target);
       }
       const acp = target && isAcp(target.split('@')[0]);
       if (acp && !takes(st, target)) return no(t('chan.pick.unavailable'));
@@ -676,7 +728,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     copyOutputs(id) {
       return api(`/api/runs/${encodeURIComponent(id)}/copy`, { method: 'POST', body: {} }).then(r => {
         const cur = runs.get(id);
-        if (cur && r && typeof r === 'object') { runs.set(id, runOut(cur, { copied: r.copied, files: r.files })); rebuild(); }
+        if (cur && r && typeof r === 'object') { runs.set(id, runOut(cur, { copied: r.copied, files: r.files, copy_errors:r.errors || [] })); rebuild(); }
         return r;
       });
     },
@@ -725,6 +777,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // 别的设置（通知 notify.*、交给 Codex 的活 codex.*、中继对话 post.relayThread、存储 storage.*）：path 是一串键
     setServer(path, v) {
       const magpie = path.join('.') === 'integrations.magpie.enabled';
+      const resumeSince = path.join('.') === 'agents.opencode.resume' ? Date.now() : 0;
       if (magpie && (!raw.settingsKnown || enablingMagpie)) return no(t('integrations.status.settings'));
       if (magpie && v === true) {
         enablingMagpie++;
@@ -733,7 +786,12 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
           throw e;
         }).finally(() => { enablingMagpie--; rebuild(); });
       }
-      const p = patch(s => setAt(s, path, v));
+      const p = patch(s => {
+        setAt(s, path, v);
+        if (resumeSince) setAt(s, ['agents','opencode','resumeSince'],resumeSince);
+        // 关闭本机集成也撤销顾问资格。以后重新打开只恢复查询，不能沿用旧授权发问题。
+        if (magpie && !v && s.advisor?.magpie === true) s.advisor.magpie = false;
+      });
       if (path[0] === 'storage' || path[0] === 'outputs' || (path[0] === 'codex' && ['imageDir', 'imageCopy'].includes(path[1]))) {
         return p.then(saved => be.reloadStorage().then(() => saved, () => saved));
       }
@@ -902,35 +960,56 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // targets 先抄一份：发的这段时间页面上的“交给”变了，也按点发出那一刻的发，结果和这份一一对应
     // stop：可选的 Promise，兑现时不再等（页面上的“停止等待”）
     async chanSend({ targets, text, chan, stop }) {
-      const list = [...(targets || [])];
+      // SSE 和设备列表有 40 ms 的合并重画期。先固定用户看到的选择，再与已到达的最新状态比对。
       const connection = m => (st.CONN[m.dev] || []).find(c => c.a === m.agent);
-      const takeable = list.filter(m => canTake(connection(m)) && (!(isAcp(m.agent) || m.agent === 'claude') || m.dev === st.home));
+      const allowed = m => canTake(connection(m)) && (!(isAcp(m.agent) || m.agent === 'claude') || m.dev === st.home);
+      const list = (targets || []).map(m => {
+        const once = m.agent === 'claude' || (connection(m)?.singleTurn && !m.acpResume && m.agent !== 'opencode');
+        return pinRecipient(st, chan, once && !m.endpoint ? { ...m, fresh:true, session:'' } : m);
+      });
+      const takeable = list.filter(allowed);
+      if (soon) {
+        clearTimeout(soon); soon = 0; rebuild();
+        if (list.some(m => allowed(m) !== takeable.includes(m))) {
+          return { results:list.map(() => ({ result:'no_target', error:t('chan.pick.unavailable') })) };
+        }
+      }
       if (!takeable.length) return no(t('chan.send.mentionFirst'));
-      const localCwd = (chan?.paths || []).find(p => p.dev === st.home)?.path || '';
-      const defProj = dev => {
-        if (dev === st.home) return '';
-        const l = (raw.lofts?.lofts || []).find(x => x.id === dev);
-        const ps = (l?.projects || []).map(p => p.id).filter(Boolean);
-        const hit = (l?.sessions || []).slice().sort((a, b) => (b.updated || 0) - (a.updated || 0)).find(s => s.projectId && ps.includes(s.projectId));
-        return hit?.projectId || ps[0] || '';
-      };
+      // 必须在第一次 POST 之前核对整批路径；一旦开始投递，网络故障才按收件人单独处理。
+      const latest = chan?.id ? channelsOf(st, ui.chan.extra).find(x => x.id === chan.id) : chan;
+      const plans = new Map();
+      const continuing = m => m.agent==='opencode' && !m.fresh && !!m.session && m.acpResume===true &&
+        m.dev===st.home && st.SRV?.agents?.opencode?.resume===true && sameSession(st,m)?.acpResume===true;
+      for (const m of takeable) {
+        const c = connection(m), resume=continuing(m), onlyNew = m.agent === 'claude' || c.singleTurn && !resume;
+        if (m.agent==='opencode' && m.session && !resume) {
+          return {results:list.map(()=>({result:'no_target',error:t('chan.destination.session')}))};
+        }
+        const recipient = onlyNew && !m.endpoint ? { ...m, fresh:true, session:'' } : m;
+        const pinned = pinRecipient(st, chan, recipient);
+        const issue = !latest && chan?.id ? 'chan.destination.changed' : recipientIssue(st, latest, pinned);
+        const route = destination(st, latest, pinned)?.selected;
+        if (issue || (onlyNew && m.endpoint)) {
+          const error = t(issue || 'chan.destination.session');
+          return { results:list.map(() => ({ result:'no_target', error })) };
+        }
+        plans.set(m, { route, session:pinned.endpoint || sameSession(st, pinned)?.wireSession || pinned.session });
+      }
       // 一起发，每个各记各的结果（和 list 一一对应）：一个没发出、出了错都不影响别的，页面只留下没发出的那几个。
       // 整批到点、或者页面点了“停止等待”（stop 兑现）时，还没回的都记成 unknown
       const one = async m => {
         if (!takeable.includes(m)) return { result: 'skip' };
         const c = connection(m);
-        const w = toWire(m.agent), isNew = w === 'claude' || c.singleTurn || m.fresh || !m.session;
-        if (!isNew && st.S.some(s => s.dev === m.dev && s.agent === m.agent && (s.wireSession || s.id) === m.session && s.noResume)) {
-          return { result: 'no_target' };
-        }
-        const project = isNew ? defProj(m.dev) : '';
+        const w = toWire(m.agent), isNew = w === 'claude' || (c.singleTurn && !continuing(m)) || m.fresh || !m.session;
+        const { route, session } = plans.get(m);
+        const project = route?.project, localCwd = route?.path;
         // 跨设备的自动标题由插件在检查完整正文后生成，避免截断敏感串后漏掉打码。
         const title = m.dev === st.home ? briefTitle(text) : '';
         const channel = w === 'claude' && channelName(chan, st.home);
         const body = isNew
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(title && title !== text ? { title } : {}), ...(channel ? { channel } : {}), ...channelParams(st, m),
               ...(project ? { project } : {}), ...(w !== 'claude' && localCwd && m.dev === st.home ? { cwd: localCwd } : {}), why: { reason: '你在频道里派的' } }
-          : { to: { loft: m.dev, agent: w, session: m.session }, text, why: { reason: '你在频道里派的' } };
+          : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, why: { reason: '你在频道里派的' } };
         return sendOne(body);
       };
       let timer;
@@ -942,17 +1021,35 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     },
 
     /* ---------- 等你的一队：POST /api/queue/<id> { action: release | block | release_masked } ---------- */
-    qDo(i, ok, opt = {}) {
-      const q = st.Q[i]; if (!q) return null;
-      const masked = ok && q.secrets?.length && (st.settings.secrets === 'mask' || opt.mask);
+    qDo(id, ok, opt = {}) {
+      if (down) return { msg: t('live.api.unreachable') };
+      if (resolving.has(id)) return null;
+      const q = id && st.Q.find(x => x.id === id);
+      // SSE 可能已到，界面还在等下一次重画。两份队列都要有这个请求。
+      if (!q || !raw.queue.some(x => x.id === id) || (q.deadline != null && q.deadline <= ctx.clock())) return { msg: t('queue.err.gone') };
+      if (ok && isCut(q)) return { msg: cutNote(q) };
+      const mode = st.settings.secrets;
+      const masked = ok && (opt.mask || ((mode === 'mask' || (mode === 'warn' && !opt.raw)) && (q.secrets?.length || secretsIn(q.text).length)));
       const action = !ok ? 'block' : masked ? 'release_masked' : 'release';
-      return api(`/api/queue/${encodeURIComponent(q.id)}`, { method: 'POST', body: { action } }).then(() => {
-        raw.queue = (raw.queue || []).filter(x => x.id !== q.id); gen.queue++; rebuild();
+      const remove = () => {
+        if (raw.queue.some(x => x.id === id)) {
+          raw.queue = raw.queue.filter(x => x.id !== id);
+          gen.queue++;
+        }
+        rebuild();
+      };
+      resolving.add(id);
+      return api(`/api/queue/${encodeURIComponent(id)}`, { method: 'POST', body: { action } }).then(r => {
+        if (r?.ok !== true || (r.action && r.action !== action)) throw new Error(t('queue.err.gone'));
+        remove();
         if (!ok) return { msg: t('common.queueBlocked') };
         const d = q.to?.dev;
         if (d && isPaused(st, d)) return { msg: t('live.queue.releasedWhilePaused') };
         return { msg: t(masked ? 'demo.queue.releasedMasked' : 'demo.queue.released', { name: devName(d) }) };
-      });
+      }, e => {
+        if (e.status === 404) remove();
+        throw e;
+      }).finally(() => resolving.delete(id));
     },
     qAuto() { return no(t('live.queue.relayUnsupported')); },
     expire() { return []; }, // 到点没人理由应用判，结果经 SSE 回来

@@ -4,6 +4,7 @@ import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { TH, isAcp } from '../core/labels.js';
 import { shortDev } from '../core/names.js';
+import { destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
 import { channelOrder, mentionsOf, targetsOf, recipientId } from '../core/channels.js';
 import { g } from './parts.js';
 
@@ -15,10 +16,18 @@ export function editRecipient(st, c, picks, i, action, value) {
   if (action === 'chan-agent') {
     const m = mentionsOf(st, c).find(x => recipientId(x) === value);
     if (!m || next.some((x, j) => j !== i && recipientId(x) === value)) return null;
-    next[i] = { ...m, picked: true };
+    next[i] = { ...pinRecipient(st, c, m), picked: true };
     return next;
   }
-  const target = next[i], choice = target && channelOrder(st, target);
+  const target = next[i];
+  if (action === 'chan-destination') {
+    if (!target || target.uncertain || !destination(st, c, target)?.choices.some(x => x.id === value)) return null;
+    const changed = { ...target, picked:true, destinationId:value };
+    if (next.some((x,j) => j !== i && recipientId(x) === recipientId(changed))) return null;
+    next[i] = changed;
+    return next;
+  }
+  const choice = target && channelOrder(st, target);
   if (!choice) return null;
   let order;
   if (action === 'chan-effort') {
@@ -30,7 +39,7 @@ export function editRecipient(st, c, picks, i, action, value) {
   } else if (action === 'chan-model' && value) {
     order = { model: value.slice(2) };
   }
-  next[i] = { ...target, picked: true, order };
+  next[i] = { ...pinRecipient(st, c, target), picked: true, order };
   return next;
 }
 
@@ -61,6 +70,23 @@ function modelHTML(st, m, i, locked) {
     <span>${text}</span></label>`;
 }
 
+function destinationHTML(st, c, m, i, locked, used) {
+  if (!m || m.uncertain) return '';
+  const route = destination(st, c, m), issue = recipientIssue(st, c, m);
+  if (!route && !issue) return '';
+  const choices = route?.choices || [], pick = route?.selected;
+  // 只有一个本机目录时，频道标题已经显示它。远程始终把目标项目摆在收件人旁边。
+  if (!issue && choices.length === 1 && m.dev === st.home) return '';
+  const label = t('chan.destination.label', { name:m.label });
+  if (issue && (!choices.length || !route?.issue)) return html`<span class="co-route-issue" role="status">${t(issue)}</span>`;
+  return html`<label class="co-route ${issue ? 'needs-choice' : ''}" data-tip="${pick?.label || t(issue)}">
+    ${icon('folder')}<select id="co-destination-${i}" data-action="chan-destination" data-i="${i}" aria-label="${label}"
+      aria-invalid="${!!issue}" ${disabled(locked)}>
+      ${!pick ? html`<option value="" selected disabled>${t(issue)}</option>` : ''}
+      ${choices.map(x => html`<option value="${x.id}" ${selected(x === pick)} ${disabled(x !== pick && used.has(recipientId({ ...m, destinationId:x.id })))}>${x.label}</option>`)}
+    </select></label>`;
+}
+
 export function recipientsHTML(st, c, picks, locked) {
   const list = mentionsOf(st, c), targets = targetsOf(st, c, picks);
   const fresh = list.filter(x => x.fresh), existing = list.filter(x => !x.fresh);
@@ -68,28 +94,34 @@ export function recipientsHTML(st, c, picks, locked) {
   const name = (m, compact = false) => {
     const once = m.agent === 'minimax' || m.agent === 'claude';
     const hint = compact && once ? t('chan.order.text') : m.agent === 'minimax' ? t('chan.singleText') : m.sub;
-    return [m.label, m.dev !== st.home ? shortDev(st, m.dev, true) : '', hint].filter(Boolean).join(' · ');
+    const path = !m.acpResume && m.session && (c.paths || []).filter(x => x.dev === m.dev).length > 1 && sameSession(st, m)?.cwd;
+    return [m.label, m.dev !== st.home ? shortDev(st, m.dev, true) : '', path, hint].filter(Boolean).join(' · ');
   };
   const row = (m, i) => {
     const id = m && recipientId(m), explicit = picks.length > 0;
-    const available = id && list.some(x => recipientId(x) === id);
+    // 收件人下拉框只选 Agent / 会话，具体项目在相邻的目录选择器中单独确认。
+    const matches = x => !!m && (m.fresh && x.fresh ? x.k === m.k
+      : recipientId(x) === id && (!m.acpResume || x.cwd === m.cwd));
+    const available = id && list.some(matches);
     const tip = !m ? t('chan.order.agent') : !available ? t('chan.pick.unavailable')
+      : m.agent === 'opencode' && st.mode === 'live' ? name(m)
       : isAcp(m.agent) ? t('agents.acp.scope') : m.session ? t('chan.order.resume') : name(m);
     const freshTarget = available && m.session && fresh.find(x => x.k === m.k && channelOrder(st, x) && !used.has(recipientId(x)));
     const option = x => {
-      const key = recipientId(x), active = id === key;
+      const key = recipientId(x), active = available && matches(x);
       const label = active && !explicit ? t('chan.boss.named', { name: name(x, true) }) : name(x, true);
       return html`<option value="${key}" ${selected(active)} ${disabled(!active && used.has(key))}>${label}</option>`;
     };
     return html`<div class="co-row" id="co-row-${i}">
       <span class="co-to" data-tip="${tip}">${m ? g(m.agent, 'sm') : icon('at')}
         <select id="co-agent-${i}" data-action="chan-agent" data-i="${i}" aria-label="${t('chan.order.agent')}" ${disabled(locked || !list.length)}>
-          ${available ? '' : html`<option value="" selected disabled>${m && explicit ? [m.label, t('chan.pick.unavailable')].join(' · ') : list.length ? t('chan.order.agent') : t('chan.order.empty')}</option>`}
+          ${available ? '' : html`<option value="" selected disabled>${m && explicit ? [m.label, m.acpResume && m.sub, t('chan.pick.unavailable')].filter(Boolean).join(' · ') : list.length ? t('chan.order.agent') : t('chan.order.empty')}</option>`}
           ${fresh.length ? html`<optgroup label="${t('compose.newSession')}">${fresh.map(option)}</optgroup>` : ''}
           ${existing.length ? html`<optgroup label="${t('chan.mention.existing')}">${existing.map(option)}</optgroup>` : ''}
         </select>
         ${explicit ? html`<button type="button" class="px" data-action="chan-unpick" data-i="${i}" aria-label="${t('chan.pick.remove', { name: m.label })}" ${disabled(locked)}>${icon('x')}</button>` : ''}
       </span>
+      ${available || m?.acpResume ? destinationHTML(st, c, m, i, locked, used) : ''}
       ${m?.uncertain ? html`<span class="co-uncertain" role="status">${t('chan.order.unknown')}
         <button type="button" class="linkbtn" data-action="chan-checked" data-i="${i}" ${disabled(locked)}>${t('chan.order.checked')}</button>
       </span>` : freshTarget ? html`<button type="button" class="co-new-model" data-action="chan-fresh-model" data-i="${i}"

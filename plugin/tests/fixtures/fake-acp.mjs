@@ -27,6 +27,10 @@ function init(id) {
     case 'silent': return;
     case 'version': return result(id, { protocolVersion: 2 });
     case 'caps': return result(id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: 'false' } } });
+    case 'badLoad': return result(id, { protocolVersion: 1, agentCapabilities: { loadSession: 'true' } });
+    case 'resumeOnly': return result(id, { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } });
+    case 'probePermission':
+      return send({ id, method: 'session/request_permission', params: { sessionId, options: [{ kind: 'allow_once', optionId: 'yes' }] } });
     case 'minimal': return result(id, { protocolVersion: 1 });
     case 'invalid': return process.stdout.write(secret + '\n');
     case 'utf8': return process.stdout.write(Buffer.from([0xc0, 0xaf, 10]));
@@ -39,7 +43,7 @@ function init(id) {
       for (let i = 0; i < 17; i++) send({ method: '_log', params: { data: 'x'.repeat(1024 * 1024) } });
       return;
   }
-  result(id, { protocolVersion: 1, agentCapabilities: { loadSession: false, futureCapability: {} },
+  result(id, { protocolVersion: 1, agentCapabilities: { loadSession: mode === 'stream', futureCapability: { secret } },
     agentInfo: { name: secret, version: '1' }, authMethods: [{ id: 'login', name: secret }] });
 }
 
@@ -80,6 +84,7 @@ for await (const raw of createInterface({ input: process.stdin, crlfDelay: Infin
   log(msg);
   const { id, method } = msg;
   if (method === 'initialize') init(id);
+  else if (!method && mode === 'probePermission') result(id, { protocolVersion: 1 });
   else if (method === 'session/new') {
     if (mode === 'auth') error(id, -32000);
     else result(id, { sessionId: mode === 'session' ? '\n' : sessionId });

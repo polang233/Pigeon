@@ -8,7 +8,7 @@ Pigeon 继续用 `cursor` 标识 Cursor / Grok Build。macOS 正式版的新装�
 
 ## 本机通过 ACP 接活
 
-| 本机入口 | Pigeon 0.9.1 行为 |
+| 本机入口 | Pigeon 开发预览行为 |
 | --- | --- |
 | 原版 `cursor-agent acp` | 用户手动开启 `acp` 后可接活。原版与新版共存时优先用原版。 |
 | 统一 Grok Build CLI 2.x | 只有可识别的新版时，单独启用 `grok-acp` 后可经本机 stdio 接一轮任务。 |
@@ -62,9 +62,9 @@ supports_backend_search = false
 
 先运行 `grok --no-auto-update models` 检查是否列出 `magpie_local`。确认目标模型的收费方式、工具调用支持和预算后，才能用 `grok --no-auto-update --model magpie_local` 开始会话。同一次提问可能产生多次推理请求。它消耗的是实际模型提供方的额度或费用。
 
-### 云端 Mac 与实时画面
+### 云端 Mac、Windows 与实时画面
 
-在「频道 → Pigeon → Grok Build」预览并复制说明，打开桌面应用。在「从头开始 → 云端 → macOS」中说明要验证的公开仓库与完整提交号。核对模型及费用后发送，从「显示应用 → 新标签页 → 桌面」查看进度。Pigeon 不代为启动云端计费任务。建议让本机已接入的 Agent 规划与复查，云机只执行[隔离验证脚本](CLOUD-MACOS.md)并交回可核对的结果。[云端 macOS 说明](https://docs.grok.com/build/agents-window/cloud-agent/macos)
+在「频道 → Pigeon → Grok Build」选择系统和验收对象。默认选择「安装包」，只附上对应平台的安装包和摘要。要检查测试集时选择「源码」，只使用审阅过的源码归档。打开 Grok Build，在「从头开始 → 云端」选 [macOS](https://docs.grok.com/build/agents-window/cloud-agent/macos) 或 [Windows](https://docs.grok.com/build/agents-window/cloud-agent/windows)。查看模型和费用后才发送，在「应用 → 桌面」看实况。云机里的本机回环地址指向云机自己。Pigeon 没有取得云端账号、云机或 [Cloud Agents API](https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints) 密钥。
 
 ### 测试覆盖
 

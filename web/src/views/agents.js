@@ -7,7 +7,7 @@ import { html, raw, bool, fill } from '../html.js';
 import { reduce } from '../dom.js';
 import { icon, brand } from '../icons.js';
 import { SHORT, catText } from '../core/labels.js';
-import { isLead, leadsOf, canLead, acpEnabled, claudeEnabled, canReceiveAgent,
+import { isLead, leadsOf, canLead, canTake, acpEnabled, claudeEnabled, canReceiveAgent,
   GROK_ACP_PLACE, acpSetupPlace, isAcpPlace, legacyAcpAvailable } from '../core/names.js';
 import { lineDiff, hunks, diffCount } from '../core/diff.js';
 import { whenZh } from '../core/time.js';
@@ -21,9 +21,10 @@ const live = () => st.mode === 'live';
 const A = () => st.AGS || { list: [], custom: [], other: {}, wrapper: '' };
 export const famOf = a => [...A().list, ...A().custom].find(f => f.a === a) || null;
 const filePlaces = f => f.places.filter(p => p.kind !== 'manual');
+const hasFilePlace = f => filePlaces(f).some(p => f.added?.places?.includes(p.id));
 export const hasPrefs = f => !!f && f.receive !== 'text'
   && (!f.claudeCode || mcpPresent(f) || (Array.isArray(f.added?.places) && f.added.places.some(p => p === 'plugin' || p === 'desktop')))
-  && (!f.acp || mcpPresent(f) || f.added?.places?.includes('config'));
+  && (!f.acp || mcpPresent(f) || hasFilePlace(f));
 const cliOnly = ad => ad.agent === 'claude' && ad.places?.length === 1 && ad.places[0] === 'cli';
 const acpOnly = ad => ad.places?.length === 1 && isAcpPlace(ad.places[0]);
 const grokOnly = ad => ad.places?.length === 1 && ad.places[0] === GROK_ACP_PLACE;
@@ -38,8 +39,15 @@ const validPlaces = (ad, f) => {
 };
 const withPrefs = ad => ad.agent !== 'minimax' && !acpOnly(ad) && (ad.agent !== 'claude' || ad.places?.includes('desktop'));
 const duplicate = ad => ad.agent === 'other' && A().custom.some(f => f.id === ad.plan?.agent);
+function matchesCopilotPlan(ad) {
+  const files = ad.plan.files.map(fp => fp.place);
+  const manual = (ad.plan.manual || []).map(p => p.id);
+  return files.length + manual.length === ad.places.length &&
+    ad.places.every(id => (id === 'acp' ? manual : files).includes(id));
+}
 const ready = ad => ad.step === 'confirm' && !ad.busy && !ad.saving && ad.plan?.ok &&
   validPlaces(ad, famOf(fromWire(ad.agent))) && !duplicate(ad) && !ad.plan.files.some(x => x.error)
+  && (ad.agent !== 'copilot' || matchesCopilotPlan(ad))
   && (!(cliOnly(ad) || grokOnly(ad)) || (!ad.plan.files.length && ad.plan.manual?.length === 1 && ad.plan.manual[0].id === ad.places[0]));
 const SURF = lazy({ cli: tk('agents.surface.cli'), desktop: tk('agents.surface.desktop'), both: tk('agents.surface.both') });
 const SEND = lazy([['ask', tk('agents.send.ask')], ['yes', tk('agents.send.yes')], ['no', tk('agents.send.no')]]);
@@ -66,14 +74,15 @@ export function diffHTML(before, after, { ctx = 3, title = '' } = {}) {
 export function defaultPlaces(f, setup = '') {
   if (!f || !f.places.length || f.id === 'deepseek') return [];
   const acp = acpSetupPlace(f);
-  if (setup !== 'lead' && acp) return [acp];
+  if (setup !== 'lead' && acp && (f.id !== 'copilot' || setup === 'receiver')) return [acp];
   if (setup === 'receiver' && f.acp) return [];
   if (f.id === 'claude') {
     if (setup === 'receiver') return f.claudeCode?.available ? ['cli'] : [];
     const s = f.places.find(p => p.id === 'desktop')?.st;
     return [s && (s.configured || f.detectedBy?.includes('Claude.app') && !s.error && !s.present) ? 'desktop' : 'plugin'];
   }
-  const p = filePlaces(f).find(p => !p.optional && !p.st?.error && !p.st?.disabled &&
+  const p = filePlaces(f).find(p => (f.id === 'copilot' ? p.st?.detected : !p.optional)
+    && !p.st?.error && !p.st?.disabled &&
     (!p.st?.present || p.st.configured || (p.st.ours && p.st.identity && p.st.old)));
   return p ? [p.id] : [];
 }
@@ -118,8 +127,8 @@ function pickHTML(ad) {
       <span class="g lg">${icon('plug')}</span><span><b>${catText('agents.other.name', A().other.name)}</b><small class="mut">${t('agents.pick.otherBlurb')}</small></span>${icon('plus')}</button>
     ${group('access.connected', added)}`;
 }
-export const scanHTML = () => html`<button type="button" class="ghost sm access-scan" data-action="ag-refresh" ${ui.conn.scanning ? raw('disabled') : ''}>
-  ${icon('undo')}${t(ui.conn.scanning ? 'conn.setup.checking' : 'access.scan')}</button>`;
+export const scanHTML = () => html`<button type="button" class="ghost sm access-scan" data-action="ag-refresh" ${ui.conn.scanning || st.agentLoad === 'loading' ? raw('disabled') : ''}>
+  ${icon('undo')}${t(ui.conn.scanning || st.agentLoad === 'loading' ? 'conn.setup.checking' : 'access.scan')}</button>`;
 
 function fileHTML(fp, fid) {
   if (fp.error) return html`<div class="agfile bad"><b class="mono">${fp.file}</b><p class="bad">${fp.error}</p></div>`;
@@ -148,7 +157,7 @@ function placeOptions(f, ad) {
       const receive = isAcpPlace(p.id), grok = p.id === GROK_ACP_PLACE, checked = chosen.includes(p.id);
       const cli = f.id === 'claude' && p.id === 'cli';
       const missing = cli ? !f.claudeCode?.available : grok ? !f.grokAcp?.setupSupported || f.grokAcp.available !== true : receive && !legacyAcpAvailable(f);
-      const label = f.acp && !receive ? t('agents.acp.send') : placeText(f.id, p.id, '', p.label);
+      const label = f.acp && !receive && f.id !== 'copilot' ? t('agents.acp.send') : placeText(f.id, p.id, '', p.label);
       const hint = cli ? missing ? t('agents.claude.install') : placeText(f.id, p.id, 'how', p.how)
         : grok ? missing ? grokStatus(f) : placeText(f.id, p.id, 'how', p.how)
         : receive ? missing ? t('agents.acp.missing', { command: f.acp.command }) : f.acp.command
@@ -161,7 +170,7 @@ function placeOptions(f, ad) {
     ${!validPlaces(ad, f) ? html`<p class="bad">${t('agents.acp.choose')}</p>` : ''}
     ${live() && ((f.acp && !f.acp.available) || (f.claudeCode && !f.claudeCode.available)) ? scanHTML() : ''}
     ${chosen.includes('cli') ? html`<p class="mut">${t('agents.claude.consent')}</p>` : ''}
-    ${chosen.some(isAcpPlace) ? html`<p class="mut">${t('agents.acp.scope')} ${t('agents.acp.permissions')}</p>${grokOnly(ad) ? '' : loginHTML(f.login)}` : ''}`;
+    ${chosen.some(isAcpPlace) ? html`<p class="mut">${acpScope(f)} ${t('agents.acp.permissions')}</p>${grokOnly(ad) ? '' : loginHTML(f.login)}` : ''}`;
 }
 
 const segHTML = (action, opts, cur, label, disabled) => html`<span class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) =>
@@ -223,7 +232,8 @@ function doneHTML(ad) {
     ${cli && !claudeReady(f) ? html`<p class="warn">${claudeStatus(f)} ${live() ? scanHTML() : ''}</p>`
       : html`<p class="mut">${t(next)}</p>`}
     ${cliOnly(ad) || grokOnly(ad) ? '' : simulateHTML(f)}
-    ${!cliOnly(ad) && !grokOnly(ad) && f?.seen && (f.custom || mcpPresent(f)) ? html`<small>${t('agents.seen.label')} · ${ago(f.seen.at)}</small>` : ''}
+    ${!cliOnly(ad) && !grokOnly(ad) && f?.seen && (f.custom || mcpPresent(f))
+      && (f.id !== 'copilot' || ad.places.includes(f.seen.place)) ? html`<small>${t('agents.seen.label')} · ${ago(f.seen.at)}</small>` : ''}
     </div>`;
 }
 export function addSheetHTML() {
@@ -314,6 +324,37 @@ export const grokStatus = f => f.grokAcp?.error || (f.grokAcp?.available === tru
     ? catText('agents.grokAcp.unknown', '当前接入接口尚未报告新版 Grok Build 的可用性。')
     : catText('agents.grokAcp.unavailable', 'Grok Build 本机接活当前不可用。'));
 
+export const acpScope = f => live() && f?.id === 'opencode'
+  ? catText('agents.opencode.scope', '默认在本机项目目录中新开对话。模型和思考强度由 OpenCode 决定。')
+  : t('agents.acp.scope');
+const resumeOn = () => st.SRV?.agents?.opencode?.resume === true;
+const canEnableResume = () => canTake(st.CONN[st.home]?.find(c => c.a === 'opencode'));
+
+function resumeRow() {
+  const on = resumeOn(), label = catText('agents.opencode.resume', '允许频道续聊');
+  return html`<span class="lb">${label}</span><span>
+    <button class="sw" type="button" role="switch" aria-checked="${bool(on)}" aria-label="${label}"
+      aria-describedby="opencode-resume-help" data-action="ag-opencode-resume" data-on="${bool(on)}"
+      ${!on && !canEnableResume() ? raw('disabled') : ''}></button>
+    <span class="mut" id="opencode-resume-help">${catText('agents.opencode.resumeHelp', '仅限本机同一项目。开启后，只有 OpenCode 声明可加载且已回信的新任务，才能在频道中手动选择续聊。加载仍可能失败，失败时绝不另开对话。关闭或重新接入后，旧对话失效。')}</span>
+  </span>`;
+}
+
+function acpTestResult(tr, f) {
+  if (tr.busy) return t('agents.test.busy');
+  if (!tr.ok) return tr.error || t('agents.test.noReply');
+  if (!live()) return t('agents.acp.okDemo');
+  const load = tr.protocolVersion === 1 ? tr.agentCapabilities?.loadSession : undefined;
+  const capability = load === true
+    ? catText('agents.acp.loadDeclared', 'agent 声明支持加载会话（session/load）。')
+    : load === false
+      ? catText('agents.acp.loadAbsent', 'agent 未声明支持加载会话（session/load）。')
+      : catText('agents.acp.loadUnknown', '加载会话能力未知。');
+  const scope = f.id === 'opencode' ? catText('agents.opencode.probe', '自测只检查握手，未尝试加载对话。')
+    : catText('agents.acp.singleTurn', '未验证本机续聊。默认仅支持 ACP 单轮对话。');
+  return html`<span class="ok">${t('agents.acp.ok')}</span><br>${capability}<br>${scope}`;
+}
+
 function acpRows(f) {
   const grok = f.grokAcp?.enabled || (!legacyAcpAvailable(f) && f.grokAcp?.detected);
   const place = grok ? GROK_ACP_PLACE : 'acp';
@@ -326,12 +367,13 @@ function acpRows(f) {
     ${available ? html`${!grok || enabled ? html`<code class="mono">${command}</code> · ` : ''}${status}`
       : html`<span class="warn">${status}</span>`}
     ${available && !enabled ? html`<button class="ghost sm" type="button" data-action="ag-readd" data-id="${f.id}" data-place="${place}">${t('agents.acp.enable')}</button>` : ''}
-    ${enabled && f.added.places.includes('config') ? html`<button class="ghost sm" type="button" data-action="ag-acp-off" data-id="${f.id}" data-place="${place}">${t('agents.acp.disable')}</button>` : ''}
+    ${enabled && hasFilePlace(f) ? html`<button class="ghost sm" type="button" data-action="ag-acp-off" data-id="${f.id}" data-place="${place}">${t('agents.acp.disable')}</button>` : ''}
     ${live() ? html`<button class="ghost sm" type="button" data-action="ag-refresh">${t('conn.setup.recheck')}</button>` : ''}
     </span>
     ${grok ? '' : loginHTML(f.login)}
-    <span class="lb">${t('conn.ways.receive')}</span><span class="mut">${t('agents.acp.scope')} ${t('agents.acp.permissions')}</span>
-    ${enabled && available && tr ? html`<span class="lb">${t('agents.acp.test')}</span><span class="${tr.busy ? 'mut' : tr.ok ? 'ok' : 'bad'}" role="status">${tr.busy ? t('agents.test.busy') : tr.ok ? t(live() ? 'agents.acp.ok' : 'agents.acp.okDemo') : tr.error || t('agents.test.noReply')}</span>` : ''}`;
+    <span class="lb">${t('conn.ways.receive')}</span><span class="mut">${acpScope(f)} ${t('agents.acp.permissions')}</span>
+    ${live() && st.SETUP?.capabilities?.opencodeResume !== false && f.id === 'opencode' && enabled ? resumeRow() : ''}
+    ${enabled && available && tr ? html`<span class="lb">${t('agents.acp.test')}</span><span class="${tr.busy ? 'mut' : tr.ok ? '' : 'bad'}" role="status">${acpTestResult(tr, f)}</span>` : ''}`;
 }
 
 // 接法一行行：每个位置写着配置里那一项在不在；手动的给命令
@@ -346,24 +388,34 @@ export function placesHTML(f) {
           ${s.ours && s.identity && s.old && !s.disabled ? html`<button class="ghost sm" type="button" data-action="ag-readd" data-id="${f.id}" data-place="${p.id}">${t('agents.place.readd')}</button>` : ''}</span>`
       : (f.added?.places || []).includes(p.id) ? html`<span class="warn">${t('agents.place.gone', { file: p.file })} <button class="ghost sm" type="button" data-action="ag-readd" data-id="${f.id}" data-place="${p.id}">${t('agents.place.readd')}</button></span>`
       : html`<span class="mut">${t('agents.place.none')} <button class="ghost sm" type="button" data-action="ag-readd" data-id="${f.id}" data-place="${p.id}">${t('agents.place.add')}</button></span>`;
-    return html`${lb(SURF[p.surface] ? `MCP · ${SURF[p.surface]}` : 'MCP', placeText(f.id, p.id, '', p.label))}${state}`;
+    const label = placeText(f.id, p.id, '', p.label);
+    if (f.id === 'copilot') {
+      const tr = ui.conn.test?.[`${f.id}:${p.id}`];
+      return html`${lb(label, p.file)}<span>${state}
+        ${s.configured ? html`<button class="ghost sm" type="button" data-action="ag-test" data-id="${f.id}" data-place="${p.id}" data-tip="${t('agents.test.tip')}" ${tr?.busy ? raw('disabled') : ''}>${t('agents.test.label')}</button>` : ''}
+        ${s.configured || s.ours || f.added?.places?.includes(p.id) ? html`<button class="ghost sm" type="button" data-action="ag-rm" data-id="${f.id}" data-place="${p.id}" aria-label="${t('conn.rm.aria', { name: label })}">${t('conn.rm.ok')}</button>` : ''}
+        ${s.configured && tr ? testResult(tr) : ''}</span>`;
+    }
+    return html`${lb(SURF[p.surface] ? `MCP · ${SURF[p.surface]}` : 'MCP', label)}${state}`;
   });
   if (f.custom) rows.push(html`${lb('MCP', t('agents.place.customTip'))}<span class="cmdcol"><span class="mut">${t('agents.place.customHow')}</span>${copyBox(f.snippets?.command || '')}</span>`);
   const seen = f.seen;
   const seenPlace = seen?.place && f.places.length > 1 ? f.places.find(x => x.id === seen.place) : null;
-  const fp0 = filePlaces(f)[0];
+  const fp0 = filePlaces(f).find(p => p.st?.configured) || filePlaces(f)[0];
   if (seen || (fp0 && (!f.acp || hasPrefs(f))) || f.custom) rows.push(html`${lb(t('agents.seen.label'), t('agents.seen.tip'))}<span class="${seen ? 'mut' : 'warn'}">${seen ? `${ago(seen.at)} · ${seen.clientName || t('agents.seen.noName')} ${seen.clientVersion || ''}${seen.place && f.places.length > 1 ? ` · ${seenPlace?.label ? placeText(f.id, seenPlace.id, '', seenPlace.label) : seen.place}` : ''}` : (mcpPresent(f) || f.custom ? t('agents.seen.never', { how: fp0?.restart ? placeText(f.id, fp0.id, 'restart', fp0.restart) : t('agents.seen.newSession') }) : t('agents.seen.noMcp'))} ${simulateHTML(f)}</span>`);
   const tr = (ui.conn.test || {})[f.id];
-  if (tr) rows.push(html`${lb(t('agents.test.label'))}<span class="${tr.busy ? 'mut' : tr.ok ? 'ok' : 'bad'}" role="status">${tr.busy ? t('agents.test.busy') : tr.ok ? t('agents.test.ok', { n: (tr.tools || []).length }) : tr.error}</span>`);
+  if (tr) rows.push(html`${lb(t('agents.test.label'))}${testResult(tr)}`);
   if (f.acp) rows.push(acpRows(f));
   if (f.claudeCode) rows.push(claudeRows(f));
   return rows;
 }
 
+const testResult = tr => html`<span class="${tr.busy ? 'mut' : tr.ok ? 'ok' : 'bad'}" role="status">${tr.busy ? t('agents.test.busy') : tr.ok ? t('agents.test.ok', { n: (tr.tools || []).length }) : tr.error}</span>`;
+
 // 卡片右上角：试一下、看改动、移除
 export function cardActionsHTML(f) {
   if (!f?.added) return '';
-  const canTest = f.receive !== 'text' && (mcpPresent(f) || f.custom);
+  const canTest = f.id !== 'copilot' && f.receive !== 'text' && (mcpPresent(f) || f.custom);
   const acpPlace = f.grokAcp?.enabled ? GROK_ACP_PLACE : 'acp';
   const canTestAcp = f.acp && canReceiveAgent(f.a, [], f) && (acpPlace !== GROK_ACP_PLACE || f.grokAcp.setupSupported);
   return html`${canTest ? html`<button type="button" class="chip2" data-action="ag-test" data-id="${f.id}" ${ui.conn.test?.[f.id]?.busy ? raw('disabled') : ''} data-tip="${t('agents.test.tip')}">${icon('plug')}<span>${t('agents.test.label')}</span></button>` : ''}
@@ -371,12 +423,16 @@ export function cardActionsHTML(f) {
     ${f.custom || !hasPrefs(f) ? '' : html`<button type="button" class="chip2" data-action="chg-of" data-id="${f.id}" data-tip="${t('agents.changes.tip')}">${icon('undo')}<span>${t('agents.changes.btn')}</span></button>`}
     <button type="button" class="ghost icon" data-action="ag-rm" data-id="${f.id}" aria-label="${t('agents.remove.tip')}" data-tip="${t('agents.remove.tip')}">${icon('trash')}</button>`;
 }
+const removalKey = ({ id, place }) => place ? `${id}:${place}` : id;
 export function removeAskHTML(f) {
-  if (!f || ui.conn.rmag !== f.id) return '';
-  const files = filePlaces(f).filter(p => p.st?.present).map(p => p.file);
-  const ask = files.length ? fill(t('agents.remove.askFiles', { name: f.name }), { files: html`<span class="mono">${files.join(t('common.listSep'))}</span>` }) : t('agents.remove.askNoFiles', { name: f.name });
-  return html`<div class="rmask" role="alert"><p>${ask}${acpEnabled(f) ? t('agents.acp.remove') : ''}${isLead(st, f.a, st.home) ? t('agents.remove.leadNote') : ''}</p>
-    <span><button class="btn danger sm" type="button" data-action="ag-rm-ok" data-id="${f.id}">${t('agents.remove.ok')}</button><button class="ghost sm" type="button" data-action="ag-rm" data-id="">${t('common.cancel')}</button></span></div>`;
+  if (!f) return '';
+  const single = filePlaces(f).find(p => ui.conn.rmag === removalKey({ id: f.id, place: p.id }));
+  if (!single && ui.conn.rmag !== f.id) return '';
+  const files = (single ? [single] : filePlaces(f)).filter(p => p.st?.present && p.st.ours !== false).map(p => p.file);
+  const name = single ? placeText(f.id, single.id, '', single.label) : f.name;
+  const ask = files.length ? fill(t('agents.remove.askFiles', { name }), { files: html`<span class="mono">${files.join(t('common.listSep'))}</span>` }) : t('agents.remove.askNoFiles', { name });
+  return html`<div class="rmask" role="alert"><p>${ask}${!single && acpEnabled(f) ? t('agents.acp.remove') : ''}${!single && isLead(st, f.a, st.home) ? t('agents.remove.leadNote') : ''}</p>
+    <span><button class="btn danger sm" type="button" data-action="ag-rm-ok" data-id="${f.id}" ${single ? html`data-place="${single.id}"` : ''}>${t('agents.remove.ok')}</button><button class="ghost sm" type="button" data-action="ag-rm" data-id="">${t('common.cancel')}</button></span></div>`;
 }
 
 // 更多设置里的一块：能不能派活、能不能读别家的对话、是不是指挥
@@ -499,7 +555,9 @@ export function initAgents(s) {
       store.set('ui.conn.add', { step: 'pick', setup: ad.setup, query: ad.query });
     },
     'ag-search': [({ value }) => set({ query: value }), 'input'],
-    'ag-setup': ({ d }) => choose(d.id, d.place, isAcpPlace(d.place) || d.place === 'cli' ? 'receiver' : 'lead'),
+    // 首单的快捷按钮只传传统的 config，按检测结果选择具体的 Copilot MCP 入口。
+    'ag-setup': ({ d }) => choose(d.id, d.id === 'copilot' && d.place === 'config' ? '' : d.place,
+      isAcpPlace(d.place) || d.place === 'cli' ? 'receiver' : 'lead'),
     'ag-pick': ({ d }) => choose(d.id, '', ui.conn.add?.setup, ui.conn.add?.query),
     'ag-place': [({ d, el }) => {
       const ad = ui.conn.add;
@@ -537,6 +595,7 @@ export function initAgents(s) {
         if (ad !== ui.conn.add) return;
         if (!r?.ok) { failed(r?.error || t('agents.add.failed'), r?.code); return; }
         delete ui.conn.test[r.agent];
+        for (const fp of ad.plan.files) delete ui.conn.test[`${r.agent}:${fp.place}`];
         delete ui.conn.test[`${r.agent}:acp`];
         delete ui.conn.test[`${r.agent}:${GROK_ACP_PLACE}`];
         set({ step: 'done', result: r, saving: false });
@@ -561,6 +620,11 @@ export function initAgents(s) {
       scrollTo('setup-h');
     },
     'ag-readd': ({ d }) => choose(d.id, d.place),
+    'ag-opencode-resume': ({ d }) => {
+      if (!live() || !acpEnabled(famOf('opencode')) || d.on !== String(resumeOn())) return;
+      if (!resumeOn() && !canEnableResume()) return;
+      after(store.setServer(['agents', 'opencode', 'resume'], !resumeOn()));
+    },
     'ag-claude-login': loginClaude,
     'ag-claude-off': () => {
       if (!claudeEnabled(famOf('claude'))) return;
@@ -573,12 +637,19 @@ export function initAgents(s) {
       delete ui.conn.test[`${d.id}:${GROK_ACP_PLACE}`];
       toast(t('agents.acp.disabled'));
     }),
-    'ag-rm': ({ d }) => store.set('ui.conn.rmag', d.id),
+    'ag-rm': ({ d }) => store.set('ui.conn.rmag', removalKey(d)),
     'ag-rm-ok': ({ d }) => {
-      if (ui.conn.rmag !== d.id) return;
+      if (ui.conn.rmag !== removalKey(d)) return;
+      const f = famOf(fromWire(d.id));
+      if (!f) return;
+      const single = d.place && filePlaces(f).find(p => p.id === d.place);
+      if (d.place && !single) return;
       store.set('ui.conn.rmag', '');
-      after(store.removeAgent({ agent: d.id }), r => {
+      after(store.removeAgent({ agent: d.id, ...(single ? { places: [single.id] } : {}) }), r => {
         if (r?.ok === false) return toast(t('agents.remove.failed', { error: r.error }));
+        for (const p of single ? [single] : filePlaces(f)) delete ui.conn.test[`${d.id}:${p.id}`];
+        if (single && famOf(f.a)?.added) return toast(t(live() ? 'agents.remove.done' : 'agents.remove.doneDemo',
+          { name: placeText(f.id, single.id, '', single.label) }));
         delete ui.conn.test[d.id]; delete ui.conn.test[`${d.id}:acp`];
         delete ui.conn.test[`${d.id}:${GROK_ACP_PLACE}`];
         const a = fromWire(d.id);
@@ -590,11 +661,11 @@ export function initAgents(s) {
     'ag-test': async ({ d }) => {
       const grok = famOf(fromWire(d.id))?.grokAcp;
       if (d.place === GROK_ACP_PLACE && !(grok?.setupSupported && grok.enabled && grok.available)) return;
-      const acp = isAcpPlace(d.place), key = acp ? `${d.id}:${d.place}` : d.id;
+      const key = d.place ? `${d.id}:${d.place}` : d.id;
       if (ui.conn.test[key]?.busy) return;
       const pending = ui.conn.test[key] = { busy: true }; store.emit('ui.conn.mp');
       let result;
-      try { result = await store.testAgent(d.id, acp ? [d.place] : undefined); }
+      try { result = await store.testAgent(d.id, d.place ? [d.place] : undefined); }
       catch (e) { result = { ok: false, error: e.message || String(e) }; }
       if (ui.conn.test[key] !== pending) return;
       ui.conn.test[key] = result || { ok: false, error: t('agents.test.noReply') };

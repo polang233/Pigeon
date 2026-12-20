@@ -5,9 +5,11 @@
 //   - 设备：接口里是 loft（本机固定是 local），界面里是 dev
 //   - DeepSeek Harness：接口里是 deepseek，界面里是 dsh（图片文件名也用 dsh）
 import { LANG_SETTING, t } from '../i18n.js';
-import { AG, ST, ACT, TH, registerAgent, isAcp, ACP_COMMANDS } from '../core/labels.js';
+import { AG, ST, ACT, TH, agentName, registerAgent, isAcp, ACP_COMMANDS } from '../core/labels.js';
 import { mdPreview, briefTitle } from '../core/md.js';
+import { maskSecrets } from '../core/secrets.js';
 import { taskRows } from '../core/timeline.js';
+import { canResumeOpenCode } from '../core/destination.js';
 import { cleanName, canReceiveAgent, GROK_ACP_PLACE, GROK_ACP_PROVIDER, isAcpPlace } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
@@ -48,6 +50,10 @@ export const endToWire = e => ({ loft: e.dev, agent: toWire(e.agent), session: e
 const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const oneLine = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const baseName = p => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
+function folderTitle(cwd) {
+  const name = baseName(cwd).replace(/\s+/g, ' ').trim();
+  return /^(?:\.{1,2}|[a-z]:)$/i.test(name) ? '' : head(maskSecrets(name), 40);
+}
 const STALE = 2 * 3600e3; // 契约：超过 2 小时没有新消息的纸条算过期
 const WEEK = 7 * 86400e3;
 const DONE_FOR = 10 * 60e3; // 刚完成：一轮结束后 10 分钟内
@@ -63,7 +69,7 @@ export function taskResult(prev, p) {
   const check = p?.verification;
   if (check?.v === 1 && check.lead && check.agent && (check.via === 'mcp' || check.via === 'cli') &&
       (!prev?.verification?.retrieved || check.retrieved >= prev.verification.retrieved)) {
-    fields.verification = { v: 1, lead: fromWire(check.lead), agent: fromWire(check.agent), via: check.via,
+    fields.verification = { v: 1, ...(check.purpose === 'dispatch' ? { purpose:'dispatch' } : {}), lead: fromWire(check.lead), agent: fromWire(check.agent), via: check.via,
       place: check.place || '', retrieved: Number(check.retrieved) || 0, matched: check.matched === true };
   } else if (prev?.verification) fields.verification = prev.verification;
   if (typeof review?.accepted === 'boolean' && Number.isSafeInteger(review.updated) && review.updated > (prev?.review?.updated || 0)) {
@@ -84,17 +90,26 @@ function head(src, limit) {
   const chars = Array.from(String(src || '').trim());
   return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : chars.join('');
 }
+// 确认面板的 to.title 和 text 可能是放行前的原文。纸条事件另有经过筛查的标题。
+const queueTarget = q => endpoint(q.secrets?.length ? { ...q.to, title: '' } : q.to);
 function noteTitle(n, q) {
   if (n?.verification) return t('check.title');
   // new 开出会话后也会补上 session。send 沿用的目标会话名不能当作任务标题。
   const to = n?.to || q?.to;
   const fresh = n ? n.kind === 'new' : !to?.session;
-  const title = (fresh || to?.explicit_title === true) && mdPreview(to?.title || q?.to?.title, 40);
+  const heading = n?.to?.title || (!q?.secrets?.length && q?.to?.title);
+  const title = (fresh || to?.explicit_title === true) && mdPreview(maskSecrets(heading || ''), 40);
   if (title) return title;
-  const preview = !q?.secrets?.length && (n?.preview || q?.preview || q?.text);
-  const summary = briefTitle(head(preview, 160));
-  return summary || t(n ? 'live.note.unsaved' : 'live.note.noPreview');
+  const preview = !q?.secrets?.length && (n?.preview || q?.preview);
+  const summary = preview && briefTitle(head(maskSecrets(preview), 160));
+  if (summary) return summary;
+  // 重启后可能只剩任务记录。只用这次派活的端点和编号，不借用会话名、回信或重发副本。
+  const { from, band, id } = n || q;
+  const route = `${agentName(fromWire(from?.agent))} → ${agentName(fromWire(to?.agent))}`;
+  const folder = folderTitle(to?.cwd) || folderTitle(from?.cwd);
+  return [route, folder, band || id].filter(Boolean).join(' · ');
 }
+const sameAddress = (a, b) => ['loft', 'agent', 'session', 'cwd'].every(k => !a?.[k] || !b?.[k] || a[k] === b[k]);
 const endpoint = (o, old = {}) => {
   const v = obj(o), out = { ...old };
   for (const k of ['loft', 'loft_name', 'agent', 'session', 'title', 'cwd', 'channel']) {
@@ -102,6 +117,8 @@ const endpoint = (o, old = {}) => {
     out[k] = String(v[k]);
   }
   if (v.explicit_title === true) out.explicit_title = true;
+  if (Object.hasOwn(v, 'acpResume')) out.acpResume = v.acpResume === true && out.agent === 'opencode';
+  else if (old.acpResume && !sameAddress(old, out)) delete out.acpResume;
   out.loft = out.loft || HOME; out.agent = out.agent || ''; out.session = out.session || ''; out.title = out.title || '';
   return out;
 };
@@ -122,7 +139,10 @@ export function mergeNote(prev, p, ts = Date.now()) {
     if (Number(p.created) && p.created < prev.created) missing.created = Number(p.created);
     for (const k of linkKeys) if (p[k] && (!prev[k] || (k === 'chain' && prev.chain === prev.band && p.chain !== prev.chain))) missing[k] = String(p[k]);
     for (const k of ['from', 'to']) {
-      const extra = Object.entries(obj(p[k])).filter(([key, v]) => v && (!prev[k]?.[key] || (key === 'loft' && !prev[k]?.agent)));
+      const extra = Object.entries(obj(p[k])).filter(([key, v]) => {
+        if (key === 'acpResume') return v === true && prev[k]?.acpResume === undefined && s === 'home' && sameAddress(prev[k], p[k]);
+        return v && (!prev[k]?.[key] || (key === 'loft' && !prev[k]?.agent));
+      });
       if (extra.length) missing[k] = endpoint(Object.fromEntries(extra), prev[k]);
     }
     if (Object.keys(missing).length) prev = { ...prev, ...missing };
@@ -159,6 +179,8 @@ export function mergeNote(prev, p, ts = Date.now()) {
   if (p.created) n.created = Number(p.created);
   if (Number(p.ended) > 0) n.ended = Number(p.ended);
   if (!prev && !p.created) n.created = Number(p.ts) || ts;
+  // 用于排序的接收时间不能作为新授权的证据。
+  if (!prev && !p.created && n.to.acpResume) delete n.to.acpResume;
   n.updated = Math.max(at1, prev ? Number(prev.updated) || 0 : 0);
   if (s) n.state = s;
   // 暂停只叠在排队和等你确认上
@@ -176,6 +198,8 @@ export function runOut(r, p) {
   const o = { ...r, ...links(p), ...taskResult(r, p) };
   if (p?.from?.agent) o.from = endpoint(p.from, r.from);
   if (p?.temp === true) o.temp = true;
+  if (p?.imageCheck === true) o.imageCheck = true;
+  if (Array.isArray(p?.copy_errors)) o.copyIncomplete = p.copy_errors.length > 0;
   for (const k of OUT_KEYS) { const v = paths(p?.[k]); if (v) o[k] = v; else o[k] ??= []; }
   if (typeof p?.out_dir === 'string') o.out_dir = p.out_dir; else o.out_dir ??= '';
   return o;
@@ -284,7 +308,7 @@ export const setAt = (o, path, v) => { at(o, path.slice(0, -1))[path.at(-1)] = v
 /* ---------- 设备和每台接了哪些 agent ---------- */
 // 设备的系统图标：按对话、项目的路径猜，猜不出用一个普通的显示器
 function osOf(l) {
-  if (l.id === HOME) return 'mac';
+  if (l.id === HOME) return l.os === 'win' ? 'win' : 'mac';
   const paths = [...(l.sessions || []).map(s => s.cwd), ...(l.projects || []).map(p => p.path)].filter(Boolean).map(String);
   if (paths.some(p => /^[A-Za-z]:[\\/]/.test(p))) return 'win';
   if (paths.some(p => p.startsWith('/Users/'))) return 'mac';
@@ -323,7 +347,12 @@ export function agentsFromWire(v) {
         ...(typeof x.acp?.error === 'string' ? { error: x.acp.error } : {}) } } : {}),
       ...(grokPlace ? { grokAcp: { enabled: grokEnabled, available: grokAvailable, setupSupported: grokSetupSupported,
         detected: grokEnabled || grokPlace.st.detected === true, error: typeof grokError === 'string' ? grokError : '' } } : {}),
-      detected: !!x.detected, detectedBy: Array.isArray(x.detectedBy) ? x.detectedBy.map(String) : [], added: x.added && typeof x.added === 'object' ? x.added : null,
+      detected: x.detected === true, detectedBy: Array.isArray(x.detectedBy) ? x.detectedBy.map(String) : [], added: x.added && typeof x.added === 'object' ? x.added : null,
+      ...(typeof x.receiverAvailable === 'boolean' ? { receiverAvailable: x.receiverAvailable } : {}),
+      ...(x.id === 'deepseek' && x.receiverAvailable === false && typeof x.receiverError === 'string'
+        ? { receiverError: x.receiverError } : {}),
+      explicitPrefs: { ...(['ask', 'yes', 'no'].includes(x.explicitPrefs?.send) ? { send: x.explicitPrefs.send } : {}),
+        ...(['off', 'masked'].includes(x.explicitPrefs?.read) ? { read: x.explicitPrefs.read } : {}) },
       prefs: { send: ['ask', 'yes', 'no'].includes(obj(x.prefs).send) ? x.prefs.send : 'ask', read: obj(x.prefs).read === 'masked' ? 'masked' : 'off' },
       login: ['ok', 'expired', 'loggedOut'].includes(x.login) ? x.login : 'unknown',
       seen: x.seen && typeof x.seen === 'object' ? x.seen : null, places, custom: !!x.custom, snippets: obj(x.snippets) };
@@ -331,7 +360,45 @@ export function agentsFromWire(v) {
   return { list: o.agents.map(fam), custom: (Array.isArray(o.custom) ? o.custom : []).map(fam), other: obj(o.other), wrapper: String(o.wrapper || ''), unknownSeen: o.unknownSeen || null };
 }
 // 有同名项不代表能用。入口、身份和位置由插件核验，真实握手另看 seen。
-export const mcpPresent = f => !!f && f.places.some(({ id, st }) => !isAcpPlace(id) && (f.id !== 'claude' || id === 'desktop') && (st?.configured ?? (!!st?.present && !st.disabled && !st.error && !st.old && st.ours !== false)));
+const usableMcp = ({ kind, id, st }) => kind !== 'manual' && !isAcpPlace(id) && st?.configured === true &&
+  !st.disabled && !st.error && !st.old && st.ours !== false && st.present !== false;
+export const mcpPresent = f => !!f && f.places.some(p => (f.id !== 'claude' || p.id === 'desktop') && usableMcp(p));
+// 仅手工接入没有可核验的配置文件。DSH 接收任务时也会自动握手，另需用户选过桌面 MCP。
+const manualMcp = f => f?.seen?.from === 'config' && f.seen.at > 0 && (f.custom ||
+  (f.id === 'deepseek' && Array.isArray(f.added?.places) && f.added.places.includes('mcp') && f.seen.place === 'mcp'));
+
+function pluginReady(f, setup) {
+  const plugin = f?.places.find(p => p.id === 'plugin')?.st;
+  if (plugin?.disabled || setup?.disabled) return false;
+  if (setup?.hookReceived === true) return true;
+  const installed = plugin?.installed ?? setup?.installed;
+  return installed === undefined ? undefined : installed === true;
+}
+
+// /api/setup 另有原生端的实际 hook 和登录检测。兼容仍返回旧迁移记录的列表，保留原始设置供管理。
+function liveAgents(raw) {
+  const ags = agentsFromWire(raw.agents);
+  if (!ags) return null;
+  for (const f of [...ags.list, ...ags.custom]) {
+    const saved = raw.settings?.agents?.[f.id];
+    if (saved?.added === null) { f.added = null; continue; }
+    if (!['claude', 'codex', 'deepseek', 'antigravity'].includes(f.id)) continue;
+    const claude = f.id === 'claude';
+    const plugin = claude && (f.places.some(p => p.id === 'plugin' && p.st.installed === true) ||
+      pluginReady(f, raw.setup?.claudePlugin) === true);
+    const native = claude ? plugin : raw.detect?.[f.id]?.installed === true ||
+      (f.id === 'codex' && raw.setup?.codex?.found === true) || (f.id === 'antigravity' && raw.agentModels?.antigravity?.cli === true);
+    // 老版这四家只把目录作为路径返回。应用名和命令检测的本地化文案不参与解析。
+    const dirsOnly = f.detectedBy.length && f.detectedBy.every(reason => /^(?:~\/|\/)/.test(reason));
+    f.detected = native || f.receiverAvailable === true || f.claudeCode?.available === true || (f.detected && !dirsOnly);
+    if (!f.added && native && saved?.added?.by === 'migrated') f.added = saved.added;
+    const a = f.added;
+    if (a?.by !== 'migrated' || a.changedAt || (claude ? plugin : f.detected)) continue;
+    if (Array.isArray(a.places) && a.places.some(p => !claude || p !== 'plugin')) continue;
+    if (!f.seen?.at && !Object.keys(f.explicitPrefs).length && !f.places.some(p => p.st.ours || p.st.legacy || usableMcp(p))) f.added = null;
+  }
+  return ags;
+}
 
 // 两种模式共用。没有可用的 ACP 时仍保留已核验的 MCP 身份，反过来也一样。
 export function acpConn(f, on) {
@@ -340,29 +407,40 @@ export function acpConn(f, on) {
     out: send ? 'yes' : 'nope', inn: receive ? 'yes' : 'nope', on, model: '', think: '' };
 }
 
-// 旧版和自动迁移的 Claude 保留插件入口。只添加 cli 不授予外派能力。
-export function claudeConn(f, on, installed = false) {
-  const plugin = !f?.claudeCode || installed || (Array.isArray(f.added?.places) && f.added.places.includes('plugin'));
-  const desktop = mcpPresent(f), receive = canReceiveAgent('claude', [], f);
+// 插件、桌面 MCP、CLI 接收分别核对。模拟数据和旧列表缺安装状态时只沿用明确选择的位置。
+export function claudeConn(f, on, installed) {
+  const places = f?.added?.places;
+  const selected = id => !f || (Array.isArray(places) && places.includes(id));
+  const plugin = selected('plugin') && (installed ?? true);
+  const desktop = selected('desktop') && mcpPresent(f), receive = canReceiveAgent('claude', [], f);
   return { a: 'claude', how: [...(plugin ? ['plugin', 'hook'] : []), ...(desktop ? ['mcp'] : []), ...(receive ? ['cli'] : [])],
     singleTurn: true, out: plugin || desktop ? 'yes' : 'nope', inn: receive ? 'yes' : 'nope', on, model: '', think: '' };
 }
 
 // 本机：添加了的才列（接口给了 agent 列表时）；还没有列表（旧版应用、读失败）时照旧按检测到的列，还不知道检测结果就一个都不列。
 // Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 和后加的几家接上 MCP 后能当指挥。
-function localConn(detect, off, models, agyCli = false, mcp = null, ags = null, plugin = null) {
-  const d = obj(detect), det = a => obj(d[toWire(a)]), out = [];
+function localConn(raw, off, models, ags) {
+  const det = a => obj(raw.detect?.[toWire(a)]), out = [];
+  const agyCli = raw.agentModels?.antigravity?.cli === true, plugin = raw.setup?.claudePlugin;
   const fam = a => ags && [...ags.list, ...ags.custom].find(f => f.a === a);
-  const has = ags ? a => !!fam(a)?.added : a => !!det(a).installed;
+  const has = ags ? a => !!fam(a)?.added : a => {
+    const entry = raw.settings?.agents?.[toWire(a)];
+    if ((raw.settings?.connect?.v >= 1 || Object.hasOwn(entry || {}, 'added')) && !entry?.added) return false;
+    if (a === 'claude' && entry?.added) return Array.isArray(entry.added.places) && entry.added.places.includes('plugin') && pluginReady(null, plugin) === true;
+    return det(a).installed === true;
+  };
   const isOff = a => (Array.isArray(off) ? off : []).includes(toWire(a));
-  const hasMcp = ags ? a => mcpPresent(fam(a)) : a => !!obj(obj(mcp).clients)[a]?.installed;
-  if (has('claude')) out.push({ ...claudeConn(fam('claude'), !isOff('claude'), plugin?.installed || plugin?.hookReceived), det: det('claude') });
-  if (has('codex')) out.push({ a: 'codex', how: hasMcp('codex') ? ['codexapp', 'mcp'] : ['codexapp'], out: hasMcp('codex') ? 'yes' : 'nope', inn: 'yes', on: !isOff('codex'), ...modelOf(models, `codex@${HOME}`), det: det('codex') });
-  // DeepSeek Harness 经它的命令行、Antigravity 经 agentapi/命令行：能收活、能回信
-  if (has('dsh')) out.push({ a: 'dsh', how: ['cli'], out: 'nope', inn: 'yes', on: !isOff('dsh'), ...modelOf(models, `dsh@${HOME}`), det: det('dsh') });
-  if (has('antigravity')) {
-    const base = agyCli ? ['cli', 'agentapi'] : ['agentapi'];
-    out.push({ a: 'antigravity', how: hasMcp('antigravity') ? [...base, 'mcp'] : base, out: hasMcp('antigravity') ? 'yes' : 'nope', inn: 'yes', on: !isOff('antigravity'), ...modelOf(models, `antigravity@${HOME}`), det: det('antigravity') });
+  const hasMcp = ags ? a => mcpPresent(fam(a)) : a => !(raw.settings?.connect?.v >= 1) && raw.mcp?.clients?.[a]?.installed === true;
+  const claude = fam('claude');
+  if (has('claude')) out.push({ ...claudeConn(claude, !isOff('claude'), pluginReady(claude, plugin) ?? (claude?.added?.by !== 'migrated')), det: det('claude') });
+  // 这三家的 MCP 配置独立于接收程序。只有配置时可以往外派，不能据此收件。
+  for (const a of ['codex', 'dsh', 'antigravity']) {
+    if (!has(a)) continue;
+    const receive = ags ? fam(a).receiverAvailable ?? fam(a).detected : det(a).installed;
+    const send = a === 'dsh' ? manualMcp(fam(a)) : hasMcp(a);
+    const via = a === 'codex' ? ['codexapp'] : a === 'dsh' ? ['cli'] : agyCli ? ['cli', 'agentapi'] : ['agentapi'];
+    out.push({ a, how: [...(receive ? via : []), ...(send ? ['mcp'] : [])], out: send ? 'yes' : 'nope',
+      inn: receive ? 'yes' : 'nope', on: !isOff(a), ...modelOf(models, `${a}@${HOME}`), det: det(a) });
   }
   if (has('cursor') && !fam('cursor')?.acp) {
     if (hasMcp('cursor') || ags) out.push({ a: 'cursor', how: ['mcp'], out: hasMcp('cursor') ? 'yes' : 'nope', inn: 'nope', on: !isOff('cursor'), model: '', think: '', det: det('cursor') });
@@ -380,8 +458,8 @@ function localConn(detect, off, models, agyCli = false, mcp = null, ags = null, 
         on: !isOff(f.a), ...modelOf(models, `${f.a}@${HOME}`), think: '', det: det(f.a) });
       continue;
     }
-    const ok = f.custom ? !!f.seen : mcpPresent(f);
-    out.push({ a: f.a, how: ['mcp'], out: ok ? 'yes' : 'nope', inn: 'nope', on: !isOff(f.a), model: '', think: '', det: {} });
+    const ok = f.custom ? manualMcp(f) : mcpPresent(f);
+    out.push({ a: f.a, how: ok ? ['mcp'] : [], out: ok ? 'yes' : 'nope', inn: 'nope', on: !isOff(f.a), model: '', think: '', det: {} });
   }
   return out;
 }
@@ -391,10 +469,12 @@ const remoteConn = (id, off, models) => [{ a: 'codex', role: 'gate', how: ['inap
 /* ---------- 对话 ---------- */
 function sessionOf(s, dev) {
   const state = ST[s.state] ? s.state : 'idle', agent = fromWire(s.agent || 'codex');
-  const note = state === 'error' ? (s.error || t('stage.error.session')) : s.detail ? oneLine(s.detail, 80) : state === 'run' && ACT[s.activity] ? ACT[s.activity] : ST[state][0];
+  const error = state === 'error' ? maskSecrets(s.error || '').trim() || t('session.err.unfinished') : '';
+  const note = error || (s.detail ? oneLine(s.detail, 80) : state === 'run' && ACT[s.activity] ? ACT[s.activity] : ST[state][0]);
   return {
-    id: String(s.id), agent, dev, title: oneLine(s.title, 40) || baseName(s.cwd) || t('live.session.untitled'), state, ...(state === 'run' || state === 'wait' ? { activity: s.activity || (state === 'wait' ? 'waiting' : '') } : {}),
-    ...(s.error ? { error: String(s.error) } : {}), model: String(s.model || ''), think: effortOk(s.effort), ...(s.parent ? { parent: String(s.parent) } : {}),
+    id: String(s.id), agent, dev, title: oneLine(maskSecrets(s.title || ''), 40), state, ...(state === 'run' || state === 'wait' ? { activity: s.activity || (state === 'wait' ? 'waiting' : '') } : {}),
+    ...(error ? { error } : {}), model: String(s.model || ''), think: effortOk(s.effort), ...(s.parent ? { parent: String(s.parent) } : {}),
+    ...(s.projectId ? { projectId: String(s.projectId) } : {}),
     note: s.relay ? (note ? t('live.session.relayWithNote', { note }) : t('live.session.relay')) : note, cwd: s.cwd || '', ...(s.relay ? { relay: true } : {}), updated: Number(s.updated) || 0,
     // Antigravity 命令行 agy 里的对话：Antigravity 应用里看不到，在终端里用 agy -r 接着看
     ...(agent === 'antigravity' && s.via === 'cli' ? { cli: true } : {}),
@@ -422,13 +502,15 @@ export function mapLive(raw, now = Date.now()) {
   const lofts = (Array.isArray(raw.lofts?.lofts) ? raw.lofts.lofts : []).filter(l => l && l.id);
   if (!lofts.some(l => l.id === HOME)) lofts.unshift({ id: HOME, name: '这台 Mac', online: true, sessions: [] });
 
-  const DEV = {}, CONN = {}, S = [], HIDDEN = [], NAMES = {}, AGS = agentsFromWire(raw.agents);
+  const DEV = {}, CONN = {}, S = [], HIDDEN = [], NAMES = {}, AGS = liveAgents(raw);
   const addDev = (id, name, l) => {
     // 本机没改过名时，插件写的默认名“这台 Mac”按界面语言显示
     const def = id === HOME && (!name || name === '这台 Mac') ? t('device.thisMac') : name || id, nm = cleanName(names[id]);
     DEV[id] = { name: nm || def, def, host: id === HOME && name === '这台 Mac' ? def : name || id, os: osOf(l || { id }), link: id === HOME ? 'local' : 'codex', online: (l ? l.online : true) !== false };
+    if (id !== HOME && Array.isArray(l?.projects)) DEV[id].projects = l.projects.filter(p => p?.id)
+      .map(p => ({ id:String(p.id), name:String(p.name || ''), path:String(p.path || '') }));
     if (nm && nm !== def) NAMES[id] = nm;
-    CONN[id] = id === HOME ? localConn(raw.detect, off[HOME], models, !!obj(obj(raw.agentModels).antigravity).cli, raw.mcp, AGS, raw.setup?.claudePlugin) : remoteConn(id, off[id], models);
+    CONN[id] = id === HOME ? localConn(raw, off[HOME], models, AGS) : remoteConn(id, off[id], models);
   };
   // 设备之间、不同工具之间可能复用会话编号。只给撞号的那份分配界面编号。
   const ids = new Set();
@@ -461,27 +543,49 @@ export function mapLive(raw, now = Date.now()) {
     const dev = e.loft || HOME;
     if (dev !== HOME && hidden.has(dev)) return null;
     if (!DEV[dev]) addDev(dev, e.loft_name || '', null);
-    if (e.session) { const s = find(dev, e.session, a); if (s) { if (e.cwd && !s.cwd) s.cwd = e.cwd; return s.id; } }
+    // send 的显式标题只属于这件任务。同一对话可能在较早的记录里才带有名称或目录。
+    const label = mdPreview(maskSecrets((!e.explicit_title && e.title) || title || ''), 40);
+    const s = e.session && find(dev, e.session, a);
+    if (s) {
+      if (e.cwd && !s.cwd) s.cwd = e.cwd;
+      if (s.stub && !s.title) s.title = label;
+      return s.id;
+    }
     const id = e.session || `${a}@${dev}#${tag}`;
     if (!e.session && ids.has(id)) return id;
-    return identify({ id, agent: a, dev, title: mdPreview(e.title || title, 40) || t(e.session ? 'live.session.unlisted' : 'live.session.new'), state, model: '', think: '', note: t(e.session ? 'live.session.unlisted.tip' : 'live.session.new.tip'), stub: true, ...(!e.session ? { noResume:true } : {}), ...(e.cwd ? { cwd: e.cwd } : {}) });
+    return identify({ id, agent: a, dev, title: label, state, model: '', think: '', note: t(e.session ? 'live.session.unlisted.tip' : 'live.session.new.tip'), stub: true, ...(!e.session ? { noResume:true } : {}), ...(e.cwd ? { cwd: e.cwd } : {}) });
   }
 
   const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter(n => n && n.band)
     .sort((a, b) => b.created - a.created || String(b.band).localeCompare(String(a.band)));
+  // 每轮保留独立任务。根任务还在快照中时，以它的授权时间和目录为准。
+  const byBand = new Map(notes.map(n => [n.band, n]));
+  const resumeNote = n => n.state === 'home' && !n.verification && n.to?.agent === 'opencode' &&
+    (n.to.loft || HOME) === HOME && n.to.acpResume === true && n.to.session && n.to.cwd;
+  const context = { mode:'live', home:HOME, SRV:S0, CONN, AGS };
   const queue = (Array.isArray(raw.queue) ? raw.queue : []).filter(q => q && q.id && ['cross', 'relay', 'split'].includes(q.kind));
   const qByBand = new Map(queue.filter(q => q.band).map(q => [q.band, q]));
   const T = [];
   const live = s => ['queued', 'flying', 'delivered', 'asking'].includes(s);
   for (const n of notes) {
     const q = qByBand.get(n.band), title = noteTitle(n, q);
-    const from = party(endpoint(n.from), `${n.band}:from`), to = party(endpoint(n.to), n.band, { title: n.kind === 'new' ? title : '' });
+    const from = party(endpoint(n.from), `${n.band}:from`), to = party(endpoint(n.to), n.band);
     if (!from || !to) continue;
     let state = NOTE_STATES.includes(n.state) ? n.state : 'queued';
     const stale = live(state) && state !== 'asking' && now - (Number(n.updated) || 0) > STALE;
     if (stale) state = 'lost';
     const w = n.why && typeof n.why === 'object' ? n.why : null, c = n.ctx && typeof n.ctx === 'object' ? n.ctx : null;
     const created = Number(n.created) || now, ended = live(state) ? now : Number(n.ended) || Number(n.updated) || created;
+    if (resumeNote(n)) {
+      const s = S.find(x => x.id === to), root = byBand.get(n.to.session) || n;
+      if (s?.stub && s.cwd === n.to.cwd && resumeNote(root) && root.to.session === n.to.session && root.to.cwd === n.to.cwd) {
+        const proof = { acpResume:true, acpCreated:root.created };
+        if (canResumeOpenCode(context, { ...s, ...proof })) {
+          Object.assign(s, proof);
+          if (!s.title || n === root) s.title = title;
+        }
+      }
+    }
     T.push({
       id: n.band, time: whenZh(created, now), created, from, to, kind: n.kind === 'new' ? '新开对话' : '发消息',
       title, ...(n.preview ? { preview: n.preview } : {}), state, dur: durZh(ended - created), ...(live(state) ? {} : { ended }),
@@ -489,7 +593,7 @@ export function mapLive(raw, now = Date.now()) {
       ...(w && !n.verification ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
       ...(c && Number(c.tokens) >= 0 ? { ctx: { tokens: Number(c.tokens) || 0, window: Number(c.window) || 0, files: Array.isArray(c.files) ? c.files.map(String) : [] } } : {}),
       ...taskLinks(n), ...taskResult(null, n), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
-      ...(n.answer_preview ? { reply: n.answer_preview } : {}), ...(n.retryable ? { retryable: true } : {}), ...(n.error ? { error: String(n.error) } : {}),
+      ...(n.answer_preview ? { reply: n.answer_preview } : {}), ...(n.retryable ? { retryable: true } : {}), ...(n.error ? { error: maskSecrets(n.error) } : {}),
       ...(stale ? { stale: true } : {}), ...(q?.text ? { body: String(q.text) } : {}), via: n.via || '',
       ...(n.progress && live(state) ? { doing: n.progress } : {}),
       // 新开对话时指定的模型和思考强度（发给已有对话的没有，用那个对话自己的）
@@ -499,7 +603,7 @@ export function mapLive(raw, now = Date.now()) {
   // 队列里有、纸条还没到的：先按队列里的样子记一件“等你确认”
   const seen = new Set(T.map(t => t.id));
   for (const q of queue) if ((q.kind === 'cross' || (q.kind === 'relay' && q.band)) && !seen.has(q.band || q.id)) {
-    const from = party(endpoint(q.from), `${q.band || q.id}:from`), to = party(endpoint(q.to), q.band || q.id);
+    const from = party(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
     T.push({ id: q.band || q.id, ...taskLinks(q), time: whenZh(created, now), created, from, to, kind: '发消息', title: noteTitle(null, q), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
@@ -507,26 +611,34 @@ export function mapLive(raw, now = Date.now()) {
   // 新 run 认发件端点。旧记录仍按本机会话找，找不到时沿用 Claude 占位。
   for (const r of Array.isArray(raw.runs) ? raw.runs : []) {
     if (!r || !r.id) continue;
-    const recent = r.ended && now - r.ended < DONE_FOR, sstate = r.status === 'running' ? 'run' : recent ? 'done' : 'idle';
-    const title = mdPreview(r.title, 40) || t('notify.codexTask');
+    const recent = r.ended && now - r.ended < DONE_FOR;
+    const sstate = r.status === 'running' ? 'run' : !recent ? 'idle'
+      : r.status === 'failed' ? 'error' : r.status === 'done' ? 'done' : 'idle';
+    const title = mdPreview(maskSecrets(r.title || ''), 40) || t('notify.codexTask');
+    const error = r.status === 'failed' ? maskSecrets(r.summary || '').trim() || t('session.err.unfinished') : '';
     const from = r.from?.agent ? party(endpoint(r.from), `${r.id}:from`)
       : (r.session && find(HOME, r.session)?.id) || party({ loft: HOME, agent: 'claude' }, 'run-lead', { title: t('live.run.leadSession') });
     const thread = r.from?.agent || (r.thread && find(HOME, r.thread, 'codex')) ? r.thread : '';
-    const to = party({ loft: HOME, agent: 'codex', session: thread, cwd: r.cwd }, `run:${r.id}`, { title, state: sstate });
+    const to = party({ loft: HOME, agent: 'codex', session: thread, cwd: r.imageCheck ? '' : r.cwd }, `run:${r.id}`, { title, state: sstate });
     if (!from || !to) continue;
     const ss = S.find(s => s.id === to);
     // --temp 的 Codex 仍报告线程编号，结束后不能用该编号继续发单。
     if (ss && r.temp === true) ss.noResume = true;
-    if (ss?.stub) {
+    // 同一线程可能跑过多次。只用最新一轮补占位状态，不覆盖 /api/lofts 的真实状态。
+    if (ss?.stub && (!ss.updated || r.started >= ss.updated)) {
+      ss.updated = r.started;
       ss.state = sstate;
-      ss.note = r.status === 'running' ? (r.detail || t('live.run.running')) : r.summary || t('live.run.finished');
+      if (sstate === 'error') { ss.error = error; ss.failedTask = r.id; }
+      else { delete ss.error; delete ss.failedTask; }
+      ss.note = r.status === 'running' ? (r.detail || t('live.run.running')) : error || r.summary || t('live.run.finished');
       if (r.model) ss.model = r.model;
     }
     T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
-      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : r.status === 'stopped' ? 'stopped' : 'failed', ...(r.summary ? { reply: r.summary } : {}), ...(r.summary && r.status === 'failed' ? { error: r.summary } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
-      ...taskLinks(r), ...taskResult(null, r), ...(r.cwd ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
+      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : r.status === 'stopped' ? 'stopped' : 'failed', ...(r.summary ? { reply: error || r.summary } : {}), ...(error ? { error } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
+      ...taskLinks(r), ...taskResult(null, r), ...(r.cwd && !r.imageCheck ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
+      ...(r.imageCheck === true ? { imageCheck:true } : {}),
       ...(r.status === 'running' && r.detail ? { doing: r.detail } : {}),
-      out: { files: r.files || [], outputs: r.outputs || [], copied: r.copied || [], raw: r.raw || [], dir: r.out_dir || '' } });
+      out: { ...(r.copyIncomplete || r.copy_errors?.length ? { incomplete:true } : {}), files: r.files || [], outputs: r.outputs || [], copied: r.copied || [], raw: r.raw || [], dir: r.out_dir || '' } });
   }
   T.sort((a, b) => b.created - a.created || String(b.id).localeCompare(String(a.id)));
   // reply_to 也用于旧式接力，只有实际返程才是回信。
@@ -539,11 +651,20 @@ export function mapLive(raw, now = Date.now()) {
   for (const q of queue) {
     const from = party(endpoint(q.from), `${q.band || q.id}:from`);
     const parts = Array.isArray(q.parts) ? q.parts.map(p => ({ to: endFromWire(p.to), preview: String(p.preview || '') })) : undefined;
-    if (!from || (q.kind !== 'split' && !party(endpoint(q.to), q.band || q.id))) continue;
+    if (!from || (q.kind !== 'split' && !party(queueTarget(q), q.band || q.id))) continue;
     Q.push({ id: String(q.id), kind: q.kind, ...(q.band ? { band: q.band } : {}), from: { ...endFromWire(q.from), session: from === 'you' ? '' : from }, ...(q.to ? { to: endFromWire(q.to) } : {}), ...(parts ? { parts } : {}),
       preview: String(q.preview || ''), ...(q.rule ? { rule: String(q.rule) } : {}), created: Number(q.created) || now, ...(q.deadline ? { deadline: Number(q.deadline) } : {}),
       ...(Array.isArray(q.secrets) && q.secrets.length ? { secrets: q.secrets.map(String) } : {}), ...(q.text ? { text: String(q.text) } : {}),
       ...(q.chars ? { chars: Number(q.chars) } : {}), ...(Array.isArray(q.files) ? { files: q.files.map(String) } : {}), ...(q.paused ? { paused: true } : {}) });
+  }
+
+  // 等所有端点补齐再取目录名。占位对话仍保留原有的跳转限制和提示。
+  for (const s of S) if (!s.title) {
+    const sid = s.wireSession || s.id;
+    const unnamed = !s.stub ? 'live.session.untitled' : s.noResume ? 'live.session.new' : 'live.session.unlisted';
+    // 没有目录的旧记录只展示标准会话编号的尾段，避免把任意外部标识当标题。
+    const suffix = s.stub && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sid) ? sid.slice(-8) : '';
+    s.title = folderTitle(s.cwd) || (suffix ? `${t('live.session.untitled')} · ${suffix}` : t(unnamed));
   }
 
   // 指挥：只要设置里存在 leads 这个键就以它为准（格式不对不再退回旧的 lead，坏项丢掉）；
@@ -566,18 +687,23 @@ export function mapLive(raw, now = Date.now()) {
     const dev = String((typeof item.loft === 'string' && item.loft.trim()) || (typeof item.dev === 'string' && item.dev.trim()) || HOME);
     const place = typeof item.place === 'string' ? item.place.trim() : '';
     if (agent === 'claude' && place === 'cli') continue;
-    const claude = agent === 'claude' && AGS?.list.find(f => f.a === agent)?.claudeCode;
-    const sender = !claude || CONN[dev]?.some(c => c.a === agent && c.on && c.how.includes(place === 'desktop' ? 'mcp' : 'plugin'));
+    const family = dev === HOME && AGS?.list.find(f => f.a === agent);
+    const row = CONN[dev]?.find(c => c.a === agent);
+    const sender = !!row?.on && row.out === 'yes' && !isAcpPlace(place) && (!family ||
+      (agent === 'claude' ? (place === 'desktop' ? row.how.includes('mcp') : (!place || place === 'plugin') && row.how.includes('plugin'))
+        : !place || family.places.some(p => p.id === place && usableMcp(p)) || (manualMcp(family) && family.seen.place === place)));
+    // 手工指挥可以暂时离线。实际连接仍由 sender 标示，权限按插件核对过的位置。
+    const enabled = agent === 'claude' && family ? family.places.find(p => p.id === (place || 'plugin'))?.st.leadEnabled : undefined;
+    const effective = typeof enabled === 'boolean' ? enabled && row?.on : sender;
     const ak = `${agent}@${dev}:${place}`;
     if (!seenAll.has(ak)) {
       seenAll.add(ak);
-      const isOnline = !!(sender && !isAcpPlace(place) && DEV[dev] && DEV[dev].online !== false && (CONN[dev] || []).some(c => c.a === agent && c.on && c.out !== 'nope'));
+      const isOnline = !!(effective && sender && DEV[dev] && DEV[dev].online !== false);
       ALL_LEADS.push({ agent, dev, ...(place ? { place } : {}), online: isOnline });
     }
     const k = `${agent}@${dev}`;
-    // 没接 MCP 的接收端不能因为旧的指挥设置变成默认收件人。
-    if (isAcp(agent) && (isAcpPlace(place) || !CONN[dev]?.some(c => c.a === agent && c.on && c.out !== 'nope'))) continue;
-    if (sender && !seenL.has(k) && AG[agent] && DEV[dev] && (CONN[dev] || []).some(c => c.a === agent)) {
+    // 失效的本机指挥仍可在 ALL_LEADS 中取消。远程设备保留原来的入口语义。
+    if ((effective || (dev !== HOME && row?.on)) && !seenL.has(k) && AG[agent] && DEV[dev]) {
       seenL.add(k); leads.push({ agent, dev });
     }
   }
@@ -586,7 +712,7 @@ export function mapLive(raw, now = Date.now()) {
   const efforts = m => (Array.isArray(m.efforts) ? m.efforts : []).filter(e => TH[e]).join(' ');
   const groups = mpModels.filter(m => String(m.id || '').startsWith('group/'));
   return {
-    mode: 'live', home: HOME, DEV, CONN, NAMES, HIDDEN, S, T, Q, lead, leads, ALL_LEADS,
+    ...context, agentLoad:raw.agentLoad, DEV, NAMES, HIDDEN, S, T, Q, lead, leads, ALL_LEADS,
     RULES: rulesFromWire(obj(S0.dispatch).rules, ruleHits(notes, now)), LOW: Number(q0.low) || 20, RULES2: rules2Of(S0),
     paused: { all: !!P.all, dev: { ...obj(P.lofts) } },
     settings: { lang: LANG_SETTING.includes(S0.language) ? S0.language : 'system', ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
@@ -606,7 +732,6 @@ export function mapLive(raw, now = Date.now()) {
       }), agyVia: S0.agents?.antigravity?.via || 'auto' } : null,
     AUTOSTART: raw.autostart && typeof raw.autostart === 'object' ? raw.autostart : null,
     MCP: raw.mcp && typeof raw.mcp === 'object' ? raw.mcp : null,
-    AGS,
     FOUND: [], MP_FOUND: [], PLAN: [], DEMO: { openTask: '', reply: '', target: `codex@${HOME}`, clock: '' },
   };
 }

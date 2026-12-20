@@ -16,13 +16,14 @@ import { usageHTML } from './usage.js';
 import { devIc, quotaDisc, modelTag, thinkPick, howChip, LINK, icOf, cmdBox } from './parts.js';
 import { mcpPresent } from '../backend/adapt.js';
 import { addForCheck, receiverRow, setupLinks, verifyRow } from './first-order.js';
+import { clientGuideHTML } from './client-guide.js';
 import { setupStatus, codexState, nodeState, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
 import { registerAll } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
 import { outputsKeep, KEEP_CHOICES } from '../core/outputs.js';
-import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents, grokStatus } from './agents.js';
+import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents, grokStatus, acpScope } from './agents.js';
 
 export { fmtTokens };
 
@@ -88,10 +89,10 @@ function waysHTML(a, c) {
     return html`<div class="cpanel ways">
       ${lb(t('conn.ways.codex.app'), t('conn.ways.codex.appTip'))}<span class="mut">${det || t('conn.ways.codex.appDesc')}</span>
       ${loginHTML(loggedIn === true ? 'ok' : loggedIn === false ? 'loggedOut' : 'unknown')}
-      ${lb(t('conn.ways.codex.hooks'), t('conn.ways.codex.hooksTip'))}
-      <span class="hookrow">${sw(!!H.installed, 'cx-hooks', t('conn.ways.codex.hooksAria'), {}, H.busy || H.installed == null)}<small class="${H.err ? 'bad' : 'mut'}" role="status">${H.err || (H.busy ? t('conn.loading') : H.detail || (H.installed == null ? '' : H.working ? t('conn.ways.codex.hooksWorking') : t('conn.ways.codex.hooksIdle')))}</small></span>
+      ${st.SETUP?.capabilities?.codexHooks === false ? '' : html`${lb(t('conn.ways.codex.hooks'), t('conn.ways.codex.hooksTip'))}
+      <span class="hookrow">${sw(!!H.installed, 'cx-hooks', t('conn.ways.codex.hooksAria'), {}, H.busy || H.installed == null)}<small class="${H.err ? 'bad' : 'mut'}" role="status">${H.err || (H.busy ? t('conn.loading') : H.detail || (H.installed == null ? '' : H.working ? t('conn.ways.codex.hooksWorking') : t('conn.ways.codex.hooksIdle')))}</small></span>`}
       ${placesHTML(famOf('codex'))}
-      ${lb(t('conn.relay.title'), t('conn.relay.tip'))}<span class="mut">${relay ? t('conn.ways.codex.relayNow', { title: relayTitle(relay) }) : t('conn.ways.codex.relayNone')}${hasRemote() ? t('conn.ways.codex.relayWhere') : t('conn.ways.codex.relayAdd')}</span>
+      ${st.SETUP?.capabilities?.remote === false ? '' : html`${lb(t('conn.relay.title'), t('conn.relay.tip'))}<span class="mut">${relay ? t('conn.ways.codex.relayNow', { title: relayTitle(relay) }) : t('conn.ways.codex.relayNone')}${hasRemote() ? t('conn.ways.codex.relayWhere') : t('conn.ways.codex.relayAdd')}</span>`}
     </div>`;
   }
   if (a === 'dsh') {
@@ -208,7 +209,7 @@ function transportLines(a) {
   const f = famOf(a);
   if (f?.acp) return {
     out: a === 'opencode' ? t('agents.acp.only') : mcpPresent(f) ? t('conn.how.other.out', { wrapper }) : t('agents.acp.noSend'),
-    inn: `${f.grokAcp?.enabled || f.grokAcp?.available === true ? 'Grok Build ACP' : f.acp.command} · ${t('agents.acp.scope')}`,
+    inn: `${f.grokAcp?.enabled || f.grokAcp?.available === true ? 'Grok Build ACP' : f.acp.command} · ${acpScope(f)}`,
   };
   if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t(f?.claudeCode ? 'conn.how.claude.in' : 'agents.claude.unsupported') };
   if (a === 'codex') return { out: t('conn.how.codex.out', { wrapper }), inn: t('conn.how.codex.in') };
@@ -323,6 +324,7 @@ function outputsKeepHTML() {
 }
 function storageSectionHTML() {
   const S = st.STORAGE || fallbackStorage();
+  if (st.SETUP?.capabilities?.storageMove === false) return html`<section class="foldsec" id="sec-storage" data-part="storage"><div class="foldsec-h">${icon('storage')}<h2>${t('conn.storage.files')}</h2><span class="foldsec-meta mono">${S.dataDirDisplay || S.dataDir}</span></div></section>`;
   const cfg = srv(st, ['storage'], {}) || {};
   const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
   const draft = ui.conn.storageDraft != null ? ui.conn.storageDraft : cfgDataDir;
@@ -426,10 +428,10 @@ function devRowHTML(d, c) {
   const mdl = c.inn === 'nope' || c.a === 'claude' || isAcp(c.a) ? '' : html`<button type="button" class="mdlbtn" data-action="model-panel" data-dev="${d}" data-a="${c.a}" aria-expanded="${bool(ui.conn.mp === k)}">${c.model ? modelTag({ m: c.model, t: c.think }, TH[c.think] ? t('conn.dev.modelTipThink', { model: c.model, effort: TH[c.think][0] }) : t('conn.dev.modelTip', { model: c.model })) : html`<span class="mdl" data-tip="${t('conn.dev.noModelTip')}"><span>${t('conn.dev.defaultModel')}</span></span>`}</button>`;
   const isLeadHere = isLead(st, c.a, d);
   return html`<div class="arow drow ${c.role || ''} ${c.on ? '' : 'off'} ${c.na ? 'na' : ''}">
-    <span class="g dev">${devIc(st, d)}</span><b data-tip="${home ? t('device.thisMac') : `${D.host} · ${LINK[D.link].label}`}">${shortDev(st, d, true)}</b>
+    <span class="g dev">${devIc(st, d)}</span><b data-tip="${home ? (D.os === 'win' ? D.host : t('device.thisMac')) : `${D.host} · ${LINK[D.link].label}`}">${shortDev(st, d, true)}</b>
     <span class="chips">${c.role === 'gate' ? html`<i class="flag gate" data-tip="${t('conn.dev.gateTip')}">${icon('door')}</i>` : ''}${isLeadHere ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${c.na
       ? html`<span class="chip2 na" data-tip="${t('conn.dev.naTip', { name: AG[c.a].name })}">${t('conn.notWired')}</span>`
-      : html`${mdl}${c.a === 'minimax' ? html`<span class="chip2" data-tip="${t('agents.minimax.blurb')}">${icon('term')}<span>mmx</span></span>` : c.how.map(howChip)}`}</span>
+      : html`${mdl}${c.a === 'minimax' ? html`<span class="chip2" data-tip="${t('agents.minimax.blurb')}">${icon('term')}<span>mmx</span></span>` : c.how.map(k => howChip(k, k === 'acp' ? acpScope(famOf(c.a)) : undefined))}`}</span>
     <span class="caps">${cap('out', c.out)}${cap('in', c.inn)}</span>
     ${st.SUB[`${c.a}@${d}`] ? quotaDisc(st, c.a, d) : html`<i class="quota none" data-tip="${live() ? t('conn.dev.noQuota') : t('common.noSubscription')}"></i>`}
     ${c.na ? html`<button class="sw" type="button" role="switch" aria-checked="false" disabled aria-label="${t('compose.notConnected', { name: AG[c.a].name })}"></button>` : sw(c.on, 'conn-on', t('conn.dev.switchAria', { dev: D.name, name: AG[c.a].name }), { dev: d, a: c.a })}</div>
@@ -449,10 +451,11 @@ function agentCardHTML(a) {
   const missingPlugin = home && a === 'claude' && home.how.includes('plugin') && st.SETUP?.claudePlugin?.installed === false && !st.SETUP.claudePlugin.hookReceived;
   const codex = home && a === 'codex' && codexState(st.SETUP);
   const noNode = home && st.SETUP?.node && nodeState(st.SETUP) !== 'ok';
-  const needsSetup = (f?.claudeCode?.enabled && !canRecv) || missingPlugin || codex === 'missing' || codex === 'login' || noNode;
+  const needsSetup = !!f?.receiverError || (f?.claudeCode?.enabled && !canRecv) || missingPlugin || codex === 'missing' || codex === 'login' || noNode;
   const info = [];
   if (!home) info.push(t('conn.card.remoteOnly'));
-  if (home && f?.claudeCode) {
+  if (home && f?.receiverError) info.push(f.receiverError);
+  else if (home && f?.claudeCode) {
     const cli = f.claudeCode;
     if (home.on || !canRecv) info.push(!cli.available ? t('agents.claude.missing') : !cli.enabled ? t('agents.claude.disabled')
       : canRecv ? t('agents.claude.once') : `CLI · ${t(`agents.login.${cli.login}`)}`);
@@ -460,6 +463,8 @@ function agentCardHTML(a) {
   else if (codex === 'login') info.push(t('agents.login.loggedOut'));
   else if (codex === 'missing') info.push(t('access.noCli'));
   else if (noNode) info.push(t('access.noNode'));
+  else if (canRecv && a === 'opencode' && live() && st.SRV?.agents?.opencode?.resume === true)
+    info.push(catText('agents.opencode.resumeOn', 'ACP · 已允许频道续聊'));
   else if (!missingPlugin && canRecv) info.push(t(f?.acp ? 'agents.acp.once' : 'conn.card.canReceive'));
   if (home && f?.acp && !canRecv) info.push(f.grokAcp?.enabled || (!f.acp.available && f.grokAcp?.detected)
     ? grokStatus(f) : t(f.acp.available ? 'agents.acp.disabled' : 'agents.acp.missing', { command: f.acp.command }));
@@ -483,10 +488,12 @@ function agentCardHTML(a) {
         ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="${['codex', 'dsh', 'antigravity'].includes(a) ? t('conn.card.settingsTipRun') : t('conn.card.settingsTip')}">${icon('gear')}<span>${t('set.title')}</span></button>` : ''}
         ${cardActionsHTML(famOf(a))}
       </div>
+      ${f?.receiverError ? html`<p class="warn">${f.receiverError}</p>` : ''}
       ${removeAskHTML(famOf(a))}
       ${run && open ? runHTML(a) : ''}
       ${home || f?.added ? waysHTML(a, home) : ''}
       <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
+      ${clientGuideHTML(f, ui.conn.test?.[a], live())}
       <details class="howfold"><summary>${icon('plug')}<span>${t('conn.how.title')}</span><span class="sp"></span>${icon('down')}</summary>${howBlockHTML(a)}</details>
     </div>` : ''}
   </section>`;
@@ -545,22 +552,24 @@ function leadHTML() {
 }
 function agentsHTML() {
   const inConn = (a, remote = false) => Object.keys(st.DEV).some(d => (!remote || d !== st.home) && connections(d).some(c => c.a === a));
+  const loading = st.agentLoad === 'loading', failed = st.agentLoad === 'failed';
   const ags = st.AGS, order = ags ? [...ags.list, ...ags.custom].map(f => f.a) : AGENTS;
   const here = order.filter(a => (ags ? !!famOf(a)?.added : inConn(a)) || (AGENTS.includes(a) && inConn(a, true)));
   const query = ui.conn.search || '';
   const visible = here.filter(a => matchesAgent(famOf(a) || { a, name: AG[a]?.name, places: [] }, query));
   const detected = (ags?.list || []).filter(f => recommended(f) && matchesAgent(f, query));
   return html`<div data-part="agents" class="access">
-    <div class="sechead access-head"><h2 id="sec-ag">${t('access.connected')} <span class="num">${visible.length}</span></h2>
+    <div class="sechead access-head"><h2 id="sec-ag">${t('access.connected')} <span class="num">${!ags && (loading || failed) ? '—' : visible.length}</span></h2>
       <span class="sp"></span><input class="field2" type="search" data-action="access-search" autocomplete="off" spellcheck="false"
         value="${query}" placeholder="${t('access.search')}" aria-label="${t('access.search')}">
-      ${scanHTML()}<button class="btn sm" type="button" data-action="ag-open" data-query="${query}">${icon('plus')}${t('conn.agents.add')}</button></div>
+      ${scanHTML()}<button class="btn sm" type="button" data-action="ag-open" data-query="${query}" ${!ags && (loading || failed) ? raw('disabled') : ''}>${icon('plus')}${t('conn.agents.add')}</button></div>
+    ${loading || failed ? html`<p class="note" role="status">${t(loading ? 'access.starting' : ags ? 'access.staleCatalog' : 'access.noCatalog')}</p>` : ''}
     ${detected.length ? html`<div class="access-quick"><span class="mut">${t('access.detected')}</span>
       ${detected.map(f => html`<button type="button" data-action="ag-pick" data-id="${f.id}" data-tip="${f.detectedBy.join(t('common.listSep')) || f.blurb}">
         <span class="g sm">${brand(f.a)}</span>${agName(f)}${icon('plus')}</button>`)}</div>` : ''}
     <div class="acards">
       ${here.length || st.ALL_LEADS?.length ? leadHTML() : ''}
-      ${visible.length ? visible.map(agentCardHTML)
+      ${visible.length ? visible.map(agentCardHTML) : loading || failed ? ''
         : html`<div class="agempty" role="status"><p>${t(query ? 'access.empty' : 'conn.agents.empty')}</p>
           <button class="ghost sm" type="button" data-action="ag-open" data-query="${query}">${icon('plus')}${t('conn.agents.add')}</button></div>`}
     </div></div>`;
@@ -641,7 +650,7 @@ function devCardHTML(d) {
 }
 // 应用模式下移除过的设备列在下面，能恢复
 const hiddenHTML = () => (st.HIDDEN || []).length ? html`<div class="panel hiddendev"><span class="mut">${t('conn.hidden')}</span>${st.HIDDEN.map(h => html`<span class="hd"><b>${h.name}</b><button class="ghost sm" type="button" data-action="restore-dev" data-dev="${h.id}">${icon('undo')}${t('conn.restore')}</button></span>`)}</div>` : '';
-const devsHTML = () => html`<div data-part="devs"><div class="sechead"><h2 id="sec-dev">${t('conn.devs.title')}</h2><span class="sp"></span><button class="btn sm" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button></div>
+const devsHTML = () => html`<div data-part="devs"><div class="sechead"><h2 id="sec-dev">${t('conn.devs.title')}</h2><span class="sp"></span>${st.SETUP?.capabilities?.remote === false ? '' : html`<button class="btn sm" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button>`}</div>
   <div class="dcards">${Object.keys(st.DEV).map(devCardHTML)}</div>${live() ? hiddenHTML() : ''}</div>`;
 
 /* ---------- 页头：跳到哪一节、magpie 连没连上、图例 ---------- */
@@ -897,9 +906,9 @@ export function mountConn(main) {
     }
   };
   document.addEventListener?.('keydown', sheetKeys, true);
-  if (!st.AGS) store.reloadAgents?.();
+  if (!st.AGS && !st.agentLoad) store.reloadAgents?.();
   part(main, 'head', headHTML()); setup(); agents(); devs(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); mpart(main, 'usage', usageHTML(st, ui)); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
-  store.loadCodexHooks?.();
+  if (st.SETUP?.capabilities?.codexHooks !== false) store.loadCodexHooks?.();
   if (ui.conn.dp) store.loadRelay();
   const offs = [
     store.on(['SUB', 'DEV'], () => part(main, 'head', headHTML())),
@@ -941,8 +950,8 @@ export function initConn(s) {
       if (ui.conn.scanning) return;
       store.set('ui.conn.scanning', true);
       try {
-        await store.reloadAgents?.();
-        toast(st.AGS ? t('access.found', { n: st.AGS.list.filter(f => f.detected && !f.added).length }) : t('access.noCatalog'));
+        const ok = await store.reloadAgents?.();
+        toast(ok !== false && st.AGS ? t('access.found', { n: st.AGS.list.filter(f => f.detected && !f.added).length }) : t('access.noCatalog'));
       } catch (e) { toast(e.message || String(e)); }
       finally { store.set('ui.conn.scanning', false); }
     },

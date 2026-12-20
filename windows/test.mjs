@@ -1,0 +1,436 @@
+// Windows 传入安装目录后，直接运行包内服务。所有模拟用户数据均在临时目录中。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import http from 'node:http';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as wait } from 'node:timers/promises';
+import test from 'node:test';
+
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const base = process.env.PIGEON_TEST_APP || repo;
+const win = process.platform === 'win32';
+const local = path.join(repo, '.local');
+fs.mkdirSync(local, { recursive: true });
+const tmp = fs.mkdtempSync(path.join(local, 'Win 甲-'));
+const bin = path.join(tmp, 'cli');
+const appdata = path.join(tmp, 'Roaming');
+const codex = path.join(tmp, '.codex');
+for (const d of [bin, appdata, codex]) fs.mkdirSync(d);
+for (const k of Object.keys(process.env)) if (/^(PIGEON_|CODEX_|OPENAI_|ANTHROPIC_|GROK_|MAGPIE_)/i.test(k)) delete process.env[k];
+Object.assign(process.env, { HOME: tmp, USERPROFILE: tmp, TMPDIR: tmp, TEMP: tmp, TMP: tmp, APPDATA: appdata,
+  LOCALAPPDATA: path.join(tmp, 'Local'), CODEX_HOME: codex, XDG_CONFIG_HOME: path.join(tmp, '.config'),
+  PIGEON_BIN_DIRS: bin, PIGEON_APPS_DIRS: bin, PIGEON_NO_WAKE: '1', PIGEON_PORT: '1', PIGEON_APP_RUNNING: '0' });
+assert.equal(os.homedir(), tmp);
+const mod = file => import(pathToFileURL(path.join(base, file)));
+const { start } = await mod('windows/server.mjs');
+const { findCommand } = await mod('plugin/scripts/lib/windows.mjs');
+const { acpPrompt } = await mod('plugin/scripts/lib/acp.mjs');
+const { settingsFiles } = await mod('plugin/scripts/lib/common.mjs');
+const host = await start(0);
+const addr = 'http://127.0.0.1:' + host.server.address().port;
+assert.notEqual(host.server.address().port, 47321);
+const request = (u, data, method = data ? 'POST' : 'GET', extra = {}) => fetch(addr + u, {
+  method, headers: { 'content-type': 'application/json', ...extra }, body: data ? JSON.stringify(data) : undefined,
+});
+const api = async (...a) => {
+  const r = await request(...a);
+  const data = await r.json();
+  assert.equal(r.status, 200, a[0] + ' ' + data.error);
+  return data;
+};
+const eventually = async fn => {
+  for (let n = 0; n < 100; n++) {
+    const v = await fn();
+    if (v) return v;
+    await wait(100);
+  }
+  assert.fail('未在时限内观察到预期状态');
+};
+test.after(() => { host.close(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 4 }); });
+
+test('回环服务、静态资源、拒绝异源和 SSE 重连', async () => {
+  assert.equal((await request('/')).status, 200);
+  assert.equal((await request('/art/local/codex-pet.webp')).status, 404);
+  assert.equal((await request('/api/settings', {}, 'PATCH', { origin: 'https://example.invalid' })).status, 403);
+  const status = await new Promise(resolve => http.get(addr + '/', { headers: { host: 'localhost' } }, r => {
+    r.resume(); resolve(r.statusCode);
+  }));
+  assert.equal(status, 403);
+  assert.equal((await api('/api/lofts')).lofts[0].os, 'win');
+  for (let n = 0; n < 2; n++) {
+    const reader = (await fetch(addr + '/events', { signal: AbortSignal.timeout(4000) })).body.getReader();
+    assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"detect"/);
+    await api('/api/settings', { test: { n } }, 'PATCH');
+    assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"settings"/);
+    await reader.cancel();
+  }
+  if (win) assert.equal(settingsFiles()[0], path.join(appdata, 'Pigeon/settings.json'));
+  assert.equal((await api('/api/settings')).test.n, 1);
+  assert.ok((await api('/api/dispatch', { text: '', alive: ['codex@local'], quota: {} }, 'PUT')).ok);
+  const rules = [{ id: 'w1', kw: '测试规则', to: 'codex@local', ask: true, on: true }];
+  await api('/api/settings', { dispatch: { rules } }, 'PATCH');
+  const suggestion = await api('/api/dispatch/suggest', { text: '测试规则', to: 'codex@local' });
+  assert.equal(suggestion.rule, 'w1');
+  assert.equal(suggestion.ask, true);
+  await api('/api/settings', { dispatch: { rules: [] } }, 'PATCH');
+  assert.equal((await request('/api/settings', { storage: { dataDir: tmp } }, 'PATCH')).status, 409);
+});
+
+test('确认队列按码点判断截断、超时、拦下和打码放行', async () => {
+  for (const [chars, action] of [[2, 'block'], [1, 'release_masked'], [1, 'timeout']]) {
+    const pending = api('/api/ask', { kind: 'relay', text: '🐦', chars, timeoutSec: 1 });
+    const item = await eventually(async () => (await api('/api/queue')).items[0]);
+    if (chars > 1) assert.equal((await request('/api/queue/' + item.id, { action: 'release' })).status, 409);
+    if (action !== 'timeout') await api('/api/queue/' + item.id, { action });
+    assert.deepEqual(await pending, { action });
+  }
+});
+
+test('模拟 Magpie 自定义端口、字段白名单、关闭和恢复', async () => {
+  const gateway = http.createServer((req, res) => {
+    assert.equal(req.url, '/v1/magpie/quotas?kept=1');
+    assert.equal(req.headers.authorization, undefined);
+    res.end(JSON.stringify({ data: [{ name: 'dummy' + '@' + 'example.invalid', extra: 3, balance: { raw: true },
+      windows: [{ display: 'token=sample', used: 3 }] }] }));
+  });
+  await new Promise(done => gateway.listen(0, '127.0.0.1', done));
+  process.env.MAGPIE_PORT = String(gateway.address().port);
+  try {
+    for (const enabled of [true, false, true]) {
+      await api('/api/settings', { integrations: { magpie: { enabled } } }, 'PATCH');
+      const r = await request('/api/magpie/quotas');
+      assert.equal(r.status, enabled ? 200 : 403);
+      if (enabled) assert.deepEqual((await r.json()).data, [{ name: '‹账号›', windows: [{ display: '‹账号›', used: 3 }] }]);
+    }
+  } finally { gateway.close(); }
+  assert.equal((await request('/api/magpie/quotas')).status, 502);
+});
+
+test('Codex 配置预览、接入、重复接入、MCP stdio 自测与撤销', async () => {
+  const action = (name, more) => api('/api/agents/' + name, { agent: 'codex', places: ['config'], ...more });
+  const file = path.join(codex, 'config.toml');
+  const previous = '# keep\n';
+  fs.writeFileSync(file, previous);
+  for (let i = 0; i < 2; i++) {
+    const p = await action('plan');
+    assert.ok(p.preview, p.files?.[0]?.error);
+    if (win) assert.match(p.files[0].after, /mcp\.mjs/);
+    const result = await action('add', { preview: p.preview });
+    assert.equal(result.ok, true, result.error || result.results?.[0]?.error);
+  }
+  assert.ok((await api('/api/agents')).agents.find(f => f.id === 'codex').status.config.configured);
+  const probe = await action('test');
+  assert.ok(probe.ok, probe.error);
+  assert.ok((await action('remove')).ok);
+  assert.equal(fs.readFileSync(file, 'utf8'), previous);
+  if (win) {
+    const foreign = previous + '[mcp_servers.pigeon]\ncommand = ' + JSON.stringify(process.execPath) + '\nargs = ["other.mjs"]\n';
+    fs.writeFileSync(file, foreign);
+    assert.equal((await action('plan')).preview, undefined);
+    await action('remove');
+    assert.equal(fs.readFileSync(file, 'utf8'), foreign);
+    fs.writeFileSync(file, previous);
+  }
+});
+
+test('Copilot CLI 停用只影响自己的 MCP 自测，保留 VS Code 和第三方配置', async t => {
+  const dir = path.join(tmp, 'Copilot 甲');
+  process.env.COPILOT_HOME = dir;
+  t.after(() => { delete process.env.COPILOT_HOME; });
+  const file = path.join(dir, 'mcp-config.json'), setting = path.join(dir, 'settings.json');
+  const original = '{"mcpServers":{"other":{"command":"unrelated"}}}\n';
+  fs.mkdirSync(dir);
+  fs.writeFileSync(file, original);
+  const action = (verb, place, more) => api('/api/agents/' + verb, { agent:'copilot', places:[place], ...more });
+  for (const place of ['config', 'cli-mcp']) {
+    const { preview } = await action('plan', place);
+    assert.ok(preview);
+    assert.ok((await action('add', place, { preview })).ok);
+    assert.ok((await action('test', place)).ok);
+  }
+  fs.writeFileSync(setting, JSON.stringify({ disabledMcpServers:['pigeon'] }));
+  const check = places => request('/api/agents/test', { agent:'copilot', places });
+  assert.equal((await check(['config', 'cli-mcp'])).status, 400);
+  assert.equal((await check(['invalid'])).status, 400);
+  const denied = await check(['cli-mcp']);
+  assert.equal(denied.status, 409);
+  assert.equal((await denied.json()).disabled, true);
+  assert.ok((await action('test', 'config')).ok);
+  for (const place of ['cli-mcp','config']) assert.ok((await action('remove', place)).ok);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.deepEqual(JSON.parse(fs.readFileSync(setting)), { disabledMcpServers:['pigeon'] });
+});
+
+const fixture = path.join(repo, 'plugin/tests/fixtures/fake-acp.mjs');
+test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与权限拒绝', async t => {
+  const action = name => api('/api/agents/' + name, { agent: 'copilot', places: ['acp'] });
+  assert.equal((await action('test')).ok, false);
+  const dir = path.join(bin, 'node_modules/@github/copilot');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@github/copilot', bin: { copilot: 'cli.mjs' } }));
+  fs.writeFileSync(path.join(dir, 'cli.mjs'), "if (process.env.FAKE_ACP_LOG) throw Error('unexpected sender environment');process.env.FAKE_ACP_LOG=" + JSON.stringify(path.join(tmp, 'acp.log')) + ";process.argv.splice(2,0,'ask');await import(" + JSON.stringify(pathToFileURL(fixture).href) + ");");
+  fs.writeFileSync(path.join(bin, 'copilot.cmd'), '@exit /b 77');
+  assert.deepEqual(findCommand('copilot', [], [bin]).args, [fs.realpathSync(path.join(dir, 'cli.mjs'))]);
+  if (!win) fs.writeFileSync(path.join(bin, 'copilot'), '#!/bin/sh\nexec "' + process.execPath + '" "' + path.join(dir, 'cli.mjs') + '" "$@"\n', { mode: 0o755 });
+  assert.equal((await action('add')).ok, true);
+  process.env.FAKE_ACP_LOG = path.join(tmp, 'must-not-be-used.log');
+  t.after(() => { delete process.env.FAKE_ACP_LOG; });
+  const test = await action('test');
+  assert.ok(test.ok, test.error);
+  const text = '中文 & | %PATH% "原文"';
+  const result = await api('/api/send', { text, cwd: tmp, to: { loft: 'local', agent: 'copilot' } });
+  assert.ok(result.ok, result.error);
+  const row = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === result.band && ['home','lost','refused'].includes(n.state)));
+  assert.equal(row.state, 'home', row.error);
+  const detail = await api('/api/notes/' + row.band);
+  assert.equal(detail.body, text);
+  assert.equal(detail.answer, '未授权');
+  assert.ok((await action('remove')).ok);
+});
+
+test('两棵进程树单独取消，孙进程一并退出', async () => {
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const tasks = [1, 2].map(i => {
+    const log = path.join(tmp, 'hang' + i);
+    const controller = new AbortController();
+    const done = acpPrompt({ command: process.execPath, args: [fixture, 'hang'], cwd: tmp, text: '等待',
+      env: { ...process.env, FAKE_ACP_LOG: log }, timeoutMs: 12000, signal: controller.signal }).catch(e => e.code);
+    return { controller, done, log };
+  });
+  try {
+    for (const t of tasks) t.pid = await eventually(() => fs.existsSync(t.log) && fs.readFileSync(t.log, 'utf8').match(/"grandchild":(\d+)/)?.[1]);
+    for (const t of tasks) {
+      assert.ok(alive(+t.pid));
+      t.controller.abort();
+      assert.equal(await t.done, 'cancelled');
+      await eventually(() => !alive(+t.pid));
+    }
+  } finally { for (const t of tasks) t.controller.abort(); }
+});
+
+test('模拟 Codex 经 MCP 派单给模拟 Copilot ACP，必须同一连接取回口令', { timeout: 30000 }, async t => {
+  const file = path.join(bin, 'node_modules/@github/copilot/cli.mjs');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(path.join(path.dirname(file), 'package.json'), JSON.stringify({ name: '@github/copilot', bin: 'cli.mjs' }));
+  fs.writeFileSync(path.join(bin, 'copilot.cmd'), '@exit /b 77');
+  fs.writeFileSync(file, `
+import { createInterface } from 'node:readline';
+const send = obj => console.log(JSON.stringify({ jsonrpc: '2.0', ...obj }));
+for await (const line of createInterface({ input: process.stdin })) {
+  const { method, id, params } = JSON.parse(line);
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
+  if (method === 'session/new') send({ id, result: { sessionId: 'win-test' } });
+  if (method === 'session/prompt') {
+    if (process.env.PIGEON_CHECK_CLIENT || !process.cwd().includes('pigeon-check-')) process.exit(2);
+    const text = params.prompt[0].text.match(/PIGEON-[A-F0-9]{12}/)[0];
+    send({ method: 'session/update', params: { sessionId: 'win-test',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+    send({ id, result: { stopReason: 'end_turn' } });
+  }
+}`);
+  if (!win) fs.writeFileSync(path.join(bin, 'copilot'), '#!/bin/sh\nexec "' + process.execPath + '" "' + file + '" "$@"\n', { mode: 0o755 });
+  const action = (name, agent) => api('/api/agents/' + name, { agent, places: [agent === 'codex' ? 'config' : 'acp'] });
+  for (const agent of ['codex', 'copilot']) assert.ok((await action('add', agent)).ok);
+  await api('/api/settings', { leads: [{ agent: 'codex', loft: 'local', place: 'config' }] }, 'PATCH');
+  const { tomlFind } = await mod('plugin/scripts/lib/cfgedit.mjs');
+  const { values: value } = tomlFind(fs.readFileSync(path.join(codex, 'config.toml'), 'utf8'), ['mcp_servers', 'pigeon']);
+  async function connect() {
+    const child = spawn(value.command, value.args, { cwd: tmp, windowsHide: true, stdio: ['pipe','pipe','ignore'] });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const exit = new Promise(resolve => child.on('close', resolve));
+    t.after(async () => { child.stdin.end(); await exit; });
+    let id = 0;
+    async function rpc(method, params) {
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\n');
+      for (;;) {
+        const data = await lines.next();
+        assert.ok(!data.done);
+        const msg = JSON.parse(data.value);
+        if (msg.id === id) return msg.result;
+      }
+    }
+    await rpc('initialize', { protocolVersion: '2025-03-26', clientInfo: { name: 'codex', version: 'fixture' } });
+    const call = async (name, args = {}) => JSON.parse((await rpc('tools/call', { name, arguments: args })).content[0].text);
+    assert.ok((await call('pigeon_whoami')).youAreLead);
+    return call;
+  }
+  const lead = await connect(), other = await connect();
+  const sent = await lead('pigeon_verify', { agent: 'copilot' });
+  assert.ok(sent.ok, sent.error);
+  const band = sent.band;
+  await eventually(async () => (await api('/api/notes')).notes.some(n => n.band === band && n.state === 'home'));
+  assert.equal((await other('pigeon_read', { band })).verification.retrieved, undefined);
+  const reply = await lead('pigeon_wait', { band, timeout_min: 0.2 });
+  assert.equal(reply.verification.matched, true);
+  assert.equal((await api('/api/setup')).checked.find(v => v.lead === 'codex').agent, 'copilot');
+  for (const agent of ['codex', 'copilot']) assert.ok((await action('remove', agent)).ok);
+});
+
+test('Windows 能力、目录校验和检查更新均不依赖启动外网请求', async () => {
+  const setup = await api('/api/setup');
+  assert.equal(setup.platform, 'windows');
+  assert.equal(setup.capabilities.notch, false);
+  assert.ok(['zh-Hans','zh-Hant','en'].includes((await api('/api/lang')).system));
+  assert.match(setup.version.app, /^\d+\.\d+\.\d+/);
+  assert.ok(setup.capabilities.projectChannels);
+  assert.equal((await api('/api/version')).app, setup.version.app);
+  assert.equal((await request('/api/version/check', {})).status, 403);
+  assert.equal((await request('/api/version/check', { url: 'invalid' }, 'POST', { origin: addr })).status, 400);
+  const dir = path.join(tmp, '项目 A');
+  fs.mkdirSync(dir);
+  assert.equal((await api('/api/projects/validate', { path: dir })).path, fs.realpathSync(dir));
+  for (const p of ['relative', '//server/share', path.parse(tmp).root, dir + '/../', dir + '/absent', settingsFiles()[0]]) {
+    assert.equal((await request('/api/projects/validate', { path: p })).status, 400);
+  }
+  fs.rmdirSync(dir);
+  assert.equal((await request('/api/send', { to: { loft:'local', agent:'copilot' }, text:'测试', cwd:dir })).status, 400);
+  const { checker, releaseInfo } = await mod('windows/release.mjs');
+  let calls = 0, now = 0;
+  const item = { draft:false, prerelease:false, tag_name:'v1.10.0', html_url:'https://github.com/polang233/Pigeon/releases/tag/v1.10.0' };
+  const check = checker(async () => { calls++; return releaseInfo(item, '1.9.9'); }, () => now);
+  assert.equal(calls, 0);
+  const pending = check();
+  assert.equal((await check()).code, 'busy');
+  assert.equal((await pending).status, 'available');
+  assert.equal((await check()).code, 'rate_limited');
+  assert.equal(calls, 1);
+  now = 61000;
+  assert.equal((await check()).latestVersion, '1.10.0');
+  assert.equal(releaseInfo({ ...item, html_url:item.html_url + '?x' }, '').code, 'invalid');
+  assert.equal(releaseInfo({ ...item, prerelease:true }, '').ok, false);
+  assert.equal(releaseInfo(item, '1.0.0-dev.1').status, 'unknown');
+});
+
+test('Magpie 顾问默认只读，预览端口必须与本机一致，后台不继承发件凭据', async () => {
+  const calls = [], model = 'sample/chat';
+  let unblock;
+  const hold = new Promise(done => { unblock = done; });
+  const gateway = http.createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, undefined);
+    assert.equal(req.headers.cookie, undefined);
+    calls.push(req.method + ' ' + req.url);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ data:[{ id:model }] }));
+    assert.equal(req.url, '/v1/chat/completions');
+    let input = '';
+    for await (const chunk of req) input += chunk;
+    const data = JSON.parse(input);
+    assert.equal(data.model, model);
+    assert.equal(data.stream, false);
+    assert.equal(data.tools, undefined);
+    assert.equal(input.includes('PIGEON_LOCAL_SENTINEL'), false);
+    await hold;
+    res.end(JSON.stringify({ model, choices:[{ finish_reason:'stop', message:{ role:'assistant',
+      content:JSON.stringify({ text:'请检查本机接入。', intent:'diagnose' }) } }] }));
+  });
+  await new Promise(done => gateway.listen(0, '127.0.0.1', done));
+  const localPort = gateway.address().port;
+  process.env.MAGPIE_PORT = String(localPort);
+  process.env.PIGEON_ADVISOR_MAGPIE_PORT = '1';
+  process.env.OPENAI_API_KEY = 'PIGEON_LOCAL_SENTINEL';
+  const query = { agent:'magpie', lang:'zh-Hans', model, message:'接收端怎么选', facts:[], gatewayPort:localPort };
+  const endpoint = '/api/assistant/advice';
+  const ask = async (changes, status = 200) => {
+    const response = await request(endpoint, { ...query, ...changes }, 'POST', { origin:addr });
+    assert.equal(response.status, status);
+    return response.json();
+  };
+  try {
+    assert.equal((await api('/api/magpie/models')).localPort, localPort);
+    assert.equal((await ask({}, 403)).code, 'disabled');
+    await api('/api/settings', { advisor:{ enabled:true } }, 'PATCH');
+    assert.equal((await ask({}, 403)).code, 'disabled');
+    await api('/api/settings', { advisor:{ magpie:true } }, 'PATCH');
+    assert.equal((await request(endpoint, query)).status, 403);
+    assert.equal((await request(endpoint, query, 'POST', { origin:'https://example.invalid' })).status, 403);
+    assert.equal((await request(endpoint, null, 'GET', { origin:addr })).status, 405);
+    assert.equal((await request(endpoint + '?q=1', query, 'POST', { origin:addr })).status, 400);
+    for (const headers of [{ 'content-encoding':'identity' }, { 'content-type':'application/json;charset=utf-16' }]) {
+      assert.equal((await request(endpoint, query, 'POST', { origin:addr, ...headers })).status, 400);
+    }
+    assert.equal((await ask({ gatewayPort:1 }, 503)).code, 'unavailable');
+    assert.equal((await ask({ gatewayPort:String(localPort) }, 503)).code, 'unavailable');
+    assert.equal((await ask({ extra:true }, 400)).code, 'invalid');
+    const invalid = await fetch(addr + endpoint, { method:'POST', headers:{'content-type':'application/json',origin:addr},
+      body:JSON.stringify(query).replace('{','{"agent":"magpie",') });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).code, 'invalid');
+    assert.deepEqual(calls, ['GET /v1/models']);
+    const pending = ask();
+    try {
+      await eventually(() => calls.includes('POST /v1/chat/completions'));
+      assert.equal((await ask({}, 409)).code, 'busy');
+    } finally { unblock(); }
+    assert.deepEqual(await pending, { ok:true, text:'请检查本机接入。', intent:'diagnose', agent:'magpie' });
+    assert.deepEqual(calls, ['GET /v1/models','GET /v1/models','POST /v1/chat/completions']);
+    await api('/api/settings', { integrations:{ magpie:{ enabled:false } } }, 'PATCH');
+    assert.equal((await ask({}, 403)).code, 'disabled');
+    assert.equal(calls.length, 3);
+    assert.equal(process.env.PIGEON_ADVISOR_MAGPIE_PORT, '1');
+  } finally {
+    gateway.close();
+    delete process.env.OPENAI_API_KEY;
+    unblock();
+    delete process.env.PIGEON_ADVISOR_MAGPIE_PORT;
+  }
+});
+
+test('OpenCode 仅允许同一发起人明确续聊本机根任务，加载失败不另开任务', async () => {
+  const trace = path.join(tmp, 'trace.log'), mode = path.join(tmp, 'mode');
+  const dir = path.join(bin, 'node_modules/opencode-ai');
+  fs.mkdirSync(dir, { recursive:true });
+  const file = path.join(dir, 'serve.mjs');
+  const fixture = pathToFileURL(path.join(repo, 'plugin/tests/fixtures/fake-acp-load.mjs')).href;
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name:'opencode-ai', bin:{ opencode:'serve.mjs' } }));
+  fs.writeFileSync(mode, 'explicit');
+  fs.writeFileSync(file, "import fs from 'node:fs';process.env.ACP_TRACE=" + JSON.stringify(trace)
+    + ";process.argv.splice(2,0,fs.readFileSync(" + JSON.stringify(mode) + ",'utf8'));await import(" + JSON.stringify(fixture) + ");");
+  if (win) fs.writeFileSync(path.join(bin, 'opencode.cmd'), '@exit /b 77');
+  else fs.writeFileSync(path.join(bin, 'opencode'), '#!/bin/sh\nexec "' + process.execPath + '" "' + file + '" "$@"\n', { mode:0o755 });
+  const agent = 'opencode';
+  const to = { agent, loft:'local', session:'' };
+  const add = await api('/api/agents/add', { agent, places:['acp'] });
+  assert.ok(add.ok, add.error);
+  await api('/api/settings', { agents:{ opencode:{ resume:true, resumeSince:Date.now() } } }, 'PATCH');
+  const first = await api('/api/send', { to, text:'第一轮', cwd:tmp });
+  assert.ok(first.ok, first.error);
+  const read = band => eventually(async () => (await api('/api/notes')).notes
+    .find(n => n.band === band && ['home','refused','lost','failed'].includes(n.state)));
+  const root = await read(first.band);
+  assert.equal(root.state, 'home', root.error);
+  assert.equal(root.to.acpResume, true);
+  assert.equal(root.answer_preview, '新回复');
+  assert.equal(root.track, undefined);
+  assert.equal(root.to.session, first.band);
+  assert.ok(!JSON.stringify(root).includes('ses_原始编号'));
+  const follow = { to:{ ...to, session:first.band, acpResume:true }, text:'继续' };
+  for (const recipient of [{ session:'ses_原始编号' }, {session:first.band+'@local'}, {session:''},
+    { acpResume:false }, { agent:'gemini' }, { loft:'other' }]) {
+    assert.ok((await request('/api/send', { ...follow, to:{...follow.to,...recipient} })).status >= 400);
+  }
+  const { patchNote } = await mod('plugin/scripts/lib/journal.mjs');
+  await patchNote(first.band, { from:{agent:'codex',loft:'local'} });
+  assert.equal((await read(first.band)).to.acpResume, false);
+  assert.equal((await request('/api/send', follow)).status, 409);
+  await patchNote(first.band, { from:{agent:'you',loft:'local'} });
+  const next = await api('/api/send', follow);
+  assert.ok(next.ok, next.error);
+  const result = await read(next.band);
+  assert.equal(result.state, 'home', result.error);
+  assert.equal(result.to.session, first.band);
+  assert.equal((await request('/api/send', { ...follow, to:{...follow.to,session:next.band} })).status, 409);
+  fs.writeFileSync(mode, 'missing');
+  const failed = await api('/api/send', follow);
+  assert.ok(failed.ok, failed.error);
+  assert.notEqual((await read(failed.band)).state, 'home');
+  await api('/api/settings', { agents:{ opencode:{ resume:false } } }, 'PATCH');
+  assert.equal((await request('/api/send', follow)).status, 409);
+  const methods = fs.readFileSync(trace,'utf8').trim().split('\n').map(s => JSON.parse(s).method);
+  assert.equal(methods.filter(m => m === 'session/new').length, 1);
+  assert.equal(methods.filter(m => m === 'session/load').length, 2);
+  assert.equal(methods.filter(m => m === 'session/prompt').length, 2);
+});

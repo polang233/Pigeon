@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PigeonNotch
 
@@ -36,57 +37,87 @@ enum Runner {
         var stderrText: String { String(decoding: stderr, as: UTF8.self) }
     }
 
-    private final class Collector: @unchecked Sendable {
-        private let lock = NSLock()
-        private var data = Data()
-        func append(_ d: Data) { lock.lock(); data.append(d); lock.unlock() }
-        var value: Data { lock.lock(); defer { lock.unlock() }; return data }
-    }
-
-    private static let ignoreSIGPIPE: Void = { signal(SIGPIPE, SIG_IGN) }()
-
+    /// 每条管道只由一个读取者负责。短命令退出和读取回调若同时发生，旧实现偶尔会丢掉最后一行。
+    /// 写入和读取都参与超时，孙进程继承管道时也不无限等待 EOF。
     static func run(executable: String, arguments: [String], stdin: Data?, environment: [String: String],
                     cwd: URL? = nil, timeout: TimeInterval) -> Result {
-        _ = ignoreSIGPIPE
-        let p = Process()
+        let p = Process(), out = Pipe(), err = Pipe(), inp = Pipe()
         p.executableURL = URL(fileURLWithPath: executable)
         p.arguments = arguments
         p.environment = environment
         if let cwd { p.currentDirectoryURL = cwd }
-        let out = Pipe(), err = Pipe(), inp = Pipe()
         p.standardOutput = out
         p.standardError = err
         p.standardInput = inp
-        let outBuf = Collector(), errBuf = Collector()
-        out.fileHandleForReading.readabilityHandler = { h in outBuf.append(h.availableData) }
-        err.fileHandleForReading.readabilityHandler = { h in errBuf.append(h.availableData) }
+        let writer = inp.fileHandleForWriting
+        let readers = [out.fileHandleForReading, err.fileHandleForReading]
+        defer {
+            try? writer.close()
+            for reader in readers { try? reader.close() }
+        }
+        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1,
+              (readers + [writer]).allSatisfy({ fcntl($0.fileDescriptor, F_SETFL, O_NONBLOCK) != -1 }) else {
+            return Result(status: -1, stdout: Data(), stderr: Data(), timedOut: false)
+        }
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
-        do {
-            try p.run()
-        } catch {
-            out.fileHandleForReading.readabilityHandler = nil
-            err.fileHandleForReading.readabilityHandler = nil
+        do { try p.run() } catch {
             return Result(status: -1, stdout: Data(), stderr: Data("无法启动 \(executable)：\(error.localizedDescription)".utf8), timedOut: false)
         }
-        if let stdin, !stdin.isEmpty { try? inp.fileHandleForWriting.write(contentsOf: stdin) }
-        try? inp.fileHandleForWriting.close()
-        var timedOut = false
-        if timeout > 0 {
-            if done.wait(timeout: .now() + timeout) == .timedOut {
-                timedOut = true
-                p.terminate()
-                if done.wait(timeout: .now() + 3) == .timedOut { kill(p.processIdentifier, SIGKILL); _ = done.wait(timeout: .now() + 2) }
-            }
-        } else {
-            done.wait()
+        var fds = readers.map { pollfd(fd: $0.fileDescriptor, events: Int16(POLLIN), revents: 0) }
+        fds.append(pollfd(fd: writer.fileDescriptor, events: Int16(POLLOUT), revents: 0))
+        var result = [Data(),Data()]
+        var buffer = [UInt8](repeating: 0, count: 32 * 1024)
+        let input = stdin ?? Data()
+        var offset = 0, timedOut = false, terminated = false, forced = false
+        var until: DispatchTime = timeout > 0 ? .now() + timeout : .distantFuture
+        func closeInput() {
+            fds[2].fd = -1
+            try? writer.close()
         }
-        // 进程结束后管道里可能还有没读完的，等读到头
-        out.fileHandleForReading.readabilityHandler = nil
-        err.fileHandleForReading.readabilityHandler = nil
-        outBuf.append((try? out.fileHandleForReading.readToEnd()) ?? Data())
-        errBuf.append((try? err.fileHandleForReading.readToEnd()) ?? Data())
-        return Result(status: p.terminationStatus, stdout: outBuf.value, stderr: errBuf.value, timedOut: timedOut)
+        if input.isEmpty { closeInput() }
+        while true {
+            if !terminated && done.wait(timeout: .now()) == .success {
+                terminated = true
+                closeInput()
+                // 子进程已退出，遗留的读端只需取走内核中尚未读取的字节。
+                until = .now() + 0.15
+            }
+            if terminated && fds[0].fd < 0 && fds[1].fd < 0 { break }
+            if DispatchTime.now() >= until {
+                if terminated || forced { break }
+                closeInput()
+                if !timedOut {
+                    timedOut = true
+                    if p.isRunning { p.terminate() }
+                    until = .now() + 3
+                } else {
+                    forced = true
+                    if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                    until = .now() + 2
+                }
+            }
+            let count = fds.withUnsafeMutableBufferPointer { poll($0.baseAddress, nfds_t($0.count), 15) }
+            if count < 0 && errno != EINTR {
+                if p.isRunning { p.terminate() }
+                return Result(status: -1, stdout: Data(), stderr: Data(), timedOut: timedOut)
+            }
+            if count <= 0 { continue }
+            for i in 0..<2 where fds[i].fd >= 0 && fds[i].revents != 0 {
+                let n = buffer.withUnsafeMutableBytes { Darwin.read(fds[i].fd, $0.baseAddress, $0.count) }
+                if n > 0 { result[i].append(contentsOf: buffer.prefix(n)) }
+                else if n == 0 || (errno != EINTR && errno != EAGAIN) { fds[i].fd = -1 }
+            }
+            if fds[2].fd >= 0 && fds[2].revents != 0 {
+                let n = input.withUnsafeBytes {
+                    Darwin.write(fds[2].fd, $0.baseAddress!.advanced(by: offset), min(32768, input.count - offset))
+                }
+                if n > 0 { offset += n }
+                else if errno != EINTR && errno != EAGAIN { closeInput() }
+                if offset == input.count { closeInput() }
+            }
+        }
+        return Result(status: terminated ? p.terminationStatus : -1, stdout: result[0], stderr: result[1], timedOut: timedOut)
     }
 }
 
@@ -180,11 +211,19 @@ extension Hub {
         guard agent == "codex" || loft == "local" else {
             return completion(400, fail(400, tr("send.err.localOnly", ["name": Self.agentLabel(agent)])).1)
         }
+        // 会话编号确定续聊目标。新开跨设备对话必须先选项目，禁止按活动时间兜底。
+        if loft != "local", session.isEmpty,
+           (req["project"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return completion(400, fail(400, tr("send.err.chooseProject")).1)
+        }
         if agent == "minimax", !session.isEmpty {
             return completion(400, fail(400, tr("agents.minimax.blurb")).1)
         }
         if agent == "claude" || ACPAgent(rawValue: agent) != nil {
-            let options = [to["session"], req["model"], req["effort"]]
+            let receiver = (Settings.object()["agents"] as? [String: Any])?[agent] as? [String: Any]
+            let continuation = agent == "opencode" && loft == "local" && Self.isBand(session)
+                && receiver?["resume"] as? Bool == true
+            let options = [continuation ? nil : to["session"], req["model"], req["effort"]]
             guard options.allSatisfy({ $0 == nil || $0 is NSNull || $0 as? String == "" }),
                   to["loft"] == nil || to["loft"] is NSNull || to["loft"] is String else {
                 return completion(400, fail(400, tr(agent == "claude" ? "send.err.claudeSingleTurn" : "send.err.acpSingleTurn")).1)
@@ -226,7 +265,12 @@ extension Hub {
             if let m = req["model"] as? String, !m.isEmpty { args += ["--model=\(m)"] }
             if let e = req["effort"] as? String, !e.isEmpty { args += ["--effort=\(e)"] }
         } else {
-            args += ["send", "--to=\(session)@\(loft)"]
+            // OpenCode 仅使用已交回的 Pigeon 编号。插件再次核对原项目、程序与会话归属。
+            if agent == "opencode" {
+                args += ["send", "--agent=opencode", "--to=\(session)"]
+            } else {
+                args += ["send", "--to=\(session)@\(loft)"]
+            }
         }
         if let reason = (req["why"] as? [String: Any])?["reason"] as? String, !reason.isEmpty { args += ["--reason=\(reason)"] }
         args += ["--stdin", "--json"]

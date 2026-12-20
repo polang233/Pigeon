@@ -159,7 +159,8 @@ test('频道派活：一件一直没回，到点记成“不确定有没有发�
 test('频道派活：某一件出了错，记成没发出，结果还是一一对应，别的照发', async () => {
   const r = BASE(), { s, sent } = await boot(r);
   r['/api/send'] = { ok: true, band: 'b-ok', state: 'flying' };
-  const bad = { k: 'codex@local', agent: 'codex', dev: 'local', get session() { throw new Error('坏了'); } };
+  // 各目标通过整批地址检查后，仍可能在组装某一单的模型参数时出错。
+  const bad = { k: 'codex@local', agent: 'codex', dev: 'local', fresh:true, get order() { throw new Error('坏了'); } };
   const targets = [bad, { k: 'codex@win', agent: 'codex', dev: 'win', session: 'th-w' }];
   const { results } = await s.chanSend({ targets, text: '跑一下', chan: { paths: [] } });
   assert.deepEqual(results.map(x => x.result), ['failed', 'flying']);
@@ -178,11 +179,13 @@ test('频道派活：应用回了 200 但不是 JSON，不当成交出去了', a
 });
 
 test('频道派活：几个一起发，整批一个时限（不是每个各等一遍），结果还是一一对应', async () => {
-  const r = BASE(), { s, sent } = await boot(r, { sendWait: 80 });
+  const r = BASE();
+  r['/api/lofts'].lofts[1].projects = [{ id:'remote-project', path:'F:\\Code\\pigeon' }];
+  const { s, sent } = await boot(r, { sendWait: 80 });
   r['/api/send'] = body => (body.to.loft === 'win' ? new Promise(() => {}) : { ok: true, band: 'b-ok', state: 'flying' });
   const targets = [{ k: 'codex@win', agent: 'codex', dev: 'win', session: 'th-w' }, { k: 'codex@local', agent: 'codex', dev: 'local', session: 'th-1' }, { k: 'codex@win', agent: 'codex', dev: 'win', session: '', fresh: true }];
   const t0 = Date.now();
-  const p = s.chanSend({ targets, text: '跑一下', chan: { paths: [] } });
+  const p = s.chanSend({ targets, text: '跑一下', chan: { paths: [{dev:'win',path:'F:\\Code\\pigeon'}] } });
   await new Promise(r => setTimeout(r, 10));
   assert.equal(sent.filter(x => x.path === '/api/send').length, 3, '不等前一个回就发下一个');
   const { results } = await p;

@@ -32,6 +32,7 @@ import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
 import { initRoute, mountRoute } from './views/route.js';
 import { initConn, mountConn } from './views/conn.js';
+import { scheduleAutoCheck } from './views/release.js';
 
 /* ---------- 谁打开的页面 ---------- */
 const lofts = await probeLive();
@@ -202,3 +203,10 @@ window.PigeonApp = {
   },
 };
 startMagpie(store);
+let cancelAutoRelease = () => {};
+const armAutoRelease = () => {
+  cancelAutoRelease();
+  cancelAutoRelease = scheduleAutoCheck(store);
+};
+store.on(['SRV'], armAutoRelease);
+armAutoRelease();

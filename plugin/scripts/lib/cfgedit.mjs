@@ -241,6 +241,10 @@ function needsPlace(current, wanted) {
   if ((current.enabled !== undefined && current.enabled !== true) ||
       (current.disabled !== undefined && current.disabled !== false)) throw new Error(t('cli.agents.list.disabled'));
   const args = current.args, next = wanted.args;
+  if (process.platform === 'win32' && next?.length === 5 && next[1] === '--client' && next[3] === '--place') {
+    if (Array.isArray(args) && args.length === 5 && args.every((s, i) => s === next[i])) return false;
+    throw invalid();
+  }
   if (!Array.isArray(args) || !Array.isArray(next) || next.length !== 4 ||
       next[0] !== '--client' || next[2] !== '--place' || !next.every(s => typeof s === 'string' && s)) throw invalid();
   if (args.length === 2 && args[0] === '--client' && args[1] === next[1]) return true;

@@ -16,9 +16,10 @@ const sessionId = 'session-甲';
 function fake(t, mode) {
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon acp-')));
   const file = path.join(cwd, 'requests.jsonl');
-  const log = () => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map(s => JSON.parse(s)) : [];
+  // 探测线程可能刚创建文件或尚未写完一行。只消费带换行的完整记录。
+  const log = () => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').slice(0,-1).map(s => JSON.parse(s)) : [];
   const options = { command: process.execPath, args: [fixture, mode, literal], cwd,
-    env: { HOME: cwd, FAKE_ACP_LOG: file }, timeoutMs: 4000, text };
+    env: { HOME: cwd, TMPDIR: cwd, FAKE_ACP_LOG: file }, timeoutMs: 4000, text };
   t.after(async () => {
     const pid = log()[0]?.pid;
     if (pid && groupAlive(pid)) await killGroup(pid, { graceMs: 100 });
@@ -35,10 +36,11 @@ const safe = code => e => {
   return true;
 };
 
-test('ACP 只探测 initialize，返回版本，不带回对端元数据或发起登录', async t => {
-  const { options, log } = fake(t, 'probe');
+test('ACP 只探测 initialize，返回版本和加载声明，不带回对端元数据或发起登录', async t => {
+  const { options, log } = fake(t, 'stream');
   let ready = false;
-  assert.deepEqual(await probeAcp({ ...options, onReady: () => { ready = true; } }), { protocolVersion: 1 });
+  assert.deepEqual(await probeAcp({ ...options, onReady: () => { ready = true; } }),
+    { protocolVersion: 1, agentCapabilities: { loadSession: true } });
   assert.equal(ready, false);
   const [child, ...sent] = log();
   assert.equal(groupAlive(child.pid), false);
@@ -47,6 +49,23 @@ test('ACP 只探测 initialize，返回版本，不带回对端元数据或发�
   assert.equal(sent[0].params.protocolVersion, 1);
   assert.deepEqual(sent[0].params.clientCapabilities, {});
   assert.doesNotMatch(JSON.stringify(sent), /第一行/);
+});
+
+test('ACP 未声明、明确关闭、仅声明无回放恢复均不能推断支持加载，错误类型拒绝握手', async t => {
+  for (const mode of ['minimal', 'probe', 'resumeOnly']) {
+    const { options, log } = fake(t, mode);
+    assert.deepEqual(await probeAcp(options), { protocolVersion: 1, agentCapabilities: { loadSession: false } });
+    assert.deepEqual(log().slice(1).map(m => m.method), ['initialize']);
+  }
+  await assert.rejects(probeAcp(fake(t, 'badLoad').options), safe('capabilities'));
+});
+
+test('ACP 自测期间拒绝反向权限请求，不开启会话', async t => {
+  const { options, log } = fake(t, 'probePermission');
+  await probeAcp(options);
+  const [, init, ...replies] = log();
+  assert.equal(init.method, 'initialize');
+  assert.deepEqual(replies, [{ jsonrpc: '2.0', id: init.id, result: { outcome: { outcome: 'cancelled' } } }]);
 });
 
 test('ACP 同步交给看护进程，参数原样传递，只拼接当前对话的公开文本', async t => {

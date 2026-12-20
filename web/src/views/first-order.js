@@ -10,11 +10,12 @@ import { whenZh } from '../core/time.js';
 import { cmdBox } from './parts.js';
 
 const name = id => AG[id]?.name || id;
-const label = (id, place) => id === 'claude:desktop' || (id === 'claude' && place === 'desktop') ? t('check.desktop') : name(id);
+const label = (id, place) => id === 'copilot:cli-mcp' || id === 'copilot' && place === 'cli-mcp' ? 'Copilot CLI' :
+  id === 'copilot' && place === 'config' ? 'Copilot · VS Code' : id === 'claude:desktop' || (id === 'claude' && place === 'desktop') ? t('check.desktop') : name(id);
 const select = (ids, current, action, aria, place) => html`<span class="check-person">
   ${brand(current.split(':')[0])}${ids.length < 2 ? html`<b>${label(current, place)}</b>` :
     html`<select class="pick" data-action="${action}" aria-label="${aria}">${ids.map(id =>
-      html`<option value="${id}" ${id === current ? raw('selected') : ''}>${label(id, id === current ? place : '')}</option>`)}</select>`}
+      html`<option value="${id}" ${id === current ? raw('selected') : ''}>${label(id, id === current ? place : action === 'check-lead' ? 'config' : '')}</option>`)}</select>`}
 </span>`;
 
 export const addForCheck = (setup = 'lead') => html`<button class="ghost sm" type="button" data-action="ag-open" data-setup="${setup}">${icon('plus')}${t('conn.agents.add')}</button>`;
@@ -28,11 +29,13 @@ export function setupChoices(st, lead = true) {
     if (c && !c.on) continue;
     if (!lead && f.a === 'claude' && f.claudeCode?.available && !f.claudeCode.enabled && selected !== f.a) {
       quick.push({ a: f.a, id: f.id, place: 'cli' });
-    } else if (!lead && acp && f.a !== st.ui?.conn?.checkLead
+    } else if (!lead && acp && f.a !== selected
         && !(acp === GROK_ACP_PLACE ? f.grokAcp?.enabled : acpEnabled(f))) {
       quick.push({ a: f.a, id: f.id, place: acp });
     } else if (lead && (f.added || f.detected) && !c?.how?.includes('mcp')) {
-      const place = f.places.find(p => p.id === 'config' && p.kind !== 'manual' && !p.st?.error &&
+      const cli = f.id === 'copilot' && f.places.some(p => p.id === 'cli-mcp' && p.st?.detected)
+        && !f.places.some(p => p.id === 'config' && p.st?.detected);
+      const place = f.places.find(p => p.id === (cli ? 'cli-mcp' : 'config') && p.kind !== 'manual' && !p.st?.error &&
         (!p.st?.present || (p.st.ours && p.st.identity && p.st.old && !p.st.disabled)));
       if (place) quick.push({ a: f.a, id: f.id, place: place.id });
     }
@@ -63,7 +66,8 @@ export function checkPrompt(setup, route) {
   const script = setup.pigeonScript;
   const command = script ? 'node ' + shellQuote(script) : 'pigeon';
   return t(cli ? 'check.prompt.cli' : 'check.prompt.mcp',
-    { command, lead: toWire(lead), agent: agent === 'dsh' ? 'dsh' : toWire(agent) });
+    { command, lead: toWire(lead), agent: agent === 'dsh' ? 'dsh' : toWire(agent) }) +
+    (lead === 'copilot' ? ' ' + t('check.copilotPlace', { place, name: label(lead,place) }) : '');
 }
 
 export function verifyRow(st, state) {

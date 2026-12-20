@@ -84,3 +84,7 @@
 .pa-local-models label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; }
 .pa-local-models .pa-model { flex:1; width:auto; min-width:130px; text-overflow:ellipsis; }
 .pa-local-models small { display:block; margin-top:8px; }
+
+.pa-pictures { display:flex; flex-wrap:wrap; gap:12px; }
+.pa-pictures figure { margin:0; text-align:center; color:var(--mut); font-size:12px; }
+.pa-pictures img { display:block; border-radius:10px; object-fit:contain; background:var(--sel); margin-block:6px; }

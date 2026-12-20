@@ -66,9 +66,13 @@ extension Hub {
         }
         let post = Settings.object()["post"] as? [String: Any]
         let def = (post?["crossTimeoutSec"] as? NSNumber)?.intValue ?? 90
-        if let err = asks.ask(body, conn: conn, keepAlive: keepAlive, defaultTimeoutSec: def > 0 ? def : 90) {
-            respondStatus(conn, 400, Self.jsonData(["error": err]), keepAlive: keepAlive)
-            return
+        switch asks.ask(body, conn: conn, keepAlive: keepAlive, defaultTimeoutSec: def > 0 ? def : 90) {
+        case .invalid:
+            return respondStatus(conn, 400, Self.jsonData(["error": "kind 只能是 cross、relay、split"]), keepAlive: keepAlive)
+        case .conflict:
+            // 插件收到非 200 会另弹系统确认框。冲突的请求明确拦下，保留原请求。
+            return respondStatus(conn, 200, Self.jsonData(["action": "block"]), keepAlive: keepAlive)
+        case .waiting: break
         }
         // 成功时连接一直挂着，等 resolve 回话
         if let sendID = body["send_id"] as? String, !sendID.isEmpty {
@@ -81,11 +85,10 @@ extension Hub {
         guard AskQueue.actions.contains(action) else {
             return respondStatus(conn, 400, Self.jsonData(["error": "action 只能是 release、release_masked、block"]), keepAlive: keepAlive)
         }
-        if action != "block", asks.isCut(id: id) {
-            return respondStatus(conn, 409, Self.jsonData(["error": tr("queue.err.tooLong")]), keepAlive: keepAlive)
-        }
         if asks.resolve(id: id, action: action) {
             respondStatus(conn, 200, Self.jsonData(["ok": true, "action": action]), keepAlive: keepAlive)
+        } else if asks.isCut(id: id) {
+            respondStatus(conn, 409, Self.jsonData(["error": tr("queue.err.tooLong")]), keepAlive: keepAlive)
         } else {
             respondStatus(conn, 404, Self.jsonData(["error": tr("queue.err.gone")]), keepAlive: keepAlive)
         }
@@ -105,16 +108,18 @@ extension Hub {
         }
     }
 
-    /// “以后直接转”：关掉“转派前问我”，再放行这一件。正文看不全的不动（设置也不改）
+    /// “以后直接转”：仅在成功处理当前转派后改设置。默认放行沿用回车的打码规则。
     func autoRelay(id: String) {
         queue.async { [weak self] in
-            guard let self, !self.asks.isCut(id: id) else { return }
+            guard let self, let item = self.asks.items.first(where: { $0.id == id && $0.kind == "relay" }) else { return }
+            let mode = (Settings.object()["secrets"] as? [String: Any])?["mode"] as? String
+            let mask = mode != "off" && (!item.secrets.isEmpty || !Secrets.find(in: item.text).isEmpty)
+            guard self.asks.resolve(id: id, action: mask ? "release_masked" : "release") else { return }
             self.updateSettings { root in
                 var post = root["post"] as? [String: Any] ?? [:]
                 post["askRelay"] = false
                 root["post"] = post
             }
-            _ = self.asks.resolve(id: id, action: "release")
         }
     }
 
@@ -122,8 +127,7 @@ extension Hub {
     func resolveQueue(id: String, action: String) {
         guard AskQueue.actions.contains(action) else { return }
         queue.async { [weak self] in
-            guard let self, action == "block" || !self.asks.isCut(id: id) else { return }
-            _ = self.asks.resolve(id: id, action: action)
+            self?.asks.resolve(id: id, action: action)
         }
     }
 
@@ -405,6 +409,24 @@ extension Hub {
     }
 
     /// 版本号：应用自己的、应用里带的插件的、Claude Code 里装着的 Pigeon 插件的。没打包（swift run、测试）时应用版本是空串
+    /// 只有启用自动检查或点击关于页按钮才会访问 GitHub，版本信息本身仍然离线。
+    func handleReleaseCheck(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
+        let invalid = Self.jsonData(["ok": false, "code": "invalid"])
+        guard let host = req.header("host")?.lowercased(), let origin = req.header("origin")?.lowercased(),
+              origin == "http://" + host, Self.allowedOrigins(port: port).contains(origin) else {
+            return respondStatus(conn, 403, invalid, keepAlive: false)
+        }
+        guard req.target == req.path, req.body.count <= 64,
+              req.header("content-type")?.split(separator: ";").first?.lowercased() == "application/json",
+              (try? JSONSerialization.jsonObject(with: req.body) as? [String: Any])?.isEmpty == true else {
+            return respondStatus(conn, 400, invalid, keepAlive: keepAlive)
+        }
+        Task {
+            let body = Self.jsonData(await ReleaseCheck.shared.check())
+            queue.async { [self] in respondStatus(conn, 200, body, keepAlive: keepAlive) }
+        }
+    }
+
     /// GET /api/version：只读两个小文件，打开设置时读一次，不用像 /api/setup 那样起 node
     func versionBody() -> Data {
         let file = Paths.home.appendingPathComponent(".claude/plugins/installed_plugins.json")
@@ -435,7 +457,7 @@ extension Hub {
             }
         }
         return [
-            "app": info["CFBundleShortVersionString"] as? String ?? "",
+            "app": (info["PigeonVersion"] ?? info["CFBundleShortVersionString"]) as? String ?? "",
             "build": info["CFBundleVersion"] as? String ?? "",
             "plugin": bundled,
             "claudePlugin": installed,

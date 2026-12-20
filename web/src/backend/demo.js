@@ -3,10 +3,11 @@
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
 import { AGENTS, AG, APP, catText, isAcp, ACP_COMMANDS, LIVE } from '../core/labels.js';
 import { briefTitle } from '../core/md.js';
+import { destination } from '../core/destination.js';
 import { singleTurn, channelParams, channelName } from '../core/channels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, leadsOf, isLead, askOn, isPaused, online, endOf, removalImpact, validLead, validLeads, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
 import { targets, takes, routeOf } from '../core/route.js';
-import { kindsIn } from '../core/secrets.js';
+import { kindsIn, maskSecrets } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
 import { IMAGE_ID, IMAGE_WORDS, intentOf } from '../core/assistant.js';
 import { setAt, agentsFromWire, fromWire, toWire, mcpPresent, acpConn, claudeConn } from './adapt.js';
@@ -235,9 +236,11 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 
   const ruleAt = id => st.RULES.find(r => r.id === id);
 
+  // 旧演示调用传下标，只认初始样例的 ID，队列变化后不能用旧下标批准补位项。
+  const sampleIDs = st.Q.map(q => q.id);
   const be = {
-    advisorEnabled(on) {
-      st.SRV = { ...st.SRV, advisor:{ enabled:on === true } };
+    advisorEnabled(on, gateway=false) {
+      st.SRV = { ...st.SRV, advisor:{ enabled:on === true, magpie:!!(on && gateway) } };
       emit('SRV');
     },
     advisorAsk({message,agent}) {
@@ -787,7 +790,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const given = !once && !x.fresh && x.session && by(st, x.session);
         const { model, effort } = channelParams(st, x);
         const [to, fresh] = given && keyOf(given) === k ? [given, false] : sessionFor(k, v, { m: model, t: effort || '' }, true);
-        const at = chan?.paths?.find(x => x.dev === to.dev) || (!isAcp(to.agent) && chan?.paths?.[0]);
+        const at = destination(st, chan, { ...x, fresh, dev:to.dev, agent:to.agent })?.selected;
         const textOnly = to.agent === 'minimax' || to.agent === 'claude';
         if (fresh && at && !textOnly && !to.cwd) to.cwd = at.path;
         const why = x.lead && !x.picked ? lazy({ kind: 'lead', reason: tk('demo.why.channelLeader') }) : whyFor(v, k);
@@ -800,12 +803,32 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       emit('T', 'S', 'Q');
       return { results };
     },
-    // 放行或拦下等你的第 i 件。暂停中（全部或那台）点放行：留在队里标 paused，继续后再送出。
-    // 返回 { msg 提示, fly [从谁, 到谁] 刘海上飞一只鸽子 }
-    qDo(i, ok, opt = {}) {
-      const q = st.Q[i]; if (!q) return null;
+    // 放行或拦下指定请求，暂停中放行的沿用这次选定的正文。
+    qDo(id, ok, opt = {}) {
+      if (Number.isInteger(id)) id = st.Q[id]?.id === sampleIDs[id] ? sampleIDs[id] : null;
+      const i = st.Q.findIndex(q => q.id === id), q = st.Q[i];
+      if (!id || !q || (!q.paused && q.deadline != null && q.deadline <= clock())) return { msg: t('queue.err.gone') };
+      if (opt.auto && q.kind !== 'relay') return { msg: t('queue.err.gone') };
       if (ok && isCut(q)) return { msg: cutNote(q) };
       if (ok && q.paused) return { msg: t('demo.queue.alreadyReleased') };
+      if (ok && q.kind !== 'split') {
+        const x = qInfo(st, q), text = q.text || x.text, mode = st.settings.secrets;
+        const mask = opt.mask || ((mode === 'mask' || (mode === 'warn' && !opt.raw)) && (q.secrets?.length || kindsIn(text).length));
+        if (mask) {
+          opt = { ...opt, mask: true };
+          q.text = maskSecrets(text);
+          q.preview = maskSecrets(q.preview);
+          if (x.t) {
+            x.t.body = q.text;
+            x.t.title = maskSecrets(x.t.title);
+          }
+        }
+      }
+      if (ok && q.kind === 'relay' && opt.auto) {
+        const rule = st.RULES2.find(x => x.id === 'relay');
+        if (rule) rule.on = false;
+        emit('RULES2');
+      }
       if (ok && qDevs(q).some(d => isPaused(st, d))) {
         q.paused = true; q.opt = opt;
         const task = q.band && tById(st, q.band);
@@ -815,12 +838,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       }
       st.Q.splice(i, 1);
       const r = perform(q, ok, opt);
+      if (ok && q.kind === 'relay' && opt.auto) r.msg = t('notch.queue.autoRelay.tip');
       m.clampQueue();
       emit('Q', 'T', 'S');
       return r;
     },
     // 转派以后不再问：关掉协作规矩里那一条，再放行这一件
-    qAuto(i) { const r = st.RULES2.find(x => x.id === 'relay'); if (r) r.on = false; emit('RULES2'); return be.qDo(i, true); },
+    qAuto(id) { return be.qDo(id, true, { auto: true }); },
     // 跨设备的到点没人理：不发，reason=timeout。返回超时的那几件任务
     expire(now = clock()) {
       const out = [];

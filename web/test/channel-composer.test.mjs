@@ -107,7 +107,7 @@ test('部分失败后仅未发出的对象留在原频道，演示发单不读�
 test('应用后端按收件人生成请求，续聊与 DSH 不带模型，远程保留项目', async ctx => {
   const posts = [];
   const routes = {
-    '/api/lofts': { lofts: [{ id: 'local', sessions: [] }, { id: 'win', sessions: [], projects: [{ id: 'p' }] }] },
+    '/api/lofts': { lofts: [{ id: 'local', sessions: [{ id:'old',agent:'codex',cwd:'/demo' }] }, { id: 'win', sessions: [], projects: [{ id: 'p',path:'F:\\demo' }] }] },
     '/api/detect': { codex: { installed: true }, deepseek: { installed: true } },
     '/api/settings': { dispatch: { seeded: 99 }, devices: { models: {
       'codex@local': { model: 'main', effort: 'high' }, 'deepseek@local': { model: 'old', effort: 'low' },
@@ -130,7 +130,7 @@ test('应用后端按收件人生成请求，续聊与 DSH 不带模型，远程
   assert.deepEqual(channelOrder(s.state, local).steps, ['', 'none', 'minimal', 'medium']);
   const targets = [local, target('codex', 'win', { model: 'main', effort: 'low' }),
     { ...local, fresh: false, session: 'old' }, target('dsh', 'local', local.order)];
-  const chan = { paths: [{ dev: 'local', path: '/demo' }] };
+  const chan = { paths: [{ dev: 'local', path: '/demo' }, { dev:'win', path:'F:\\demo' }] };
   await s.chanSend({ targets, text: 'send', chan });
   await s.chanSend({ targets: [target('codex', 'local')], text: 'again', chan });
   assert.deepEqual(posts.map(([path, { to, model, effort, cwd, project }]) =>
@@ -147,8 +147,8 @@ test('应用后端按收件人生成请求，续聊与 DSH 不带模型，远程
   assert.equal(posts.at(-1)[1].text,text);
   s.state.S.push({id:'temporary',agent:'codex',dev:'local',noResume:true});
   const {results}=await s.chanSend({targets:[{...local,fresh:false,session:'temporary'},local],text,chan});
-  assert.deepEqual(results.map(x=>x.result),['no_target','flying']);
-  assert.equal(posts.length,7);
+  assert.deepEqual(results.map(x=>x.result),['no_target','no_target']);
+  assert.equal(posts.length,6,'会话失效时整批都要在请求前停住');
   await s.chanSend({targets:[targets[1]],text,chan});
   assert.equal(posts.at(-1)[1].to.loft,'win');
   assert.equal(posts.at(-1)[1].title,undefined);

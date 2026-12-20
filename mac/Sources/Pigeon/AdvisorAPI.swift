@@ -55,10 +55,15 @@ enum AdvisorAPI {
         var code: Failure?
     }
 
-    static func response(_ data: Data) -> (Int, Data) {
+    private struct Selection: Decodable {
+        let agent: String
+    }
+
+    static func response(_ data: Data, for agent: String) -> (Int, Data) {
         if let reply = try? JSONDecoder().decode(Reply.self, from: data) {
             if !reply.ok, let failure = reply.code { return (failure.status, failure.body) }
-            if reply.ok, let agent = reply.agent, ["claude", "minimax"].contains(agent),
+            // 不能用另一个顾问的回复兜底。Codex 在具备无工具模式前只接受失败结果。
+            if reply.ok, reply.agent == agent, ["claude", "minimax", "magpie"].contains(agent),
                let text = reply.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                text.utf8.count <= 1600, let intent = reply.intent,
                ["diagnose", "image", "connect", "verify", "help"].contains(intent) {
@@ -68,8 +73,12 @@ enum AdvisorAPI {
         return (Failure.failed.status, Failure.failed.body)
     }
 
-    static func run(_ body: Data, scripts: URL?, port: UInt16) -> (Int, Data) {
-        let home = Paths.home
+    static func run(_ body: Data, scripts: URL?, port: UInt16, home: URL = Paths.home,
+                    binDirs: String? = Paths.envValue("PIGEON_HEADLESS") == "1" ? Paths.envValue("PIGEON_BIN_DIRS") : nil) -> (Int, Data) {
+        guard let selection = try? JSONDecoder().decode(Selection.self, from: body),
+              ["claude", "minimax", "codex", "magpie"].contains(selection.agent) else {
+            return (Failure.invalid.status, Failure.invalid.body)
+        }
         guard let launch = ClaudeLoginCommand.launchPaths(home: home, path: Paths.envValue("PATH") ?? ""),
               let script = scripts?.appendingPathComponent("lib/advisor.mjs"),
               FileManager.default.isReadableFile(atPath: script.path) else {
@@ -78,17 +87,30 @@ enum AdvisorAPI {
         let node = launch.node.path
         let tmp = Paths.envValue("TMPDIR").flatMap { $0.hasPrefix("/") ? $0 : nil }
             ?? FileManager.default.temporaryDirectory.path
-        var env = ["HOME": home.path, "TMPDIR": tmp, "PIGEON_PORT": String(port),
+        // 登录探测的短期缓存也只保留到本次请求结束，包括超时和脚本异常退出。
+        let scratch = URL(fileURLWithPath: tmp).appendingPathComponent("pigeon-advisor-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch { return (Failure.unavailable.status, Failure.unavailable.body) }
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var env = ["HOME": home.path, "TMPDIR": scratch.path, "PIGEON_PORT": String(port),
                    "PATH": (node as NSString).deletingLastPathComponent + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]
-        if Paths.envValue("PIGEON_HEADLESS") == "1" { env["PIGEON_BIN_DIRS"] = Paths.envValue("PIGEON_BIN_DIRS") }
-        let result = execute(body, node: node, script: script, home: home, env: env)
+        env["PIGEON_BIN_DIRS"] = binDirs
+        if selection.agent == "magpie" {
+            // 只传应用实际连接的网关端口，网页传来的端口只用于核对预览。
+            let endpoint = Magpie.port(env: ProcessInfo.processInfo.environment, home: home)
+            guard Int(port) != endpoint else { return (Failure.unavailable.status, Failure.unavailable.body) }
+            env["PIGEON_ADVISOR_MAGPIE_PORT"] = String(endpoint)
+        }
+        let result = execute(body, node: node, script: script, cwd: scratch, env: env)
         switch result {
-        case .success(let data): return response(data)
+        case .success(let data): return response(data, for: selection.agent)
         case .failure(let failure): return (failure.status, failure.body)
         }
     }
 
-    private static func execute(_ body: Data, node: String, script: URL, home: URL,
+    private static func execute(_ body: Data, node: String, script: URL, cwd: URL,
                                 env: [String: String]) -> Result<Data, Failure> {
         let process = Process(), input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting
@@ -98,7 +120,7 @@ enum AdvisorAPI {
         process.executableURL = URL(fileURLWithPath: node)
         process.arguments = [script.path, "--pigeon-mac-advice"]
         process.environment = env
-        process.currentDirectoryURL = home
+        process.currentDirectoryURL = cwd
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

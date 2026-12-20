@@ -249,7 +249,8 @@ public final class NotchController {
         let ctx = KeyContext(state: vm.state, pointerInside: vm.pointerInside, focusInside: panel.isKeyWindow,
                              editingText: panel.firstResponder is NSText, focusedButton: vm.focusedButton,
                              hasSelection: vm.selectedItem != nil)
-        switch KeyRouter.route(key, ctx) {
+        switch KeyRouter.route(key, ctx, repeating: e.isARepeat) {
+        case .ignoreRepeat: return true
         case .pass: return false
         case .collapse: collapse()
         case .step(let d): vm.step(d)

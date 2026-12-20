@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 等你处理的一队。`POST /api/ask` 把一件事排进来，连接一直挂着，等你放行、拦下或到点。
@@ -15,7 +16,8 @@ final class AskQueue: @unchecked Sendable {
     }
 
     struct Item {
-        var id: String
+        let id: String
+        let requestDigest: SHA256.Digest
         var kind: String
         var band: String
         var from: Any
@@ -50,7 +52,6 @@ final class AskQueue: @unchecked Sendable {
     /// 队列变了（加了、解决了、断线删掉了）
     var onChange: (@Sendable () -> Void)?
     private(set) var items: [Item] = []
-    private var counter = 0
 
     init(queue: DispatchQueue) { self.queue = queue }
 
@@ -65,15 +66,24 @@ final class AskQueue: @unchecked Sendable {
         (try? JSONSerialization.data(withJSONObject: items.map(\.json), options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("[]".utf8)
     }
 
-    /// 排进一件事。同一个 band 再问一次，接着等原来那条。返回 nil 表示成功，否则是出错说明（对应 400）。
-    func ask(_ body: [String: Any], conn: HTTPConnection, keepAlive: Bool, defaultTimeoutSec: Int, now: Date = Date()) -> String? {
+    enum AskResult { case waiting, invalid, conflict }
+
+    /// 同一 band 只有整份请求一致才共用决定。按键排序后比较摘要，不另存一份未截断的正文。
+    func ask(_ body: [String: Any], conn: HTTPConnection, keepAlive: Bool, defaultTimeoutSec: Int, now: Date = Date()) -> AskResult {
         let kind = body["kind"] as? String ?? "cross"
-        guard Self.kinds.contains(kind) else { return "kind 只能是 cross、relay、split" }
+        guard Self.kinds.contains(kind),
+              let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return .invalid }
+        let digest = SHA256.hash(data: data)
         let band = body["band"] as? String ?? ""
         let waiter = Waiter(conn: conn, keepAlive: keepAlive)
         if !band.isEmpty, let i = items.firstIndex(where: { $0.band == band }) {
-            items[i].waiters.append(waiter)
-            return nil
+            if let deadline = items[i].deadline, deadline <= now {
+                resolve(id: items[i].id, action: "timeout")
+            } else {
+                guard items[i].requestDigest == digest else { return .conflict }
+                items[i].waiters.append(waiter)
+                return .waiting
+            }
         }
         let fullText = body["text"] as? String ?? ""
         // 按 Unicode 码点截、按码点数，和插件（Array.from）一个口径。chars 是插件说的全长：
@@ -87,9 +97,8 @@ final class AskQueue: @unchecked Sendable {
             let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             preview = String(firstLine.prefix(Self.maxPreview))
         }
-        counter += 1
         var item = Item(
-            id: "q\(counter)", kind: kind, band: band,
+            id: "q-\(UUID().uuidString)", requestDigest: digest, kind: kind, band: band,
             from: body["from"] as? [String: Any] ?? [String: Any](),
             to: body["to"] as? [String: Any] ?? [String: Any](),
             preview: preview, rule: body["rule"] as? String ?? "", created: now, deadline: nil,
@@ -111,7 +120,7 @@ final class AskQueue: @unchecked Sendable {
         }
         items.append(item)
         onChange?()
-        return nil
+        return .waiting
     }
 
     /// 正文被截过（面板里看到的比要发出去的短）：不能放行，只能拦下。chars 是插件按码点数的全长
@@ -120,19 +129,22 @@ final class AskQueue: @unchecked Sendable {
         return item.kind != "split" && item.chars > item.text.unicodeScalars.count
     }
 
-    /// 给所有挂着的连接回话，并把这一条拿掉。没有这个 id 返回 false。
+    /// 在同一个串行队列上复核并消费。定时器可能还在排队，到点就只能回 timeout。
     @discardableResult
-    func resolve(id: String, action: String) -> Bool {
-        guard let i = items.firstIndex(where: { $0.id == id }) else { return false }
+    func resolve(id: String, action: String, now: Date = Date()) -> Bool {
+        guard Self.actions.contains(action) || action == "timeout",
+              let i = items.firstIndex(where: { $0.id == id }) else { return false }
+        let decision = items[i].deadline.map { $0 <= now } == true ? "timeout" : action
+        if decision != "timeout", decision != "block", isCut(id: id) { return false }
         let item = items.remove(at: i)
         item.timer?.cancel()
-        let body = Data("{\"action\":\"\(action)\"}".utf8)
+        let body = Data("{\"action\":\"\(decision)\"}".utf8)
         for w in item.waiters {
             w.conn.respond(status: 200, headers: Hub.cors + [("Cache-Control", "no-store")], body: body,
                            contentType: "application/json; charset=utf-8", keepAlive: w.keepAlive)
         }
         onChange?()
-        return true
+        return decision == action
     }
 
     /// 挂着的连接断了：没人等了的就拿掉。拿掉了返回 true
@@ -149,9 +161,8 @@ final class AskQueue: @unchecked Sendable {
                 kept.append(item)
             }
         }
-        guard removed else { return false }
         items = kept
-        onChange?()
-        return true
+        if removed { onChange?() }
+        return removed
     }
 }

@@ -1,3 +1,4 @@
+import { windows, roaming, mcpArgs } from './windows.mjs';
 // 能接进 Pigeon 的 agent：一家一份描述。接入页的“添加 agent”、改配置、认 MCP 客户端的身份都按这份走，
 // 以后多接一家只在这里加一份。
 //
@@ -7,7 +8,7 @@
 //   toml   往 TOML 文件里加一张 [mcp_servers.pigeon] 表（Codex）
 //   manual Pigeon 不替你改文件：给出命令或那几行，你自己加（Claude Code 的插件、DeepSeek Harness 桌面应用的 MCP 设置；
 //          Pigeon 自己起 DSH 时用 --patch 带上 Pigeon MCP，见 agents.mjs 的 ensureDshPatch，不算在这里）
-// 路径里的 ~ 是 HOME，$CODEX_HOME 没设时是 ~/.codex。配置位置拿不准的不写进来。
+// 路径里的 ~ 是 HOME，$CODEX_HOME、$COPILOT_HOME 默认是 ~/.codex、~/.copilot。
 //
 // receive：codex-app 经 Codex 应用，cli 经命令行，text 和 claude-code 仅本机单次文本，acp 按需启用的本机会话，none 还不能接活。
 // clientNames：MCP 握手时 clientInfo.name 里出现这些字就认成这一家（配置里没写 --client 时才用得上）。
@@ -98,19 +99,24 @@ export const CATALOG = [
   },
   {
     id: 'copilot', name: 'GitHub Copilot', short: 'Copilot', color: '#a371f7', letter: 'Co',
-    blurb: 'VS Code 里的 Copilot 经 MCP 派活。另可启用 Copilot CLI，通过 ACP 在本机接活。',
+    blurb: 'VS Code 和 Copilot CLI 可分别配置 MCP 派活，共用派活和读取权限。要在本机接活，请单独启用 Copilot CLI 的 ACP。',
     receive: 'acp', clientNames: ['visual studio code', 'vscode', 'copilot'],
-    detect: { apps: ['Visual Studio Code.app'], bins: ['code', 'copilot'], dirs: ['~/Library/Application Support/Code/User'] },
+    detect: { apps: ['Visual Studio Code.app'], bins: ['code', 'copilot'] },
     places: [
-      { id: 'config', label: 'VS Code（用户级 MCP 配置）', kind: 'json', surface: 'desktop',
+      { id: 'config', label: 'VS Code 编辑器 · MCP 派活', kind: 'json', surface: 'desktop',
+        detect: { apps: ['Visual Studio Code.app'], bins: ['code'] },
         file: '~/Library/Application Support/Code/User/mcp.json', container: ['servers'], extra: { type: 'stdio' },
         restart: '在 VS Code 里打开 Copilot 的 agent 模式，服务列表里会出现 pigeon' },
-      acpPlace('copilot'),
+      { id: 'cli-mcp', label: 'Copilot CLI · MCP 派活', kind: 'json', surface: 'cli', optional: true,
+        detect: { bins: ['copilot'] },
+        file: '$COPILOT_HOME/mcp-config.json', container: ['mcpServers'], extra: { tools: ['*'] },
+        restart: '重新打开 Copilot CLI，用 /mcp 查看 pigeon' },
+      { ...acpPlace('copilot'), label: 'Copilot CLI · ACP 本机接活' },
     ],
   },
   {
     id: 'opencode', name: 'OpenCode', short: 'OpenCode', color: '#928bd7', letter: 'O',
-    blurb: '通过 OpenCode 命令行在本机接一次 ACP 任务，使用它自己的模型和登录状态。',
+    blurb: '通过 OpenCode 命令行在本机接收 ACP 任务，使用它自己的模型和登录状态。',
     receive: 'acp', clientNames: [], detect: { bins: ['opencode'] },
     places: [
       acpPlace('opencode'),
@@ -166,16 +172,21 @@ export function familyFromClientName(name) {
 export const codexHomeDir = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 export function expand(p) {
   const s = String(p || '');
+  if (windows && s.startsWith('~/Library/Application Support/')) return path.join(roaming(), s.slice('~/Library/Application Support/'.length));
   if (s === '$CODEX_HOME' || s.startsWith('$CODEX_HOME/')) return path.join(codexHomeDir(), s.slice('$CODEX_HOME'.length));
+  if (s === '$COPILOT_HOME' || s.startsWith('$COPILOT_HOME/')) {
+    const dir = process.env.COPILOT_HOME || '~/.copilot';
+    return path.resolve(dir === '~' || dir.startsWith('~/') ? expand(dir) : dir, s.slice('$COPILOT_HOME/'.length));
+  }
   if (s === '~' || s.startsWith('~/')) return path.join(os.homedir(), s.slice(1));
   return s;
 }
 // 给人看的路径：HOME 换成 ~
-export const tilde = p => { const h = os.homedir(); return p === h ? '~' : p.startsWith(h + '/') ? '~' + p.slice(h.length) : p; };
+export const tilde = p => { const h = os.homedir(); return p === h ? '~' : p.startsWith(h + path.sep) ? '~' + p.slice(h.length) : p; };
 
 // 这一项写成什么。--client 是哪一家，--place 是哪个位置：服务端靠它认身份
 export function entryValue(family, place, wrapper) {
-  const v = { ...(place.extra || {}), command: wrapper, args: ['--client', family.id, '--place', place.id] };
+  const v = { ...(place.extra || {}), command: wrapper, args: [...mcpArgs(), '--client', family.id, '--place', place.id] };
   return v;
 }
 export const serverName = 'pigeon';

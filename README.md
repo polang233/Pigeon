@@ -5,12 +5,14 @@
 <h1 align="center">Pigeon（信鸽）</h1>
 
 <p align="center">
-  macOS 上的多 Agent 协作工具。<br>
+  多 Agent 协作工具 · macOS 版与 Windows 开发预览<br>
   让指挥整理必要信息，把任务交给擅长它的工具，再把结果带回来。
 </p>
 
 <p align="center">
   <a href="https://github.com/polang233/pigeon/releases/latest"><b>下载 macOS 版</b></a>
+  ·
+  <a href="docs/WINDOWS.md">Windows 开发预览</a>
   ·
   <a href="#安装和第一次派活">安装</a>
   ·
@@ -54,7 +56,7 @@
 
 Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以按当前任务查询规则。每条可选“建议”或“照做”，你明确指定的对象优先。预设规则可编辑，例如把画面构思交给 Antigravity、实际生图交给有生图工具的 Codex、代码复审交给 DeepSeek Harness。
 
-规则可以指定额度偏低时的备选。在 **接入 → 用量** 查看任务状态、各家收发数量和本机 token 统计。反重力 CLI 的五小时与每周额度可手动刷新。Magpie 可选，只读本机可用的额度和模型信息。三个口径分开统计。
+规则可以指定额度偏低时的备选。在 **接入 → 用量** 查看任务状态、各家收发数量和本机 token。可手动刷新反重力的五小时和每周额度。连接 Magpie 后还能查看它已有的模型和订阅余量，默认仅查询。
 
 <img src="docs/images/usage.png" width="860" alt="用环形图查看任务状态，对比各家收发数量、token 与订阅余量">
 
@@ -71,30 +73,40 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 | DeepSeek Harness | 不用设置：Pigeon 起它时自带 Pigeon MCP | 本机，可以只读跑 |
 | Antigravity | 添加，接 Pigeon MCP | 本机 |
 | Cursor / Grok Build、Gemini CLI | 接 Pigeon MCP | 启用 ACP 后，本机单轮 |
-| GitHub Copilot | VS Code 接 Pigeon MCP | GitHub Copilot CLI 启用 ACP 后，本机单轮 |
-| OpenCode | 不支持 | 启用 ACP 后，本机单轮 |
+| GitHub Copilot | VS Code 和 Copilot CLI 的 MCP 可分别接入 | Copilot CLI 启用 ACP 后，本机单轮 |
+| OpenCode | 不支持 | 本机 ACP，默认单轮，可单独允许续聊 |
 | MiniMax CLI | 不支持 | 本机单次文本，不能读写项目或续聊 |
 | Pigeon（你自己派） | 在刘海或频道里派 | — |
 
-[通过 ACP 接活](docs/GUIDE.md#通过-acp-接活)和通过 MCP 往外派活分别开启。ACP 不能续聊，命令行保留已有项目权限。Windsurf、Cline、Claude 桌面应用可配置 MCP 往外派活。各家版本和登录状态不同，尚未逐一真机验证。
+[通过 ACP 接活](docs/GUIDE.md#通过-acp-接活)和通过 MCP 往外派活分别开启。默认每次新开。OpenCode 可单独启用本机续聊，其他 ACP 入口仍为单轮。命令行保留已有项目权限。Windsurf、Cline、Claude 桌面应用可配置 MCP 往外派活。各家版本和登录状态不同，尚未逐一真机验证。
 
 往别的电脑发，走的是 Codex 自己的远程连接：那台电脑在 Codex 里连好就行，不用装 Pigeon，也不用配 SSH。代价是要在本机 Codex 里建一条“中继站”对话，每次转发跑一轮模型；设置方法见[使用说明](docs/GUIDE.md#跨电脑设置中继站)。
 
-## 直接问 Pigeon（0.9.1 测试版）
+## 直接问 Pigeon
 
-在 **频道 → Pigeon** 输入「让 Claude Code 遇到生图时交给 Codex」。先核对插件、指挥和登录状态，预览规则后再确认。可以试算关键词，不消耗模型额度。正式验证会让指挥发送任务并取回回信，真实生图还要检查收到的图片。
+> **1.0 开发预览**　以下配置助手、普通发件验证和 OpenCode 续聊是开发分支功能。下载页的稳定版可能尚未包含。
 
-想给 Grok Build 终端换模型时，可以在助手里选择已连接的 Magpie 模型，复制独立的本机配置。云端 Mac 仍在 Grok Build 里选模型和确认费用。
+首次启动时，读取接入列表可能需要一些时间。这期间可以先浏览频道。读取失败时点「重新检测」，无需重新安装客户端。
 
-默认在本机检查。开启可选的纯文本顾问后，每次先展示要发送的一条问题和状态摘要，再由你决定是否发送。顾问不能执行设置变更。详见[配置助手](docs/GUIDE.md#pigeon-配置助手)、[Grok Build 接入](docs/GROK-BUILD.md)和[云端 Mac 验证](docs/CLOUD-MACOS.md)。
+在 **频道 → Pigeon** 里输入“想在反重力里把代码交给 Codex”。助手会检查两端入口和派发权限。普通发件人不用升为指挥。保留“先问我”，每次派活前都由你放行。
+
+还可以试试“让 Claude Code 遇到生图时交给 Codex”。先预览规则、检查关键词，再决定是否试画。Mac 版可以检查收件箱的图片，打开缩略图、核对尺寸，最后由你验收。
+
+默认由本机处理。可选文字顾问每次只收到你确认的问题和状态项。使用 Magpie 模型需要单独启用，实际计费由模型服务商决定。Grok Build 的本机 CLI 可以复制模型配置片段，云机仍使用自己的账号和模型。详见[配置助手](docs/GUIDE.md#pigeon-配置助手)、[Grok Build](docs/GROK-BUILD.md)和[云端验收](docs/CLOUD-MACOS.md)。
 
 ## 在频道里核对一次交接
 
 <img src="docs/images/channels.png" width="960" alt="账单频道里，Codex 收到两项复查结果后交回修改，下一项跨月测试正在进行">
 
+### Windows 项目选择与回信
+
+这两张图来自独立 Windows 云机验收，使用脱敏示例项目。切换同名项目后，未确认收件人时不会发单，明确选择后才会生成回信。
+
+<img src="docs/images/windows-project-draft.png" width="49%" alt="Windows 频道保留草稿并提示重新选择收件人与项目"> <img src="docs/images/windows-project-reloaded.png" width="49%" alt="Windows 频道显示选定项目的回信时间线">
+
 两项复查分别交回。反重力确认清除筛选后能恢复全部 42 笔，DeepSeek（DSH）确认重新导入 8 笔时，备注里的逗号和引号都保留了。展开 Codex 的回信可以核对改过的文件。下方还有一条正在跑的跨月测试。
 
-要继续派活，在输入框用 `@` 添加接收方，按需选择模型与思考强度。
+在输入框用 `@` 添加收件人，按需选择模型和思考强度。同名项目有多个目录时，先选明工作位置。转交回信时可以剪掉无关段落，只把需要的部分放进草稿。
 
 点开任务核对回信、实际改动和测试结果，再点“标为已验收”，也可以撤销验收。变更摘要可能包含其他人的改动。原对话关了，点“复制接回指令”让这台 Mac 上的新对话读回留存的结果。
 
@@ -153,7 +165,7 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 需要 macOS 14 或更新版本和 [Node.js](https://nodejs.org) 22.15 或更新版本。应用包含 Apple 芯片与 Intel 两种架构，Intel 尚未真机验证。
 
 1. 从[发布页](https://github.com/polang233/pigeon/releases/latest)下载 `Pigeon-<版本>.dmg`，把 Pigeon 拖进“应用程序”。
-2. 第一次打开会被拦，因为安装包没有经过 Apple 公证。弹框里点“完成”（不要移到废纸篓），再到 **系统设置 → 隐私与安全性**，在“安全性”下面 Pigeon 那一行点 **仍要打开**，输入开机密码。只要一次。dmg 里的《打不开时看这里 Read Me First》写了每一步；会用终端的，第一次打开前运行 `xattr -dr com.apple.quarantine /Applications/Pigeon.app` 也行。
+2. 关于页默认在启动后自动检查稳定版，只提示发布页，不会自动下载或覆盖应用。当前公开安装包尚未经过 Apple 公证。请先核对下载来源和发布页摘要。确认信任后，按 [Apple 的说明](https://support.apple.com/zh-cn/102445)在“系统设置 → 隐私与安全性”里决定是否允许这份应用打开。
 3. 在“接入”选择本机指挥和另一家接收方。指挥用 MCP 或 [Claude Code 插件](docs/GUIDE.md#接入-claude-code)。只在用到相应工具时才需要装插件或登录 Codex。
 4. 把“验证第一单”的提示交给指挥。以 Codex → Cursor 为例，先用 `pigeon_whoami` 核对身份，再调用 `pigeon_verify`（`{"agent":"cursor"}`），用返回的 `band` 在**同一 MCP 连接**调用 `pigeon_wait`。重连后仍能读旧回信，验证新连接要另发一单。通过后就可以让指挥派实际任务了。
 

@@ -5,12 +5,14 @@
 <h1 align="center">Pigeon</h1>
 
 <p align="center">
-  Bring your coding agents together on macOS.<br>
+  Bring your coding agents together on macOS and the Windows developer preview.<br>
   Give Claude Code, Codex and Antigravity a shared task timeline.
 </p>
 
 <p align="center">
   <a href="https://github.com/polang233/pigeon/releases/latest"><b>Download for macOS</b></a>
+  ·
+  <a href="docs/WINDOWS.md">Windows preview (Chinese)</a>
   ·
   <a href="#install">Install</a>
   ·
@@ -71,30 +73,40 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 | DeepSeek Harness | nothing to set up: Pigeon attaches Pigeon MCP when it starts it | this Mac, optionally read-only |
 | Antigravity | add it, uses Pigeon MCP | this Mac |
 | Cursor / Grok Build, Gemini CLI | Pigeon MCP | One local turn with ACP enabled |
-| GitHub Copilot | Pigeon MCP in VS Code | One local turn with ACP enabled in GitHub Copilot CLI |
-| OpenCode | No | One local turn with ACP enabled |
+| GitHub Copilot | Separate MCP entries for VS Code and Copilot CLI | One local turn through the CLI with ACP enabled |
+| OpenCode | No | Local ACP, with optional session resumption |
 | MiniMax CLI | No | One text request on this Mac, without project tools or follow-up |
 | Pigeon (you assign) | from the notch or a channel | — |
 
-[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. ACP sessions cannot be resumed. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
+[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. OpenCode can resume eligible local sessions when explicitly enabled. Other ACP clients start a fresh session for each task. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
 
 Messages to another computer travel over Codex's own remote connection, so the other machine only needs to be connected in Codex. It doesn't need Pigeon, and you don't set up SSH. The cost: you create a relay session in Codex on this Mac, and forwarding messages uses model quota. Setup is covered in the [guide](docs/GUIDE.md#跨电脑设置中继站) (Chinese).
 
-## Ask Pigeon (0.9.1 preview)
+## Ask Pigeon
 
-In **Channels → Pigeon**, ask Claude Code to delegate image requests to Codex. Check connections, preview the rule and confirm it. Test keyword matching locally before spending any quota. A real round trip checks delivery and retrieval. Open the returned image separately to verify generation.
+> **1.0 development preview** — The assistant, sender checks and optional OpenCode follow-ups described here are development features. The stable download may differ.
 
-To try a different model in the Grok Build CLI, choose a model from the connected Magpie list and copy the local configuration snippet. Cloud Macs keep their own model and billing settings.
+You can browse channels while Pigeon scans for agents. If the scan fails, retry from Connections before reinstalling anything.
 
-Local checks are the default. Optional text advice requires confirmation of each message and its status flags. The advisor cannot apply settings. See the [setup assistant](docs/GUIDE.md#pigeon-配置助手), [Grok Build](docs/GROK-BUILD.md) and [cloud Mac tests](docs/CLOUD-MACOS.md) in Chinese.
+In **Channels → Pigeon**, ask “Can Antigravity send code changes to Codex?” Pigeon checks both connections and explains who must approve each request. Antigravity can ask for approval without becoming a lead.
+
+You can also ask Claude Code to delegate illustrations to Codex. Preview the rule and test keyword matching locally. On Mac, you can request a trial image, check that it decodes, and review its dimensions and thumbnail.
+
+Local checks are the default. Optional text advisors only receive the question and status items you confirm. Using a model through Magpie requires a separate opt-in and may incur provider charges. The Grok Build CLI can use a local configuration snippet. Cloud machines retain their own account and model settings. See the [setup assistant](docs/GUIDE.md#pigeon-配置助手), [Grok Build](docs/GROK-BUILD.md) and [cloud checks](docs/CLOUD-MACOS.md) in Chinese.
 
 ## Follow a task from brief to review
 
 <img src="docs/images/channels.en.png" width="960" alt="Two reviews return to Codex. The expanded reply shows two changed files and the next test is running below.">
 
+### Windows project selection and reply
+
+These screenshots come from an isolated Windows cloud check with sample project names. Switching between same-named projects keeps the draft and blocks sending until the recipient and folder are confirmed.
+
+<img src="docs/images/windows-project-draft.png" width="49%" alt="Windows channel keeps a draft and asks for a recipient and project"> <img src="docs/images/windows-project-reloaded.png" width="49%" alt="Windows channel shows the reply timeline for the selected project">
+
 Antigravity confirms that clearing the filters restores all 42 transactions. DeepSeek (DSH) reimports the 8 matching rows and checks that commas and quotes survive. Expand the Codex reply to inspect the files while the follow-up test runs.
 
-Use `@` to add recipients and choose a model and reasoning effort where supported.
+Use `@` to add recipients. Choose a model and reasoning effort where supported. If two projects have the same name, select the working folder before sending. When forwarding a reply, trim the excerpt before adding it to your draft.
 
 Open a task, check the reply, actual changes and tests, then choose **Mark as accepted**. You can undo acceptance. The change summary may include other people’s edits. If the original chat is closed, use **Copy retrieval command** to read the saved result in a new chat on this Mac.
 
@@ -153,7 +165,7 @@ Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Un
 Requires macOS 14 or later and [Node.js](https://nodejs.org) 22.15 or later. The universal build includes Apple silicon and Intel binaries. Intel has not been tested on hardware.
 
 1. Download `Pigeon-<version>.dmg` from the [releases page](https://github.com/polang233/pigeon/releases/latest) and drag Pigeon into Applications.
-2. Pigeon isn't notarized by Apple, so macOS blocks the first launch. Click **Done** in the alert (not Move to Trash), then go to **System Settings → Privacy & Security**, scroll to Security, click **Open Anyway** next to Pigeon, and enter your password. You only do this once. The dmg includes a *Read Me First* file with each step. If you're comfortable with Terminal, running `xattr -dr com.apple.quarantine /Applications/Pigeon.app` before the first launch works too.
+2. About checks for a stable release after launch by default and only links to the release page. It never downloads or replaces the app automatically. The current public download has not been notarized by Apple. Check the release source and file digest before opening it. If you trust this copy, follow [Apple’s guidance](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**.
 3. In **Connections**, choose a local lead and a different recipient. Connect the lead via MCP or the [Claude Code plugin](docs/GUIDE.md#接入-claude-code). Only set up the tools you choose.
 4. Give the lead the verification prompt. For Codex → Cursor, have Codex check its identity with `pigeon_whoami`, call `pigeon_verify` with `{"agent":"cursor"}`, then pass the returned `band` to `pigeon_wait` **on the same MCP connection**. After reconnecting you can still read the saved reply. To verify the new connection, explicitly start another check.
 

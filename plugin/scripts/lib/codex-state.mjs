@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { codexHome } from './common.mjs';
 
 export const dbFile = () => path.join(codexHome(), 'state_5.sqlite');
@@ -9,6 +10,16 @@ export const dbFile = () => path.join(codexHome(), 'state_5.sqlite');
 function query(sql) {
   const db = dbFile();
   if (!fs.existsSync(db)) return { ok: false, rows: [], error: '没找到 Codex 的对话数据库：' + db };
+  if (process.platform === 'win32') {
+    let handle;
+    try {
+      // Windows 不在项目目录或 PATH 中查找 sqlite3.exe，使用 Node 自带的只读连接。
+      const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+      handle = new DatabaseSync(db, { readOnly: true });
+      return { ok: true, rows: handle.prepare(sql).all() };
+    } catch { return { ok: false, rows: [], error: '读 Codex 对话数据库失败' }; }
+    finally { handle?.close(); }
+  }
   // 先正常只读打开；有时（Codex 正拿着锁、或者沙箱里）只读打开会失败，退一步用 immutable=1 读快照
   let last = '';
   for (const target of [db, `file:${encodeURI(db)}?immutable=1`, `file:${encodeURI(db)}?immutable=1`]) {
@@ -31,7 +42,8 @@ const colsCache = new Map();
 function colsFor(db) {
   if (!colsCache.has(db)) {
     let have = new Set();
-    try { have = new Set(JSON.parse(execFileSync('sqlite3', ['-readonly', '-json', `file:${encodeURI(db)}?immutable=1`, 'PRAGMA table_info(threads)'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }) || '[]').map(r => r.name)); } catch {}
+    if (process.platform === 'win32') have = new Set(query('PRAGMA table_info(threads)').rows.map(r => r.name));
+    else try { have = new Set(JSON.parse(execFileSync('sqlite3', ['-readonly', '-json', `file:${encodeURI(db)}?immutable=1`, 'PRAGMA table_info(threads)'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }) || '[]').map(r => r.name)); } catch {}
     colsCache.set(db, BASE_COLS + EXTRA.map(([c, d, as]) => `, ${have.has(c) ? `COALESCE(${c}, ${d})` : d} AS ${as}`).join(''));
   }
   return colsCache.get(db);

@@ -96,7 +96,7 @@ extension NotchModel {
                                      sessions: [SessionRef(id: "s8", title: tr("sample.s.s8.title"))]),
                         ComposeAgent(agent: .cursor, enabled: false, disabledReason: tr("sample.notch.11"),
                                      models: cursorModels, defaultModel: "Composer 2"),
-                    ]),
+                    ], remoteProjects: [RemoteProject(id: "demo-pigeon", name: "pigeon", path: "F:/Code/Projects/pigeon")]),
                 ],
                 projects: [
                     ProjectRef(name: "pigeon", path: "/Users/demo/Projects/pigeon"),

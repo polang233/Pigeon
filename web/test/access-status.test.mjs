@@ -9,7 +9,7 @@ import { mentionsOf, taskCwd } from '../src/core/channels.js';
 import { targets } from '../src/core/route.js';
 
 const demo = () => createStore(createMock(0), {}, { clock: () => 1000 });
-const chan = { members: [], paths: [{ dev: 'local', path: '/sample' }] };
+const chan = { members: [], paths: [{ dev: 'mac', path: '/sample' }] };
 const agent = 'minimax';
 
 test('演示中 MiniMax 只在手动添加后接收新文本，不能当指挥、续聊或使用 MCP', () => {

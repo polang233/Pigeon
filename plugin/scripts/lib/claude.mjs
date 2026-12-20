@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawnJob, windows, findCommand } from './windows.mjs';
 import { disabledAgent, readSettingsFile, isEntryScript } from './common.mjs';
 import { killGroup, onStopSignals } from './proc.mjs';
 import { t } from './i18n.mjs';
@@ -34,6 +34,10 @@ export function claudeCommand() {
   // 测试显式指定时不回退到系统安装。正常 PATH 只决定可信安装目录的优先顺序。
   const override = process.env.PIGEON_CLAUDE_BIN;
   if (override !== undefined) return executable(override) ? { bin: override, source: 'cli' } : null;
+  if (windows) {
+    const file = findCommand('claude')?.command;
+    return file && executable(file) ? { bin: file, source: 'cli' } : null;
+  }
   const trusted = ['.local/bin', '.claude/local', 'bin'].map(d => path.join(home, d)).concat(SYSTEM_PATH.split(':'));
   const onPath = (process.env.PATH || '').split(':').filter(d => trusted.includes(d) ||
     (path.isAbsolute(d) && /^\.nvm\/versions\/node\/v\d+\.\d+\.\d+\/bin$/.test(path.relative(home, d))));
@@ -69,9 +73,11 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
     cwd = fs.mkdtempSync(path.join(tmp, 'pigeon-claude-'));
     // 登录可能输出带授权参数的链接。三个描述符直接接空设备，连内存也不收集。
     const login = args === LOGIN;
-    const child = spawn(bin, args, {
+    const child = spawnJob(bin, args, {
       cwd, detached: true, stdio: login ? 'ignore' : ['pipe', 'pipe', 'ignore'],
-      env: { HOME: os.homedir(), PATH: SYSTEM_PATH, TMPDIR: tmp },
+      env: windows ? { USERPROFILE: os.homedir(), HOME: os.homedir(), TEMP: tmp, TMP: tmp,
+        SystemRoot: process.env.SystemRoot, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA,
+        PATH: path.join(process.env.SystemRoot, 'System32') } : { HOME: os.homedir(), PATH: SYSTEM_PATH, TMPDIR: tmp },
     });
     const closed = new Promise(resolve => {
       child.once('error', () => resolve(-1));
@@ -198,10 +204,10 @@ export function cliInstallation(bin) {
   } catch { return null; }
 }
 
-async function loginFromMac(signal) {
+export async function loginFromHost(signal) {
   // 只接受父进程持有的管道，拒绝终端、文件和空设备。
   const parent = fs.fstatSync(0);
-  if (!parent.isFIFO() && !parent.isSocket()) return EXIT.unavailable;
+  if (!windows && !parent.isFIFO() && !parent.isSocket()) return EXIT.unavailable;
   if (['PIGEON_CLAUDE_BIN', 'PIGEON_BIN_DIRS', 'PIGEON_SETTINGS_FILE'].some(k => k in process.env)) return EXIT.unavailable;
   if (!canLogin()) return EXIT.disabled;
   const cmd = claudeCommand();
@@ -226,13 +232,13 @@ async function loginFromMac(signal) {
   return loggedIn(after) ? EXIT.ok : EXIT.failed;
 }
 
-if (process.argv.length === 3 && process.argv[2] === '--pigeon-mac-login' &&
+if (!windows && process.argv.length === 3 && process.argv[2] === '--pigeon-mac-login' &&
     isEntryScript(import.meta.url)) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   const off = onStopSignals(abort);
   // 这根管道不传内容。应用退出（包括崩溃）写端就会关闭，跟着停掉 CLI 进程组。
   process.stdin.once('end', abort).once('error', abort).resume();
-  loginFromMac(controller.signal).then(code => { process.exitCode = code; }, () => { process.exitCode = EXIT.failed; })
+  loginFromHost(controller.signal).then(code => { process.exitCode = code; }, () => { process.exitCode = EXIT.failed; })
     .finally(() => { off(); process.stdin.destroy(); });
 }

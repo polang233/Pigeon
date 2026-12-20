@@ -13,7 +13,7 @@
 - **派活**：用 `pigeon run` 把生图、审查、写代码这类一次性的活交给 Codex，过程会实时显示在应用里。
 - **分派规则**决定哪类活交给谁。Claude Code 插件命中关键词时提醒指挥。MCP 指挥按需读取规则。每条可选“建议”或“照做”，派活时记录理由。
 - **跟踪任务**。指挥台默认展示多位指挥和可接活的 Agent。点头像或任务查看分支、状态、工作目录和回信。详见[使用指挥台和频道](#使用指挥台和频道)。
-- **全部暂停**：一键让 Pigeon 先不发出任何消息，继续后再发出。
+- **全部暂停** 会让新任务先排队。继续时重新检查发件方与收件方的权限。权限撤销或需要新的放行时，任务会被拦下，核对后才能重发。
 
 ## Pigeon 和 magpie 可以一起用
 
@@ -26,10 +26,10 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 细节见 [CONTRACT.md](CONTRACT.md) 的"第一版真的能做的"。
 
 - 指挥：本机的 Claude Code，也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）；可以同时选好几个，一个都不选时由你在 Pigeon 里直接派。
-- Codex 可在本机和远程接活。DeepSeek Harness、Antigravity 在本机接活。本机 Claude Code CLI 和 MiniMax CLI 可接收单次文本。Cursor、Gemini CLI、GitHub Copilot CLI、OpenCode 需先启用[通过 ACP 接活](#通过-acp-接活)，仅在本机新开一轮。
+- Codex 可在本机和远程接活。DeepSeek Harness 和 Antigravity 支持本机派单。Claude Code CLI 和 MiniMax CLI 只收单次文字。Cursor、Grok Build、Gemini CLI、Copilot CLI 和 OpenCode 通过 ACP 在本机接收任务。
 - 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
 - 添加设备只有"Codex 应用内"（经中继站重读远程电脑）；经 SSH、经 magpie 添加设备还处于预览置灰状态。
-- 配置 MCP 让客户端往外派活。Windsurf、Cline、Claude 桌面应用等只能发。GitHub Copilot 的 MCP 配在 VS Code 里，接活走单独的 CLI。OpenCode 目前只接活。各家配置和登录尚未逐一真机验证。
+- 客户端可通过 MCP 往外派活。Copilot CLI 和 VS Code 分别配置，前者使用 `~/.copilot/mcp-config.json` 或 `COPILOT_HOME` 指定的目录，后者使用 VS Code 的 `mcp.json`。OpenCode 目前只接活。
 
 ## 演示里的样子：打算做成什么样
 
@@ -74,7 +74,7 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 - **Pigeon 任务量**。按当前任务列表统计各家发出和收到的任务。回信不另算一次派单。
 - **订阅余量与余额**。反重力要手动点“刷新额度”，使用 `agy usage --json` 读取 Gemini 组和 Claude / GPT 共用组各自的五小时、每周余量和重置时间。Gemini CLI 单独统计。本机 Magpie 提供已缓存的订阅卡。没有数据会标明缺失，不按零处理。
 
-“设置 → Magpie”可关闭本机只读集成。打开时查询服务状态、模型及订阅卡。关闭后清除网页快照并停止代读，不影响客户端配置、登录、直接派活或反重力手动刷新。演示模式始终使用示例。
+在“设置 → 连接”里可以关闭 Magpie。默认只查询本机服务、模型和订阅。单独授权文字顾问后也需要逐次确认问题。关闭集成会清除网页快照、停止查询、取消后续提问权限，已发出的请求无法撤回。客户端登录和反重力手动刷新不受影响。
 
 **远程设备的设置。** 远程设备卡片右上角的设置按钮里：往这台发经过哪条中继对话、它用什么模型、上一轮读了多少上下文，太长了提醒你换；用过的中继对话能换回去、归档、删除。下面那台 Codex 的模型面板里能自己填那台上自定义的模型名。
 
@@ -99,6 +99,10 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 
 ## 安装和第一次派活
 
+以下步骤适用于 macOS。Windows x64 开发预览的依赖、安装、选择目录和卸载方式见 [Windows 说明](WINDOWS.md)。
+
+首次启动时，接入页会区分正在检测、未发现客户端和读取失败。扫描较慢时可以先浏览其他频道。刷新失败时显示上次成功读取的列表，点「重新检测」再核对。
+
 ### 要先有的
 
 - **macOS 14 或更新。** 安装包里是通用二进制（Apple 芯片和 Intel），Intel 的 Mac 上还没实测过。
@@ -121,11 +125,9 @@ macOS 15 起，右键“打开”已经不能绕过这个提示，要走上面�
 
 如果直接在 dmg 窗口里双击打开了 Pigeon，它会弹框提醒先放进“应用程序”；点“放进应用程序”，它会自己拷过去、从那里重新打开，并推出安装包。
 
-会用“终端”的话，也可以在第 1 步之后、第一次打开之前运行下面这一行，之后双击就能直接打开，不用去系统设置：
+关于页默认在启动后自动检查稳定版，也可以关闭自动检查或手动检查。它只打开发布页提示，不会自动下载、安装或覆盖应用。
 
-```bash
-xattr -dr com.apple.quarantine /Applications/Pigeon.app
-```
+遇到启动警告时，先核对文件来源和发布页的 SHA-256。请按 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)决定是否继续。来源或摘要异常时不要打开。
 
 已经被拦过一次之后再运行，可能会报 `Operation not permitted`（系统的“App 管理”保护），那就走第 4、5 步。
 
@@ -174,22 +176,31 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 
 ## Pigeon 配置助手
 
-0.9.1 测试版在「频道」顶部固定了 Pigeon。即使还没接入项目，也能先问它能做什么。默认由本机识别话题，给出检查结果和可执行的按钮。输入框不会执行命令。
+1.0 开发预览在「频道」顶部固定了 Pigeon。它不占用项目频道。默认先在本机判断意图、读取接入状态，给出可以预览和取消的操作。
 
 **让 Claude 规划，把生图交给 Codex**
 
 1. 在「频道 → Pigeon」点生图示例，或输入“让 Claude 遇到生图任务时交给 Codex”。先看 Node、Claude Code 插件、指挥身份、Codex 接收和规则命中情况。插件已安装但尚未回报时，打开新的 Claude Code 会话再检查。
 2. 按提示补缺项。改指挥、添加 MCP、启用 ACP 或保存生图规则前，都可以查看将做的改动并取消。已有分派规则优先，遇到冲突去「分派规则」核对。助手只撤销自己添加且未经你改动的那条规则。
 3. 先试算分派。英文短语可以加半角双引号，如 `"generate an image"`，这样单独出现 `generate` 不会触发这条规则。再用面板里的首单提示在实际的 Claude Code 里验证。试算不派活，握手只验证入口，口令回信只证明交接通了。要确认出图，还要在支持图像工具的 Codex 里真正完成一张图并打开产物。模型额度、工具权限和用户放行仍然有效。
-4. 例如“给这篇文章画一张 16:9 的横幅，保留左侧空白放标题。请交给 Codex，返回文件路径并复核尺寸”。实际派单会消耗所选服务的额度。频道可查看交接、回信和文件变化。
+4. 要检查实际产物，在 Mac 端点「生成试画指令」，复制给安装了当前插件的 Claude Code 指挥。未发送的指令十分钟失效，也可点「作废指令」。这一步只准备编号。Claude Code 执行后会消耗两端的模型额度。
+5. 在助手中点「检查图片」。Pigeon 重新读取这次任务的收件箱，解码静态图片并显示尺寸。核对内容和画质后再人工验收。试画不复制文件到项目，也不使用另行计费的图像 API。没有图片时先看任务记录，避免重复计费。
+
+**让反重力或 Gemini CLI 交给 Codex**
+
+在助手输入“从反重力派代码给 Codex”，也可切换成 Gemini CLI。先接入发件人的 MCP，确认 Codex 已安装并登录。普通发件人可保留“先问我”。复制验证指令到发件客户端，确认 Pigeon 工具可用，再回 Pigeon 放行。只有同一连接取回正确口令，才算这条路径通过。普通发件验证不会授予指挥权限，也不占用指挥的首单记录。
+
+客户端自己的工具权限独立生效。反重力无界面模式不能弹窗，默认需要确认的 MCP 调用可能被拒绝。Gemini CLI 需要在可信目录里加载 MCP。先在接入详情展开权限说明，核对具体工具。真正开工还需要 `pigeon_new`，日常用不到的权限可留在询问状态。
 
 **想听另一个模型的建议**
 
-可在输入框下选择已经启用并登录的 Claude Code（默认模型）或 MiniMax（可填模型 ID）。先启用顾问，再逐次确认要发送的问题和状态项。模型只提供文字建议，不能操作设置。切页不会撤回已经交给服务商的请求。不要在问题里写凭据或私密信息。Pigeon 只记最近 12 个话题选项，重新打开后不会恢复你写的原话和模型回复。可随时关掉顾问。
+顾问默认关闭。Claude Code 使用自己的默认模型，MiniMax 可指定模型。也可从已经连接的本机 Magpie 中选择具体模型。选择 Magpie 时需单独允许顾问功能，每次提问先核对端口、模型、问题和状态项。只发送这一轮文字，服务商可能收费。Pigeon 不把本地 Codex CLI 当成无工具的聊天接口。
 
-**在干净的 Mac 里验证**
+顾问不能写配置或代替你确认。不要填写凭据或私人文件内容。助手只记最近 12 个话题选项，重新打开不会恢复问题和回答。关闭顾问或 Magpie 不会撤回已经发出的请求。网关要求认证、模型消失或返回工具调用时会停下，不会自动换模型。
 
-点 Grok Build 示例可复制[云端 Mac 验证说明](CLOUD-MACOS.md)，打开桌面应用后自行选择环境和模型。先核对任务要测的提交和计费，再发送。应用内的 MCP、ACP、自备模型和云端桌面有不同的适用范围，见 [Grok Build 接入](GROK-BUILD.md)。
+**在独立云机里验证**
+
+点 Grok Build 示例，先选 macOS 或 Windows，再选「安装包」或「源码」。测试安装、升级或配置恢复时，建议只附上原始安装包和 SHA-256。要运行仓库测试时，再改选「源码」，准备经过检查的单独源码归档。不要附上个人设置、登录目录、日志或密钥。在 Grok Build 里核对系统、模型和计费。Pigeon 只生成说明、打开应用，不会自动建云机或上传工作区。见[云端验收](CLOUD-MACOS.md)和 [Grok Build 接入](GROK-BUILD.md)。
 
 ## 接入 Claude Code
 
@@ -347,7 +358,7 @@ pigeon log -n 20
 |---|---|---|---|
 | Cursor | `cursor` | `cursor-agent acp` | Cursor 的 MCP |
 | [Gemini CLI](https://geminicli.com/docs/cli/acp-mode/) | `gemini` | `gemini --acp` | Gemini CLI 的 MCP |
-| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) | `copilot` | `copilot --acp --stdio` | VS Code 的 MCP |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) | `copilot` | `copilot --acp --stdio` | VS Code 或 [Copilot CLI 的 MCP](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode` | `opencode acp` | 暂不支持 |
 
 “ACP 自测”只检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)，不发任务，也不验证登录、额度或回信。找不到命令时检查安装位置，默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
@@ -373,7 +384,13 @@ pigeon new --agent cursor --cwd "$PWD" --title "检查文档" --reason "请另�
 {"agent":"cursor","cwd":"/path/to/project","title":"检查文档","message":"只读 README.md，列出缺少的安装步骤。","reason":"请另一家复核"}
 ```
 
-每次只在本机新开一轮，不能用 `send` 或 `pigeon_send` 续聊。模型和思考强度由 CLI 决定。Pigeon 不代理文件读写或终端操作，拒绝 ACP 额外权限请求。**CLI 仍有自身已有的项目权限**，提示里的“只读”不提供沙箱。停用时点“停用接活”，或用 `pigeon agents remove cursor --places acp`，保留原有 MCP 位置。
+默认每次新开一轮。命令行自己决定模型和思考强度。Pigeon 拒绝额外的 ACP 权限申请，但客户端仍拥有自己已取得的项目权限。提示里写“只读”不会改变沙箱。
+
+**仅接续 Pigeon 创建的 OpenCode 对话**
+
+在「接入 → OpenCode」启用接活后，单独打开续聊。只有之后新建、本机已交回、客户端声明支持加载的会话，才会在原频道的已有对话里出现。点选后核对目录和根任务编号。也可以在原发件对话里用 `pigeon_send`，把 `to` 设为 Pigeon 任务编号。不要提供客户端的内部会话 ID。
+
+续聊只加载原目录和原程序对应的会话。程序更新、目录重建、权限变化、会话失效或有另一轮正在执行时可能被拒绝。不会自动新开或重复投递。其他 ACP 入口当前只允许新开，即使自测显示协议支持加载，也还没有在 Pigeon 开放续聊。
 
 ## MiniMax 单次文本
 
@@ -561,7 +578,7 @@ hook 配置在会话打开时读取，改完后请在那个项目里新开一个
 - **跨电脑要经过中继站**，所以要手动建中继站对话、每次要你在确认框里点放行、有 token 成本，并且依赖 Codex 桌面应用开着。
 - 消息超时不会自动重发。普通任务保留派活原文时可按需手动重发，验证请使用清单里的新验证提示。
 - 看不到 Codex 内部做了什么，只能从它的对话记录里读到每一轮的结果。
-- ACP 接收方不能续聊。读别家的对话只读得到这台 Mac 上的 Codex、Claude Code、DeepSeek Harness。
+- 除单独启用的 OpenCode 本机会话外，ACP 入口只支持新开一轮。能读取的其他对话仍以本机权限和客户端支持为准。
 - 这一轮端到端自动化测试覆盖了本机与远程发送、中继解析、统一 MCP 握手与各端接口，但没有拿真实的远程 Windows Codex 做一轮人工全链路回归。
 - 等你处理的一队里的 `split`（一次拆多件前问你）、会话失败后自动重试、以及经 SSH / magpie 添加远程设备仍在后续阶段规划中（见 [ROADMAP.md](ROADMAP.md)）。
 - 安装包把完整的 `web/`、`plugin/`（含 `mcp.mjs`）和 `.claude-plugin/marketplace.json` 打进应用，不用留着源码仓库。还没有 Apple Developer 证书，所以安装包没公证，第一次打开要放行一次（见上面"安装和第一次派活"）；签名、公证的那条路写在打包脚本里，还没真跑过。

@@ -1,5 +1,7 @@
+import { windows, inspectJob, spawnJob } from './windows.mjs';
 // 送信：send / new / wait / read / log / lofts / relay，以及后台看护进程（_watch）。
 import fs from 'node:fs';
+import { dshRuntime } from './dsh-runtime.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -7,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 import {
   LOCAL, LOCAL_NAME, sleep, clip, oneLine, fmtDur, fingerprint, newBand, isBand, emit, loadSettings, patchSettings,
   readSettingsFile, codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
-  waitIfStorageMovingSync, ensureDataDir, childAgentEnv, delegationContext, dispatchPermission, disabledAgent,
+  waitIfStorageMovingSync, ensureDataDir, watcherEnv, receiverEnv, childAgentEnv, delegationContext, dispatchPermission, disabledAgent,
 } from './common.mjs';
-import { addNote, getNote, patchNote, recent, readJournal, keepDays, TERMINAL, STATE_ZH } from './journal.mjs';
+import { addNote, getNote, patchNote, recent, readJournal, updateJournal, keepDays, TERMINAL, STATE_ZH } from './journal.mjs';
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
 import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
@@ -21,14 +23,15 @@ import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
 import { maskSecrets } from './secrets.mjs';
 import { t as tr } from './i18n.mjs';
 import { askApp, whyOf, ctxOf, toKeyOf, ASK_MAX_CHARS } from './meta.mjs';
-import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, signalPigeon, saveOrder, readOrder, runOfThread, isRunId } from './proc.mjs';
+import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, signalPigeon, cwdStamp, saveOrder, readOrder, runOfThread, isRunId } from './proc.mjs';
 import { readRunCmd } from './run-read.mjs';
 import { CLAUDE, CLAUDE_METHOD, claudeCodeEnabled, claudeCodeStatus, claudeCodeError, claudeText } from './claude.mjs';
 import { MMX, mmxBin, textChat } from './minimax.mjs';
 import { acpRoute, acpEnabled, grokAcpError, GROK_ACP_PROVIDER, isAcp } from './acp-agents.mjs';
 import { acpPrompt } from './acp.mjs';
+import { boundSession, claimResume, recordBinding, scopeOf } from './acp-resume.mjs';
 import { beginChanges, finishChanges, discardChanges } from './changes.mjs';
-import { challenge, CHECK_LIMIT, verifiedReceipt, rememberCheck } from './verification.mjs';
+import { challenge, CHECK_LIMIT, canLaunchDispatchCheck, verifiedReceipt, rememberCheck } from './verification.mjs';
 
 export const PIGEON_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pigeon.mjs');
 const pollMs = () => Number(process.env.PIGEON_POLL_MS) || 2000;
@@ -235,7 +238,9 @@ export function wakeThread(threadId) {
 }
 
 export function codexQueue(bin, threadId, message) {
-  const r = spawnSync(bin, ['queue', '--thread', threadId, '--message', message], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = spawnSync(bin, ['queue', '--thread', threadId, '--message', message], {
+    env: receiverEnv('codex'), encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
   const out = `${r.stdout || ''}\n${r.stderr || ''}`;
   const m = /Queued message (\S+) for thread (\S+)/.exec(out);
   if (r.status === 0 && m) { wakeThread(threadId); return { ok: true, queueId: m[1] }; }
@@ -245,12 +250,9 @@ export function codexQueue(bin, threadId, message) {
 
 // 后台看护进程。body 是要交给它的东西（JSON 文字，只走标准输入，不落盘）：暂停中排着的、本机新开对话的，都靠它。
 function spawnWatcher(band, body, agent) {
-  // 单轮文本看护只需能回到同一份设置和任务记录，不继承发件人的会话或模型环境。
-  const env = agent === CLAUDE ? Object.fromEntries([
-    'HOME', 'PATH', 'TMPDIR', 'XDG_CONFIG_HOME', 'LANG', 'PIGEON_SYSTEM_LANGS', 'PIGEON_PORT', 'PIGEON_HOME',
-    'PIGEON_SETTINGS_FILE', 'PIGEON_NO_WAKE', 'PIGEON_POLL_MS', 'PIGEON_CLAUDE_BIN', 'PIGEON_BIN_DIRS',
-  ].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]])) : process.env;
+  const env = watcherEnv(agent);
   const child = spawn(process.execPath, [PIGEON_SCRIPT, '_watch', band], {
+    windowsHide: true,
     detached: true, stdio: [body == null ? 'ignore' : 'pipe', 'ignore', 'ignore'], env,
   });
   child.unref();
@@ -395,6 +397,29 @@ export async function authorizeRun({ taskId, from, brief, cwd, title, post, raw,
 }
 
 /* ---------- 真正送出 ---------- */
+const stoppedDispatch = { ok: false, reason: 'blocked', error: '这件任务已经停下，没有发送。' };
+
+async function receiverAllowed(note, raw) {
+  if (!disabledAgent(raw, note.to.agent, note.to.loft)) return true;
+  await move(note.band, { state: 'refused', reason: 'blocked', paused: false, error: disabledMessage });
+  return false;
+}
+
+// 外部应用可能在命令回 ACK 之前就接手。先在 stop 使用的同一把日志锁下登记交接，再调用外部命令。
+async function beginHandoff(note, handoff, track = {}) {
+  const { raw } = await loadSettings();
+  if (!await receiverAllowed(note, raw)) return { ok: false, reason: 'blocked', error: disabledMessage };
+  const started = await updateJournal(notes => {
+    const current = notes.find(n => n.band === note.band);
+    if (!current || TERMINAL.has(current.state) || current.state === 'asking' || current.paused || current.track?.handoff) return false;
+    current.track = { ...current.track, ...track, handoff };
+    current.updated = Date.now();
+    return true;
+  });
+  const current = started && getNote(note.band);
+  return current && !TERMINAL.has(current.state) ? { ok: true } : stoppedDispatch;
+}
+
 // d 说明送什么、送去哪：
 //   { type: 'local', session, message }   本机已有对话，codex queue
 //   { type: 'relay', instr, track }       经中继站，instr 是给中继站的完整指令
@@ -407,20 +432,22 @@ async function deliver(note, d, post) {
   if (!bin) return fail('offline', '没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
   if (d.type === 'local') {
     const rollout = (getThread(d.session) || {}).rollout || findRollout(d.session);
-    await patchNote(band, { track: { rollout, offset: fileSize(rollout) } });
+    const started = await beginHandoff(note, 'queued_codex', { rollout, offset: fileSize(rollout) });
+    if (!started.ok) return started;
     const q = codexQueue(bin, d.session, d.message);
     if (!q.ok) return fail('no_target', q.error);
-    await move(band, { state: 'flying', track: { queue_id: q.queueId } });
+    await move(band, { state: 'flying', track: { queue_id: q.queueId, handoff: '' } });
     return { ok: true };
   }
   const rs = relayStatus(post, note.to.loft);
   if (!rs.ok) return fail('offline', rs.error);
   if (!codexAppRunning()) return fail('offline', HINT_APP);
   const relayRollout = rs.thread.rollout || findRollout(rs.thread.id);
-  await patchNote(band, { track: { relay_thread: rs.thread.id, relay_rollout: relayRollout, relay_offset: fileSize(relayRollout), ...(d.track || {}) } });
+  const started = await beginHandoff(note, 'relay', { relay_thread: rs.thread.id, relay_rollout: relayRollout, relay_offset: fileSize(relayRollout), ...(d.track || {}) });
+  if (!started.ok) return started;
   const q = codexQueue(bin, rs.thread.id, d.instr);
   if (!q.ok) return fail('offline', q.error);
-  await move(band, { state: 'flying', track: { queue_id: q.queueId } });
+  await move(band, { state: 'flying', track: { queue_id: q.queueId, handoff: '' } });
   return { ok: true };
 }
 
@@ -433,11 +460,19 @@ async function noWatcher(band, paused = false) {
 
 // 排好的消息放出去：暂停中就记成 queued + paused 交给看护进程等；否则马上送。
 // 返回 { ok: true } | { ok: true, paused: true } | { ok: false, reason, error }
-async function launch(note, d, post) {
+async function launch(note, d, post, approval) {
   const band = note.band;
-  if (getNote(band)?.state === 'stopped') return { ok: false, reason: 'blocked', error: '这件任务已经停下，没有发送。' };
+  if (getNote(band)?.state === 'stopped') return stoppedDispatch;
   if (isPaused(note.to.loft)) {
-    await move(band, { paused: true, track: { pause_until: Date.now() + post.pauseMaxMin * 60000 } }, undefined, true);
+    // 看护进程不继承发件人的客户端环境。只经本次标准输入传递重验所需的入口和放行类型。
+    d.pausedSender = {
+      viaMcp: process.env.PIGEON_VIA_MCP === '1',
+      source: process.env.PIGEON_FROM_SOURCE === 'config' ? 'config' : '',
+      place: process.env.PIGEON_FROM_PLACE || '',
+      approval,
+    };
+    const queued = await move(band, { state: 'queued', paused: true, track: { pause_until: Date.now() + post.pauseMaxMin * 60000 } }, undefined, true);
+    if (queued?.state !== 'queued') return stoppedDispatch;
     const pid = await spawnWatcher(band, JSON.stringify(d), note.to.agent);
     if (!pid) return noWatcher(band, true);
     await patchNote(band, { track: { watcher: pid } });
@@ -478,6 +513,11 @@ export async function sendCmd(args) {
   if (agentOfArg(args.agent) === CLAUDE || (isBand(target) && getNote(target)?.to?.agent === CLAUDE))
     return o.usage(64, tr('cli.claude.single'));
   const res = resolveTarget(args.to);
+  if (res.ok && (res.target.agent === 'opencode' || agentOfArg(args.agent) === 'opencode')) {
+    if (res.target.agent !== 'opencode' || !isBand(target) || args.sandbox || args.cwd ||
+        !boundSession(raw,acpRoute(raw,'opencode').profile,res.target.session,from,res.target.cwd))
+      return o.usage(64,tr('cli.acp.resumeUnavailable'));
+  }
   if (!res.ok && !res.notFound) {
     o.usage(64, res.error);
     if (res.candidates) o.err(res.candidates.slice(0, 8).map(c => `  ${c.id}  ${c.title || ''}`).join('\n'));
@@ -498,7 +538,7 @@ export async function sendCmd(args) {
   // send 的 to.title 也可能是沿用的会话名。只有本次明确提供的标题可用作任务名。
   if (title) note.to.explicit_title = true;
   // 原文先存下：没发出（没人理、连不上）的，用户也能点重发。收件人写成解析好的“对话@设备”
-  const retry = { to: res.ok && to.session ? `${to.session}@${to.loft}` : String(args.to || '') };
+  const retry = { to: to.agent === 'opencode' ? to.session : res.ok && to.session ? `${to.session}@${to.loft}` : String(args.to || '') };
   if (title) retry.title = sc.title;
   else if (savedTitle || sc.title !== heading) retry.sessionTitle = sc.title;
   keepOrder(band, 'send', sc.text, args, retry);
@@ -510,7 +550,7 @@ export async function sendCmd(args) {
     await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80)); return o.refused(note, err, 'max_hops');
   }
   if (to.agent === CLAUDE) return o.usage(64, tr('cli.claude.single'));
-  if (to.agent === DSH || to.agent === AGY) return launchOther(o, note, { agent: to.agent, session: to.session, cwd: to.cwd || '', via: to.via || '', mode: sandboxArg(args) }, post, args, text);
+  if (to.agent === DSH || to.agent === AGY || to.agent === 'opencode') return launchOther(o, note, { agent: to.agent, session: to.session, cwd: to.cwd || '', via: to.via || '', mode: sandboxArg(args) }, post, args, text);
   const bin = codexBin();
   if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
 
@@ -552,7 +592,7 @@ export async function sendCmd(args) {
     ? { type: 'local', session: to.session, message }
     : { type: 'relay', instr: sendInstruction({ band, threadId: to.session, hostId: to.loft, title: note.to.title, loftName: to.loft_name, body: message, waitMin: post.waitTimeoutMin }) };
 
-  const r = await launch(note, d, post);
+  const r = await launch(note, d, post, askKind);
   if (!r.ok) return o.refused(note, r.error, r.reason);
   saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
@@ -567,10 +607,11 @@ export async function sendCmd(args) {
 /* ---------- new ---------- */
 export async function verifyCmd(args) {
   const { raw } = await loadSettings();
-  const { verification, text, error } = challenge(raw, args.agent);
+  const { verification, text, error } = challenge(raw, args.agent, args.mode);
   if (error) return makeOut(args).usage(64, error);
-  // 只可传接收方。正文、标题、目录、权限和超时不接受调用方覆盖。
-  return newCmd({ agent: verification.agent, title: tr('cli.check.title'), _: [text], json: !!args.json,
+  // 正文、标题、目录、权限和超时不接受调用方覆盖。
+  const title = verification.purpose === 'dispatch' ? tr('cli.check.dispatchTitle') : tr('cli.check.title');
+  return newCmd({ agent: verification.agent, title, _: [text], json: !!args.json,
     wait: !!args.wait, timeout: 4, ...(verification.agent === DSH ? { sandbox: 'read-only' } : {}) }, verification);
 }
 
@@ -601,12 +642,15 @@ export async function newCmd(args, verification = null) {
   if (agent === CLAUDE && from.agent === 'you' && typeof channel === 'string' && channel &&
       channel.length <= 255 && !/[\\/\x00-\x1f\x7f]/.test(channel) && channel !== '.' && channel !== '..') from.channel = channel;
   // Claude Code 不绑定项目，不读其他客户端的项目或会话。
-  const lofts = agent === CLAUDE ? [] : readLofts().lofts;
+  // Codex 验证只在看护进程新建的空目录里运行，审批和任务记录也不绑定发件项目。
+  const noProject = agent === CLAUDE || (agent === 'codex' && !!verification);
+  const lofts = noProject ? [] : readLofts().lofts;
   let loft = findLoft(lofts, args.loft || LOCAL);
   if (agent === CLAUDE && loft?.id !== LOCAL) return o.usage(64, tr('cli.claude.single'));
-  if (agent !== CLAUDE && loft && loft.id === LOCAL) loft = { ...loft, projects: listProjects() };
+  if (!noProject && loft && loft.id === LOCAL) loft = { ...loft, projects: listProjects() };
   if (!loft) return o.usage(64, `没找到设备「${args.loft}」。先跑 pigeon lofts；远程设备要先 pigeon lofts --refresh`);
-  const pr = resolveProject(loft, agent === CLAUDE ? '' : args.project);
+  const exact = loft.id !== LOCAL && (!!process.env.PIGEON_SEND_ID || args.projectPinned === true);
+  const pr = resolveProject(loft, noProject ? '' : args.project, { exact });
   if (!pr.ok) return o.usage(64, pr.error);
   if (agent !== 'codex' && loft.id !== LOCAL) return o.usage(64, `${AGENT_NAME[agent]} 只能在这台 Mac 上新开对话。`);
   const via = loft.id === LOCAL ? 'queue' : 'relay';
@@ -616,21 +660,27 @@ export async function newCmd(args, verification = null) {
   const to = { loft: loft.id, loft_name: loft.name, session: '', title, agent };
   const extra = extrasOf(args, text);
   if (parent_id) extra.parent_id = parent_id;
-  if (agent !== CLAUDE && loft.id === LOCAL) to.cwd = path.resolve(pr.project?.path || args.cwd || process.cwd());
+  if (!noProject && loft.id === LOCAL) {
+    const setDir = agent !== 'codex' && process.env.PIGEON_SEND_ID
+      ? String(agentCfg(raw, agent).cwd || '').trim().replace(/^~(?=\/|$)/, HOME) || HOME : '';
+    to.cwd = path.resolve(pr.project?.path || args.cwd || setDir || process.cwd());
+  }
   // 模型和思考强度：本机新开对话由 codex exec 的 -m 和 -c 指定；经中继站的写进 create_thread 的 model 和 thinking
   const note = makeNote({ band, kind: 'new', replyTo: args['reply-to'], chain, count, from, to, via, text, model, effort, extra, track: { asker: process.pid } });
+  if (to.cwd) note.track.cwdStamp = cwdStamp(to.cwd);
   if (verification) {
     note.verification = verification;
     delete note.ctx;
   } else if (agent === CLAUDE) {
     keepOrder(band, 'new', text, args, { agent, loft: LOCAL, title, ...(from.channel ? { channel: from.channel } : {}) });
   } else {
-    const cwdArg = args.cwd || (via === 'queue' && !(pr.project && pr.project.path) && !process.env.PIGEON_SEND_ID ? process.cwd() : '');
+    // 重发绑定实际解析出的目录或设备项目 id。设置、项目别名和最近会话之后都可能改变。
+    const destination = via === 'relay' ? { project:pr.project.id, projectPinned:true } : { cwd:to.cwd };
     // 原样发送时保留完整显式标题，重发若改选打码，不能只检查截断后的片段。
     const retryTitle = via === 'relay' && secrets.mode !== 'mask' && supplied ? supplied : sc.title;
     keepOrder(band, 'new', sc.text, args, {
-      loft: loft.id, title: retryTitle, ...(agent !== 'codex' ? { agent } : {}), ...(typeof args.project === 'string' && args.project ? { project: args.project } : {}),
-      ...(cwdArg ? { cwd: path.resolve(String(cwdArg)) } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+      loft: loft.id, title: retryTitle, ...(agent !== 'codex' ? { agent } : {}), ...destination,
+      ...(model ? { model } : {}), ...(effort ? { effort } : {}),
     });
   }
   if (dispatchPermission(from, raw) === 'no') return o.notReady(note, blockedMessage, 1, 'blocked');
@@ -642,8 +692,7 @@ export async function newCmd(args, verification = null) {
   if (agent === CLAUDE) return launchOther(o, note, { agent }, post, args, text);
   if (agent !== 'codex') {
     // 目录：命令里写的 > 在 Pigeon 应用里派的用设置里的（没设就是主目录）> 当前目录（Claude Code 派的就是它的项目）
-    const fromApp = !!process.env.PIGEON_SEND_ID, setDir = String(agentCfg(raw, agent).cwd || '').trim().replace(/^~(?=\/|$)/, HOME);
-    const cwd = path.resolve(pr.project && pr.project.path ? pr.project.path : (args.cwd || (fromApp ? (setDir || HOME) : process.cwd())));
+    const cwd = to.cwd;
     if (!fs.existsSync(cwd)) return o.usage(64, `项目目录不存在：${cwd}`);
     note.to.cwd = cwd;
     return launchOther(o, note, { agent, session: '', cwd, model, effort, title, mode: sandboxArg(args) }, post, args, text);
@@ -654,8 +703,8 @@ export async function newCmd(args, verification = null) {
   let cwd = '';
   if (via === 'queue') {
     // 本机新开对话：后台看护进程跑 codex exec，对话会留在 Codex 应用里
-    cwd = path.resolve(pr.project && pr.project.path ? pr.project.path : (args.cwd || process.cwd()));
-    if (!fs.existsSync(cwd)) return o.usage(64, `项目目录不存在：${cwd}`);
+    cwd = to.cwd || '';
+    if (!verification && !fs.existsSync(cwd)) return o.usage(64, `项目目录不存在：${cwd}`);
   } else {
     const rs = relayStatus(post, loft.id);
     if (!rs.ok) return o.notReady(note, rs.error);
@@ -675,7 +724,15 @@ export async function newCmd(args, verification = null) {
     ? { type: 'exec', message, cwd, model, effort }
     : { type: 'relay', instr: newInstruction({ band, projectId: pr.project.id, projectName: pr.project.name, loftName: loft.name, title: note.to.title, body: message, waitMin: post.waitTimeoutMin, model, effort }) };
 
-  const r = await launch(note, d, post);
+  if (verification?.purpose === 'dispatch') {
+    d.dispatchCheck = { startedAt: Number(process.env.PIGEON_FROM_MCP_STARTED_AT), approved: !!askKind };
+    if (!canLaunchDispatchCheck((await loadSettings()).raw, note, d.dispatchCheck)) {
+      const error = tr('cli.check.dispatchIdentity');
+      await move(band, { state: 'refused', reason: 'blocked', error });
+      return o.refused(note, error, 'blocked');
+    }
+  }
+  const r = await launch(note, d, post, askKind);
   if (!r.ok) return o.refused(note, r.error, r.reason);
   saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
@@ -769,7 +826,7 @@ export async function reapOrphan(note, now = Date.now()) {
       return move(note.band, { state: 'stopped', progress: '', error: tr('cli.stop.orphan') }) || note;
     }
     // 还在排队就没了：正文没交出去，算没发出，不算没回音
-    if (note.state === 'queued') return move(note.band, { state: 'refused', reason: 'timeout', error: '还没送出去，发送的进程就不在了，消息没有发送。不要自动重发，需要的话请用户决定。' }) || note;
+    if (note.state === 'queued' && !t.handoff) return move(note.band, { state: 'refused', reason: 'timeout', error: '还没送出去，发送的进程就不在了，消息没有发送。不要自动重发，需要的话请用户决定。' }) || note;
     let n = note;
     try { n = await applyProgress(note, progressOf(note)) || note; } catch {}
     if (TERMINAL.has(n.state)) return n;
@@ -816,7 +873,12 @@ async function waitResume(band) {
 let watchChild = null;
 function adoptChild(band, child) {
   watchChild = child;
-  if (child && child.pid) patchNote(band, { track: { pgid: child.pid, spawnedAt: Date.now() } }).catch(() => {});
+  if (!child?.pid) return;
+  const spawnedAt = windows ? inspectJob(child.pid) : Date.now();
+  patchNote(band, { track: { pgid: child.pid, spawnedAt } }).then(r => {
+    // 用户可能在作业刚启动、任务记录还没写入 PID 时就点了停止。
+    if (windows && r?.note.state === 'stopped' && child.exitCode === null) child.kill();
+  }).catch(() => {});
 }
 
 export async function watch(band) {
@@ -833,7 +895,9 @@ export async function watch(band) {
     stopping = true;
     cancel.abort();
     try { if (watchChild && watchChild.pid) await killGroup(watchChild.pid, { graceMs: 2000 }); } catch {}
-    try { await move(band, { state: 'stopped', progress: '', error: tr('cli.stop.watcherSignal') }); } catch {}
+    try {
+      if (!TERMINAL.has(getNote(band)?.state)) await move(band, { state: 'stopped', progress: '', error: tr('cli.stop.watcherSignal') });
+    } catch {}
     clean();
     process.exit(0);
   });
@@ -856,9 +920,17 @@ export async function watch(band) {
     if (note.paused) {
       if (!d) { await move(band, { state: 'refused', reason: 'offline', paused: false, error: '看护进程没收到消息内容，没有发送。' }); return 1; }
       if (!await waitResume(band)) return 0;
-      const { post } = await loadSettings();
+      const { post, raw } = await loadSettings();
+      const origin = d.pausedSender, permission = origin && dispatchPermission(note.from,raw,origin);
+      const mustConfirm = note.via === 'relay' && post.confirmRemote && origin?.approval !== 'cross';
+      if (!origin || permission === 'no' || (permission !== 'direct' && !origin.approval) || mustConfirm) {
+        await move(band, { state:'refused', reason:'blocked', paused:false, error:tr('cli.post.permissionChanged') });
+        return 1;
+      }
+      delete d.pausedSender;
       // 继续了：清掉暂停标记，等回信的时限从现在算起
-      note = await move(band, { paused: false, track: { deadline: deadlineOf(note, post, Date.now()) } });
+      note = await move(band, { state: 'queued', paused: false, track: { deadline: deadlineOf(note, post, Date.now()) } });
+      if (note?.state !== 'queued') return 0;
       if (!OWN_WATCH.includes(d.type)) {
         const r = await deliver(note, d, post);
         if (!r.ok) return 0;
@@ -878,19 +950,24 @@ export async function watch(band) {
       note.track = { ...note.track, cwd: scratch, deadline: Date.now() + CHECK_LIMIT };
       d = { ...d, cwd: scratch, sandbox: 'read-only' };
     }
-    if (method === 'mmx') return await watchMiniMax(note, d);
     if (['exec', 'resume', 'dsh', 'agycli', 'acp'].includes(method) && note.track.cwd && !note.verification) {
       const cwd = note.track.cwd;
-      if (!fs.existsSync(cwd)) {
-        await move(band, { state: 'refused', reason: 'no_target', error: '项目目录已经不存在，没有发送。' });
+      if (!fs.existsSync(cwd) || (note.track.cwdStamp !== undefined &&
+          (!note.track.cwdStamp || note.track.cwdStamp !== cwdStamp(cwd)))) {
+        await move(band, { state: 'refused', reason: 'no_target', error: tr('cli.order.projectChanged') });
         return 1;
       }
       await beginChanges({ id: band, cwd });
       sampling = { id: band, cwd };
       if (stopping || TERMINAL.has(getNote(band)?.state)) { discardChanges(band); sampling = null; return 0; }
     }
+    if (OWN_WATCH.includes(method) && method !== 'agy') {
+      const settings = await loadSettings();
+      if (stopping || TERMINAL.has(getNote(band)?.state) || !await receiverAllowed(note, settings.raw)) return 0;
+      if (method === 'mmx') return await watchMiniMax(note, d);
+      if (OWN_CODEX.includes(method)) return await watchExec(note, d, settings);
+    }
     if (method === 'acp') return await watchAcp(note, d, cancel.signal);
-    if (OWN_CODEX.includes(method)) return await watchExec(note, d);
     if (method === 'dsh') return await watchDsh(note, d);
     if (method === 'agy') return await watchAgy(getNote(band) || note, d);
     if (method === 'agycli') return await watchAgyCli(note, d);
@@ -907,16 +984,20 @@ export async function watch(band) {
   }
 }
 
-async function watchExec(note, d) {
+async function watchExec(note, d, { codex: s, raw }) {
   const band = note.band;
   const message = d && d.message || '';
   if (!message.trim()) { await move(band, { state: 'lost', error: '看护进程没收到消息内容，没有发送。' }); return 1; }
   const bin = codexBin();
-  const { codex: s } = await loadSettings();
+  if (note.verification?.purpose === 'dispatch' && !canLaunchDispatchCheck(raw, note, d.dispatchCheck)) {
+    await move(band, { state: 'refused', reason: 'blocked', error: tr('cli.check.dispatchIdentity') });
+    return 1;
+  }
   const t = note.track;
   // resume：接着已有的、codex exec 开的对话（pigeon run、本机 pigeon new 开的）跑一轮。用那条对话自己的模型；正文从标准输入给
   const resume = t.method === 'resume';
-  const cwd = t.cwd && fs.existsSync(t.cwd) ? t.cwd : HOME;
+  // 验证目录即使在启动前消失也不能回退到用户主目录。
+  const cwd = note.verification ? t.cwd : t.cwd || HOME;
   const model = d.model || s.model, effort = d.effort || s.effort; // 命令行指定的优先，其次是设置
   const sandbox = d.sandbox || (s.sandbox && s.sandbox !== 'auto' ? s.sandbox : 'workspace-write');
   const cliArgs = ['exec', '--json', '--skip-git-repo-check', '-C', cwd, '-s', sandbox];
@@ -924,14 +1005,14 @@ async function watchExec(note, d) {
   else {
     if (model) cliArgs.push('-m', model);
     if (effort) cliArgs.push('-c', `model_reasoning_effort="${effort}"`);
-    cliArgs.push(message);
+    cliArgs.push(windows ? '-' : message);
   }
   // detached：自成一个进程组，停的时候连它起的孙进程一起停
-  const child = spawn(bin, cliArgs, { cwd, stdio: [resume ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true, env: childAgentEnv('codex', band) });
+  const child = spawnJob(bin, cliArgs, { cwd, stdio: [resume || windows ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true, env: childAgentEnv('codex', band) });
   // 退出的事件马上接住：下面要先写一笔状态（要拿锁，可能等一会儿），子进程跑得快的话那时已经退出了，再接就漏了
   const closed = new Promise(r => { child.on('close', r); child.on('error', () => r(-1)); });
   adoptChild(band, child);
-  if (resume) { child.stdin.on('error', () => {}); child.stdin.end(message); }
+  if (resume || windows) { child.stdin.on('error', () => {}); child.stdin.end(message); }
   // 输出的处理要在任何 await 之前接上：子进程退出时没人接的输出会被 Node 直接丢掉。“进行中”这一笔排在最前面，后面的状态跟着它写
   let buf = '', last = '', turnError = '', streamError = '';
   let started = false, completed = false, failed = false, timedOut = false;
@@ -987,11 +1068,13 @@ async function watchExec(note, d) {
     || (failedTurn ? 'Codex 报告本轮失败' : code === 0 ? '没读到最终回信' : `codex 退出码 ${code}`);
   // 这条对话正被 Codex 桌面应用占着（比如 run 做完后在应用里打开了它）：接着跑不了，但这时应用会接排队的消息，改走队列送进去，照常等回信
   if (resume && !timedOut && !started && !completed && !failedTurn && !p.turn && !TERMINAL.has(fresh.state) && /active writer/i.test(why)) {
+    const handoff = await beginHandoff(fresh, 'queued_codex');
+    if (!handoff.ok) return 0;
     const q = codexQueue(bin, note.to.session, message);
     if (q.ok) {
       const { post } = await loadSettings();
       const now = Date.now();
-      await move(band, { state: fresh.state, track: { method: '', pgid: 0, queue_id: q.queueId, deadline: now + post.waitTimeoutMin * 60000 } });
+      await move(band, { state: fresh.state, track: { method: '', pgid: 0, queue_id: q.queueId, handoff: '', deadline: now + post.waitTimeoutMin * 60000 } });
       return await followQueued(band, now + post.waitTimeoutMin * 60000);
     }
   }
@@ -1014,7 +1097,12 @@ async function launchOther(o, note, d, post, args, text) {
   if (d.mode && d.agent !== DSH) return o.usage(64, '--sandbox 只对 DeepSeek Harness 有用。');
   if (d.mode && !DSH_MODES.includes(d.mode)) return o.usage(64, `--sandbox 只能是 ${DSH_MODES.join(' / ')}，收到「${d.mode}」。`);
   if (d.agent === MMX && !mmxBin()) return o.notReady(note, '没找到 MiniMax CLI。请安装 mmx 并登录。');
-  if (d.agent === DSH && !dshBin()) return o.notReady(note, '没找到 DeepSeek Harness 的命令行：/Applications/DeepSeek Harness.app 装了吗？');
+  if (d.agent === DSH) {
+    const bin = dshBin();
+    if (!bin) return o.notReady(note, '没找到 DeepSeek Harness 的命令行：/Applications/DeepSeek Harness.app 装了吗？');
+    const { error } = dshRuntime(bin, childAgentEnv(DSH, band));
+    if (error) return o.notReady(note, error);
+  }
   // Antigravity 走哪条路：已有对话跟着它原来在哪（命令行的对话在桌面应用里看不到，反过来也一样）；
   // 新开的看设置 agents.antigravity.via：auto（默认，装了 agy 就用它）、cli、app
   if (d.agent === AGY) {
@@ -1037,6 +1125,12 @@ async function launchOther(o, note, d, post, args, text) {
     if (!acpEnabled(raw, d.agent)) return o.notReady(note, tr('cli.acp.disabled'), 1, 'blocked');
     const { profile, error } = acpRoute(raw, d.agent);
     if (!profile) return o.notReady(note, error);
+    if (d.agent === 'opencode' && !note.verification) {
+      const scope = scopeOf(raw,profile,d.cwd);
+      if (scope) note.track.acpScope = scope;
+      if (d.session && !boundSession(raw,profile,d.session,note.from,d.cwd))
+        return o.notReady(note,tr('cli.acp.resumeUnavailable'),1,'blocked');
+    }
     if (profile.grokCachedAuth) {
       if (note.to.loft !== LOCAL) return o.notReady(note, grokAcpError('local'), 1, 'blocked');
       note.track.acpProvider = GROK_ACP_PROVIDER;
@@ -1079,7 +1173,7 @@ async function launchOther(o, note, d, post, args, text) {
     await move(band, { state: 'queued' });
   }
   const message = note.verification || d.agent === CLAUDE || d.agent === MMX || isAcp(d.agent) ? text : text.trimEnd() + footer(band, note.from);
-  const r = await launch(note, { ...d, type: note.track.method, message }, post);
+  const r = await launch(note, { ...d, type: note.track.method, message }, post, askKind);
   if (!r.ok) return o.refused(note, r.error, r.reason);
   saveBody(note.band, text); // 同上：送出去以后才存
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
@@ -1146,7 +1240,7 @@ async function watchAcp(note, d, signal) {
   const { profile, error: routeError } = enabled ? acpRoute(raw, to.agent) : {};
   const grok = profile?.grokCachedAuth === true;
   const changed = profile && grok !== (track.acpProvider === GROK_ACP_PROVIDER);
-  const remote = grok && to.loft !== LOCAL;
+  const remote = to.loft !== LOCAL;
   if (!profile || changed || remote || !d?.message?.trim()) {
     const error = !enabled ? tr('cli.acp.disabled') : !profile ? routeError : changed ? grokAcpError('changed')
       : remote ? grokAcpError('local') : '缺少任务正文，没有发送。';
@@ -1155,19 +1249,34 @@ async function watchAcp(note, d, signal) {
   }
   const active = await move(band, { state: 'flying' });
   if (active?.state !== 'flying' || getNote(band)?.state !== 'flying') return 0;
+  const root = to.agent === 'opencode' && note.kind === 'send' ? to.session : '';
+  const binding = root && boundSession(raw,profile,root,note.from,track.cwd);
+  if (note.kind === 'send' && (!binding || track.acpScope !== binding.scope || !(await claimResume(band,root)))) {
+    await move(band,{state:'lost',error:tr(binding ? 'cli.acp.resumeBusy' : 'cli.acp.resumeUnavailable')});
+    return 1;
+  }
   const progress = progressReporter(band);
   let result, failure, readyError;
   try {
-    result = await acpPrompt({ ...profile, cwd: track.cwd, text: d.message, env: childAgentEnv(to.agent, band),
+    result = await acpPrompt({ ...profile, ...(binding ? {resumeId:binding.id} : {}),
+      cwd: track.cwd, text: d.message, env: childAgentEnv(to.agent, band),
       timeoutMs: Math.max(1, track.deadline - Date.now()), onSpawn: child => adoptChild(band, child),
       signal, onReady: async () => {
-        if (signal.aborted) return false;
-        if (grok) {
-          const { raw: current } = await loadSettings();
-          if (!acpEnabled(current, to.agent) || disabledAgent(current, to.agent)) {
-            readyError = tr('cli.acp.disabled');
+        const { raw: current } = await loadSettings();
+        if (signal.aborted || getNote(band)?.state !== 'flying' || !await receiverAllowed(note, current)) return false;
+        if (!acpEnabled(current, to.agent)) {
+          await move(band, { state: 'refused', reason: 'blocked', error: tr('cli.acp.disabled') });
+          return false;
+        }
+        if (binding) {
+          // 加载期间可能关掉了接活，或目录与程序已被替换。核对后才允许写入新问题。
+          const latest=boundSession(current,acpRoute(current,'opencode').profile,root,note.from,track.cwd);
+          if (!latest || latest.scope!==binding.scope || latest.id!==binding.id) {
+            readyError=tr('cli.acp.resumeUnavailable');
             return false;
           }
+        }
+        if (grok) {
           const latest = acpRoute(current, to.agent);
           if (latest.profile?.grokCachedAuth !== true || latest.profile.command !== profile.command) {
             readyError = latest.error || grokAcpError('changed');
@@ -1186,7 +1295,14 @@ async function watchAcp(note, d, signal) {
     return 1;
   }
   saveAnswer(band, result.answer);
-  await move(band, { state: 'home', progress: '' }, { answer_preview: messageHead(result.answer, 160) });
+  let location = {};
+  if (track.acpScope && to.agent === 'opencode' && result.canLoad) {
+    const {raw:current}=await loadSettings();
+    const scope = scopeOf(current,acpRoute(current,'opencode').profile,track.cwd);
+    if (scope === track.acpScope) location = binding
+      ? { to:{ session:root, acpResume:true } } : recordBinding(note,result,scope);
+  }
+  await move(band, { state: 'home', progress: '', ...location }, { answer_preview: messageHead(result.answer, 160) });
   return 0;
 }
 
@@ -1206,8 +1322,7 @@ async function watchMiniMax(note, d) {
     saveAnswer(band, r.answer);
     await move(band, { state: 'home', model: r.model || note.model }, { answer_preview: messageHead(r.answer, 160) });
   } else {
-    const error = r.error === 'timeout' ? timedOutMsg(note) : r.error === 'too_large' ? 'MiniMax 的响应太大。'
-      : r.error === 'empty' ? 'MiniMax 没有返回文本。' : 'MiniMax 请求失败，请检查 mmx 登录状态、模型和可用额度。';
+    const error = r.error === 'timeout' ? timedOutMsg(note) : tr('cli.minimax.' + r.error);
     await move(band, { state: 'lost', error });
   }
   return 0;
@@ -1219,7 +1334,11 @@ async function watchDsh(note, d) {
   if (!message.trim()) { await move(band, { state: 'lost', error: '看护进程没收到消息内容，没有发送。' }); return 1; }
   const bin = dshBin();
   if (!bin) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 DeepSeek Harness 的命令行。' }); return 0; }
-  const cwd = t.cwd && fs.existsSync(t.cwd) ? t.cwd : HOME;
+  const cwd = t.cwd || HOME;
+  // 暂停或等放行期间，命令、链接和包声明都可能变动。按即将启动的入口和环境复查。
+  const env = childAgentEnv(DSH, band);
+  const { error } = dshRuntime(bin, env);
+  if (error) { await move(band, { state: 'refused', reason: 'offline', error }); return 0; }
   const attachMcp = d.attachMcp !== undefined ? d.attachMcp !== false : agentCfg(readSettingsFile().raw, DSH).attachMcp !== false;
   let patch = '';
   if (attachMcp && !dshHasOwnPigeonMcp()) {
@@ -1227,7 +1346,7 @@ async function watchDsh(note, d) {
       process.stderr.write(tr('cli.dsh.patchFailed', { error: e?.message || String(e) }) + '\n');
     }
   }
-  const child = spawn(bin, dshArgs({ session: d.session || '', mode: d.mode || '', patch }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env: childAgentEnv(DSH, band) });
+  const child = spawnJob(bin, dshArgs({ session: d.session || '', mode: d.mode || '', patch }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env });
   const closed = new Promise(r => { child.on('close', r); child.on('error', () => r(-1)); }); // 先接住退出（同 watchExec）
   adoptChild(band, child);
   child.stdin.on('error', () => {});
@@ -1270,10 +1389,10 @@ async function watchAgyCli(note, d) {
   if (!message.trim()) { await move(band, { state: 'lost', error: '看护进程没收到消息内容，没有发送。' }); return 1; }
   const bin = agyCliBin();
   if (!bin) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 Antigravity 的命令行 agy。' }); return 0; }
-  const cwd = t.cwd && fs.existsSync(t.cwd) ? t.cwd : HOME;
+  const cwd = t.cwd || HOME;
   // 设置里写了超时才传给 agy；没写（0）不限，让它做完
   const mins = t.limit ? Math.max(1, Math.ceil((t.deadline - Date.now()) / 60000)) : 0;
-  const child = spawn(bin, agyCliArgs({ session: d.session || '', model: d.model || '', mode: d.mode || '', timeoutMin: mins }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env: childAgentEnv(AGY, band) });
+  const child = spawnJob(bin, agyCliArgs({ session: d.session || '', model: d.model || '', mode: d.mode || '', timeoutMin: mins }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env: childAgentEnv(AGY, band) });
   const closed = new Promise(r => { child.on('close', r); child.on('error', () => r(-1)); }); // 先接住退出（同 watchExec）
   adoptChild(band, child);
   child.stdin.on('error', () => {});
@@ -1334,18 +1453,15 @@ async function watchAgy(note, d) {
   if (!message.trim()) { await move(band, { state: 'lost', error: '看护进程没收到消息内容，没有发送。' }); return 1; }
   const hub = agyHub();
   if (!hub) { await move(band, { state: 'refused', reason: 'offline', error: HINT_AGY }); return 0; }
-  let id = d.session || '', base = 0;
-  if (id) {
-    base = ((agyList(hub) || []).find(x => x.id === id) || {}).steps || 0;
-    const r = agySend(hub, id, message);
-    if (!r.ok) { await move(band, { state: 'refused', reason: 'no_target', error: r.error }); return 0; }
-    await move(band, { state: 'delivered' });
-  } else {
-    const r = agyNew(hub, { prompt: message, model: d.model || '', title: d.title || '' });
-    if (!r.ok) { await move(band, { state: 'refused', reason: 'offline', error: r.error }); return 0; }
-    id = r.id;
-    await move(band, { state: 'delivered', to: { session: id } });
-  }
+  const session = d.session || '';
+  const base = session ? ((agyList(hub) || []).find(x => x.id === session) || {}).steps || 0 : 0;
+  const started = await beginHandoff(note, 'agy_app');
+  if (!started.ok) return 0;
+  const r = session ? agySend(hub, session, message) : agyNew(hub, { prompt: message, model: d.model || '', title: d.title || '' });
+  if (!r.ok) { await move(band, { state: 'refused', reason: session ? 'no_target' : 'offline', error: r.error }); return 0; }
+  const id = session || r.id;
+  const delivered = await move(band, { state: 'delivered', to: { session: id }, track: { handoff: '' } });
+  if (delivered?.state !== 'delivered') return 0;
   // 等它这一轮停下来：不在跑了，而且 base 之后有了回复
   let quiet = 0, said = '';
   while (Date.now() < t.deadline) {
@@ -1370,33 +1486,51 @@ async function watchAgy(note, d) {
 }
 
 /* ---------- 停下 ---------- */
+function stopOutcome(note, track) {
+  const method = track.method || '';
+  // Codex 的接收证据可能先于 queue ACK 和 Pigeon 的状态更新。
+  if (track.handoff === 'queued_codex' && track.rollout) {
+    try {
+      const lines = readFrom(track.rollout, track.offset || 0)?.lines || [];
+      if (localProgress(lines, note.band).turn) return 'queued_codex';
+    } catch {} // 记录不可读时保留交接待确认的结果。
+  }
+  if (track.handoff) return note.state === 'delivered' ? track.handoff : 'handoff_pending';
+  if (note.state === 'asking' || (note.state === 'queued' && (note.paused || (!track.queue_id && !OWN_WATCH.includes(method))))) return 'withdrawn';
+  if (method === 'agy') return 'agy_app';
+  if (OWN_WATCH.includes(method)) return 'killed';
+  return note.via === 'relay' ? 'relay' : 'queued_codex';
+}
+
 // pigeon stop b-…：停下一条还没结束的消息。先记成已停止（之后看护进程、发件命令再写什么都会被拦下），
 // 再停后台进程和它起的进程组。已经交出去、Pigeon 收不回的（排进了 Codex 的队列、经中继站转出去、交给了 Antigravity 应用）照实说。
 // 返回 { ok, id, state, outcome, detail } 或 { ok: false, code, error }
 export async function stopNote(band) {
-  const note = getNote(band);
-  if (!note) return { ok: false, code: 'not_found', error: tr('cli.stop.noNote', { id: band }) };
-  if (TERMINAL.has(note.state)) return { ok: false, code: 'ended', state: note.state, error: tr('cli.stop.ended', { id: band, state: STATE_ZH[note.state] || note.state }) };
-  const t = note.track || {}, m = t.method || '';
-  if (t.machine && t.machine !== os.hostname()) return { ok: false, code: 'elsewhere', error: tr('cli.stop.elsewhere', { id: band, host: t.machine }) };
-  const name = AGENT_NAME[note.to.agent] || 'Codex';
-  // 还没交出去：等你确认的、暂停排着的、排队还没送出的（本机 Codex 队列、中继站都还没排上）
-  const unsent = note.state === 'asking' || (note.state === 'queued' && (note.paused || (!t.queue_id && !OWN_WATCH.includes(m))));
-  const outcome = unsent ? 'withdrawn'
-    : m === 'agy' ? 'agy_app'
-    : OWN_WATCH.includes(m) ? 'killed'
-    : note.via === 'relay' ? 'relay' : 'queued_codex';
-  const detail = tr(`cli.stop.outcome.${outcome}`, { name, host: note.to.loft_name || note.to.loft });
-  const r = await patchNote(band, { state: 'stopped', progress: '', error: detail });
-  if (!r) return { ok: false, code: 'ended', error: tr('cli.stop.ended', { id: band, state: STATE_ZH[getNote(band)?.state] || '' }) };
-  const reporting = report(r.note);
+  const missing = { ok: false, code: 'not_found', error: tr('cli.stop.noNote', { id: band }) };
+  if (!getNote(band)) return missing;
+  const stopped = await updateJournal(notes => {
+    const note = notes.find(n => n.band === band);
+    if (!note) return missing;
+    if (TERMINAL.has(note.state)) return { ok: false, code: 'ended', state: note.state, error: tr('cli.stop.ended', { id: band, state: STATE_ZH[note.state] || note.state }) };
+    const track = note.track || {};
+    if (track.machine && track.machine !== os.hostname()) return { ok: false, code: 'elsewhere', error: tr('cli.stop.elsewhere', { id: band, host: track.machine }) };
+    const outcome = stopOutcome(note, track);
+    const detail = tr(`cli.stop.outcome.${outcome}`, { name: AGENT_NAME[note.to.agent] || 'Codex', host: note.to.loft_name || note.to.loft });
+    const priorState = note.state, priorUpdated = note.updated, now = Date.now();
+    Object.assign(note, { state: 'stopped', paused: false, progress: '', error: detail, updated: now, ended: now });
+    return { ok: true, note, priorState, priorUpdated, outcome, detail };
+  });
+  if (!stopped.ok) return stopped;
+  const { note, priorState, priorUpdated, outcome, detail } = stopped;
+  const t = note.track || {};
+  const reporting = report(note);
   // 发件的命令还在等你确认、还没把正文交出去：停掉它，免得它放行以后接着发
-  if (['asking', 'queued'].includes(note.state) && t.asker) signalPigeon(t.asker);
+  if (['asking', 'queued'].includes(priorState) && t.asker) signalPigeon(t.asker);
   // 看护进程：它收到 SIGTERM 会先停掉自己起的进程组再退出
   if (t.watcher) signalPigeon(t.watcher);
   // 兜底：看护进程没了或者没来得及，按记下的组号直接停
   let killed = false;
-  if (ownsGroup({ pgid: t.pgid, updated: t.spawnedAt || note.updated })) { try { killed = (await killGroup(t.pgid)).was; } catch {} }
+  if (ownsGroup({ pgid: t.pgid, spawnedAt: t.spawnedAt, updated: priorUpdated })) { try { killed = (await killGroup(t.pgid)).was; } catch {} }
   await reporting;
   return { ok: true, id: band, state: 'stopped', outcome, detail, killed };
 }
@@ -1507,7 +1641,10 @@ export async function readCmd(args) {
   if (codexLink(note)) lines.push(`对话：${codexLink(note)}`);
   else if (note.to.session) lines.push(`对话 id：${note.to.session}${note.to.loft && note.to.loft !== LOCAL ? '@' + (note.to.loft_name || note.to.loft) : ''}`);
   if (note.to.session) lines.push(`接着说：pigeon send --to ${band} "<话>"`);
-  if (note.verification?.retrieved) lines.push(tr(note.verification.matched ? 'cli.check.pass' : 'cli.check.mismatch'));
+  if (note.verification?.retrieved) {
+    const pass = note.verification.purpose === 'dispatch' ? 'cli.check.dispatchPass' : 'cli.check.pass';
+    lines.push(tr(note.verification.matched ? pass : 'cli.check.mismatch'));
+  }
   if (answer) lines.push('回信：', answer);
   else if (!TERMINAL.has(note.state)) lines.push('还没有回信。等它：pigeon wait ' + band);
   else if (note.state === 'lost' && note.via === 'relay' && note.to.session) lines.push(`没有回信。对方可能还在忙，等它做完可以补取：pigeon fetch ${band}`);
@@ -1596,7 +1733,10 @@ export async function logCmd(args) {
   const n = Math.max(1, Number(args.n || args.limit) || 20);
   try { await reapAll(); } catch {}
   const notes = recent(n);
-  if (args.json) { console.log(JSON.stringify({ notes }, null, 2)); return 0; }
+  if (args.json) {
+    for (const note of notes) if (note.track) delete note.track.acpBinding;
+    console.log(JSON.stringify({ notes }, null, 2)); return 0;
+  }
   if (!notes.length) { say('还没有任务记录。发一条：pigeon send --to <对话> "要说的话"'); return 0; }
   const d = ts => { const x = new Date(ts); return `${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`; };
   const rows = notes.map(x => `${x.band}  ${d(x.created)}  ${(STATE_ZH[x.state] || x.state).padEnd(3, '　')}  ${who(x.from)} → ${where(x.to)}${x.via === 'relay' ? '（经中继）' : ''}  ${elapsed(x)}${x.count > 1 ? `  第 ${x.count} 程` : ''}${modelLabel(x) ? `  ${modelLabel(x)}` : ''}${x.error ? '\n    ' + oneLine(x.error, 120) : ''}`);

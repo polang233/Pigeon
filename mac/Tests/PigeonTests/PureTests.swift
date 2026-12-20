@@ -473,9 +473,9 @@ import Testing
         #expect(CodexLogin.check(bin: nil, env: env, codexHome: home, home: root.path) == .init(found: false, bin: "", loggedIn: nil, via: ""))
         #expect(CodexLogin.check(bin: out, env: env.merging(["OPENAI_API_KEY": "sk-test"]) { $1 }, codexHome: home, home: root.path).via == "apiKey")
         try "{}".write(to: home.appendingPathComponent("auth.json"), atomically: true, encoding: .utf8)
-        #expect(CodexLogin.check(bin: out, env: env, codexHome: home, home: root.path) == .init(found: true, bin: out, loggedIn: true, via: "authFile"))
-        // 没找到命令、但登录过：found 为假，页面照样说“没找到 Codex”
-        #expect(CodexLogin.check(bin: nil, env: env, codexHome: home, home: root.path) == .init(found: false, bin: "", loggedIn: true, via: "authFile"))
+        #expect(CodexLogin.check(bin: out, env: env, codexHome: home, home: root.path) == .init(found: true, bin: out, loggedIn: false, via: "cli"))
+        // 只有空文件，也找不到命令时，不能判断登录状态
+        #expect(CodexLogin.check(bin: nil, env: env, codexHome: home, home: root.path) == .init(found: false, bin: "", loggedIn: nil, via: ""))
         // 找命令：PIGEON_CODEX_BIN 优先
         #expect(CodexLogin.findBin(env: ["PIGEON_CODEX_BIN": inn], home: root.path) == inn)
     }

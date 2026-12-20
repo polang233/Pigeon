@@ -84,6 +84,7 @@ export const acpSetupPlace = f => legacyAcpAvailable(f) ? 'acp'
   : f?.grokAcp?.setupSupported && f.grokAcp.available === true ? GROK_ACP_PLACE : '';
 // 照 catalog.mjs 的 receive 决定卡片上写“可接活”还是“只往外派”
 export function canReceiveAgent(a, rows = [], fam = null) {
+  if (a === 'dsh' && fam?.receiverAvailable === false) return false;
   if (a === 'claude') return claudeEnabled(fam) && fam.claudeCode.available === true && fam.claudeCode.login === 'ok';
   if (fam?.receive === 'acp') return acpEnabled(fam) && (fam.added.acpProvider === GROK_ACP_PROVIDER
     ? fam.grokAcp?.enabled === true && fam.grokAcp.available === true : legacyAcpAvailable(fam));

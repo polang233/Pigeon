@@ -114,7 +114,8 @@ function pruneOutputs(dataDir, now, keepDays) {
         const meta = readJson(path.join(dataDir, 'runs', `${name}.meta.json`), null);
         const copied = Array.isArray(meta?.copied) ? meta.copied.length : 0;
         const outputs = Array.isArray(meta?.outputs) ? meta.outputs.length : 0;
-        if (!copied || copied < outputs) ms = OUTPUTS_DEFAULTS.keepDays * DAY_MS;
+        const incomplete = Array.isArray(meta?.copy_errors) && meta.copy_errors.length > 0;
+        if (incomplete || !copied || copied < outputs) ms = OUTPUTS_DEFAULTS.keepDays * DAY_MS;
       }
       if (now - st.mtimeMs >= ms) { fs.rmSync(d, { recursive: true, force: true }); removed++; }
     } catch {}

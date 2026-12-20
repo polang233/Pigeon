@@ -173,7 +173,9 @@ extension HubHTTPTests {
         lines.on('line', line => {
           const { id, method } = JSON.parse(line);
           fs.appendFileSync(__dirname + '/received', process.argv.slice(2).join(' ') + ' ' + method + '\n');
-          console.log(JSON.stringify({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } }));
+          console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {
+            protocolVersion: 1, agentCapabilities: { loadSession: true, _meta: { private: 'omit' } }
+          } }));
         });
         """#)
         let hub = try await startHub()
@@ -203,6 +205,8 @@ extension HubHTTPTests {
         let result = json(try await c.post("/api/agents/test", acp).1)
         #expect(result["ok"] as? Bool == true && result["agent"] as? String == "cursor")
         #expect(result["protocolVersion"] as? Int == 1)
+        #expect(result["agentCapabilities"] as? [String: Bool] == ["loadSession": true])
+        #expect(result["singleTurn"] as? Bool == true)
         #expect(try String(contentsOf: log, encoding: .utf8) == "acp initialize\n")
         #expect(try await c.post("/api/agents/remove", acp).0 == 200)
         #expect(try await c.post("/api/agents/add", ["agent": "cursor"]).0 == 200)

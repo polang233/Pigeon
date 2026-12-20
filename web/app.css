@@ -93,7 +93,23 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: var(--wall); -webkit-font-smoothing: antialiased; }
+body {
+  font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  color: var(--text);
+  background: var(--wall);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Pigeon 是桌面应用。普通标签、卡片和导航不应像网页一样拖出选区。
+   任务正文、Markdown、命令和表单仍可复制或编辑。 */
+:is(input, textarea, [contenteditable="true"], pre, code, .mono, .md, .mtext, .rbody,
+  .msg-section-body, .task-review, .task-changes, .trail, .qnote, .snote, .why-p,
+  .cmdlist, .cmdbox, .snip, .foldsec-body) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+img, a { -webkit-user-drag: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible, [tabindex]:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 h1, h2, h3, p { margin: 0; }

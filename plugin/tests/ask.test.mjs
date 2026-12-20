@@ -669,7 +669,7 @@ test('应用返回命中规则要求确认时，指挥发给本机也要放行�
       assert.equal(r.code, 1, r.stdout + r.stderr);
     }
     assert.deepEqual(app.asks.map(a => a.rule), ['r6', 'r6', 'r6']);
-    assert.equal(e.calls().length, 0);
+    assert.ok(e.calls().every(c => c.argv.join(' ') === 'login status'), '放行前只允许探测登录状态');
   } finally { await done(); }
 });
 

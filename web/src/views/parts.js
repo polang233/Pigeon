@@ -4,7 +4,7 @@ import { html, raw, bool } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
 import { svg, IC, icon, brand, agentColor } from '../icons.js';
 import { ST, TH, TS, LIVE, REASON } from '../core/labels.js';
-import { shortDev, secsLeft, isCut, cutNote } from '../core/names.js';
+import { by, shortDev, secsLeft, isCut, cutNote } from '../core/names.js';
 import { qc, qTip } from '../core/quota.js';
 import { splitSecrets, secretsIn, secretKind } from '../core/secrets.js';
 
@@ -70,7 +70,7 @@ export const thinkPick = (lv, cur, action) => lv.length
   : html`<span class="none">${t('compose.noEffort')}</span>`;
 
 // 接法标签
-export const howChip = k => html`<span class="chip2" data-tip="${t('common.labelTip', { label: HOW[k].label, tip: HOW[k].tip })}">${icOf(HOW[k])}<span>${HOW[k].label}</span></span>`;
+export const howChip = (k, tip = HOW[k].tip) => html`<span class="chip2" data-tip="${t('common.labelTip', { label: HOW[k].label, tip })}">${icOf(HOW[k])}<span>${HOW[k].label}</span></span>`;
 
 // 要发的原文：按设置把像密钥的字符串标红或打码
 export const secretBody = (st, v) => {
@@ -92,13 +92,22 @@ export function secretNote(st, v) {
 // 查到疑似密钥（提醒模式）时“打码后放行”是主按钮，原样放行退到次要；正文看不全只给拦下；
 // 暂停中已经放行过，只留拦下（撤回）；拆活叫“全部放行”
 export function decideHTML(st, task, q, { pri = 'btn', sec = 'ghost' } = {}) {
-  if (!q) return '';
-  const no = html`<button class="${sec}" type="button" data-action="block" data-id="${task.id}">${t('queue.btn.block')}</button>`;
-  if (q.paused || isCut(q)) return no; // 看不全的原因由 cutHTML 写在正文下面
-  const warn = st.settings.secrets === 'warn' && (q.secrets?.length || secretsIn(q.text || task.body || '').length);
-  return warn
-    ? html`${no}<button class="${sec}" type="button" data-action="release" data-id="${task.id}">${t('queue.btn.releaseRaw')}</button><button class="${pri}" type="button" data-action="release" data-id="${task.id}" data-mask="1">${t('queue.btn.releaseMasked')}</button>`
-    : html`${no}<button class="${pri}" type="button" data-action="release" data-id="${task.id}">${t(q.kind === 'split' ? 'queue.btn.releaseAll' : 'queue.btn.release')}</button>`;
+  if (!q || (task.state !== 'asking' && !q.paused)) return '';
+  // 纸条和审批经不同推送到达，不能拿旧纸条的正文或收件人确认新请求。
+  if (st.mode === 'live') {
+    const to = by(st, task.to);
+    if (!to || to.dev !== q.to?.dev || to.agent !== q.to?.agent || (q.text || '') !== (task.body || '')) return '';
+    if ((q.to.session || '') !== (to.noResume ? '' : to.wireSession || to.id)) return '';
+    if ((q.from.session || 'you') !== task.from) return '';
+  }
+  // 频道的 morph 按元素 id 保留焦点。请求或放行方式变化时必须换按钮。
+  const button = (cls, action, label, mode = '') => html`<button class="${cls}" type="button" id="decision-${q.id}-${action}-${mode}" data-action="${action}" data-id="${task.id}" data-qid="${q.id}"${mode === 'mask' ? html` data-mask="1"` : mode === 'raw' ? html` data-raw="1"` : ''}>${t(label)}</button>`;
+  const no = button(sec, 'block', 'queue.btn.block');
+  if (q.paused || isCut(q)) return no;
+  const secret = q.secrets?.length || secretsIn(q.text || task.body || '').length;
+  return st.settings.secrets === 'warn' && secret
+    ? html`${no}${button(sec, 'release', 'queue.btn.releaseRaw', 'raw')}${button(pri, 'release', 'queue.btn.releaseMasked', 'mask')}`
+    : html`${no}${button(pri, 'release', q.kind === 'split' ? 'queue.btn.releaseAll' : 'queue.btn.release', st.settings.secrets === 'mask' && secret ? 'mask' : '')}`;
 }
 // 正文被截过时写在正文下面的一句
 export const cutHTML = q => isCut(q) ? html`<p class="snote">${icon('x')}<span>${cutNote(q)}</span></p>` : '';

@@ -9,6 +9,7 @@ import { takes, targets } from '../src/core/route.js';
 import { demoAgents } from '../src/data/agents-demo.js';
 import { createMock } from '../src/data/mock.js';
 import { createStore } from '../src/store.js';
+import { listen } from '../src/actions.js';
 
 const ids = ['cursor', 'gemini', 'copilot', 'opencode'];
 const chan = { members: [], paths: [{ dev: 'win', path: 'D:\\sample' }, { dev: 'local', path: '/sample' }] };
@@ -133,11 +134,78 @@ test('暂停期间停用 ACP，恢复后不发送，旧目标也不会被换成�
   assert.equal(takes(st, s.target()), false);
 });
 
+test('OpenCode 接入详情独立控制续聊，自测只报告握手，演示不冒充本机结果', async t => {
+  globalThis.matchMedia = () => ({ matches: false });
+  globalThis.window = { Pigeon: { Brand: { svg: () => '' } } };
+  t.after(() => { delete globalThis.matchMedia; delete globalThis.window; });
+  const { initAgents, placesHTML } = await import('../src/views/agents.js');
+  const agent = 'opencode', s = demo(), st = s.state;
+  s.addAgent({ agent, places: ['acp'] });
+  initAgents(s);
+  const events = {};
+  listen({ addEventListener: (name, fn) => { events[name] = fn; } });
+  const probe = async result => {
+    s.testAgent = async (id, places) => {
+      assert.deepEqual([id, places], [agent, ['acp']]);
+      return result;
+    };
+    const target = { dataset: { action: 'ag-test', id: agent, place: 'acp' }, closest: () => target };
+    events.click({ target });
+    await new Promise(resolve => setImmediate(resolve));
+    return String(placesHTML(family(st, agent)));
+  };
+  const ok = { ok: true, agent, protocolVersion: 1, singleTurn: true };
+  const declared = { ...ok, agentCapabilities: { loadSession: true } };
+  const simulated = await probe(declared);
+  assert.match(simulated, /模拟 ACP 握手成功/);
+  assert.doesNotMatch(simulated, /session\/load|ag-opencode-resume/);
+  st.mode = 'live';
+  const calls = [];
+  s.setServer = (path, value) => calls.push([path, value]);
+  const toggle = on => {
+    const target = { dataset: { action: 'ag-opencode-resume', on: String(on) }, closest: () => target };
+    events.click({ target });
+  };
+  const render = () => String(placesHTML(family(st, agent)));
+  assert.match(render(), /aria-checked="false"[^>]+ag-opencode-resume/);
+  assert.match(render(), /仅限本机同一项目.*加载仍可能失败.*绝不另开/);
+  assert.doesNotMatch(String(placesHTML(family(st, 'cursor'))), /ag-opencode-resume/);
+  row(st, agent).on = false;
+  toggle(false);
+  assert.equal(calls.length, 0);
+  row(st, agent).on = true;
+  toggle(false);
+  st.SRV = { agents: { opencode: { resume: true } } };
+  assert.match(render(), /aria-checked="true"[^>]+ag-opencode-resume/);
+  toggle(true);
+  family(st, agent).acp.enabled = false;
+  assert.doesNotMatch(render(), /ag-opencode-resume/);
+  toggle(true);
+  assert.deepEqual(calls, [true, false].map(v => [['agents', 'opencode', 'resume'], v]));
+  family(st, agent).acp.enabled = true;
+  for (const [result, expected] of [
+    [declared, /agent 声明支持加载会话/],
+    [{ ...ok, agentCapabilities: { loadSession: false } }, /agent 未声明支持加载会话/],
+    [ok, /加载会话能力未知/],
+    [{ ...ok, agentCapabilities: { loadSession: 'true' } }, /加载会话能力未知/],
+  ]) {
+    const rows = await probe(result);
+    assert.match(rows, expected);
+    assert.match(rows, /未尝试加载对话/);
+    assert.doesNotMatch(rows, /仅支持 ACP 单轮|不能续聊/);
+    assert.equal(row(st, agent).singleTurn, true);
+  }
+  const failed = await probe({ ...declared, ok: false, error: '握手超时' });
+  assert.match(failed, /握手超时/);
+  assert.doesNotMatch(failed, /握手成功|session\/load/);
+});
+
 test('应用请求中 ACP 自测只发握手参数，频道不传旧会话、远程路径或模型选项', async t => {
   const posts = [], agent = 'gemini', lofts = { lofts: [{ id: 'local' }, { id: 'win' }] };
   const agents = [wire(agent, { places: ['acp', 'config'], mcp: true }), wire('cursor', { available: false })];
   const routes = { '/api/lofts': lofts, '/api/agents': { agents }, '/api/settings': { dispatch: { seeded: 99 } },
-    '/api/agents/test': { ok: true, agent, protocolVersion: 1 }, '/api/send': { ok: true, band: 'b-demo', state: 'flying' } };
+    '/api/agents/test': { ok: true, agent, protocolVersion: 1, agentCapabilities: { loadSession: true }, singleTurn: true },
+    '/api/send': { ok: true, band: 'b-demo', state: 'flying' } };
   t.mock.method(globalThis, 'fetch', async (path, o) => {
     if (o.method === 'POST') posts.push([path, JSON.parse(o.body)]);
     return { ok: true, json: async () => routes[path] || {} };
@@ -151,7 +219,7 @@ test('应用请求中 ACP 自测只发握手参数，频道不传旧会话、远
   const { data, backend } = await connectLive(lofts);
   const s = createStore(data, {}, { backend });
   await s.testAgent(agent);
-  await s.testAgent(agent, ['acp']);
+  assert.deepEqual(await s.testAgent(agent, ['acp']), routes['/api/agents/test']);
   assert.deepEqual(posts, [['/api/agents/test', { agent }], ['/api/agents/test', { agent, places: ['acp'] }]]);
   Object.assign(row(s.state, agent), { model: 'old', think: 'high' });
   const local = { agent, dev: 'local', session: 'old' };

@@ -41,10 +41,14 @@ export const CATALOG = [
     blurb: '编辑器里的 agent（Cascade）。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
     places: [{ id: 'config', label: 'Windsurf', kind: 'json', surface: 'desktop', file: '~/.codeium/windsurf/mcp_config.json', restart: '在 Windsurf 的 MCP 面板里点刷新' }] },
   { id: 'copilot', name: 'GitHub Copilot', short: 'Copilot', color: '#a371f7', letter: 'Co', receive: 'acp',
-    blurb: 'VS Code 里的 Copilot 经 MCP 派活。另可启用 Copilot CLI，通过 ACP 在本机接活。',
-    places: [{ id: 'config', label: 'VS Code（用户级 MCP 配置）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/mcp.json', restart: '在 VS Code 里打开 Copilot 的 agent 模式，服务列表里会出现 pigeon' }, acpPlace()] },
+    blurb: 'VS Code 和 Copilot CLI 可分别配置 MCP 派活，共用派活和读取权限。要在本机接活，请单独启用 Copilot CLI 的 ACP。',
+    places: [
+      { id: 'config', label: 'VS Code 编辑器 · MCP 派活', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/mcp.json', restart: '在 VS Code 里打开 Copilot 的 agent 模式，服务列表里会出现 pigeon' },
+      { id: 'cli-mcp', label: 'Copilot CLI · MCP 派活', kind: 'json', surface: 'cli', optional: true, file: '~/.copilot/mcp-config.json', restart: '重新打开 Copilot CLI，用 /mcp 查看 pigeon' },
+      { ...acpPlace(), label: 'Copilot CLI · ACP 本机接活' },
+    ] },
   { id: 'opencode', name: 'OpenCode', short: 'OpenCode', color: '#928bd7', letter: 'O', receive: 'acp',
-    blurb: '通过 OpenCode 命令行在本机接一次 ACP 任务，使用它自己的模型和登录状态。', places: [acpPlace(false)] },
+    blurb: '通过 OpenCode 命令行在本机接收 ACP 任务，使用它自己的模型和登录状态。', places: [acpPlace(false)] },
   { id: 'cline', name: 'Cline', short: 'Cline', color: '#e6b34a', letter: 'Cl', receive: 'none',
     blurb: 'VS Code 里的 Cline 插件。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
     places: [{ id: 'config', label: 'Cline（VS Code 插件）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json', restart: '在 Cline 的 MCP 面板里重新连一下' }] },
@@ -62,7 +66,6 @@ for (const f of CATALOG) {
 }
 
 export const WRAPPER = '/Users/you/.config/pigeon/pigeon-mcp';
-const CONTAINER = { copilot: 'servers' };
 
 // 示例原文：Cursor 里已经有别的服务和注释，VS Code 的有 inputs，Gemini CLI 的是空文件，Codex 的有别的表
 // （示例里的注释是演示内容，读的时候按界面语言取词）
@@ -78,8 +81,10 @@ const indentOf = t => (/\n(\t+)"/.test(t) ? '\t' : '  ');
 export function demoAfter(f, p, before) {
   const args = ['--client', f.id, '--place', p.id];
   if (p.kind === 'toml') return `${before ? before + (before.endsWith('\n') ? '\n' : '\n\n') : ''}[mcp_servers.pigeon]\ncommand = "${WRAPPER}"\nargs = [${args.map(a => JSON.stringify(a)).join(', ')}]\n`;
-  const key = CONTAINER[f.id] || 'mcpServers', u = before ? indentOf(before) : '  ';
-  const entry = (pad) => `${pad}"pigeon": {\n${pad}${u}${f.id === 'copilot' ? `"type": "stdio",\n${pad}${u}` : ''}"command": "${WRAPPER}",\n${pad}${u}"args": [${args.map(a => JSON.stringify(a)).join(', ')}]\n${pad}}`;
+  const editor = f.id === 'copilot' && p.id === 'config';
+  const key = editor ? 'servers' : 'mcpServers', u = before ? indentOf(before) : '  ';
+  const extra = editor ? '"type": "stdio"' : p.id === 'cli-mcp' ? '"tools": ["*"]' : '';
+  const entry = (pad) => `${pad}"pigeon": {\n${pad}${u}${extra ? `${extra},\n${pad}${u}` : ''}"command": "${WRAPPER}",\n${pad}${u}"args": [${args.map(a => JSON.stringify(a)).join(', ')}]\n${pad}}`;
   if (!before || !before.trim()) return `{\n${u}"${key}": {\n${entry(u + u)}\n${u}}\n}\n`;
   const empty = new RegExp(`("${key}":\\s*)\\{\\}`), open = new RegExp(`("${key}":\\s*\\{)`);
   if (empty.test(before)) return before.replace(empty, (_, a) => `${a}{\n${entry(u + u)}\n${u}}`);
@@ -116,7 +121,8 @@ export function demoAgents(now = Date.now(), { fresh = false, grok = false } = {
       prefs: { send: !fresh && f.id === 'cursor' ? 'yes' : 'ask', read: !fresh && f.id === 'codex' ? 'masked' : 'off' },
       seen: seen[f.id] || null,
       status: Object.fromEntries(f.places.map(p => [p.id, p.id === GROK_ACP_PLACE ? { kind: 'manual', detected: grok, available: grok }
-        : p.kind === 'manual' ? { kind: 'manual' } : { kind: p.kind, file: p.file, present: (added[f.id] || []).includes(p.id) }])),
+        : p.kind === 'manual' ? { kind: 'manual' } : { kind: p.kind, file: p.file,
+          ...(f.id === 'copilot' ? { detected: !fresh && p.id === 'config' } : {}), present: (added[f.id] || []).includes(p.id) }])),
     })),
     custom: [],
     other: { id: 'other', get name() { return catText('agents.other.name', '别的支持 MCP 的客户端'); } },

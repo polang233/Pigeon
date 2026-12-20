@@ -19,7 +19,7 @@ export function outputsView(out) {
   return { all, imgs, thumbs: imgs.slice(0, THUMBS), more: Math.max(0, imgs.length - THUMBS), other };
 }
 // 能不能“复制到项目”：还没复制、收件箱里有
-export const canCopy = out => !!out && !(out.copied || []).length && !!(out.outputs || []).length;
+export const canCopy = out => !!out?.outputs?.length && (!out.copied?.length || (!!out.incomplete && out.copied.length < out.outputs.length));
 
 // 派活产出留几天（outputs.keepDays）：没写是 30；0 不留、-1 永久；没开“跑完复制到项目”（codex.imageCopy）时 0 当 30，不然图就没了
 export const KEEP_CHOICES = [0, 7, 30, 90, -1];

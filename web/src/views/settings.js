@@ -8,7 +8,7 @@ import { html, bool, raw, fill } from '../html.js';
 import { t, tk, lazy, lang, LANGS, LANG_NAME } from '../i18n.js';
 import { demoClock } from '../core/time.js';
 import { icon } from '../icons.js';
-import { $, patch, part, reduce } from '../dom.js';
+import { $, patch, part, mpart, reduce } from '../dom.js';
 import { PALETTES, SKINS, AG } from '../core/labels.js';
 import { online, shortDev } from '../core/names.js';
 import { DEFAULT_HOTKEY, normalizeHotkey, formatHotkey, keyEventToSpec } from '../core/hotkey.js';
@@ -16,6 +16,7 @@ import { LIGHTS, LIGHT_WHEN, EARS, SHAPES, DEVICES, SCENES, geometry, earPlan, c
 import { gridFields, lineFields } from './stage-grid.js';
 import { dataHTML, initData } from './datapanel.js';
 import { integrationsHTML, initIntegrations } from './integrations.js';
+import { checkRelease, releaseHTML } from './release.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { registerAll } from '../actions.js';
 import { toast, after } from './toast.js';
@@ -170,6 +171,7 @@ const notchHTML = () => {
 /* ---------- 外观：顶上切界面和刘海 ---------- */
 const tabOf = () => (ui.set.tab === 'notch' ? 'notch' : 'ui');
 const lookHTML = () => {
+  if (st.SETUP?.capabilities?.notch === false) return uiHTML();
   const tab = tabOf();
   return html`<div class="settabs seg" role="tablist" aria-label="${t('set.tab.aria')}">${TABS.map(([k, l]) => html`<button type="button" role="tab" id="settab-${k}" aria-controls="settab-body" aria-selected="${bool(tab === k)}" aria-pressed="${bool(tab === k)}" tabindex="${tab === k ? '0' : '-1'}" data-action="set-tab" data-tab="${k}">${l}</button>`)}</div>
     <div class="settab-body" id="settab-body" role="tabpanel" aria-labelledby="settab-${tab}">${tab === 'notch' ? notchHTML() : uiHTML()}</div>`;
@@ -236,18 +238,21 @@ const aboutHTML = () => {
   <div class="abhead"><div class="ablogo" aria-hidden="true"><i class="ablogo-g"></i></div><div><h2>Pigeon${lang() === 'en' ? '' : html` <span>${t('about.cnName')}</span>`}</h2>
     <p>${t('about.tagline')}</p></div></div>
   ${sec(t('about.version'), html`${verHTML(V)}
+    ${live() ? row(t('about.release.auto'), t('about.release.autoTip'), sw('updates.autoCheck', srv(st, ['updates', 'autoCheck'], true), t('about.release.auto'))) : ''}
+    ${st.SETUP?.capabilities?.versionCheck === false ? '' : releaseHTML(st, ext)}
     ${row(t('about.report'), t('about.report.tip'), html`<button type="button" class="ghost sm" data-action="copy-ver">${icon('copy')}${t('about.report.copy')}</button>`)}`)}
   ${sec(t('about.project'), html`
     ${row(t('about.source'), t('about.source.tip'), ext(REPO, 'polang233/pigeon'))}
     ${row(t('about.feedback'), t('about.feedback.tip'), ext(REPO + '/issues/new', t('about.feedback.link')))}
     ${row(t('about.changelog'), t('about.changelog.tip'), html`<span class="links">${ext(REPO + '/blob/main/CHANGELOG.md', t('about.changelog'))}${ext(REPO + '/releases', t('about.releases'))}</span>`)}
     ${row(t('about.license'), t('about.license.tip'), ext(REPO + '/blob/main/LICENSE', 'MIT'))}`)}
-  ${sec(t('about.data'), row(t('about.data.where'), t('about.data.where.tip'), html`<button type="button" class="ghost sm" data-action="set-cat" data-cat="data">${icon('storage')}${t('about.data.go')}</button>`))}
+  ${visible('data') ? html`${sec(t('about.data'), row(t('about.data.where'), t('about.data.where.tip'), html`<button type="button" class="ghost sm" data-action="set-cat" data-cat="data">${icon('storage')}${t('about.data.go')}</button>`))}` : ''}
   ${sec(t('about.credits'), html`<div class="credit-p">${credit()}</div>`)}`;
 };
 
 const PAGE = { look: lookHTML, desk: deskHTML, alert: alertHTML, integrations: () => integrationsHTML(st), safe: safeHTML, data: () => dataHTML(), about: aboutHTML };
-const catOf = () => (PAGE[ui.set.cat] ? ui.set.cat : 'look');
+const visible = k => st.SETUP?.capabilities?.[({ desk:'shortcuts', alert:'notifications', data:'dataReset' })[k]] !== false;
+const catOf = () => (PAGE[ui.set.cat] && visible(ui.set.cat) ? ui.set.cat : 'look');
 // 刘海那一半在不在眼前（预览、横条只在这时重画）
 const notchShown = () => catOf() === 'look' && tabOf() === 'notch';
 
@@ -261,7 +266,7 @@ export function mountSettings(main) {
     const cat = catOf();
     patch(main, html`<div class="head"><h1>${t('set.title')}</h1></div>
       <div class="body setpage">
-        <div class="setcats" role="tablist" aria-label="${t('set.cats.aria')}" aria-orientation="vertical">${CATS.map(([k, l, ic]) => html`<button type="button" role="tab" id="setcat-${k}" aria-controls="setmain" aria-selected="${bool(cat === k)}" tabindex="${cat === k ? '0' : '-1'}" data-action="set-cat" data-cat="${k}">${icon(ic)}<span>${l}</span></button>`)}</div>
+        <div class="setcats" role="tablist" aria-label="${t('set.cats.aria')}" aria-orientation="vertical">${CATS.filter(([k]) => visible(k)).map(([k, l, ic]) => html`<button type="button" role="tab" id="setcat-${k}" aria-controls="setmain" aria-selected="${bool(cat === k)}" tabindex="${cat === k ? '0' : '-1'}" data-action="set-cat" data-cat="${k}">${icon(ic)}<span>${l}</span></button>`)}</div>
         <div class="setmain" id="setmain" role="tabpanel" aria-labelledby="setcat-${cat}">${PAGE[cat]()}</div>
       </div>`);
   };
@@ -271,6 +276,7 @@ export function mountSettings(main) {
   const offs = [
     store.on(['settings', 'DEV', 'SRV', 'AUTOSTART', 'SETUP', 'VERSION', 'ui.set.cat', 'ui.set.tab', 'lang'], draw),
     store.on(['SUB', 'MP_CHECK'], () => { if (catOf() === 'integrations') draw(); }),
+    store.on('ui.set.release', () => { if (catOf() === 'about') mpart(main, 'release', releaseHTML(st, ext)); }),
     // 换预览的机型、场面只重画预览那一块
     store.on(['ui.set.dev', 'ui.set.scene'], () => { if (notchShown()) part(main, 'nprev', previewHTML()); }),
   ];
@@ -309,6 +315,7 @@ export function initSettings(s) {
       return moved;
     },
     'bar-reset': () => { after(store.setSetting('bars', [])); toast(t('set.bars.resetDone')); },
+    'check-release': () => checkRelease(store),
     'copy-ver': () => {
       const text = verText(live() ? st.VERSION || st.SETUP?.version : null);
       (navigator.clipboard?.writeText(text) || Promise.reject(new Error(t('common.cantCopy')))).then(() => toast(t('about.report.copied')), () => toast(text));

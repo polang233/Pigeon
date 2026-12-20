@@ -34,6 +34,11 @@ export function integrationsHTML(st) {
           ${t(unknown ? 'common.retry' : demo ? 'integrations.example' : 'integrations.check')}
         </button>` : ''}
       </div>
+      ${!demo && enabled && !unknown ? html`<div class="srow">
+        <div class="sl"><b>${t('integrations.textAdvisor')}</b><small>${t(st.SRV?.advisor?.enabled === true && st.SRV?.advisor?.magpie === true ?
+          'integrations.textOn' : 'integrations.textOff')}</small></div>
+        ${st.SRV?.advisor?.magpie === true ? html`<button type="button" class="ghost sm" data-action="disable-magpie-advisor">${t('integrations.textDisable')}</button>`:''}
+      </div>`:''}
       ${details ? html`<dl class="mp-stats">
         ${stat(t('integrations.version'), mp.ver || null)}
         ${stat(t('integrations.cards'), mp.state === 'off' ? null : mp.cards)}
@@ -46,6 +51,10 @@ export function integrationsHTML(st) {
 
 export function initIntegrations(store) {
   registerAll({
+    'disable-magpie-advisor': async () => {
+      try { await store.setServer(['advisor','magpie'],false); }
+      catch { toast(t('assistant.failed')); }
+    },
     'open-integrations': () => {
       store.hud('idle');
       store.set('ui.set.cat', 'integrations');

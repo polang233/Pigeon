@@ -2,13 +2,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { windows, findCommand, spawnJob } from './windows.mjs';
 import { killGroup } from './proc.mjs';
 
 export const MMX = 'minimax';
 
 // 接入页会自动查询登录状态，不能在当前项目里搜索可执行文件。
 export function mmxBin() {
+  if (windows) return findCommand('mmx')?.command || '';
   const dirs = process.env.PIGEON_BIN_DIRS != null ? process.env.PIGEON_BIN_DIRS.split(':')
     : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   const candidates = process.env.PIGEON_MMX_BIN != null ? [process.env.PIGEON_MMX_BIN]
@@ -23,10 +24,42 @@ export function mmxBin() {
   return '';
 }
 
+// mmx 1.0.31 的非流式 JSON 直接返回 Messages 响应。--stream 会丢掉停止原因，
+// --quiet 只打印裸文本。两者都不能用来确认一次完整交付。
+function chatResult(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'format' };
+  if (data.error != null || data.type === 'error' || data.is_error === true ||
+      (data.base_resp != null && data.base_resp.status_code !== 0)) return { error: 'api' };
+
+  // 有前言也不能交付工具请求或被截断的答案。不要根据 usage 或思考块猜测截断。
+  const { content, stop_reason: stop, finish_reason: finish } = data;
+  if (stop === 'max_tokens' || finish === 'length') return { error: 'max_tokens' };
+  if (stop === 'tool_use' || finish === 'tool_calls' || finish === 'function_call' ||
+      data.tool_calls != null || data.function_call != null) return { error: 'tool' };
+  if (stop === 'refusal' || finish === 'content_filter') return { error: 'filtered' };
+  if (![undefined, null, 'end_turn', 'stop'].includes(stop) ||
+      (finish != null && finish !== 'stop')) return { error: 'stopped' };
+  if (!Array.isArray(content) || (data.type !== undefined && data.type !== 'message') ||
+      (data.role !== undefined && data.role !== 'assistant')) return { error: 'format' };
+
+  const parts = [];
+  let thinking = false;
+  for (const block of content) {
+    if (block?.type === 'tool_use' || block?.type === 'tool_result' ||
+        block?.tool_calls != null || block?.function_call != null) return { error: 'tool' };
+    if (block?.type === 'thinking') thinking = true;
+    else if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+    else return { error: 'format' };
+  }
+  const answer = parts.join('').trim();
+  if (!answer) return { error: thinking ? 'thinking' : 'empty' };
+  const model = typeof data.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(data.model)
+    ? data.model : '';
+  return { answer, model };
+}
+
 export function mmxAnswer(data) {
-  if (!Array.isArray(data?.content) || data.error || data.stop_reason === 'tool_use') return '';
-  return data.content.filter(x => x?.type === 'text' && typeof x.text === 'string')
-    .map(x => x.text).join('').trim();
+  return chatResult(data).answer || '';
 }
 
 export function mmxTextArgs(model) {
@@ -36,22 +69,25 @@ export function mmxTextArgs(model) {
 }
 
 export async function textChat({ bin, message, model, deadline, onStart }) {
+  if (deadline <= Date.now()) return { error: 'timeout' };
   const args = mmxTextArgs(model);
-  const child = spawn(bin, args, { cwd: os.homedir(), detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = spawnJob(bin, args, { cwd: os.homedir(), detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
   const closed = new Promise(resolve => {
     child.once('error', () => resolve(-1));
     child.once('close', resolve);
   });
-  let output = '', failed = '';
+  const chunks = [];
+  let size = 0, failed = '';
   const stop = why => {
     if (failed) return;
     failed = why;
     if (child.pid) killGroup(child.pid).catch(() => {});
   };
-  child.stdout.setEncoding('utf8');
+  child.stdout.once('error', () => stop('cli'));
   child.stdout.on('data', chunk => {
-    if (output.length + chunk.length > 4 * 1024 * 1024) stop('too_large');
-    else if (!failed) output += chunk;
+    size += chunk.length;
+    if (size > 4 * 1024 * 1024) stop('too_large');
+    else if (!failed) chunks.push(chunk);
   });
   child.stdin.on('error', () => {});
   const timer = setTimeout(() => stop('timeout'), Math.max(1, deadline - Date.now()));
@@ -59,10 +95,17 @@ export async function textChat({ bin, message, model, deadline, onStart }) {
   child.stdin.end(JSON.stringify([{ role: 'user', content: message }]));
   const code = await closed;
   clearTimeout(timer);
-  if (failed || code !== 0) return { error: failed || 'cli' };
-  // 只取公开回答。错误对象、思考块和诊断流可能含账号或请求内容，一律不写进记录。
+  if (failed) return { error: failed };
+  // mmx src/errors/codes.ts。认证失败不代表未登录，登录探测另走 auth status。
+  // stderr、原始错误和未知停止原因都可能带账号或请求内容，诊断只返回固定枚举。
+  if (code !== 0) {
+    const errors = { 2: 'usage', 3: 'auth', 4: 'quota', 5: 'cli_timeout', 6: 'network', 10: 'filtered' };
+    return { error: errors[code] || 'cli' };
+  }
   let data;
-  try { data = JSON.parse(output); } catch {}
-  const answer = mmxAnswer(data);
-  return answer ? { answer, model: typeof data.model === 'string' ? data.model : '' } : { error: 'empty' };
+  try {
+    const output = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+    data = JSON.parse(output);
+  } catch { return { error: 'format' }; }
+  return chatResult(data);
 }

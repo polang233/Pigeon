@@ -210,6 +210,11 @@ struct Watch {
             // 刚提醒过"说完了"，紧跟着的空闲提醒就不再重复
             if kind == .idle, lastTurnAlert[session] != nil { return nil }
             alert = notify.waiting ? Alert(title: Self.waitTitle(kind), body: Self.join(folder, Self.waitBody(kind, message)), focusClaude: true) : nil
+        case "StopFailure":
+            guard fromMain else { return nil }
+            waiting[session] = nil
+            turnStart[session] = nil
+            return nil
         case "Stop":
             waiting[session] = nil
             guard let start = turnStart.removeValue(forKey: session) else { return nil }

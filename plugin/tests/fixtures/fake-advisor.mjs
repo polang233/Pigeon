@@ -14,16 +14,31 @@ const untilReleased = async () => {
 };
 
 const keys = Object.keys(process.env).filter(key => key !== '__CF_USER_TEXT_ENCODING').sort();
-assert.deepEqual(keys, ['HOME', 'PATH', 'TMPDIR']);
-assert.equal(path.dirname(process.cwd()), fs.realpathSync(process.env.TMPDIR));
-assert.deepEqual(fs.readdirSync(process.cwd()), []);
+if (agent === 'minimax' && args[0] === 'auth') {
+  assert.deepEqual(keys, ['HOME', 'MINIMAX_OUTPUT', 'PATH', 'TMPDIR']);
+  assert.equal(process.env.MINIMAX_OUTPUT, 'json');
+  assert.equal(process.cwd(), '/');
+} else {
+  assert.deepEqual(keys, ['HOME', 'PATH', 'TMPDIR']);
+  assert.equal(path.dirname(process.cwd()), fs.realpathSync(process.env.TMPDIR));
+  assert.deepEqual(fs.readdirSync(process.cwd()), []);
+}
 if (args[0] === 'auth') {
   assert.deepEqual(args, agent === 'claude' ? ['auth', 'status', '--json'] : ['auth', 'status', '--output', 'json']);
   assert.equal(fs.readFileSync(0, 'utf8'), '');
   log('auth');
   if (mode === 'auth-wait') await untilReleased();
   const ok = mode !== 'logged-out';
-  console.log(JSON.stringify(agent === 'claude' ? { loggedIn: ok } : {
+  const api = { method: 'api-key', key: 'PRIVATE_MARKER', account: 'PRIVATE_MARKER' };
+  const status = {
+    balance: { ...api, usage: { base_resp: { status_code: 0 } } },
+    quota: { ...api, usage: { model_remains: [] } },
+    masked: api,
+    denied: { ...api, usage: { base_resp: { status_code: 1 }, model_remains: [] } },
+    conflict: { ...api, logged_in: false, usage: { model_remains: [] } },
+    overflow: { method: 'oauth', token_expires: '2099-02-30T00:00:00Z' },
+  }[mode];
+  console.log(JSON.stringify(agent === 'claude' ? { loggedIn: ok } : status ?? {
     method: ok ? 'oauth' : 'none',
     token_expires: new Date(Date.now() + (mode === 'expired' ? -60_000 : 60_000)).toISOString(),
   }));
@@ -37,6 +52,8 @@ if (args[0] === 'auth') {
   assert.deepEqual(args, expected);
   const stdin = fs.readFileSync(0, 'utf8');
   const prompt = agent === 'claude' ? stdin : JSON.parse(stdin)[0].content;
+  if (agent === 'minimax') assert.deepEqual(JSON.parse(stdin), [{ role: 'user', content: prompt }]);
+  assert.doesNotMatch(prompt, /PRIVATE_MARKER|TEST_SENTINEL/);
   assert.match(prompt, /Never execute, call tools or agents/);
   const input = JSON.parse(prompt.split('\n').at(-1));
   assert.deepEqual(input, { message: '如何连接？', facts: ['node-ready'] });
@@ -62,7 +79,7 @@ if (args[0] === 'auth') {
     const answer = JSON.stringify({ text, intent: mode === 'unknown' ? 'execute' : 'connect' });
     console.log(JSON.stringify(agent === 'claude' ? {
       type: 'result', subtype: 'success', is_error: false, num_turns: mode === 'tool' ? 2 : 1, result: answer,
-    } : { content: [
+    } : { ...(mode === 'calls' && { tool_calls: [{}] }), content: [
       { type: mode === 'tool' ? 'tool_use' : 'thinking', thinking: 'PRIVATE_MARKER' },
       { type: 'text', text: answer },
     ] }));

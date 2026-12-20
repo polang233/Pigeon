@@ -1,3 +1,4 @@
+import { windows, findCommand } from './windows.mjs';
 // 只允许预先定义的本机命令。接收开启与否独立于 MCP，设置、消息、HTTP 都不能指定可执行文件或参数。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -62,7 +63,7 @@ export function acpPlace(id) {
   };
 }
 
-const binDirs = () => process.env.PIGEON_BIN_DIRS?.split(':') ??
+const binDirs = () => process.env.PIGEON_BIN_DIRS?.split(path.delimiter) ??
   [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.opencode/bin')];
 
 function* executableFiles(name, dirs) {
@@ -81,6 +82,7 @@ function* executableFiles(name, dirs) {
 function legacyCommand(id) {
   if (!isAcp(id)) return null;
   const [name, ...args] = profiles[id];
+  if (windows) return findCommand(name, args);
   for (const { command, target } of executableFiles(name, binDirs())) {
     if (id !== 'cursor') return { command, args };
     // Cursor 官方包装的终点仍叫 cursor-agent。用解析后的路径，避免启动前安装器重指入口。
@@ -92,11 +94,12 @@ function legacyCommand(id) {
 const grokHomeDir = () => path.isAbsolute(process.env.GROK_HOME || '') ? process.env.GROK_HOME : path.join(os.homedir(), '.grok');
 
 function grokInstallation() {
+  if (windows) return { diagnostic: '' };
   const grokHome = grokHomeDir();
   const dirs = process.env.PIGEON_BIN_DIRS != null ? binDirs() :
     [...new Set([...binDirs(), path.join(grokHome, 'bin')])];
   const diagDirs = process.env.PIGEON_BIN_DIRS != null ? dirs :
-    [...new Set([...dirs, ...(process.env.PATH || '').split(':')])];
+    [...new Set([...dirs, ...(process.env.PATH || '').split(path.delimiter)])];
   let downloads;
   try { downloads = fs.realpathSync(path.join(grokHome, 'downloads')); } catch {}
   let diagnostic = null;
@@ -205,18 +208,18 @@ function grokEntry() {
   return { command, version };
 }
 
-export function grokAcpReadiness() {
+export function grokAcpReadiness({ probe = false } = {}) {
   const { command, version, error } = grokEntry();
   if (error) return { error };
   const env = grokAcpEnv(), configError = grokConfigError(env.GROK_HOME);
   if (configError) return { error: grokAcpError(configError) };
   if (!verifiedVersion(command, version, env)) return { error: grokAcpError('version') };
-  if (!grokSignedIn(command, env)) return { error: grokAcpError('account') };
+  if (!probe && !grokSignedIn(command, env)) return { error: grokAcpError('account') };
   return { profile: { command, argv0: 'grok', args: [...grokArgs], grokCachedAuth: true } };
 }
 
-export function acpRoute(raw, id) {
-  if (id === 'cursor' && acpEnabled(raw, id) && grokSelected(raw)) return grokAcpReadiness();
+export function acpRoute(raw, id, { probe = false } = {}) {
+  if (id === 'cursor' && acpEnabled(raw, id) && grokSelected(raw)) return grokAcpReadiness({ probe });
   const profile = legacyCommand(id);
   if (profile) return { profile };
   if (id === 'cursor' && grokCliDiagnostic() === 'unified') return { error: grokAcpError('optIn') };
@@ -228,7 +231,7 @@ export function acpStatus(raw, id) {
   if (!isAcp(id)) return null;
   const enabled = acpEnabled(raw, id);
   const grok = id === 'cursor' && enabled && grokSelected(raw);
-  // 列表只判断入口。登录状态、版本和 ACP 认证在启用、自测或接活时检查，避免刷新列表反复执行 CLI。
+  // 列表只判断入口。自测核对版本和握手，启用和接活才检查登录，接活才发起 ACP 认证。
   const route = grok ? grokEntry() : acpRoute(raw, id);
   return { enabled, available: grok ? !!route.command : !!route.profile, command: grok ? grokCommandLabel : profiles[id].join(' '),
     ...(grok ? { provider: GROK_ACP_PROVIDER, ...(route.error ? { error: route.error } : {}) } : {}) };

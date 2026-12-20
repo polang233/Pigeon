@@ -1,5 +1,6 @@
 // 设备（电脑）和上面的对话。本机现读 sqlite，远程的来自上一次经中继站刷新的缓存（数据目录的 lofts.json）。
 import path from 'node:path';
+import { aliasOf } from './acp-resume.mjs';
 import { t as tr } from './i18n.mjs';
 import {
   loftsFile, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLockSync, LockBusy,
@@ -140,7 +141,7 @@ export function pigeonTitleOf(session) {
 }
 // Pigeon 新开对话时给的标题（--title）：对方那边的标题可能是它自己起的，按这个找
 function findByPigeonTitle(who) {
-  const ns = recent(500).filter(n => n.kind === 'new' && n.to && n.to.session && n.to.title);
+  const ns = recent(500).filter(n => n.kind === 'new' && n.to && n.to.session && n.to.title && !isAcp(n.to.agent));
   const exact = ns.filter(n => n.to.title === who);
   const hit = exact.length ? exact : who.length >= 2 ? ns.filter(n => n.to.title.includes(who)) : [];
   const bySession = new Map(hit.map(n => [n.to.session, n]));
@@ -166,6 +167,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
   if (!noJournal && isBand(s)) {
     const n = getNote(s);
     if (!n) return { ok: false, notFound: true, error: `任务记录里没有 ${s}。` };
+    if (n.to?.agent === 'opencode' && aliasOf(n)) return { ok:true, target:targetOfNote(n) };
     if (isAcp(n.to?.agent)) return { ok: false, error: tr('cli.acp.single', { agent: n.to.agent }) };
     if (n.to?.agent === 'minimax') return { ok: false, error: 'MiniMax 只接单次文本任务。请用 pigeon new --agent minimax 发新任务。' };
     if (!n.to || !n.to.session) return { ok: false, error: `${s} 还没拿到对话 id（可能还在开对话，或者没发出去）。稍等再发，或者先 pigeon read ${s} 看看。` };
@@ -214,16 +216,17 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
 }
 
 // 解析 new 的 --project
-export function resolveProject(loft, term) {
+export function resolveProject(loft, term, { exact = false } = {}) {
   const ps = loft.projects || [];
   const t = String(term || '').trim();
   if (!t) {
-    if (loft.id !== LOCAL && ps.length === 1) return { ok: true, project: ps[0] };
     if (loft.id === LOCAL) return { ok: true, project: null };
     return { ok: false, error: ps.length ? `${loft.name} 上有 ${ps.length} 个项目，请用 --project 指定：${ps.map(p => p.name).join('、')}` : `${loft.name} 上没有已知的项目。先 pigeon lofts --refresh` };
   }
-  const hit = ps.filter(p => p.id === t || p.name === t || p.path === t);
-  if (hit.length === 1) return { ok: true, project: hit[0] };
+  // 应用及新保存的重发请求用稳定 id。旧 id 不能在另一项目被改成同名时转指它。
+  const hit = ps.filter(p => p.id === t || (!exact && (p.name === t || p.path === t)));
+  if (hit.length === 1 && (loft.id === LOCAL || (typeof hit[0].id === 'string' && hit[0].id.trim())))
+    return { ok: true, project: hit[0] };
   if (hit.length > 1) return { ok: false, error: `项目「${t}」不唯一，请用项目 id：${hit.map(p => p.id).join('、')}` };
   if (loft.id === LOCAL) return { ok: true, project: { id: '', name: t, path: t } };
   return { ok: false, error: `${loft.name} 上没找到项目「${t}」。已知的项目：${ps.map(p => p.name).join('、') || '无'}` };

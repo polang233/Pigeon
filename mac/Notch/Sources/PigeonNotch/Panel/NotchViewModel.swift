@@ -84,8 +84,24 @@ final class NotchViewModel {
         }
     }
 
-    var cursor = QueueCursor()
-    var compose = ComposeState()
+    var cursor = QueueCursor() {
+        didSet {
+            if oldValue.selectedID != cursor.selectedID {
+                focusedButton = nil
+                displayedQueueID = nil
+            }
+        }
+    }
+    // 自动补位后，等新详情出现再接收快捷键。方向键属于明确选择。
+    var displayedQueueID: String?
+    // 动作发出到 Hub 推送移除之间，按钮和快捷键共用这份记录。
+    private var submittedQueueIDs: Set<String> = []
+    private var realCompose = ComposeState()
+    private var demoCompose = ComposeState()
+    var compose: ComposeState {
+        get { demo ? demoCompose : realCompose }
+        set { if demo { demoCompose = newValue } else { realCompose = newValue } }
+    }
     var focusedButton: QueueButton?
     /// 回信那一页显示哪一封；nil 是最新的一封
     var replyBand: String?
@@ -130,13 +146,13 @@ final class NotchViewModel {
         let wasKey = machine.keyAllowed
         machine.collapse()
         focusedButton = nil
-        if demo { demo = false }
+        if demo { setDemo(false) }
         if wasKey { onKeyAllowedChange(false) }
     }
 
     func setDemo(_ on: Bool) {
-        if on && !demo { demoModel = NotchModel.sample() ; compose = ComposeState() }
-        if !on && demo { compose = ComposeState() }
+        if on != demo { suggestTask?.cancel() }
+        if on && !demo { demoModel = NotchModel.sample(); demoCompose = ComposeState() }
         demo = on
         cursor.sync(model.queue)
     }
@@ -150,7 +166,7 @@ final class NotchViewModel {
     func clickedOutside() {
         let before = machine.keyAllowed
         machine.clickedOutside()
-        if !machine.isOpen { focusedButton = nil; if demo { demo = false } }
+        if !machine.isOpen { focusedButton = nil; if demo { setDemo(false) } }
         if machine.keyAllowed != before { onKeyAllowedChange(machine.keyAllowed) }
     }
 
@@ -160,38 +176,42 @@ final class NotchViewModel {
 
     func select(_ item: QueueItem) { cursor.select(item.id, in: model.queue) }
 
-    func step(_ d: Int) { cursor.step(d, in: model.queue) }
+    func step(_ d: Int) {
+        cursor.step(d, in: model.queue)
+        displayedQueueID = cursor.selectedID
+    }
 
     func press(_ b: QueueButton, on item: QueueItem) {
         // 只认这件现在给得出的按钮（焦点可能还停在刚才那件的按钮上）
-        let set = QueueLogic.buttons(for: item, mode: model.settings.secrets, now: Date())
-        guard set.leading.contains(b) || set.trailing.contains(b) else { return }
-        switch b {
-        case .jump: jump(item.from)
-        case .autoRelay:
-            if demo { demoLog("autoRelay \(item.id)"); demoRemove(item.id) } else { realActions.autoRelay(item.id) }
-        default:
-            if let d = QueueLogic.decision(for: b) { resolve(item, d) }
+        guard state == .queue, item.id == displayedQueueID, item.id == selectedItem?.id else { return }
+        let now = Date(), mode = model.settings.secrets
+        if b == .jump || b == .autoRelay {
+            guard QueueLogic.buttons(for: item, mode: mode, now: now).leading.contains(b) else { return }
+            if b == .jump { jump(item.from) }
+            else if demo { demoLog("autoRelay \(item.id)"); demoRemove(item.id) }
+            else if submittedQueueIDs.insert(item.id).inserted { realActions.autoRelay(item.id) }
+        } else if let d = QueueLogic.decision(for: b, item: item, mode: mode, now: now) {
+            resolve(item, d)
         }
     }
 
-    func resolve(_ item: QueueItem, _ d: QueueDecision) {
+    private func resolve(_ item: QueueItem, _ d: QueueDecision) {
         if demo {
             demoLog("resolve \(item.id) \(d.rawValue)")
             demoRemove(item.id)
-        } else {
+        } else if submittedQueueIDs.insert(item.id).inserted {
             realActions.resolve(item.id, d)
         }
     }
 
     func releaseSelected() {
-        guard let it = selectedItem, let d = QueueLogic.enterDecision(it, mode: model.settings.secrets, now: Date()) else { return }
+        guard state == .queue, let it = selectedItem, it.id == displayedQueueID, let d = QueueLogic.enterDecision(it, mode: model.settings.secrets, now: Date()) else { return }
         resolve(it, d)
     }
 
     func blockSelected() {
         guard let it = selectedItem else { return }
-        resolve(it, .block)
+        press(.block, on: it)
     }
 
     private func demoRemove(_ id: String) {
@@ -202,11 +222,13 @@ final class NotchViewModel {
     /// 队列变了以后：选中跟着走，空了就收起，来了新的看要不要自动打开
     func queueChanged(old: [QueueItem]?, autoOpen: Bool = false) {
         let items = model.queue
+        if !demo { submittedQueueIDs.formIntersection(items.map(\.id)) }
         let oldIDs = Set((old ?? []).map(\.id))
         let arrived = old != nil && items.contains { !oldIDs.contains($0.id) }
         let becameEmpty = items.isEmpty && (old == nil || !(old ?? []).isEmpty)
+        let wasOpen = state == .queue
         machine.queueChanged(arrived: arrived, becameEmpty: becameEmpty, autoOpen: autoOpen)
-        if arrived, machine.state == .queue, let newest = items.last(where: { !oldIDs.contains($0.id) }), machine.opener == .attention {
+        if !wasOpen, arrived, machine.state == .queue, let newest = items.last(where: { !oldIDs.contains($0.id) }), machine.opener == .attention {
             cursor.select(newest.id, in: items)
         }
         cursor.sync(items)
@@ -252,6 +274,7 @@ final class NotchViewModel {
     // MARK: 快速派活
 
     func draftChanged(_ v: String) {
+        compose.sentBand = nil
         compose.draft = v
         compose.error = nil
         suggestTask?.cancel()
@@ -275,12 +298,24 @@ final class NotchViewModel {
         return nil
     }
 
+    /// 插件可能直接发出，也可能排进确认队列。并发时队尾未必是刚发的那件。
+    func finishCompose(band: String, cross: Bool) {
+        guard state == .compose, compose.sentBand == band else { return }
+        if cross, !band.isEmpty, let item = model.queue.first(where: { $0.band == band }) {
+            show(.queue, opener: .click, takeFocus: true)
+            select(item)
+        } else {
+            collapse()
+        }
+    }
+
     func send() {
         guard !compose.sending, let req = ComposeLogic.request(compose, in: model.compose) else {
             compose.error = ComposeLogic.blockReason(compose, in: model.compose)
             return
         }
         let cross = ComposeLogic.isCross(compose, in: model.compose)
+        suggestTask?.cancel()
         compose.sending = true
         compose.error = nil
         let isDemo = demo, actions = realActions
@@ -294,29 +329,29 @@ final class NotchViewModel {
                 out = await actions.send(req)
             }
             guard let self else { return }
-            self.compose.sending = false
+            var state = isDemo ? self.demoCompose : self.realCompose
+            state.sending = false
             switch out {
             case .failed(let msg):
-                self.compose.error = msg
+                state.error = msg
             case .sent(let band):
-                self.compose.sentBand = band
-                self.compose.draft = ""
-                self.compose.suggestion = nil
+                state.sentBand = band
+                state.draft = ""
+                state.suggestion = nil
+                if state.remoteProject?.automatic == false { state.remoteProject = nil }
+            }
+            if isDemo { self.demoCompose = state } else { self.realCompose = state }
+            if case .sent(let band) = out, isDemo == self.demo {
                 if isDemo && cross {
                     var q = NotchModel.sampleItem(.cross)
+                    q.band = band
+                    q.project = req.remoteProject?.project.name ?? ""
                     q.preview = String(req.text.prefix(80)); q.text = req.text; q.chars = req.text.count
                     q.from = Endpoint(agent: .you)
                     self.demoModel.queue.append(q)
                 }
                 try? await Task.sleep(for: .milliseconds(900))
-                guard self.state == .compose, self.compose.sentBand == band else { return }
-                // 跨设备的还要确认一次：翻到等你的一队，选中刚排进来的那件（应用那边排进队列后才看得到）
-                if cross {
-                    self.show(.queue, opener: .click, takeFocus: true)
-                    if let l = self.model.queue.last { self.cursor.select(l.id, in: self.model.queue) }
-                } else {
-                    self.collapse()
-                }
+                if isDemo == self.demo { self.finishCompose(band: band, cross: cross) }
             }
         }
     }

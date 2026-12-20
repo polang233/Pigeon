@@ -13,6 +13,22 @@
 // 每次调用都追加一行到 $FAKE_CODEX_LOG，方便测试检查参数。
 import fs from 'node:fs';
 import path from 'node:path';
+import { deflateSync, crc32 } from 'node:zlib';
+
+// 最小的有效 PNG 夹具。给不同原图不同像素，便于验证复制和去重。
+function fixtureImage(value) {
+  const chunk = (type, payload) => {
+    const buf = Buffer.alloc(12 + payload.length);
+    buf.writeUInt32BE(payload.length);
+    buf.write(type,4);
+    payload.copy(buf,8);
+    buf.writeUInt32BE(crc32(buf.subarray(4,-4)),buf.length-4);
+    return buf;
+  };
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),
+    chunk('IHDR',Buffer.from('00000001000000010800000000','hex')),
+    chunk('IDAT',deflateSync(Buffer.from([0,value]))),chunk('IEND',Buffer.alloc(0))]);
+}
 
 const argv = process.argv.slice(2);
 const home = process.env.CODEX_HOME;
@@ -42,10 +58,12 @@ const turn = (thread, id, text, tools, answer) => [
 ].join('\n') + '\n';
 
 const cmd = argv[0];
-// codex login status：和真的一样，有 $CODEX_HOME/auth.json 算登录了
+// 隔离测试用的专属状态，不把空文件或损坏文件当作已登录。
 if (cmd === 'login' && argv[1] === 'status') {
   // FAKE_CODEX_LOGIN=keyring：凭据在钥匙串里，没有 auth.json 也算登录了
-  if (fs.existsSync(path.join(home, 'auth.json')) || process.env.FAKE_CODEX_LOGIN === 'keyring') { console.log('Logged in using ChatGPT'); process.exit(0); }
+  let authenticated = false;
+  try { authenticated = JSON.parse(fs.readFileSync(path.join(home, 'auth.json'),'utf8'))?.fake === true; } catch {}
+  if (authenticated || process.env.FAKE_CODEX_LOGIN === 'keyring') { console.log('Logged in using ChatGPT'); process.exit(0); }
   console.log('Not logged in'); process.exit(1);
 }
 if (cmd === 'queue') {
@@ -126,13 +144,13 @@ if (cmd === 'queue') {
   // 生图：FAKE_CODEX_OUT=a.png,b.png 往 --add-dir 的收件箱里放成品；FAKE_CODEX_RAW=2 往 $CODEX_HOME/generated_images/<会话id>/ 里放原图
   const addDir = opt('--add-dir');
   for (const name of (process.env.FAKE_CODEX_OUT || '').split(',').filter(Boolean)) {
-    if (addDir) { fs.mkdirSync(path.dirname(path.join(addDir, name)), { recursive: true }); fs.writeFileSync(path.join(addDir, name), '假成品：' + name); }
+    if (addDir) { fs.mkdirSync(path.dirname(path.join(addDir, name)), { recursive: true }); fs.writeFileSync(path.join(addDir, name), name.startsWith('invalid') ? 'not an image' : fixtureImage(150)); }
   }
   const rawN = Number(process.env.FAKE_CODEX_RAW || 0);
   if (rawN > 0) {
     const rawDir = path.join(home, 'generated_images', id);
     fs.mkdirSync(rawDir, { recursive: true });
-    for (let i = 1; i <= rawN; i++) fs.writeFileSync(path.join(rawDir, `ig_${i}.png`), '假原图 ' + i);
+    for (let i = 1; i <= rawN; i++) fs.writeFileSync(path.join(rawDir, `ig_${i}.png`), fixtureImage(i));
   }
   const out = [{ type: 'thread.started', thread_id: id }, { type: 'item.started', item: { type: 'command_execution', command: '/bin/zsh -lc "npm test"' } }];
   if (mode === 'fail') out.push({ type: 'turn.failed', error: { message: 'model exploded' } });

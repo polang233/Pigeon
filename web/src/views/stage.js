@@ -730,7 +730,8 @@ export function mountStage(main) {
 export function initStage(s) {
   store = s; st = s.state; ui = st.ui;
   initStageGrid(store);
-  preloadPets(a => store.markPetBad(a));
+  if (st.SETUP?.capabilities?.localPet === false) store.markPetBad('codex');
+  else preloadPets(a => store.markPetBad(a));
   whileVisible(() => {
     if (!root || st.mode !== 'live' || !store.loadTrail) return;
     for (const r of activeRelaysOf(st, { trail: st.TRAIL || {} }).slice(0, 4)) {

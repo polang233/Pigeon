@@ -79,8 +79,12 @@ test('明确启用新版后，CLI 经本机看护进程缓存认证、拒绝权�
   assert.equal(e.grokCalls().length, callsBeforeList, '接入页刷新不启动 CLI');
   assert.equal(selected.acp.provider, 'grok-build');
   assert.deepEqual(selected.added.places, ['acp']);
-  assert.equal((await cli('agents', 'test', 'cursor', '--places', 'grok-acp')).protocolVersion, 1);
-  assert.deepEqual(e.grokCalls().filter(c => c.method).map(c => c.method), ['initialize', 'authenticate']);
+  assert.deepEqual(await cli('agents', 'test', 'cursor', '--places', 'grok-acp'), {
+    ok: true, agent: 'cursor', protocolVersion: 1, agentCapabilities: { loadSession: false }, singleTurn: true,
+  });
+  const checks = e.grokCalls().slice(callsBeforeList);
+  assert.ok(!checks.some(c => c.args?.includes('whoami')));
+  assert.deepEqual(checks.filter(c => c.method).map(c => c.method), ['initialize']);
   const sent = await cli('new', '--agent', 'cursor', '--cwd', e.tmp, '--', '本机 mock 正文');
   assert.equal(sent.ok, true);
   await cli('wait', sent.band, '--timeout', '8');
@@ -89,7 +93,7 @@ test('明确启用新版后，CLI 经本机看护进程缓存认证、拒绝权�
   const calls = e.grokCalls();
   assert.ok(calls.filter(c => c.args).every(c => !c.keyInherited && c.keyAuthDisabled && c.retryLimit === 0));
   assert.deepEqual(calls.filter(c => c.method).map(c => c.method),
-    ['initialize', 'authenticate', 'initialize', 'authenticate', 'session/new', 'session/prompt']);
+    ['initialize', 'initialize', 'authenticate', 'session/new', 'session/prompt']);
   assert.ok(calls.filter(c => c.method === 'authenticate').every(c => c.params.methodId === 'cached_token' && c.params._meta.headless));
   assert.equal(calls.find(c => c.method === 'session/prompt').params.prompt[0].text, '本机 mock 正文');
   assert.deepEqual(calls.find(c => c.id === 99).result.outcome, { outcome: 'selected', optionId: 'reject' });
@@ -185,7 +189,7 @@ test('新版别名与旧版 Cursor 并存时只运行 cursor-agent acp', async t
   fs.symlinkSync('agent-host', path.join(bins, 'grok'));
   fs.symlinkSync('agent-host', path.join(bins, 'cursor-agent'));
   const original = mock(path.join(home, '.local/share/cursor-agent/versions/2026.12.15-99da7c2/cursor-agent'),
-    `exec "${process.execPath}" "${fixture}" ask "$@"`);
+    `export FAKE_ACP_LOG="$HOME/../launch.log"\nexec "${process.execPath}" "${fixture}" ask "$@"`);
   const other = path.join(bins, 'other');
   fs.mkdirSync(other);
   fs.symlinkSync(original, path.join(other, 'cursor-agent'));

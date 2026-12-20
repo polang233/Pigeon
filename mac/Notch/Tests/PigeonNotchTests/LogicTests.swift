@@ -477,7 +477,9 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         var s = ComposeState()
         ComposeLogic.open(&s, target: nil, session: nil, in: data)
         ComposeLogic.applySuggestion(&s, chen, in: data)
-        #expect(s.target == chen && s.suggestion == chen)
+        #expect(s.target == codex && s.suggestion == chen)
+        ComposeLogic.applySuggestion(&s, claude, in: data)
+        #expect(s.target == claude && s.suggestion == claude)
         ComposeLogic.selectTarget(&s, claude, in: data)
         ComposeLogic.applySuggestion(&s, codex, in: data)
         #expect(s.target == claude && s.suggestion == codex)
@@ -520,7 +522,9 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(ComposeLogic.request(s, in: data) == nil)
         s.draft = "  跑一遍测试 "
         let r = ComposeLogic.request(s, in: data)
-        #expect(r == SendRequest(to: chen, session: "", text: "跑一遍测试", model: "GPT-5.5", effort: .high))
+        let project = RemoteProject(id: "demo-pigeon", name: "pigeon", path: "F:/Code/Projects/pigeon")
+        #expect(r == SendRequest(to: chen, session: "", text: "跑一遍测试", model: "GPT-5.5", effort: .high,
+                                 remoteProject: RemoteProjectPick(device: chen.device, project: project, automatic: true)))
         #expect(ComposeLogic.isCross(s, in: data))
         ComposeLogic.selectTarget(&s, codex, in: data)
         ComposeLogic.selectSession(&s, "s2", in: data)

@@ -17,7 +17,7 @@ import { DEVICES, geometry, earPlan, centerWidth, ringPlan, barsVisible, notchIn
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { doQ as doQueue, setFly } from './shared.js';
 
-let store, st, ui;
+let store, st, ui, shownID, shownIndex;
 const hudEl = () => $('#hud');
 
 /* ---------- 面板里的几种样子 ---------- */
@@ -86,15 +86,18 @@ function queueAge(created, now) {
 }
 // 一件展开后：跨设备写明发到哪台、原文、带了什么、倒计时；转派写明谁想转给谁、命中哪条规则；拆活列出拆成哪几件
 function qDetail(q, x) {
+  const text = q.text || x.text;
   const jump = x.from.id === 'you' ? '' : html`<button class="hbtn link" type="button" data-action="jump" data-s="${x.from.id}">${icon('jump')}${t('queue.btn.jump')}</button>`;
-  const no = html`<button class="hbtn no" type="button" data-action="qno">${t('queue.btn.block')}</button>`;
+  const no = html`<button class="hbtn no" type="button" data-action="qno" data-qid="${q.id}">${t('queue.btn.block')}</button>`;
   // 暂停中放行过的：只剩拦下
   const held = html`<div class="acts"><span>${jump}<em class="qpz">${t('tasks.step.paused')}</em></span><span>${no}</span></div>`;
   // 正文被截过：看不全，只给拦下
   const cut = isCut(q) && !q.paused ? html`<p class="snote">${icon('x')}<span>${cutNote(q)}</span></p><div class="acts"><span>${jump}</span><span>${no}</span></div>` : '';
   const release = () => {
-    const warn = st.settings.secrets === 'warn' && (q.secrets?.length || secretsIn(x.text).length);
-    return warn ? html`<button class="hbtn" type="button" data-action="qyes">${t('queue.btn.releaseRaw')}</button> <button class="hbtn go" type="button" data-action="qyes" data-mask="1">${t('queue.btn.releaseMasked')}</button>` : html`<button class="hbtn go" type="button" data-action="qyes">${t('queue.btn.release')}</button>`;
+    const secret = q.secrets?.length || secretsIn(text).length;
+    const warn = st.settings.secrets === 'warn' && secret;
+    const mask = st.settings.secrets === 'mask' && secret;
+    return warn ? html`<button class="hbtn" type="button" data-action="qyes" data-qid="${q.id}" data-raw="1">${t('queue.btn.releaseRaw')}</button> <button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}" data-mask="1">${t('queue.btn.releaseMasked')}</button>` : html`<button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}"${mask ? html` data-mask="1"` : ''}>${t('queue.btn.release')}</button>`;
   };
   if (q.kind === 'cross') {
     const d = dvOf(x.to), ctx = x.t && x.t.ctx;
@@ -103,7 +106,7 @@ function qDetail(q, x) {
       context: ctx.files.length ? t('notch.queue.files', { n: ctx.files.length }) : t('hud.queue.contextText'), status,
     }) : status;
     return html`<div class="qd"><div class="route">${g(x.from.agent, 'sm')}<b>${AG[x.from.agent].name}</b><span class="arr">→</span>${g(agOf(x.to), 'sm')}<b>${AG[agOf(x.to)].name}</b><span class="badge">${devIc(st, d)}${st.DEV[d].name}</span></div>
-      <div class="quote">${secretBody(st, x.text)}</div>${secretNote(st, x.text)}
+      <div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
       <p class="qnote">${note}</p>
       ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release()}</span></div>`}</div>`;
   }
@@ -111,22 +114,24 @@ function qDetail(q, x) {
     const r = q.rule && ruleById(st, q.rule);
     // 和跨设备那件一样显示全文、标出疑似密钥；有密钥（提醒模式）时给“原样放行 / 打码后放行”
     const from = t('notch.queue.fromIn', { name: AG[x.from.agent].name, title: x.from.title });
-    return html`<div class="qd"><p class="qline">${fill(t('notch.queue.relay'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p><div class="quote">${secretBody(st, x.text)}</div>${secretNote(st, x.text)}
+    return html`<div class="qd"><p class="qline">${fill(t('notch.queue.relay'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p><div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
       ${r ? html`<p class="qnote">${t('hud.queue.ruleMatch', { rule: whenOf(r) })}</p>` : ''}
-      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}<button class="hbtn link" type="button" data-action="qauto" data-tip="${t('notch.queue.autoRelay.tip')}">${t('queue.btn.autoRelay')}</button></span><span>${no} ${release()}</span></div>`}</div>`;
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}<button class="hbtn link" type="button" data-action="qauto" data-qid="${q.id}" data-tip="${t('notch.queue.autoRelay.tip')}">${t('queue.btn.autoRelay')}</button></span><span>${no} ${release()}</span></div>`}</div>`;
   }
   return html`<div class="qd"><p class="qline">${t('notch.queue.split', { title: x.from.title, n: x.parts.length })}</p><div class="qparts">${x.parts.map(([k, v]) => html`<div>${g(agOf(k), 'sm')}<b>${SHORT[agOf(k)]}</b><span class="ell">${v}</span></div>`)}</div>
-    ${q.paused ? held : html`<div class="acts"><span>${jump}</span><span>${no} <button class="hbtn go" type="button" data-action="qyes">${t('queue.btn.releaseAll')}</button></span></div>`}</div>`;
+    ${q.paused ? held : html`<div class="acts"><span>${jump}</span><span>${no} <button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}">${t('queue.btn.releaseAll')}</button></span></div>`}</div>`;
 }
 
 function queueHTML() {
   if (!st.Q.length) return html`<div class="acts hempty"><span>${pauseBtn()}</span><span>${openBtn('stage')} ${assignBtn()}</span></div>`;
-  const qSel = Math.max(0, Math.min(ui.hud.q, st.Q.length - 1)), now = store.clock();
+  // 同一项前面插入或移走一件时，仍然展开正在核对的请求。
+  const kept = shownIndex === ui.hud.q ? st.Q.findIndex(q => q.id === shownID) : -1;
+  const qSel = kept >= 0 ? kept : Math.max(0, Math.min(ui.hud.q, st.Q.length - 1)), now = store.clock();
   store.set('ui.hud.q', qSel, true);
   const it = (q, i) => {
     const x = qInfo(st, q), on = i === qSel, tos = x.parts ? x.parts.map(p => g(agOf(p[0]), 'sm')) : g(agOf(x.to), 'sm');
     const right = q.paused ? html`<em class="qpz">${t('hud.queue.paused')}</em>` : q.kind === 'cross' ? html`<em class="qleft" data-deadline="${q.deadline}">${left(q)}</em>` : html`<em>${queueAge(q.created, now)}</em>`;
-    return html`<div class="qi ${on ? 'on' : ''}"><button type="button" class="qh" data-action="hud-q" data-i="${i}" aria-expanded="${bool(on)}"><i class="qk ${q.kind}">${QK[q.kind]}</i>${g(x.from.agent, 'sm')}<span class="arr">→</span><span class="tos">${tos}</span><span class="ell">${x.title}</span>${right}</button>${on ? qDetail(q, x) : ''}</div>`;
+    return html`<div class="qi ${on ? 'on' : ''}"><button type="button" class="qh" data-action="hud-q" data-qid="${q.id}" aria-expanded="${bool(on)}"><i class="qk ${q.kind}">${QK[q.kind]}</i>${g(x.from.agent, 'sm')}<span class="arr">→</span><span class="tos">${tos}</span><span class="ell">${secretBody(st, x.title)}</span>${right}</button>${on ? qDetail(q, x) : ''}</div>`;
   };
   return html`<h3 data-tip="${t('hud.queue.keys')}"><span>${t('notch.queue.title', { n: st.Q.length })}</span></h3><div class="qlist">${st.Q.map(it)}</div>
     ${foot(openBtn('tasks'))}`;
@@ -134,10 +139,15 @@ function queueHTML() {
 
 function drawBody() {
   const s = ui.hud.state;
+  if (s !== 'confirm' || !st.Q.length) shownID = shownIndex = undefined;
   hudEl().dataset.state = s;
   hudEl().style.setProperty('--open-width', st.SRV?.perch?.expandedWidth === 'compact' ? '360px' : '440px');
   const body = { idle: () => '', overview: overviewHTML, confirm: queueHTML, reply: replyHTML, compose: composeHTML }[s]();
-  patch($('#hud-body'), html`<div>${body ? html`<div class="hud-pad">${body}</div>` : ''}</div>`);
+  const rendered = patch($('#hud-body'), html`<div>${body ? html`<div class="hud-pad">${body}</div>` : ''}</div>`);
+  if (s === 'confirm' && rendered) {
+    shownIndex = ui.hud.q;
+    shownID = st.Q[shownIndex]?.id;
+  }
 }
 
 // 刘海收起时那一排：外形（贴着刘海还是灵动岛）、两侧（左边在干活的 agent，右边等你的数量）、灯效（分段横条或环绕的光）。
@@ -195,8 +205,11 @@ function trail(bar, x, y, color) {
   bar.append(d); setTimeout(() => d.remove(), 700);
 }
 // 飞行动画只响应当前演示中的发送与放行，不轮播历史任务遮挡页面。
-// 放行或拦下等你的第 i 件，顺带提示、放行时在刘海上飞一只（见 shared.js 的 setFly）
-const doQ = (i, ok, opt) => doQueue(store, i, ok, opt);
+// 点击携带原按钮的 ID，快捷键使用上一次实际展开的 ID。
+const decide = (ok, auto = false) => ({ d, e }) => {
+  if (e.detail > 1 || d.qid !== shownID) return;
+  doQueue(store, d.qid, ok, { mask: !!d.mask, raw: !!d.raw, auto });
+};
 // 快速派活发出后怎么说
 const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline'), no_target: tk('tasks.retry.noTarget') });
 
@@ -221,10 +234,15 @@ export function mountHud(s) {
     hud: ({ d }) => store.hud(d.state),
     // 菜单栏的鸽子图标（关掉刘海时才有）：有事等你就展开那一队，没有就展开总览
     mbq: () => store.hud(ui.hud.state === 'idle' ? (st.Q.length ? 'confirm' : 'overview') : 'idle'),
-    'hud-q': ({ d }) => { store.hudSel(+d.i); store.hud('confirm'); },
-    qyes: ({ d }) => doQ(ui.hud.q, true, { mask: !!d.mask }),
-    qno: () => doQ(ui.hud.q, false),
-    qauto: () => { if (isCut(st.Q[ui.hud.q])) return toast(cutNote(st.Q[ui.hud.q])); const r = store.qAuto(ui.hud.q); if (r?.fly) setTimeout(() => flyNotch(...r.fly), 380); toast(t('notch.queue.autoRelay.tip')); },
+    'hud-q': ({ d }) => {
+      const i = st.Q.findIndex(q => q.id === d.qid);
+      if (i < 0) return;
+      shownIndex = undefined;
+      store.hudSel(i); store.hud('confirm');
+    },
+    qyes: decide(true),
+    qno: decide(false),
+    qauto: decide(true, true),
     dismiss: () => store.hud('idle'),
     fwd: () => { store.hud('idle'); toast(t('hud.reply.forwarded')); },
     target: ({ d }) => { store.setTarget(d.k); store.hud('compose'); },
@@ -245,13 +263,14 @@ export function mountHud(s) {
 
   // 刘海展开在“等你”、并且鼠标在面板上或焦点在面板里时：上下选、回车放行、⌫ 拦下。焦点在按钮上时回车交给那个按钮
   onKey(e => {
-    if (ui.hud.state !== 'confirm' || !st.Q.length || !inPanel() || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return false;
+    if (ui.hud.state !== 'confirm' || !st.Q.length || !inPanel() || e.isComposing || e.target.isContentEditable || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return false;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); store.hudStep(e.key === 'ArrowDown' ? 1 : -1); store.hud('confirm'); return true; }
+    if (e.repeat && ['Enter', 'Backspace', 'Delete'].includes(e.key)) { e.preventDefault(); return true; }
     if (e.key === 'Enter') {
       if (e.target.closest?.('button, a, [role="button"]')) return false;
-      e.preventDefault(); doQ(ui.hud.q, true); return true;
+      e.preventDefault(); doQueue(store, shownID, true); return true;
     }
-    if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); doQ(ui.hud.q, false); return true; }
+    if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); doQueue(store, shownID, false); return true; }
     return false;
   });
 }

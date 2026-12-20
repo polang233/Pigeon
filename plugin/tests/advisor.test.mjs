@@ -1,24 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../scripts/lib/advisor.mjs', import.meta.url));
 const fixture = new URL('./fixtures/fake-advisor.mjs', import.meta.url).href;
-const scratch = fileURLToPath(new URL('../../.local/0.9.1/advisor/', import.meta.url));
 const base = { agent: 'claude', message: '如何连接？', lang: 'zh-Hans', facts: ['node-ready'] };
 
 function setup(t) {
-  fs.mkdirSync(scratch, { recursive: true, mode: 0o700 });
-  const root = fs.mkdtempSync(path.join(scratch, 'node-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-advisor-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home'), tmp = path.join(root, 'tmp'), bin = path.join(root, 'bin');
   for (const dir of [home, tmp, bin]) fs.mkdirSync(dir);
-  const env = { HOME: home, TMPDIR: tmp, PIGEON_PORT: '53786', PIGEON_BIN_DIRS: bin, PATH: '/usr/bin:/bin',
-    ANTHROPIC_API_KEY: 'TEST_SENTINEL', MINIMAX_API_KEY: 'TEST_SENTINEL', CODEX_THREAD_ID: 'TEST_SENTINEL' };
+  const env = { HOME: home, TMPDIR: tmp, PIGEON_PORT: String(randomInt(49152, 65536)), PIGEON_BIN_DIRS: bin, PATH: '/usr/bin:/bin',
+    PIGEON_CODEX_BIN: path.join(bin, 'codex'), CODEX_HOME: path.join(home, '.codex'),
+    ANTHROPIC_API_KEY: 'TEST_SENTINEL', MINIMAX_API_KEY: 'TEST_SENTINEL', CODEX_THREAD_ID: 'TEST_SENTINEL',
+    OPENAI_API_KEY: 'TEST_SENTINEL', PIGEON_FROM_AGENT: 'TEST_SENTINEL', PIGEON_TASK_ID: 'TEST_SENTINEL' };
+  fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\necho invoked >> "$HOME/codex-called"\n', { mode: 0o700 });
   for (const agent of ['claude', 'minimax']) {
     fs.writeFileSync(path.join(bin, agent === 'claude' ? 'claude' : 'mmx'),
       '#!' + process.execPath + '\nimport(' + JSON.stringify(fixture) + ');\n', { mode: 0o700 });
@@ -29,7 +32,8 @@ function setup(t) {
   const settingsFile = path.join(home, 'Library/Application Support/Pigeon/settings.json');
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
   const settings = (change = {}) => fs.writeFileSync(settingsFile, JSON.stringify({
-    advisor: { enabled: true }, agents: { claude: { added: { places: ['cli'] } }, minimax: { added: { places: [] } } },
+    advisor: { enabled: true }, agents: { claude: { added: { places: ['cli'] } }, minimax: { added: { places: [] } },
+      codex: { added: { places: ['config'] } } },
     ...change,
   }));
   mode('ok');
@@ -62,7 +66,14 @@ function setup(t) {
     }
     return { result, close: () => child.stdin.end() };
   };
-  return { home, tmp, mode, settings, calls, open, call: (...args) => open(...args).result };
+  const checkTmp = () => {
+    // 直接跑 Node 时由夹具承担 Hub 的临时目录生命周期。只允许登录枚举缓存。
+    for (const name of fs.readdirSync(tmp)) {
+      assert.match(name, /^pigeon-mmx-[a-f0-9]{64}$/);
+      assert.equal(fs.readFileSync(path.join(tmp, name), 'utf8'), 'ok');
+    }
+  };
+  return { home, tmp, bin, mode, settings, calls, open, checkTmp, call: (...args) => open(...args).result };
 }
 
 async function waitFor(check) {
@@ -83,13 +94,52 @@ test('顾问只发送一轮隔离文本，Claude 用客户端默认，MiniMax �
   e.mode('unknown');
   assert.deepEqual(await e.call(), { ...success, intent: 'help' });
   assert.deepEqual(e.calls(), Array.from({ length: 4 }, () => ['auth', 'chat']).flat());
+  e.checkTmp();
+});
+
+test('Codex 未能保证工具和项目隔离时不启动、不改投，仍执行输入与授权校验', async t => {
+  const e = setup(t);
+  const input = { ...base, agent: 'codex', model: 'gpt-6.2-sol' };
+  for (const change of [{ advisor: {} }, { agents: {} }, { paused: { lofts: { local: true } } },
+    { devices: { off: { local: ['codex'] } } }, { devices: { hidden: ['local'] } }]) {
+    e.settings(change);
+    assert.deepEqual(await e.call(input), { ok: false, code: 'disabled' });
+  }
+  e.settings();
+  for (const change of [{ model: '--help' }, { model: 'gpt/x' }, { model: 'a'.repeat(102) },
+    { history: [] }, { from: 'claude' }, { loggedIn: true }, { facts: ['tools-disabled'] }]) {
+    assert.deepEqual(await e.call({ ...input, ...change }), { ok: false, code: 'invalid' });
+  }
+  assert.deepEqual(await e.call({ ...input, model: 'sk-' + 'x'.repeat(25) }), { ok: false, code: 'secret' });
+  for (const model of [undefined, input.model]) {
+    assert.deepEqual(await e.call({ ...input, model }), { ok: false, code: 'unavailable' });
+  }
+  assert.equal(fs.existsSync(path.join(e.home, 'codex-called')), false);
+  assert.deepEqual(e.calls(), []);
   assert.deepEqual(fs.readdirSync(e.tmp), []);
+});
+
+test('MiniMax 每次按接入页证据复查，额度或余额可用，拒绝残留凭据和矛盾证据', async t => {
+  const e = setup(t);
+  const input = { ...base, agent: 'minimax' };
+  for (const mode of ['quota', 'balance']) {
+    e.mode(mode);
+    assert.deepEqual(await e.call(input), { ok: true, agent: 'minimax', text: '可以先打开接入设置。', intent: 'connect' });
+  }
+  e.checkTmp();
+  for (const mode of ['masked', 'denied', 'conflict', 'overflow']) {
+    e.mode(mode);
+    assert.deepEqual(await e.call(input), { ok: false, code: 'unavailable' });
+  }
+  assert.deepEqual(e.calls(), ['auth', 'chat', 'auth', 'chat', 'auth', 'auth', 'auth', 'auth']);
+  e.mode('calls');
+  assert.deepEqual(await e.call(input), { ok: false, code: 'failed' });
 });
 
 test('请求限制和明显密钥在启动 CLI 前拦截', { timeout: 10_000 }, async t => {
   const e = setup(t);
   for (const input of [
-    { ...base, extra: true }, { ...base, agent: 'codex' }, { ...base, lang: 'zh' },
+    { ...base, extra: true }, { ...base, agent: 'codex@remote' }, { ...base, lang: 'zh' },
     { ...base, model: 'default' }, { ...base, agent: 'minimax', model: '--help' },
     { ...base, agent: 'minimax', model: 'MiniMax-M4\n' }, { ...base, facts: null },
     { ...base, facts: Array(8).fill('verified') }, { ...base, facts: ['Node-Ready'] },
@@ -102,6 +152,26 @@ test('请求限制和明显密钥在启动 CLI 前拦截', { timeout: 10_000 }, 
     assert.deepEqual(await e.call({ ...base, message }), { ok: false, code: 'secret' });
   }
   assert.deepEqual(e.calls(), []);
+});
+
+test('MiniMax 探测期间停用、取消或更换程序都不发正文', async t => {
+  for (const action of ['disable', 'cancel', 'replace']) {
+    const e = setup(t);
+    e.mode('auth-wait');
+    const pending = e.open({ ...base, agent: 'minimax' });
+    await waitFor(() => e.calls().length === 1);
+    if (action === 'disable') e.settings({ advisor: { enabled: false } });
+    if (action === 'cancel') pending.close();
+    if (action === 'replace') {
+      const file = path.join(e.bin, 'mmx');
+      fs.copyFileSync(file, file + '.new');
+      fs.renameSync(file + '.new', file);
+    }
+    if (action !== 'cancel') fs.writeFileSync(path.join(e.home, 'release'), '');
+    const code = { disable: 'disabled', cancel: 'failed', replace: 'unavailable' }[action];
+    assert.deepEqual(await pending.result, { ok: false, code });
+    assert.deepEqual(e.calls(), ['auth']);
+  }
 });
 
 test('明确启用并登录才可用，探测期间暂停也会阻止发送', { timeout: 10_000 }, async t => {
@@ -162,7 +232,7 @@ test('超时和父管道 EOF 清理 CLI 与子进程，结束后无临时目录'
   assert.equal((await e.call()).ok, true);
   await assertGone();
   assert.deepEqual(e.calls(), ['auth', 'chat', 'auth', 'chat', 'auth', 'chat']);
-  assert.deepEqual(fs.readdirSync(e.tmp), []);
+  e.checkTmp();
 });
 
 test('顾问入口经目录链接启动仍处理协议帧', async t => {
