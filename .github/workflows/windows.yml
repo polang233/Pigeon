@@ -1,0 +1,43 @@
+# Windows 安装包：在 GitHub 的 Windows 机器上编译、隔离验收，安装包作为构建产物保留 30 天。
+# 发版时从这次运行下载 PigeonSetup.exe 和 SHA256，再传到 GitHub Release。
+name: Windows 安装包
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['windows/**', 'web/**', 'plugin/**', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 编译安装包
+        id: build
+        shell: pwsh
+        run: |
+          $setup = (& .\windows\build.ps1 | Select-Object -Last 1)
+          if (!(Test-Path -LiteralPath $setup)) { throw "没有生成安装包：$setup" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item -LiteralPath $setup out\PigeonSetup.exe
+          $hash = (Get-FileHash out\PigeonSetup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  PigeonSetup.exe" | Out-File -Encoding ascii out\SHA256SUMS
+          Get-Content out\SHA256SUMS
+      - name: 隔离验收（安装、托盘、升级维护、窗口、卸载）
+        shell: pwsh
+        run: .\windows\verify.ps1 -SetupPath out\PigeonSetup.exe
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.build.outcome == 'success'
+        with:
+          name: PigeonSetup-${{ github.sha }}
+          path: out/
+          retention-days: 30
