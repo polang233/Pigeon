@@ -79,7 +79,8 @@ class Pigeon : Form {
             if (line != "queue 0") tray.ShowBalloonTip(3000, "Pigeon", "有任务等你确认", ToolTipIcon.Info);
         } else if (login && line.StartsWith("login ")) {
             login = false;
-            if (web.Source != null && web.Source.AbsoluteUri == home) // 系统编译器只支持 C# 5，不能用 ?. web.CoreWebView2.PostWebMessageAsString(line.Substring(6));
+            // 系统编译器只支持 C# 5，不能用 ?.
+            if (web.Source != null && web.Source.AbsoluteUri == home) web.CoreWebView2.PostWebMessageAsString(line.Substring(6));
         }
     }
     async Task Start() {
