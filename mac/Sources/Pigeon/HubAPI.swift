@@ -417,7 +417,7 @@ extension Hub {
             return respondStatus(conn, 403, invalid, keepAlive: false)
         }
         guard req.target == req.path, req.body.count <= 64,
-              req.header("content-type")?.split(separator: ";").first?.lowercased() == "application/json",
+              req.header("content-type")?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() == "application/json",
               (try? JSONSerialization.jsonObject(with: req.body) as? [String: Any])?.isEmpty == true else {
             return respondStatus(conn, 400, invalid, keepAlive: keepAlive)
         }

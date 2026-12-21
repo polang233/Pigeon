@@ -107,10 +107,13 @@ enum Magpie {
     }
 
     struct Failure: Error { var message: String }
+    private static let maxBytes = 1024 * 1024
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            // 只回 nil 还会等原请求的 3xx 响应体，直接取消
+            task.cancel()
             completionHandler(nil)
         }
     }
@@ -131,8 +134,16 @@ enum Magpie {
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.timeoutInterval = 3
-        let (data, resp) = try await session.data(for: req)
+        let data: Data, resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch let error as URLError where error.code == .cancelled {
+            // 跳转时上面主动取消了请求，照旧报成 magpie 的错误
+            throw Failure(message: "magpie 回了错误")
+        }
         guard resp.url == url, (resp as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(message: "magpie 回了错误") }
+        // 和 Windows 版一样最多收 1 MiB，回得异常大就当出错，不往页面转
+        guard data.count <= maxBytes else { throw Failure(message: "magpie 回得太大") }
         return data
     }
 }

@@ -5,14 +5,14 @@
 <h1 align="center">Pigeon</h1>
 
 <p align="center">
-  Bring your coding agents together on macOS and the Windows developer preview.<br>
+  Bring your coding agents together on macOS and Windows (preview).<br>
   Give Claude Code, Codex and Antigravity a shared task timeline.
 </p>
 
 <p align="center">
   <a href="https://github.com/polang233/pigeon/releases/latest"><b>Download for macOS</b></a>
   ·
-  <a href="docs/WINDOWS.md">Windows preview (Chinese)</a>
+  <a href="docs/WINDOWS.md">Windows guide (Chinese)</a>
   ·
   <a href="#install">Install</a>
   ·
@@ -83,8 +83,6 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 Messages to another computer travel over Codex's own remote connection, so the other machine only needs to be connected in Codex. It doesn't need Pigeon, and you don't set up SSH. The cost: you create a relay session in Codex on this Mac, and forwarding messages uses model quota. Setup is covered in the [guide](docs/GUIDE.md#跨电脑设置中继站) (Chinese).
 
 ## Ask Pigeon
-
-> **1.0 development preview** — The assistant, sender checks and optional OpenCode follow-ups described here are development features. The stable download may differ.
 
 You can browse channels while Pigeon scans for agents. If the scan fails, retry from Connections before reinstalling anything.
 

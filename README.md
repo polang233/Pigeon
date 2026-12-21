@@ -5,14 +5,14 @@
 <h1 align="center">Pigeon（信鸽）</h1>
 
 <p align="center">
-  多 Agent 协作工具 · macOS 版与 Windows 开发预览<br>
+  多 Agent 协作工具 · macOS 与 Windows（预览）<br>
   让指挥整理必要信息，把任务交给擅长它的工具，再把结果带回来。
 </p>
 
 <p align="center">
   <a href="https://github.com/polang233/pigeon/releases/latest"><b>下载 macOS 版</b></a>
   ·
-  <a href="docs/WINDOWS.md">Windows 开发预览</a>
+  <a href="docs/WINDOWS.md">Windows 版（预览）</a>
   ·
   <a href="#安装和第一次派活">安装</a>
   ·
@@ -83,8 +83,6 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 往别的电脑发，走的是 Codex 自己的远程连接：那台电脑在 Codex 里连好就行，不用装 Pigeon，也不用配 SSH。代价是要在本机 Codex 里建一条“中继站”对话，每次转发跑一轮模型；设置方法见[使用说明](docs/GUIDE.md#跨电脑设置中继站)。
 
 ## 直接问 Pigeon
-
-> **1.0 开发预览**　以下配置助手、普通发件验证和 OpenCode 续聊是开发分支功能。下载页的稳定版可能尚未包含。
 
 首次启动时，读取接入列表可能需要一些时间。这期间可以先浏览频道。读取失败时点「重新检测」，无需重新安装客户端。
 

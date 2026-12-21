@@ -5,7 +5,7 @@
     {
       "name": "pigeon",
       "source": "./plugin",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "让 Claude Code 组织任务，把必要的背景和验收要求交给擅长的 Agent。经 Pigeon 委派编码、配图或复核，追踪进度并取回结果。"
     }
   ]
