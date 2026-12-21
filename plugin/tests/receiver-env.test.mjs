@@ -168,7 +168,10 @@ test('真实 MCP → CLI → 看护 → DSH / MiniMax / ACP / Antigravity / Code
     const row = records().at(-1);
     assert.equal(row.name, queue ? 'codex' : agent);
     assert.deepEqual(row.keys.filter(k => privateKeys.includes(k)), []);
-    for (const k of ['PIGEON_HOME', 'PIGEON_PORT', 'PIGEON_SETTINGS_FILE', 'NO_PROXY']) assert.equal(row[k], env[k]);
+    for (const k of ['PIGEON_PORT', 'NO_PROXY']) assert.equal(row[k], env[k]);
+    // 相对地址按 MCP 进程的真实 cwd 固定，临时目录经符号链接（如 macOS 的 /var）时得到的是真实路径。
+    const real = f => path.join(fs.realpathSync(path.dirname(f)), path.basename(f));
+    for (const k of ['PIGEON_HOME', 'PIGEON_SETTINGS_FILE']) assert.ok(path.isAbsolute(row[k]) && real(row[k]) === real(env[k]), k);
     assert.equal(row.CODEX_HOME, row.name === 'codex' ? env.CODEX_HOME : undefined);
     assert.equal(row.DSH_HOME, agent === 'deepseek' ? env.DSH_HOME : undefined);
     const worker = !queue && agent !== 'minimax';

@@ -39,17 +39,23 @@ export function aliasOf(note) {
   return id;
 }
 
+// 目录按真实路径比较：同一目录经符号链接（如 macOS 的 /var）写法不同也算同一个；不存在或不同目录一律不认。
+function sameDir(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !path.isAbsolute(a) || !path.isAbsolute(b)) return false;
+  try { return fs.realpathSync.native(a) === fs.realpathSync.native(b); } catch { return false; }
+}
+
 export function boundSession(raw, profile, root, from, cwd) {
   if (!isBand(root)) return null;
   const first = getNote(root);
-  if (aliasOf(first) !== root || first.kind !== 'new' || first.to.cwd !== cwd || first.track.cwd !== cwd) return null;
+  if (aliasOf(first) !== root || first.kind !== 'new' || !sameDir(first.to.cwd,cwd) || !sameDir(first.track.cwd,cwd)) return null;
   const binding = first.track.acpBinding;
   if (!binding?.scope || !goodId(binding.id) || binding.scope !== scopeOf(raw,profile,cwd)) return null;
   // 经本机界面明确点选，或同一发件方同一条对话。未报告来源会话的 MCP 不能猜历史。
   if (from?.loft !== LOCAL) return null;
   if (from.agent !== 'you' && !(from.agent && from.agent !== 'unknown' && from.session &&
       from.agent === first.from?.agent && from.session === first.from.session &&
-      first.from.loft === LOCAL && first.from.cwd === from.cwd)) return null;
+      first.from.loft === LOCAL && sameDir(first.from.cwd,from.cwd))) return null;
   return binding;
 }
 

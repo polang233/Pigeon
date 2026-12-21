@@ -100,3 +100,60 @@ import(${JSON.stringify(fixture.href)});
     'initialize', 'session/load', 'session/prompt',
   ]);
 });
+
+test('项目目录经符号链接时 OpenCode 仍能续聊，真正换了目录仍被拒绝', { timeout: 20000 }, async t => {
+  const e = makeEnv({ settings: {
+    connect: { v: 1 },
+    leads: [{ agent: 'codex', loft: 'local' }],
+    agents: { codex: { added: { places: ['config'], at: 1 } }, opencode: { added: { places: ['acp'], at: 1 }, resume: true } },
+  } });
+  t.after(e.cleanup);
+  const app = await fakeApp({ ask: 'release' });
+  t.after(app.close);
+  const bin = path.join(e.root, 'bin');
+  const trace = path.join(e.root, 'acp.jsonl');
+  const fixture = new URL('./fixtures/fake-acp-load.mjs', import.meta.url);
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'opencode'), `#!/usr/bin/env node
+process.env.ACP_TRACE = ${JSON.stringify(trace)};
+import(${JSON.stringify(fixture.href)});
+`, { mode: 0o700 });
+  // 用户经链接打开项目：pigeon_new 带的是链接路径，之后 MCP 进程自己的 cwd 是真实路径。
+  const real = path.join(e.root, 'proj'), other = path.join(e.root, 'other'), link = path.join(e.root, 'proj-link');
+  fs.mkdirSync(real);
+  fs.mkdirSync(other);
+  fs.symlinkSync(real, link, 'dir');
+  const env = { ...e.env, PIGEON_PORT: String(app.port), PIGEON_BIN_DIRS: bin, PIGEON_APPS_DIRS: bin,
+    PIGEON_DSH_BIN: '', CODEX_THREAD_ID: '发件会话' };
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.PIGEON_FROM_CWD;
+  const methods = () => fs.readFileSync(trace, 'utf8').trim().split('\n').map(line => JSON.parse(line).method);
+  async function done(receipt) {
+    assert.equal(receipt.ok, true, JSON.stringify(receipt));
+    const row = await until(() => e.journal().notes.find(n => n.band === receipt.band && ['home', 'lost', 'refused'].includes(n.state)));
+    assert.equal(row.state, 'home', row.error || JSON.stringify(row));
+    return row;
+  }
+
+  const atLink = await mcp(t, env, link);
+  const first = await done(await atLink('pigeon_new', { agent: 'opencode', title: '首轮', message: '首轮', cwd: link }));
+  assert.equal(first.to.acpResume, true);
+  assert.equal(first.from.cwd, link);
+  const next = await done(await atLink('pigeon_send', { to: first.band, message: '续聊' }));
+  assert.equal(next.from.cwd, fs.realpathSync(link));
+  assert.deepEqual(methods(), ['initialize', 'session/new', 'session/prompt', 'initialize', 'session/load', 'session/prompt']);
+
+  // 同一会话换到别的目录发，或链接改指向别的目录，都不能续上原会话。
+  const before = e.journal().notes.map(n => n.band);
+  const atOther = await mcp(t, env, other);
+  const moved = await atOther('pigeon_send', { to: first.band, message: '换目录' });
+  assert.equal(moved.ok, false, JSON.stringify(moved));
+  assert.match(moved.error, /无法继续/);
+  fs.unlinkSync(link);
+  fs.symlinkSync(other, link, 'dir');
+  const relinked = await atLink('pigeon_send', { to: first.band, message: '链接改了' });
+  assert.equal(relinked.ok, false, JSON.stringify(relinked));
+  assert.match(relinked.error, /无法继续/);
+  assert.deepEqual(e.journal().notes.map(n => n.band), before);
+  assert.equal(methods().length, 6);
+});
