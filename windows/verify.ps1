@@ -20,6 +20,75 @@ function Invoke-Setup([string]$Arguments, [int]$Expected = 0) {
   $r = Start-Process -FilePath $setup -ArgumentList $Arguments -Wait -PassThru
   if ($r.ExitCode -ne $Expected) { throw "Setup $Arguments expected $Expected got $($r.ExitCode)" }
 }
+# 只运行按 SHA256 核对过的旧安装包。值为空表示原始旧预览版（文件名清单），否则是已发布正式版的版本号（SHA256 清单）。
+$knownPrevious = @{
+  '164fabf6fbde00767c97dd9bf0fddf601ec1e12e48ab2c53e06a6edf3d97c8f0' = ''
+  '87def00e2ff9f29d7530baa5e63327858706db152319c59a222888f88bd96740' = '1.0.0'
+}
+function Read-Json([string]$Path) { [IO.File]::ReadAllText($Path) | ConvertFrom-Json }
+# 读出安装包内嵌的 app.zip：每个文件的 SHA256 和插件版本号。只读资源，不执行安装包。
+function Read-Package([string]$Path) {
+  Add-Type -AssemblyName System.IO.Compression
+  $stream = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Path)).GetManifestResourceStream('app.zip')
+  if (!$stream) { throw 'Package resource' }
+  $zip = New-Object IO.Compression.ZipArchive($stream)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $list = @{}
+  try {
+    foreach ($item in $zip.Entries) {
+      if ($item.Name.Length -eq 0) { continue }
+      $data = $item.Open()
+      try { $list[$item.FullName.Replace('\','/')] = [BitConverter]::ToString($sha.ComputeHash($data)).Replace('-','') }
+      finally { $data.Dispose() }
+    }
+    $data = $zip.GetEntry('plugin/.claude-plugin/plugin.json').Open()
+    try { $version = ((New-Object IO.StreamReader($data)).ReadToEnd() | ConvertFrom-Json).version }
+    finally { $data.Dispose() }
+  } finally {
+    $zip.Dispose()
+    $sha.Dispose()
+  }
+  @{ Files = $list; Version = $version }
+}
+# 安装目录必须正好是新包的内容，加上安装器生成的 node.path 和 .pigeon-install。清单记录的摘要要和实际文件一致。
+function Assert-Package([hashtable]$Package) {
+  $actual = @{}
+  foreach ($entry in (Get-ChildItem -LiteralPath $app -Recurse -Force -File)) {
+    $actual[$entry.FullName.Substring($app.Length + 1).Replace('\','/')] = (Get-FileHash -LiteralPath $entry.FullName).Hash
+  }
+  $manifest = Read-Json "$app\.pigeon-install"
+  if ($manifest.format -ne 2 -or !(Test-Path -LiteralPath ([IO.File]::ReadAllText("$app\node.path")) -PathType Leaf)) { throw 'Manifest format' }
+  $recorded = @{}
+  foreach ($pair in $manifest.files) { $recorded[$pair[0]] = $pair[1] }
+  $actual.Remove('.pigeon-install')
+  if ($recorded.Count -ne $actual.Count) { throw 'Manifest file count' }
+  foreach ($name in $actual.Keys) { if ($recorded[$name] -ne $actual[$name]) { throw "Manifest $name" } }
+  $actual.Remove('node.path')
+  if ($actual.Count -ne $Package.Files.Count) { throw 'Installed file count' }
+  foreach ($name in $Package.Files.Keys) { if ($actual[$name] -ne $Package.Files[$name]) { throw "Installed $name" } }
+  $manifest
+}
+function Start-Host {
+  $p = Start-Process "$app\Pigeon.exe" -PassThru
+  for ($n = 0; $n -lt 80; $n++) {
+    Start-Sleep -Milliseconds 500
+    $p.Refresh()
+    if ($p.HasExited) { throw "Host exited" }
+    if ($p.MainWindowTitle.EndsWith("Windows")) { return $p }
+  }
+  $p.Kill()
+  throw "WebView2 did not enter live mode"
+}
+function Stop-Host {
+  Stop-Process -Id $script:hostProcess.Id -Force
+  $script:hostProcess.WaitForExit()
+  $script:hostProcess = $null
+  for ($n = 0; $n -lt 25; $n++) {
+    try { Invoke-RestMethod -Uri "http://127.0.0.1:$env:PIGEON_PORT/api/settings" -TimeoutSec 1 | Out-Null } catch { return }
+    Start-Sleep -Milliseconds 200
+  }
+  throw "Orphan service"
+}
 try {
   foreach ($k in $original.Keys) {
     if ($k -match '^(PIGEON_|GROK_|OPENAI_|ANTHROPIC_|CLAUDE_|CODEX_|MAGPIE_|NODE_OPTIONS|NODE_PATH)') {
@@ -45,23 +114,80 @@ try {
   $history = "$env:XDG_CONFIG_HOME\pigeon\keep.txt"
   [IO.Directory]::CreateDirectory((Split-Path $history)) | Out-Null
   [IO.File]::WriteAllText($history, 'keep')
+  $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Pigeon.lnk"
+  $settingsFile = "$env:APPDATA\Pigeon\settings.json"
+  $journal = "$env:XDG_CONFIG_HOME\pigeon\journal.json"
+  $config = "$env:CODEX_HOME\config.toml"
+  $api = "http://127.0.0.1:$env:PIGEON_PORT/api"
+  if ($SetupPath) { $next = (Resolve-Path -LiteralPath $SetupPath).Path }
+  else { $next = & "$PSScriptRoot\build.ps1" -SdkPackage $SdkPackage | Select-Object -Last 1 }
+  Write-Host "BUILD SHA256 $((Get-FileHash $next).Hash)"
+  $package = Read-Package $next
+  $oldVersion = ''
   if ($PreviousSetupPath) {
     $setup = (Resolve-Path -LiteralPath $PreviousSetupPath).Path
-    if ((Get-FileHash $setup).Hash -ne '164fabf6fbde00767c97dd9bf0fddf601ec1e12e48ab2c53e06a6edf3d97c8f0') { throw 'Previous setup SHA256' }
+    $previousHash = (Get-FileHash $setup).Hash
+    if (!$knownPrevious.ContainsKey($previousHash)) { throw 'Previous setup SHA256' }
+    $oldVersion = $knownPrevious[$previousHash]
     Invoke-Setup '--silent'
     $oldHost = (Get-FileHash "$app\Pigeon.exe").Hash
+    $oldManifest = [IO.File]::ReadAllText("$app\.pigeon-install")
     Write-Host 'PREVIOUS PACKAGE INSTALL PASS'
   }
-  if ($SetupPath) { $setup = (Resolve-Path -LiteralPath $SetupPath).Path }
-  else { $setup = & "$PSScriptRoot\build.ps1" -SdkPackage $SdkPackage | Select-Object -Last 1 }
-  Write-Host "BUILD SHA256 $((Get-FileHash $setup).Hash)"
+  $setup = $next
+  if ($oldVersion) {
+    # 正式版写的是 SHA256 清单，升级走普通的逐文件核对，不经过旧预览版的整包摘要。
+    if ((Read-Json "$app\plugin\.claude-plugin\plugin.json").version -ne $oldVersion -or (ConvertFrom-Json $oldManifest).format -ne 2) { throw 'Previous version' }
+    if (!(Test-Path -LiteralPath $shortcut)) { throw 'Previous shortcut' }
+    $oldLink = (Get-FileHash -LiteralPath $shortcut).Hash
+    & $node "$app\plugin\scripts\pigeon.mjs" agents add codex --places config --json | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Previous MCP setup' }
+    $oldConfig = (Get-FileHash $config).Hash
+    if ($NoWindow) {
+      [IO.Directory]::CreateDirectory((Split-Path $settingsFile)) | Out-Null
+      [IO.File]::WriteAllText($settingsFile, '{"upgradeKeep":"' + $oldVersion + '"}')
+    } else {
+      # 旧版宿主运行时写入设置。新安装包必须拒绝升级，且不打扰正在运行的旧版。
+      $hostProcess = Start-Host
+      Invoke-RestMethod -Uri "$api/settings" -Method Patch -ContentType 'application/json' -Body ('{"upgradeKeep":"' + $oldVersion + '"}') | Out-Null
+      if ((Invoke-RestMethod "$api/version").app -ne $oldVersion) { throw 'Previous running version' }
+      Invoke-Setup '--silent' 10
+      $hostProcess.Refresh()
+      if ($hostProcess.HasExited -or (Get-FileHash "$app\Pigeon.exe").Hash -ne $oldHost -or (Invoke-RestMethod "$api/version").app -ne $oldVersion) { throw 'Running previous version disturbed' }
+      Write-Host 'PREVIOUS VERSION RUNNING BLOCK PASS'
+      Stop-Host
+    }
+    [IO.File]::WriteAllText($journal, '{"notes":[{"id":"b-upgrade","state":"home"}]}')
+    $oldSettings = (Get-FileHash $settingsFile).Hash
+    $oldJournal = (Get-FileHash $journal).Hash
+  }
   Invoke-Setup '--silent'
   $installed = $true
   if (!(Test-Path "$app\Pigeon.exe") -or (Test-Path "$app\web\art\local") -or (Test-Path "$app\web\test")) { throw "Package content" }
+  $manifest = Assert-Package $package
+  if ((Test-Path "$app.pending") -or (Test-Path "$app.maintenance") -or (Test-Path "$app.work-*")) { throw 'Maintenance leftovers' }
   Write-Host 'INSTALL PASS'
   if ($PreviousSetupPath) {
-    if ((Get-FileHash "$app\Pigeon.exe").Hash -eq $oldHost) { throw 'Old host retained' }
-    Write-Host 'LEGACY UPGRADE PASS'
+    if ((Get-FileHash "$app\Pigeon.exe").Hash -eq $oldHost -or [IO.File]::ReadAllText("$app\.pigeon-install") -eq $oldManifest) { throw 'Old host retained' }
+    Write-Host 'PREVIOUS PACKAGE UPGRADE PASS'
+  }
+  if ($oldVersion) {
+    $newVersion = (Read-Json "$app\plugin\.claude-plugin\plugin.json").version
+    if ($newVersion -ne $package.Version) { throw 'Installed version' }
+    Write-Host "VERSION $oldVersion -> $newVersion"
+    if ($newVersion -eq $oldVersion) { Write-Warning 'New package has the same version as the previous release' }
+    if ((Get-FileHash $settingsFile).Hash -ne $oldSettings -or (Get-FileHash $journal).Hash -ne $oldJournal -or
+        [IO.File]::ReadAllText($history) -ne 'keep' -or (Get-FileHash $config).Hash -ne $oldConfig) { throw 'User data changed by upgrade' }
+    if ((Get-FileHash -LiteralPath $shortcut).Hash -ne $oldLink -or $manifest.shortcut -ne $oldLink) { throw 'Shortcut ownership' }
+    Write-Host 'UPGRADE KEEPS SETTINGS + HISTORY + MCP + SHORTCUT PASS'
+    if (!$NoWindow) {
+      $hostProcess = Start-Host
+      if ((Invoke-RestMethod "$api/version").app -ne $newVersion -or (Invoke-RestMethod "$api/settings").upgradeKeep -ne $oldVersion) { throw 'Upgraded host' }
+      Stop-Host
+      Write-Host 'UPGRADED HOST LIVE PASS'
+    }
+    & $node "$app\plugin\scripts\pigeon.mjs" agents remove codex --places config --json | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Upgraded MCP restore' }
   }
   $preview = "$app\web\index.html"
   $good = [IO.File]::ReadAllBytes($preview)
@@ -82,7 +208,6 @@ try {
   if ([IO.File]::ReadAllText("$app\personal.txt") -ne 'keep') { throw 'Unknown file lost' }
   Move-Item "$app\personal.txt" "$lab\personal.txt"
   Write-Host 'REPAIR + MODIFIED + EXTRA FILE PASS'
-  $journal = "$env:XDG_CONFIG_HOME\pigeon\journal.json"
   [IO.File]::WriteAllText($journal, '{"notes":[{"state":"flying"}]}')
   Invoke-Setup '--silent' 10
   Invoke-Setup '--silent --remove' 10
@@ -91,7 +216,6 @@ try {
   $cli = "$app\plugin\scripts\pigeon.mjs"
   & $node $cli agents add codex --places config --json | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'MCP setup' }
-  $config = "$env:CODEX_HOME\config.toml"
   $before = (Get-FileHash $config).Hash
   Invoke-Setup '--silent --remove' 12
   Invoke-Setup '--silent'
@@ -121,36 +245,21 @@ try {
   & $node --test "$PSScriptRoot\maintenance.test.mjs" "$PSScriptRoot\test.mjs"
   if ($LASTEXITCODE -ne 0) { throw "Integration tests failed" }
   if (!$NoWindow) {
-    $url = "http://127.0.0.1:$env:PIGEON_PORT/api/settings"
     foreach ($i in 1,2) {
-      $hostProcess = Start-Process "$app\Pigeon.exe" -PassThru
-      for ($n = 0; $n -lt 80; $n++) {
-        Start-Sleep -Milliseconds 500
-        $hostProcess.Refresh()
-        if ($hostProcess.HasExited) { throw "Host exited" }
-        if ($hostProcess.MainWindowTitle.EndsWith("Windows")) { break }
-      }
-      if ($n -eq 80) { throw "WebView2 did not enter live mode" }
+      $hostProcess = Start-Host
       if ($i -eq 1) {
-        Invoke-RestMethod -Uri $url -Method Patch -ContentType 'application/json' -Body '{"testRestart":true}' | Out-Null
+        Invoke-RestMethod -Uri "$api/settings" -Method Patch -ContentType 'application/json' -Body '{"testRestart":true}' | Out-Null
         Add-Type 'using System; using System.Runtime.InteropServices; public class PigeonWindow { [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l); }'
         if (![PigeonWindow]::PostMessage($hostProcess.MainWindowHandle, 0x112, [IntPtr]0xf060, [IntPtr]::Zero)) { throw "SC_CLOSE" }
         Start-Sleep -Milliseconds 800
-        if ($hostProcess.HasExited -or !(Invoke-RestMethod $url).testRestart) { throw "Tray" }
+        if ($hostProcess.HasExited -or !(Invoke-RestMethod "$api/settings").testRestart) { throw "Tray" }
         Invoke-Setup '--silent' 10
         Invoke-Setup '--silent --remove' 10
-        if (!(Invoke-RestMethod $url).testRestart) { throw 'Running app disturbed' }
+        if (!(Invoke-RestMethod "$api/settings").testRestart) { throw 'Running app disturbed' }
         Write-Host 'WEBVIEW LIVE + TRAY PASS'
         Write-Host 'RUNNING APP BLOCK PASS'
-      } elseif (!(Invoke-RestMethod $url).testRestart) { throw "Restore" }
-      Stop-Process -Id $hostProcess.Id -Force
-      $hostProcess.WaitForExit()
-      $hostProcess = $null
-      for ($n = 0; $n -lt 25; $n++) {
-        try { Invoke-RestMethod -Uri $url -TimeoutSec 1 | Out-Null } catch { break }
-        Start-Sleep -Milliseconds 200
-      }
-      if ($n -eq 25) { throw "Orphan service" }
+      } elseif (!(Invoke-RestMethod "$api/settings").testRestart) { throw "Restore" }
+      Stop-Host
     }
     Write-Host 'RESTART PASS'
   }
@@ -159,7 +268,7 @@ try {
   try {
     if ($installed) {
       Invoke-Setup '--silent --remove'
-      if (Test-Path "$app\Pigeon.exe") { throw 'Uninstall failed' }
+      if ((Test-Path "$app\Pigeon.exe") -or (Test-Path -LiteralPath $shortcut)) { throw 'Uninstall failed' }
       Write-Host 'UNINSTALL PASS'
       if ($foreign -and ((Get-FileHash $config).Hash -ne $foreign -or [IO.File]::ReadAllText($history) -ne 'keep')) { throw 'User data lost' }
       if ($foreign) {

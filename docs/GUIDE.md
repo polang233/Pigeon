@@ -99,7 +99,7 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 
 ## 安装和第一次派活
 
-以下步骤适用于 macOS。Windows x64 开发预览的依赖、安装、选择目录和卸载方式见 [Windows 说明](WINDOWS.md)。
+以下步骤适用于 macOS。Windows x64 预览版的依赖、安装、选择目录和卸载方式见 [Windows 说明](WINDOWS.md)。
 
 首次启动时，接入页会区分正在检测、未发现客户端和读取失败。扫描较慢时可以先浏览其他频道。刷新失败时显示上次成功读取的列表，点「重新检测」再核对。
 
@@ -176,7 +176,7 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 
 ## Pigeon 配置助手
 
-1.0 开发预览在「频道」顶部固定了 Pigeon。它不占用项目频道。默认先在本机判断意图、读取接入状态，给出可以预览和取消的操作。
+从 1.0 起，「频道」顶部固定了 Pigeon。它不占用项目频道。默认先在本机判断意图、读取接入状态，给出可以预览和取消的操作。
 
 **让 Claude 规划，把生图交给 Codex**
 

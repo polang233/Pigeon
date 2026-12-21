@@ -66,7 +66,7 @@ extension Hub {
             return reply(403, ["ok":false, "code":"origin"])
         }
         guard req.body.count <= 256, req.target == ImageTrial.path,
-              req.header("content-type")?.split(separator: ";").first?.lowercased() == "application/json",
+              req.header("content-type")?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() == "application/json",
               let args = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: String] else {
             return reply(400, ["ok":false, "code":"invalid"])
         }

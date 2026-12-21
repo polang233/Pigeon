@@ -112,7 +112,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>PigeonVersion</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>12</string>
+    <string>13</string>
 $ICON_KEY
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>

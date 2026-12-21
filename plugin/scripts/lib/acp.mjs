@@ -3,6 +3,7 @@
 import { spawnJob } from './windows.mjs';
 import { isAbsolute, resolve } from 'node:path';
 import { t } from './i18n.mjs';
+import { sameDir } from './acp-resume.mjs';
 import { killGroup } from './proc.mjs';
 import { detectSecrets, maskSecrets } from './secrets.mjs';
 import { GROK_ACP_MODEL, grokAcpEnv, grokAcpError } from './acp-agents.mjs';
@@ -60,7 +61,8 @@ function checkLoaded(session, sessionId, cwd) {
   for (const field of ['cwd', 'directory']) {
     if (!(field in session)) continue;
     const dir = session[field];
-    if (typeof dir !== 'string' || !isAbsolute(dir) || resolve(dir) !== cwd) throw new AcpError('protocol');
+    // 对端可能回传真实路径或链接路径，按真实路径比较；仍要求是绝对路径
+    if (typeof dir !== 'string' || !isAbsolute(dir) || !sameDir(resolve(dir), cwd)) throw new AcpError('protocol');
   }
   if (('success' in session && session.success !== true) || ('loaded' in session && session.loaded !== true)
       || 'error' in session) throw new AcpError('failed');
