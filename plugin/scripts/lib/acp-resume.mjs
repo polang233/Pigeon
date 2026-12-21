@@ -40,7 +40,7 @@ export function aliasOf(note) {
 }
 
 // 目录按真实路径比较：同一目录经符号链接（如 macOS 的 /var）写法不同也算同一个；不存在或不同目录一律不认。
-function sameDir(a, b) {
+export function sameDir(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !path.isAbsolute(a) || !path.isAbsolute(b)) return false;
   try { return fs.realpathSync.native(a) === fs.realpathSync.native(b); } catch { return false; }
 }
