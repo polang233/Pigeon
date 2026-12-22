@@ -215,6 +215,39 @@ import Testing
         #expect(json(viaAPI)["rule"] as? String == "")
     }
 
+    @Test func smartDispatchUsesLocalPlugin() async throws {
+        guard TestEnv.hasNode else { return }
+        let fm = FileManager.default
+        let codex = bin.appendingPathComponent("codex")
+        try fakeCLI(codex)
+        defer {
+            try? fm.removeItem(at: codex)
+            try? fm.removeItem(at: Paths.settingsFile)
+            try? fm.removeItem(at: Paths.dispatchFile)
+        }
+        try Settings.save(jsonBytes(["agents": ["codex": ["added": ["places": ["config"], "at": 1]]]]))
+        let hub = try await startHub()
+        defer { hub.stop() }
+        let client = Client(port: hub.port)
+        let text = ["text": "修改 src/main.ts 的接口", "from": "you"]
+        func choices(_ result: [String: Any]) -> [[String: Any]]? {
+            (result["smart"] as? [String: Any])?["choices"] as? [[String: Any]]
+        }
+        let res = json(try await client.post("/api/dispatch/suggest", text).1)
+        #expect(res["suggested"] as? String == "")
+        #expect(choices(res)?.first?["agent"] as? String == "codex")
+        #expect(choices(res)?.first?["limited"] as? Bool == true)
+        let rules = [["id": "manual", "kw": "接口", "to": "codex@local"]]
+        let rule = try await client.request("PATCH", "/api/settings", body: jsonBytes(["dispatch": ["rules": rules]]))
+        #expect(rule.0 == 200)
+        let matched = json(try await client.post("/api/dispatch/suggest", text).1)
+        #expect(matched["rule"] as? String == "manual")
+        #expect(choices(matched) == nil)
+        let disable = try await client.request("PATCH", "/api/settings", body: jsonBytes(["dispatch": ["rules": [], "smart": false]]))
+        #expect(disable.0 == 200)
+        #expect(choices(json(try await client.post("/api/dispatch/suggest", text).1)) == nil)
+    }
+
     @Test func magpieProxyScrubs() async throws {
         let hub = try await startHub { hub in
             hub.magpieFetch = { path in

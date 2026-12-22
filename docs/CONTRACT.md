@@ -814,13 +814,19 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | 请求 | 说明 |
 |---|---|
 | `PUT /api/dispatch` | 网页在规则、额度、设备、指挥变了时发：`{ "text": "写给默认指挥的提示原文", "texts": { "claude@local": "…", "codex@local": "…" }, "low": 20, "quota": { "codex@local": 16 }, "alive": ["codex@local", "…"] }`。应用记在内存里，并写到数据目录的 `dispatch.json`（加 `updated`、`leads`、`lead`） |
-| `POST /api/dispatch/suggest` | 请求体 `{ "text": "任务文字", "to": "codex@local" }`（`to` 可以不给）。回 `{ "rule": "r3", "suggested": "codex@local", "fb": false, "ask": true, "kind": "rule" }`；没有规则命中时 `rule`、`suggested` 是空串。给了 `to` 才有 `kind`：`rule`、`quota`、`override`、`lead` |
+| `POST /api/dispatch/suggest` | 请求体 `{ "text": "任务文字", "to": "codex@local" }`（`to` 可以不给）。回 `{ "rule": "r3", "suggested": "codex@local", "fb": false, "ask": true, "kind": "rule" }`。没有规则命中时 `rule`、`suggested` 是空串。给了 `to` 才有 `kind`：`rule`、`quota`、`snooze`、`override`、`lead`。试算的智能建议单独放在 `smart` |
 
 - 判法：从上到下，跳过关着的、没命中的、交给的那家不在 `alive` 里的；命中的那条如果 `quota[to] < low` 并且 `fb` 在 `alive` 里，就改派给 `fb`（`fb: true`）。规则读设置里的 `dispatch.rules`；还没收到过 `PUT /api/dispatch` 时 `alive` 当作不限、`quota` 当作没有。
 - `ask`：规则写了问，或者 `suggested` 不在本机并且 `post.confirmRemote` 没关。
 - `prompt-hint.mjs` 只给 Claude Code 插件指挥提示匹配的分派规则，结合可用性和额度缓存，按顺序最多给出两个不同目标。没有命中时不追加规则。
 - `pigeon_rules({prompt})` 按本轮文字查询，`full: true` 或不传 `prompt` 取完整规则。`pigeon_agents({agent})` 可传 `deliverable`（`concept`、`image`、`review`、`code`）获取交接建议，只返回发起方，不拼入任务正文。
 - 插件发消息时调 `/api/dispatch/suggest` 拿 `kind` 填 `why.kind`；应用没开就填 `lead`。
+
+### 智能分派建议
+
+- `settings.dispatch.smart: false` 关闭，默认开启。任一启用规则匹配关键词时沿用规则流程，即使该规则的对象暂不可用。明确要求自己做时不提供智能建议。
+- 只读本机接入状态、临时停用、已缓存额度和本机最近 14 天的同类实际结果。已回信、失败、无回音分别计入。用户验收加权，撤销恢复为普通回信。少于三条样本时标明依据不足。已知额度为零的对象不参与推荐，未知额度按中性处理。
+- Mac、Windows、命令行提示和 `pigeon_rules({prompt})` 共用本地判断。`smart` 包含 `types` 和最多两个 `choices`，每项有 `agent`、`quota`、`stats`、`limited` 和 `reason`。空 `choices` 表示没有确认能接的对象。建议不填 `suggested` 或 `ask`，不创建或放行任务。
 
 ### 临时停用收件方
 

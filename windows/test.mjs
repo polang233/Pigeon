@@ -221,6 +221,17 @@ test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与�
   await api('/api/settings', { snooze: { copilot: null } }, 'PATCH', page);
   assert.equal((await api('/api/dispatch/suggest', { text: '停用测试' })).suggested, 'copilot@local');
   await api('/api/settings', { dispatch: { rules: [] } }, 'PATCH');
+  const writing = { text: '润色一封欢迎邮件', from: 'you' };
+  const smart = (await api('/api/dispatch/suggest', writing)).smart;
+  assert.equal(smart.choices[0].agent, 'copilot');
+  assert.equal(smart.choices[0].limited, true);
+  assert.deepEqual((await api('/api/dispatch/suggest', { text: '修改 src/main.ts' })).smart.choices, []);
+  await api('/api/settings', pause, 'PATCH', page);
+  assert.deepEqual((await api('/api/dispatch/suggest', writing)).smart.choices, []);
+  await api('/api/settings', { snooze: { copilot: null } }, 'PATCH', page);
+  await api('/api/settings', { dispatch: { smart: false } }, 'PATCH');
+  assert.equal((await api('/api/dispatch/suggest', writing)).smart, undefined);
+  await api('/api/settings', { dispatch: { smart: null } }, 'PATCH');
   assert.ok((await action('remove')).ok);
 });
 

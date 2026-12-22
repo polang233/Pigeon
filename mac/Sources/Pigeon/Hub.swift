@@ -440,8 +440,9 @@ final class Hub: @unchecked Sendable {
         case ("PUT", "/api/dispatch"):
             handleDispatchPut(req, conn: conn, keepAlive: keepAlive)
         case ("POST", "/api/dispatch/suggest"):
-            let (status, body) = suggestNow(req.body)
-            respondStatus(conn, status, body, keepAlive: keepAlive)
+            performSuggest(req.body) { [weak self] status, body in
+                self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+            }
         case (_, "/api/dispatch"), (_, "/api/dispatch/suggest"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("POST", AntigravityQuota.path):

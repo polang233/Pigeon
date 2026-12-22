@@ -5,6 +5,8 @@ import { acpEnabled, isAcp } from './acp-agents.mjs';
 import { familyOf } from './catalog.mjs';
 import { receiverId, viaAgyCli } from './handoff.mjs';
 import { snoozeOf, snoozeDetail, snoozeName } from './snooze.mjs';
+import { stayLocal } from './smart-rank.mjs';
+export { stayLocal };
 
 export const kwList = kw => String(kw || '').split('"').flatMap((x, i, parts) =>
   i % 2 && i < parts.length - 1 ? [x] : x.split(/[\s,，、;；]+/)).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -53,9 +55,6 @@ export function ruleHits(rules, text, { raw = {}, self = '', alive = null, quota
   }
   return hits;
 }
-
-// 用户明确不希望分工时，不从后文的任务关键词给出相反建议。这里仅控制提示，不代替授权检查。
-export const stayLocal = text => /(?:请|这次|本次|你)?(?:不要|不用|禁止|别|不允许)(?:再|去|向外|继续)?(?:派活|派单|转派|外派|委派|分派|分工|转交|调用其他|调用其它|调用别的|交给其他|交给别的)|(?:只由你|你自己)(?:来)?(?:完成|处理|做)|\b(?:do not|don't|never)\s+(?:delegate|dispatch)\b/i.test(text);
 
 // 首条优先。多件事同轮提出时，最多再提醒一个不同的接收方。
 export function matchingRules(raw, cache, text, self) {

@@ -230,6 +230,25 @@ async function relayEnv({ ask, askDelayMs = 0, settings = {} }) {
 const init = (client, name = 'antigravity') => client.call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', clientInfo: { name } } });
 const newDsh = (id, extra = {}) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'pigeon_new', arguments: { agent: 'dsh', title: '转派', cwd: process.cwd(), message: '帮我看看', ...extra } } });
 
+test('MCP 智能建议从本地能力筛选，默认只建议', async () => {
+  const { e, app } = await relayEnv({ settings: {
+    agents: { codex: { added: { places: ['config'], at: 1 } } },
+  } });
+  const client = startMcpProc(['--client', 'antigravity'], e.env);
+  try {
+    await init(client);
+    const r = await client.call({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+      name: 'pigeon_rules', arguments: { prompt: '修改 src/main.ts' },
+    } });
+    const out = JSON.parse(r.result.content[0].text);
+    assert.deepEqual(out.hits, []);
+    assert.equal(out.smart.choices[0].agent, 'codex');
+    assert.equal(out.smart.choices[0].limited, true);
+    assert.equal(app.asks.length, 0);
+    assert.equal(e.calls().length, 0);
+  } finally { client.kill(); await app.close(); e.cleanup(); }
+});
+
 test('MCP 收件方停用时拒绝派活，停用的发件方仍可向其他 agent 派活', async () => {
   const snooze = { codex: { until: 0, reason: '暂离' }, antigravity: { until: 0 } };
   const dispatch = { rules: [{ id: 'r', kw: '复查', when: '复查', to: 'codex@local', fb: 'deepseek@local' }] };

@@ -138,7 +138,7 @@ final class NotchBridge {
             jump: { [weak self] target in self?.jump(target) },
             setPaused: { [weak self] on in self?.hub.setPaused(loft: nil, on: on) },
             send: { [weak self] request in await self?.send(request) ?? .failed(tr("app.quitting")) },
-            suggest: { [weak self] text in await self?.suggest(text) ?? (nil, nil) },
+            suggest: { [weak self] text in await self?.suggest(text) ?? ComposeAdvice() },
             autoRelay: { [weak self] id in self?.hub.autoRelay(id: id) },
             markReplyRead: { [weak self] band in
                 self?.readBands.insert(band)
@@ -180,17 +180,22 @@ final class NotchBridge {
         return .failed(Self.text(reply["error"]) ?? tr("notch.notSent"))
     }
 
-    private func suggest(_ text: String) async -> (target: TargetKey?, blocked: TargetKey?) {
+    private func suggest(_ text: String) async -> ComposeAdvice {
         let hub = self.hub
         let payload = Self.data(["text": text, "from": "you"])
         let out: Data = await withCheckedContinuation { c in hub.suggest(payload) { c.resume(returning: $0) } }
         let reply = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] ?? [:]
+        let smart = (reply["smart"] as? [String: Any])?["choices"] as? [[String: Any]]
+        let choices = smart?.compactMap { row -> ComposeAdvice.Choice? in
+            guard let name = row["agent"] as? String, let agent = AgentKind(rawValue: name), let reason = row["reason"] as? String else { return nil }
+            return .init(target: TargetKey(agent: agent, device: "local"), reason: reason)
+        }
         let suggested = reply["suggested"] as? String ?? ""
         let blocked = suggested.isEmpty ? TargetKey(reply["snoozed"] as? String ?? "") : nil
         guard let key = TargetKey(suggested),
               key.agent != .claude, Hub.receivers.contains(key.agent.rawValue),
-              Dispatch.Roster(settings).canReceiveKey(key.description) else { return (nil, blocked) }
-        return (key, nil)
+              Dispatch.Roster(settings).canReceiveKey(key.description) else { return ComposeAdvice(blocked: blocked, smart: choices) }
+        return ComposeAdvice(target: key)
     }
 
     struct SendFailure: Error {
@@ -448,7 +453,9 @@ final class NotchBridge {
         return NotchModel(
             paused: ((settings["paused"] as? [String: Any])?["all"] as? Bool) ?? false,
             lead: lead, agents: local, sessions: sessions, queue: items, prompts: prompts, notes: notes, replies: replies,
-            compose: ComposeData(devices: compose, projects: localProjects, defaultTarget: defaultTarget, crossNeedsConfirm: (post["confirmRemote"] as? Bool) ?? true),
+            compose: ComposeData(devices: compose, projects: localProjects, defaultTarget: defaultTarget,
+                                 crossNeedsConfirm: (post["confirmRemote"] as? Bool) ?? true,
+                                 smartEnabled: (settings["dispatch"] as? [String: Any])?["smart"] as? Bool != false),
             settings: NotchSettings(secrets: SecretsMode(rawValue: (settings["secrets"] as? [String: Any])?["mode"] as? String ?? "") ?? .warn,
                                     crossTimeoutSec: timeout > 0 ? timeout : 90))
     }

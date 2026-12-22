@@ -472,6 +472,9 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     assistantTrial() {
       return api('/api/dispatch/suggest',{ method:'POST', body:{text:'生图',from:'claude@local'} });
     },
+    async smartSuggest(text) {
+      return (await api('/api/dispatch/suggest', { method: 'POST', body: { text } }))?.smart ?? null;
+    },
     /* ---------- 接入 agent：添加、移除、试一下（都经应用调插件的 pigeon agents，见 CONTRACT「接入 agent」） ---------- */
     reloadAgents,
     planAgent(body) { return api('/api/agents/plan', { method: 'POST', body }); },

@@ -9,11 +9,13 @@ import { AG } from '../core/labels.js';
 import { agOf, dvOf, leadSessionFor, leadsOf, leadKeys, isYou, shortDev, nameOf } from '../core/names.js';
 import { qLeft, lowQ, alive, isSelf, targets, routeOf, promptText, asks, whenOf, resting, usesFallback } from '../core/route.js';
 import { snoozeText } from '../core/snooze.js';
+import { smartReason, stayLocal } from '../core/smart-rank.js';
+import { fromWire } from '../backend/adapt.js';
 import { qc, qTip } from '../core/quota.js';
 import { g } from './parts.js';
 import { snoozeBar } from './snooze.js';
 import { registerAll } from '../actions.js';
-import { toast } from './toast.js';
+import { toast, after } from './toast.js';
 
 let store, st, ui;
 
@@ -115,8 +117,21 @@ function paintRoute(root) {
   });
   $$('.t-rules .trow[data-r]', root).forEach(el => el.classList.toggle('hl', +el.dataset.r === hit));
 }
-// 试一句：逐条列出每条规则怎么判，最后一句写交给谁、要不要问你
-function tryRoute(root) {
+function smartSwitch() {
+  const on = st.SRV?.dispatch?.smart !== false;
+  return html`<div class="smart-switch" data-part="smart-switch"><button type="button" class="sw" role="switch" aria-checked="${bool(on)}" aria-labelledby="smart-label" data-action="smart-toggle"></button><span id="smart-label">${t('smart.title')}</span></div>`;
+}
+
+function smartHTML(result) {
+  if (!result) return '';
+  if (!result.choices.length) return html`<p class="mut">${t('smart.none')}</p>`;
+  return html`<dl class="smart-result">${result.choices.map((choice, index) => {
+    const agent = fromWire(choice.agent);
+    return html`<dt>${t(index === 0 ? 'smart.first' : 'smart.backup')} · ${AG[agent]?.name || agent}</dt><dd>${smartReason(t, result.types, choice)}</dd>`;
+  })}</dl>`;
+}
+
+function tryRoute(root, requestSmart) {
   const out = $('#try-out', root); if (!out) return;
   const v = ui.route.try.trim();
   if (!v) { patch(out, html`<span class="mut">${t('route.try.empty')}</span>`); store.setHit(-1); return; }
@@ -138,28 +153,43 @@ function tryRoute(root) {
     } else key = self ? 'route.try.self' : ask ? 'route.try.assignAsk' : 'route.try.assign';
     end = fill(t(key, vars), k ? { name: html`<b>${nameOf(st, k)}</b>` } : {});
   } else end = t('route.try.noMatch');
-  patch(out, html`<ol class="trace">${steps}</ol><p class="res">${end}</p>`);
+  patch(out, html`<ol class="trace">${steps}</ol><p class="res">${end}</p><div data-part="smart-result" aria-live="polite"></div>`);
   store.setHit(res.r ? st.RULES.indexOf(res.r) : -2, res.to || '', !!res.fb);
+  if (!res.r && !res.steps.some(step => step.st === 'gone') && st.SRV?.dispatch?.smart !== false && !stayLocal(v)) requestSmart(v);
 }
 
 export function mountRoute(main) {
   patch(main, html`<div class="head"><h1>${t('nav.route')}</h1><i class="htip" data-tip="${t('route.desc')}">${icon('help')}</i><span class="sp"></span><button class="ghost" type="button" data-action="snooze-open" data-tip="${t('snooze.tip')}">${icon('pause')}${t('snooze.openAny')}</button><button class="btn" type="button" data-action="addrule">${icon('plus')}${t('route.add')}</button></div>
     <div class="body">${snoozeBar(st)}<div class="panel">
       ${flowHTML()}
-      <div class="try"><label for="try">${t('route.try.label')}</label><input id="try" data-action="try" placeholder="${t('route.try.placeholder')}" autocomplete="off" value="${ui.route.try}"><div class="try-out" id="try-out"></div></div>
+      <div class="try"><label for="try">${t('route.try.label')}</label><input id="try" data-action="try" placeholder="${t('route.try.placeholder')}" autocomplete="off" value="${ui.route.try}">${smartSwitch()}<div class="try-out" id="try-out"></div></div>
     </div>
     <h2>${t('route.rules')}</h2>
     ${rulesHTML()}
     ${colsHTML()}</div>`);
   const flow = () => { part(main, 'flow', flowHTML()); flowLines(main); };
-  flowLines(main); tryRoute(main);
+  let timer, query = 0;
+  const updateTry = () => {
+    clearTimeout(timer);
+    const ticket = ++query;
+    tryRoute(main, text => {
+      const show = result => {
+        if (ticket !== query) return;
+        const out = $('[data-part="smart-result"]', main);
+        if (out) patch(out, smartHTML(result));
+      };
+      if (st.mode === 'demo') show(store.smartSuggest(text));
+      else timer = setTimeout(() => store.smartSuggest(text).then(show, () => show(null)), 220);
+    });
+  };
+  flowLines(main); updateTry();
 
   const offs = [
     // 规则的结构、额度、设备、指挥变了：除了试算的输入框都重画
-    store.on(['RULES', 'RULES2', 'SUB', 'DEV', 'S', 'lead'], () => { flow(); part(main, 'snooze', snoozeBar(st)); part(main, 'rules', rulesHTML()); part(main, 'cols', colsHTML()); tryRoute(main); }),
+    store.on(['RULES', 'RULES2', 'SUB', 'DEV', 'S', 'lead'], () => { flow(); part(main, 'snooze', snoozeBar(st)); part(main, 'rules', rulesHTML()); part(main, 'cols', colsHTML()); updateTry(); }),
     // 只是规则的文字改了：表格里的输入框已经是新值，不重画表格
-    store.on(['ruleText'], () => { flow(); const pr = $('#prompt', main); if (pr) pr.textContent = promptText(st) || t('route.prompt.empty'); tryRoute(main); }),
-    store.on(['ui.route.try'], () => tryRoute(main)),
+    store.on(['ruleText'], () => { flow(); const pr = $('#prompt', main); if (pr) pr.textContent = promptText(st) || t('route.prompt.empty'); updateTry(); }),
+    store.on(['SRV', 'T', 'paused', 'ui.route.try'], () => { part(main, 'smart-switch', smartSwitch()); updateTry(); }),
     store.on(['ui.route.hit'], () => paintRoute(main)),
   ];
   // 悬停规则（流向图里的或表格里的）：走到的那条线动起来。试算框里有字时让给试算
@@ -181,7 +211,7 @@ export function mountRoute(main) {
   const L = [['mouseover', over], ['dragstart', dragstart], ['dragover', dragover], ['drop', drop], ['dragend', dragend]];
   L.forEach(([t, f]) => main.addEventListener(t, f));
   addEventListener('resize', resize);
-  return () => { offs.forEach(f => f()); L.forEach(([t, f]) => main.removeEventListener(t, f)); removeEventListener('resize', resize); };
+  return () => { clearTimeout(timer); query++; offs.forEach(f => f()); L.forEach(([t, f]) => main.removeEventListener(t, f)); removeEventListener('resize', resize); };
 }
 
 export function initRoute(s) {
@@ -200,5 +230,6 @@ export function initRoute(s) {
     'rule-field': [({ d, value }) => store.setRule(d.id, d.f, value), 'change'],
     low: [({ value }) => { store.setLow(+value); toast(t('route.quota.changed', { pct: st.LOW })); }, 'change'],
     try: [({ value }) => store.setTry(value), 'input'],
+    'smart-toggle': () => after(store.setServer(['dispatch', 'smart'], st.SRV?.dispatch?.smart === false)),
   });
 }

@@ -62,7 +62,7 @@ final class DemoHost: NSObject {
             },
             suggest: { text in
                 log("suggest \(text)")
-                return (text.localizedCaseInsensitiveContains("windows") ? TargetKey("codex@remote-control:env_chen") : nil, nil)
+                return ComposeAdvice(target: text.localizedCaseInsensitiveContains("windows") ? TargetKey("codex@remote-control:env_chen") : nil)
             },
             autoRelay: { [weak self] id in log("autoRelay \(id)"); self?.data.queue.removeAll { $0.id == id }; self?.push() },
             markReplyRead: { [weak self] band in

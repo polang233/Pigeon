@@ -201,19 +201,45 @@ extension Hub {
     func suggest(_ body: Data, completion: @escaping @Sendable (Data) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
-            completion(self.suggestNow(body).1)
+            self.performSuggest(body) { _, result in completion(result) }
         }
     }
 
     // MARK: 分派建议
 
-    func suggestNow(_ body: Data) -> (Int, Data) {
+    func performSuggest(_ body: Data, completion: @escaping @Sendable (Int, Data) -> Void) {
         guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
-            return (400, Self.jsonData(["error": "请求体必须是 JSON 对象"]))
+            return completion(400, Self.jsonData(["error": "请求体必须是 JSON 对象"]))
         }
-        let ctx = Dispatch.context(settings: Settings.object(), input: dispatchInput)
-        let s = Dispatch.suggest(text: obj["text"] as? String ?? "", to: obj["to"] as? String, from: obj["from"] as? String, ctx)
-        return (200, Self.jsonData(s.json))
+        let settings = Settings.object()
+        let ctx = Dispatch.context(settings: settings, input: dispatchInput)
+        let text = obj["text"] as? String ?? "", to = obj["to"] as? String, from = obj["from"] as? String
+        let s = Dispatch.suggest(text: text, to: to, from: from, ctx)
+        let base = Self.jsonData(s.json)
+        guard to?.isEmpty != false, s.rule.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !ctx.rules.contains(where: { $0.on && Dispatch.matches(text, $0.kw) }),
+              (settings["dispatch"] as? [String: Any])?["smart"] as? Bool != false,
+              let node = Detector.which("node"), let scripts = pluginScriptsOverride ?? PluginScripts.locate() else {
+            return completion(200, base)
+        }
+        let sender = from.flatMap { $0.isEmpty ? nil : $0 } ?? (ctx.leads.count == 1 ? ctx.leads.first ?? "" : "")
+        let input = Self.jsonData(["text": text, "from": String(sender.prefix(256))])
+        let args = [scripts.appendingPathComponent("lib/smart-dispatch.mjs").path]
+        let env = childEnvironment(nodePath: node), q = queue
+        DispatchQueue.global(qos: .utility).async {
+            let result = Runner.run(executable: node, arguments: args, stdin: input, environment: env, cwd: Paths.home, timeout: 3)
+            q.async {
+                guard result.status == 0, !result.timedOut, let bytes = Self.lastJSONObject(result.stdout),
+                      let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
+                      let rank = object["smart"] as? [String: Any],
+                      (Settings.object()["dispatch"] as? [String: Any])?["smart"] as? Bool != false,
+                      var reply = (try? JSONSerialization.jsonObject(with: base)) as? [String: Any] else {
+                    return completion(200, base)
+                }
+                reply["smart"] = rank
+                completion(200, Self.jsonData(reply))
+            }
+        }
     }
 
     func handleDispatchPut(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
@@ -478,7 +504,8 @@ extension Hub {
         dispatchInput.roster = roster
         dispatchInput.snoozed = Snooze.active(settings)
         if !roster.canReceive("claude") { dispatchInput.claude = ClaudeReceiver() }
-        guard !rules.isEmpty || seeded != 0 || dispatchInput.alive != nil else { return }
+        let added = (settings["agents"] as? [String: [String: Any]] ?? [:]).values.contains { $0["added"] is [String: Any] }
+        guard !rules.isEmpty || seeded != 0 || dispatchInput.alive != nil || (added && d["smart"] as? Bool != false) else { return }
 
         var alive = Set<String>()
         if dispatchInput.claude.canSuggest { alive.insert("claude@local") }

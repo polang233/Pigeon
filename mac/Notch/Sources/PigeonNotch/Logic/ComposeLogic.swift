@@ -22,6 +22,7 @@ struct ComposeState: Equatable {
     /// 应用按分派规则建议的对象
     var suggestion: TargetKey?
     var blockedSuggestion: TargetKey?
+    var smartChoices: [ComposeAdvice.Choice]?
     var sending = false
     var error: String?
     /// 刚发出的那件的脚环

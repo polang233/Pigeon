@@ -31,6 +31,7 @@ import { familyOf, familyFromClientName } from './lib/catalog.mjs';
 import { readConversation, logRead } from './lib/convo.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
 import { callerOf } from './lib/origin.mjs';
+import { smartDispatch } from './lib/smart-dispatch.mjs';
 import { CHECK_RECONNECT, dispatchCheckPermission, mcpCheckNeedsReconnect } from './lib/verification.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -218,7 +219,7 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_rules',
-    description: '派活前传 prompt 在本机匹配用户规则，按顺序看 hits。不传或 full=true 查完整规则。',
+    description: '派活前传 prompt 在本机匹配用户规则，按顺序看 hits。没有匹配时 smart 给首选、备选和理由，仅供建议。不传或 full=true 查完整规则。',
     inputSchema: { type: 'object', properties: {
       prompt: { type: 'string', description: '本次任务原话，不含聊天历史' },
       full: { type: 'boolean' },
@@ -424,7 +425,9 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
       id: h.r.id, when: h.r.when, to: h.none ? '' : h.r.to, ...(h.rest && { snoozed: h.rest.key }), mode: h.r.mode || 'suggest',
       hint: blocked ? '当前接入禁止外派。' : hitLine(h, { raw, text: prompt, mcp: true }),
     })) : [];
-    if (prompt && !full) return { hits };
+    const found = prompt && !blocked && !hits.length ? smartDispatch(raw, dfile, prompt, who.agent ? who.agent + '@local' : '') : null;
+    const smart = found && { choices: found.choices.map(({ agent, limited, reason }) => ({ agent, limited, reason })) };
+    if (prompt && !full) return { hits, ...(smart && { smart }) };
     const leads = leadsFromSettings(raw);
     return {
       leads,
@@ -433,6 +436,7 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
       promptText: promptTextFor(dfile, who.agent),
       rules: Array.isArray(raw.dispatch?.rules) ? raw.dispatch.rules : [],
       hits,
+      ...(smart && { smart }),
     };
   }
 

@@ -1,0 +1,60 @@
+[
+  {
+    "name": "修改代码时排除纯文字、只读、暂停和空槽",
+    "text": "修改 src/main.ts 的接口",
+    "candidates": [{"agent":"claude","quota":100},{"agent":"deepseek","readOnly":true},{"agent":"antigravity","paused":true},{"agent":"codex"},{"agent":"opencode"}],
+    "types": ["code"],
+    "order": ["codex"]
+  },
+  {
+    "name": "本机图像只给有读图入口的对象",
+    "text": "检查 /tmp/screenshot.png 的布局",
+    "candidates": [{"agent":"claude","quota":100},{"agent":"deepseek","quota":30},{"agent":"codex","quota":80},{"agent":"gemini"}],
+    "types": ["imageRead"],
+    "order": ["codex","deepseek"]
+  },
+  {
+    "name": "未提供图片路径时不猜测附件可达",
+    "text": "描述附件里的图片",
+    "candidates": [{"agent":"codex"},{"agent":"deepseek"}],
+    "types": ["imageInput"],
+    "order": []
+  },
+  {
+    "name": "生图与代码都要能做",
+    "text": "生成图片并修改项目的 CSS",
+    "candidates": [{"agent":"codex"},{"agent":"deepseek"},{"agent":"antigravity"}],
+    "types": ["imageMake","code"],
+    "order": ["codex"]
+  },
+  {
+    "name": "用已知额度打破接近的特长",
+    "text": "Fix the bug in main.py",
+    "candidates": [{"agent":"codex","quota":8},{"agent":"deepseek","quota":76},{"agent":"antigravity"}],
+    "types": ["code"],
+    "order": ["deepseek","antigravity"]
+  },
+  {
+    "name": "同类成功、失败、无回音带来排序变化",
+    "text": "复审这个仓库",
+    "candidates": [{"agent":"deepseek","quota":55},{"agent":"codex","quota":55}],
+    "records": [{"agent":"deepseek","outcome":"failed","days":0},{"agent":"deepseek","outcome":"noReply","days":1},{"agent":"deepseek","outcome":"answered","days":2},{"agent":"codex","outcome":"answered","days":1,"accepted":true},{"agent":"codex","outcome":"answered","days":2},{"agent":"codex","outcome":"answered","days":3,"accepted":false},{"agent":"codex","outcome":"failed","days":15}],
+    "types": ["review"],
+    "order": ["codex","deepseek"],
+    "stats": {"count":3,"answered":3,"failed":0,"noReply":0,"accepted":1}
+  },
+  {
+    "name": "陌生任务保留有项目能力的通用候选",
+    "text": "请帮我完成这个请求",
+    "candidates": [{"agent":"claude"},{"agent":"deepseek"},{"agent":"codex"}],
+    "types": ["general"],
+    "order": ["codex","deepseek"]
+  },
+  {
+    "name": "已知额度用尽的对象不推荐",
+    "text": "修改 main.py",
+    "candidates": [{"agent":"codex","quota":0},{"agent":"deepseek"}],
+    "types": ["code"],
+    "order": ["deepseek"]
+  }
+]

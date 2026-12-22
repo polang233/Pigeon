@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { matchingRules, hitLine, leadKeysOf, wantsImage, stayLocal } from './lib/hint.mjs';
+import { smartDispatch, smartHint, wantsHelper } from './lib/smart-dispatch.mjs';
 import { handoff } from './lib/handoff.mjs';
 import { canonId } from './lib/catalog.mjs';
 import { snoozeOf, snoozeDetail } from './lib/snooze.mjs';
@@ -35,6 +36,8 @@ function hint(prompt) {
     if (hits.length) return hits.filter(h => !h.self || h.r.mode === 'must' || h.fallback)
       .map(h => hitLine(h, { raw, text: prompt })).join('\n');
   }
+  // 普通的话不附推荐，免得每轮都占上下文。只有要找别人做又没说是谁时，给一行首选
+  if (!namedCodex && wantsHelper(prompt)) return smartHint(smartDispatch(raw, dispatch(), prompt, self), true);
   if (disabledAgent(raw, 'codex')) return '';
   if (!resting && !raw.dispatch?.seeded && !rules?.length && raw.codex?.preferForImages !== false && wantsImage(prompt))
     return 'Pigeon：如需生图或改图，优先用 pigeon:codex-delegation。用户指定 SVG、CSS 等除外。';

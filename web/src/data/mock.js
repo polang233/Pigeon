@@ -181,7 +181,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   // 演示用：任务页先展开哪件、刘海“回信到了”演示哪件、刘海派活默认发给谁、新任务记的时间；
   // 设置里“演示”那行的“来一件转派 / 来一件拆活”用的两件事（经过协作规矩：开着就进等你的一队，关了直接做）
   const DEMO = {
-    openTask: 't-3a07', reply: 't-5c11', target: 'codex@win', clock: '10:43',
+    openTask: 't-3a07', reply: 't-5c11', target: 'codex@win', clock: '10:43', at: now,
     relay: { from: { dev: 'mac', agent: 'cursor', session: 's4' }, to: { dev: 'mac', agent: 'codex', session: '' }, preview: t('sample.demo.preview'), rule: 'r2' },
     split: { from: { dev: 'mac', agent: 'claude', session: 's1' }, parts: [{ to: { dev: 'mac', agent: 'codex', session: '' }, preview: t('sample.demo.preview2') }, { to: { dev: 'mac', agent: 'cursor', session: '' }, preview: t('sample.demo.preview3') }, { to: { dev: 'mac', agent: 'dsh', session: '' }, preview: t('sample.demo.preview4') }] },
   };

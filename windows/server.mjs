@@ -25,6 +25,7 @@ import { hasOrder, isBandId, readRunMeta } from '../plugin/scripts/lib/proc.mjs'
 import { storageSnapshot } from '../plugin/scripts/lib/storage.mjs';
 import { magpie, magpiePort } from './magpie.mjs';
 import { t } from '../plugin/scripts/lib/i18n.mjs';
+import { smartCache, smartDispatch } from '../plugin/scripts/lib/smart-dispatch.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 冷启动在读取设置之前就能跳过本机不支持的接口。
@@ -287,7 +288,8 @@ export async function start(number = port(), notify = () => {}) {
         const kind = !hit ? 'lead' : hit.rest ? (data.to === target ? 'rule' : hit.none || data.to === suggested ? 'snooze' : 'override')
           : suggested !== data.to ? 'override' : hit.fallback ? 'quota' : 'rule';
         const cross = suggested && suggested !== self && !suggested.endsWith('@local') && raw.post?.confirmRemote !== false;
-        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: !!suggested && suggested !== self && !!(hit.r.ask || cross), ...(target ? { snoozed: target } : {}), ...(data.to ? { kind } : {}) };
+        const smart = !hit && !data.to && smartDispatch(raw, smartCache(), data.text, data.from || self);
+        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: !!suggested && suggested !== self && !!(hit.r.ask || cross), ...(target ? { snoozed: target } : {}), ...(data.to ? { kind } : {}), ...(smart && { smart }) };
       }
       case 'POST /api/assistant/advice': {
         if (!data.length) fail(400);

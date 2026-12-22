@@ -278,6 +278,7 @@ final class NotchViewModel {
         compose.draft = v
         compose.error = nil
         compose.blockedSuggestion = nil
+        compose.smartChoices = nil
         suggestTask?.cancel()
         let text = v.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { ComposeLogic.applySuggestion(&compose, nil, in: model.compose); return }
@@ -285,9 +286,10 @@ final class NotchViewModel {
         suggestTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            let result = isDemo ? (target: Self.demoSuggest(text), blocked: nil) : await actions.suggest(text)
+            let result = isDemo ? ComposeAdvice(target: Self.demoSuggest(text)) : await actions.suggest(text)
             guard let self, !Task.isCancelled, self.compose.draft.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
             self.compose.blockedSuggestion = result.blocked
+            self.compose.smartChoices = result.smart
             ComposeLogic.applySuggestion(&self.compose, result.target, in: self.model.compose)
         }
     }
@@ -346,6 +348,7 @@ final class NotchViewModel {
                 state.draft = ""
                 state.suggestion = nil
                 state.blockedSuggestion = nil
+                state.smartChoices = nil
                 if state.remoteProject?.automatic == false { state.remoteProject = nil }
             }
             if isDemo { self.demoCompose = state } else { self.realCompose = state }

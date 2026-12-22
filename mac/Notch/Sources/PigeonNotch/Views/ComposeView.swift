@@ -188,6 +188,26 @@ struct ComposeView: View {
 
     @ViewBuilder private var suggestion: some View {
         let data = vm.model.compose
+        if data.smartEnabled, let choices = vm.compose.smartChoices {
+            if choices.isEmpty {
+                Text(tr("smart.none")).font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+            } else {
+                ForEach(Array(choices.enumerated()), id: \.element.target) { index, choice in
+                    let title = tr(index == 0 ? "smart.first" : "smart.backup") + " · " + choice.target.agent.displayName
+                    VStack(alignment: .leading, spacing: 2) {
+                        if choice.target != vm.compose.target,
+                           ComposeLogic.isSelectable(choice.target, in: data),
+                           ComposeLogic.lookup(choice.target, in: data)?.agent.snoozed.isEmpty == true {
+                            Button(title) { ComposeLogic.selectTarget(&vm.compose, choice.target, in: data) }.buttonStyle(.hud(.link))
+                        } else {
+                            Text(title).font(.system(size: 11.5, weight: .semibold))
+                        }
+                        Text(choice.reason).font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+                    }
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 5)
+                }
+            }
+        }
         if let key = vm.compose.blockedSuggestion, let agent = ComposeLogic.lookup(key, in: data)?.agent, !agent.snoozed.isEmpty {
             Label(tr("snooze.try.none", ["original": agent.agent.displayName, "detail": agent.snoozed]), systemImage: "pause.circle")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)

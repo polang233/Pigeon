@@ -6,8 +6,9 @@ import { briefTitle } from '../core/md.js';
 import { destination } from '../core/destination.js';
 import { singleTurn, channelParams, channelName } from '../core/channels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, leadsOf, isLead, askOn, isPaused, online, endOf, removalImpact, validLead, validLeads, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
-import { targets, takes, routeOf, kindOf } from '../core/route.js';
+import { targets, takes, routeOf, kindOf, selfLead } from '../core/route.js';
 import { snoozeId, snoozeOf } from '../core/snooze.js';
+import { rankDispatch, readOnlyReceiver, stayLocal, taskTypes } from '../core/smart-rank.js';
 import { kindsIn, maskSecrets } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
 import { IMAGE_ID, IMAGE_WORDS, intentOf } from '../core/assistant.js';
@@ -185,7 +186,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     return [n, true];
   }
   function newTask(from, to, title, extra = {}) {
-    const t = { id: newId('t-'), time: st.DEMO.clock, from: from.id, to: to.id, kind: '派活', title: briefTitle(title), body: title, state: 'queued', dur: '', ...extra };
+    const t = { id: newId('t-'), time: st.DEMO.clock, created: clock(), from: from.id, to: to.id, kind: '派活', title: briefTitle(title), body: title, state: 'queued', dur: '', ...extra };
     st.T.unshift(t);
     return t;
   }
@@ -381,6 +382,26 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         emit('SRV');
       }
       return null;
+    },
+    smartSuggest(text) {
+      if (st.SRV?.dispatch?.smart === false || !text.trim() || stayLocal(text)) return null;
+      const rule = routeOf(st, text);
+      if (rule.r || rule.steps.some(step => step.st === 'gone')) return null;
+      const now = clock();
+      const self = selfLead(st);
+      const candidates = targets(st).filter(key => dvOf(key) === st.home && key !== self).map(key => {
+        const agent = toWire(agOf(key));
+        return { agent, quota: st.SUB[key]?.left, readOnly: readOnlyReceiver(st.SRV, agent),
+          paused: isPaused(st, st.home) || !!snoozeOf(st, agOf(key), now) };
+      });
+      const outcomes = { home: 'answered', failed: 'failed', lost: 'noReply' };
+      const records = st.T.flatMap(task => {
+        const to = by(st, task.to), outcome = outcomes[task.state];
+        if (!outcome || to?.dev !== st.home || task.kind === '回信' || task.verification) return [];
+        const types = task.out?.files?.length ? ['imageMake'] : taskTypes(task.body || task.title);
+        return [{ agent: toWire(to.agent), outcome, types, at: task.ended ?? task.created ?? st.DEMO.at, accepted: task.review?.accepted }];
+      });
+      return rankDispatch(text, candidates, records, now, st.LOW);
     },
     reloadStorage() { st.STORAGE = buildDemoStorage(); emit('STORAGE'); return st.STORAGE; },
     moveStorage(to) {

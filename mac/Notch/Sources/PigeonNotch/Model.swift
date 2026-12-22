@@ -423,12 +423,15 @@ public struct ComposeData: Sendable, Hashable, Codable {
     public var defaultTarget: TargetKey?
     /// 跨设备发送要不要再确认一次（契约 post.confirmRemote），只影响底下那句说明
     public var crossNeedsConfirm: Bool
+    public var smartEnabled: Bool
 
-    public init(devices: [ComposeDevice] = [], projects: [ProjectRef] = [], defaultTarget: TargetKey? = nil, crossNeedsConfirm: Bool = true) {
+    public init(devices: [ComposeDevice] = [], projects: [ProjectRef] = [], defaultTarget: TargetKey? = nil, crossNeedsConfirm: Bool = true,
+                smartEnabled: Bool = true) {
         self.devices = devices
         self.projects = projects
         self.defaultTarget = defaultTarget
         self.crossNeedsConfirm = crossNeedsConfirm
+        self.smartEnabled = smartEnabled
     }
 }
 
