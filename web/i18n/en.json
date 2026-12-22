@@ -2332,6 +2332,8 @@
     "other": "Turned on “Receive Codex's own events”: added {n} hooks to hooks.json pointing to Pigeon's forwarding script"
   },
   "sample.agents.why.legacy": "Backup Pigeon made before changing this file, before 0.5.0 (it used to sit next to the file as .pigeon-bak)",
+  "sample.conv.atlas.check": "Check product names in the video",
+  "sample.conv.atlas.checkReply": "All three product names are correct.",
   "sample.conv.atlas.copy": "Launch copy for three platforms",
   "sample.conv.atlas.copy2": "Make the first draft sound more like the creator",
   "sample.conv.atlas.copyReply": "All three drafts are revised and no longer read like a manual.",

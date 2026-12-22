@@ -2170,6 +2170,8 @@
   "sample.agents.file.myServers": "我的服务",
   "sample.agents.why.hooks": "打开“接收 Codex 自己的事件”：在 hooks.json 里加上 {n} 条指向 Pigeon 转发脚本的回调",
   "sample.agents.why.legacy": "0.5.0 之前 Pigeon 改这个文件前留的备份（原来放在文件旁边，叫 .pigeon-bak）",
+  "sample.conv.atlas.check": "核对成片里的产品名",
+  "sample.conv.atlas.checkReply": "三处产品名都对。",
   "sample.conv.atlas.copy": "三个平台的发布文案",
   "sample.conv.atlas.copy2": "把首稿改得更像创作者自己写的",
   "sample.conv.atlas.copyReply": "三份文案已改好，去掉了说明书口吻。",

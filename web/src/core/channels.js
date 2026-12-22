@@ -87,11 +87,16 @@ export const taskCwd = (st, t) => taskPlace(st, t, workerOf(st, t)).cwd;
 // 没有会话号的占位对话（adapt.js 给的编号是“agent@设备#…”）认不出是哪一条，不能当频道
 const known = s => !!s && s.id !== 'you' && !s.relay && !(s.stub && !s.wireSession && s.id.startsWith(`${s.agent}@${s.dev}#`));
 export const convIdOf = s => `c:${s.dev}/${s.agent}/${s.wireSession || s.id}`;
+// 在对话频道里派活时交给应用的对话编号。只供归类，发件人仍是你。编号的格式和应用、插件核对的一致
+export function originOfChan(st, ch) {
+  const s = ch?.conv && topOf(st, by(st, ch.conv)), session = known(s) ? s.wireSession || s.id : '';
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(session) ? { loft: s.dev, agent: s.agent, session, root: session } : null;
+}
 const fresh = t => t.kind === '新开对话' || t.kind === 'new';
 
 // 每件任务由哪条顶层对话发起：Map(任务编号 → 对话 id)，认不出的是空串。
 // 沿父任务、回信、重发和链首往上找到最早那一件，看它的发件人。发件的对话若是别的对话派活时新开的，再往上归。
-// 用户直接派的活跟着收件的对话走，那条对话自己没有发起过活时留在目录频道。
+// 你在对话频道里派的活记着频道的对话（conv）。没记的跟着收件的对话走，那条对话自己没有发起过活时留在目录频道。
 export function originsOf(st) {
   const tasks = new Map(st.T.map(t => [t.id, t])), opened = new Map(), out = new Map(), first = new Map();
   const top = id => { const s = id && id !== 'you' && by(st, id), x = s && topOf(st, s); return known(x) ? x.id : ''; };
@@ -108,11 +113,10 @@ export function originsOf(st) {
   const conv = (t, seen) => {
     const r = first.get(t.id);
     if (out.has(r.id)) return out.get(r.id);
-    let id = '';
-    if (r.conv) id = r.conv;
-    else if (r.from === 'you') id = starters.has(top(r.to)) ? top(r.to) : '';
+    let id = top(r.conv);
+    if (!id && r.from === 'you') id = starters.has(top(r.to)) ? top(r.to) : '';
     else {
-      id = top(isReply(r) ? r.to : r.from) || (isReply(r) ? top(r.from) : '');
+      id ||= top(isReply(r) ? r.to : r.from) || (isReply(r) ? top(r.from) : '');
       const by0 = opened.get(id);
       if (by0 && !seen.has(id) && first.get(by0.id) !== r) id = conv(by0, new Set([...seen, id])) || id;
     }

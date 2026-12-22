@@ -118,7 +118,7 @@ const endpoint = (o, old = {}) => {
     out[k] = String(v[k]);
   }
   // 发起的对话（插件 lib/origin.mjs）。只用于归类和显示
-  const origin = Object.entries(obj(v.origin)).filter(([k, x]) => ['session', 'root', 'title', 'project'].includes(k) && typeof x === 'string' && x);
+  const origin = Object.entries(obj(v.origin)).filter(([k, x]) => ['loft', 'agent', 'session', 'root', 'title', 'project'].includes(k) && typeof x === 'string' && x);
   if (origin.length) out.origin = Object.fromEntries(origin);
   if (v.explicit_title === true) out.explicit_title = true;
   if (Object.hasOwn(v, 'acpResume')) out.acpResume = v.acpResume === true && out.agent === 'opencode';
@@ -572,6 +572,13 @@ export function mapLive(raw, now = Date.now()) {
     return id;
   }
 
+  // 你在对话频道里派的活：发件人仍是你，origin 记着是哪条对话的频道
+  const chanOf = (e, tag) => {
+    const o = obj(e?.origin), session = o.root || o.session;
+    const id = e?.agent === 'you' && session && o.agent && party({ loft: o.loft, agent: o.agent, session, title: o.title }, `${tag}:chan`);
+    return id && id !== 'you' ? { conv: id } : {};
+  };
+
   const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter(n => n && n.band)
     .sort((a, b) => b.created - a.created || String(b.band).localeCompare(String(a.band)));
   // 每轮保留独立任务。根任务还在快照中时，以它的授权时间和目录为准。
@@ -608,7 +615,7 @@ export function mapLive(raw, now = Date.now()) {
       ...(state === 'refused' && n.reason ? { reason: n.reason } : {}),
       ...(w && !n.verification ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
       ...(c && Number(c.tokens) >= 0 ? { ctx: { tokens: Number(c.tokens) || 0, window: Number(c.window) || 0, files: Array.isArray(c.files) ? c.files.map(String) : [] } } : {}),
-      ...taskLinks(n), ...taskResult(null, n), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
+      ...taskLinks(n), ...chanOf(n.from, n.band), ...taskResult(null, n), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
       ...(n.answer_preview ? { reply: n.answer_preview } : {}), ...(n.retryable ? { retryable: true } : {}), ...(n.error ? { error: maskSecrets(n.error) } : {}),
       ...(stale ? { stale: true } : {}), ...(q?.text ? { body: String(q.text) } : {}), via: n.via || '',
       ...(n.progress && live(state) ? { doing: n.progress } : {}),
@@ -622,7 +629,7 @@ export function mapLive(raw, now = Date.now()) {
     const from = sender(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
-    T.push({ id: q.band || q.id, ...taskLinks(q), time: whenZh(created, now), created, from, to, kind: '发消息', title: noteTitle(null, q), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
+    T.push({ id: q.band || q.id, ...taskLinks(q), ...chanOf(q.from, q.band || q.id), time: whenZh(created, now), created, from, to, kind: '发消息', title: noteTitle(null, q), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
   }
   // 新 run 认发件端点。旧记录仍按本机会话找，找不到时沿用 Claude 占位。
   for (const r of Array.isArray(raw.runs) ? raw.runs : []) {
@@ -651,7 +658,7 @@ export function mapLive(raw, now = Date.now()) {
     }
     T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
       state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : r.status === 'stopped' ? 'stopped' : 'failed', ...(r.summary ? { reply: error || r.summary } : {}), ...(error ? { error } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
-      ...taskLinks(r), ...taskResult(null, r), ...(r.cwd && !r.imageCheck ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
+      ...taskLinks(r), ...chanOf(r.from, r.id), ...taskResult(null, r), ...(r.cwd && !r.imageCheck ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
       ...(r.imageCheck === true ? { imageCheck:true } : {}),
       ...(r.status === 'running' && r.detail ? { doing: r.detail } : {}),
       out: { ...(r.copyIncomplete || r.copy_errors?.length ? { incomplete:true } : {}), files: r.files || [], outputs: r.outputs || [], copied: r.copied || [], raw: r.raw || [], dir: r.out_dir || '' } });

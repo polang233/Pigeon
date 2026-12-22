@@ -20,6 +20,7 @@ import { readRun } from '../plugin/scripts/lib/run-read.mjs';
 import { maskSecrets } from '../plugin/scripts/lib/secrets.mjs';
 import { pickLang } from '../plugin/scripts/lib/i18n.mjs';
 import { getNote, recent, patchNote } from '../plugin/scripts/lib/journal.mjs';
+import { channelOrigin } from '../plugin/scripts/lib/origin.mjs';
 import { hasOrder, isBandId, readRunMeta } from '../plugin/scripts/lib/proc.mjs';
 import { storageSnapshot } from '../plugin/scripts/lib/storage.mjs';
 import { magpie, magpiePort } from './magpie.mjs';
@@ -120,6 +121,13 @@ function projectDir(value) {
   fail(400, '项目文件夹不存在或无法读取');
 }
 
+// 对话频道派的活带上频道所属的对话，只供归类。交给插件前先核对格式，见 plugin/scripts/lib/origin.mjs
+function sendOrigin(value) {
+  if (value == null) return null;
+  const origin = object(value) && Object.keys(value).every(k => ['loft', 'agent', 'session', 'root'].includes(k)) && channelOrigin(value);
+  if (!origin) fail(400, '频道的对话编号格式不对');
+  return origin;
+}
 function sendArgs(data) {
   if (data.retry_of) {
     if (!isBandId(data.retry_of)) fail(400);
@@ -196,7 +204,7 @@ export async function start(number = port(), notify = () => {}) {
   let dispatch = {};
   const checkRelease = checker();
   let consulting = false;
-  const streams = new Set(), queue = new Map(), pending = new Map();
+  const streams = new Set(), queue = new Map(), pending = new Map(), origins = new Map();
   const items = () => Array.from(queue.values(), q => q.item);
   const event = data => 'data: ' + JSON.stringify({ ts: Date.now(), ...data }) + '\n\n';
   function broadcast(data) {
@@ -326,10 +334,18 @@ export async function start(number = port(), notify = () => {}) {
         codex: { found: !!codexBin() }, checked: Object.entries(settings().agents || {}).flatMap(([lead, a]) => a?.lastVerified ? [{ lead, ...a.lastVerified }] : []), magpiePort: magpiePort() };
       case 'GET /api/changes': return run(['changes', 'list']);
       case 'POST /api/send': {
-        const args = sendArgs(data), id = randomUUID();
+        const args = sendArgs(data), id = randomUUID(), origin = data.retry_of ? null : sendOrigin(data.origin);
+        if (origin) origins.set(id, origin);
         const waiting = new Promise(resolve => pending.set(id, resolve));
         try { return await Promise.race([waiting, run(args, data.retry_of ? '' : data.text, id)]); }
-        finally { pending.delete(id); }
+        finally { pending.delete(id); origins.delete(id); }
+      }
+      // 发送命令凭一次性的发送号来取，取过就没有了
+      case 'POST /api/send/origin': {
+        const origin = origins.get(data.send_id);
+        if (!origin) fail(404);
+        origins.delete(data.send_id);
+        return { origin };
       }
     }
     if (method === 'POST' && (match = url.match(/^\/api\/queue\/(q-[a-f0-9-]+)$/))) {

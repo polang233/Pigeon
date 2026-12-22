@@ -15,7 +15,7 @@ import { addNote, getNote, patchNote, recent, readJournal, updateJournal, keepDa
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
 import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
-import { withOrigin } from './origin.mjs';
+import { originOf } from './origin.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
 import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
@@ -504,7 +504,7 @@ export async function sendCmd(args) {
   if (!text.trim()) return o.usage(64, '消息是空的：pigeon send --to <对话> "要说的话"（或 --file <文件>、--stdin）');
   if (args.model || args.effort) return o.usage(64, '已有对话换不了模型和思考强度。要指定，请用 pigeon new 新开一条对话。');
   const { post, secrets, raw } = await loadSettings();
-  const from = withOrigin(sender());
+  const from = await originOf(sender(), { retryOf: args['retry-of'] });
   const { chain, count, warn, parent_id, error } = routeOf(args, from);
   if (error) return o.usage(64, error);
   const band = newBand();
@@ -633,7 +633,7 @@ export async function newCmd(args, verification = null) {
   if (agent === MMX && (effort || (model && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/.test(model)))) return o.usage(64, 'MiniMax 文本任务只支持模型名，不接受 --effort。');
   if (agent === DSH && (model || effort)) return o.usage(64, 'DeepSeek Harness 用它自己配的模型，--model 和 --effort 指定不了。');
   const { post, secrets, raw } = await loadSettings();
-  const from = withOrigin(sender());
+  const from = await originOf(sender(), { retryOf: args['retry-of'] });
   const { chain, count, warn, parent_id, error } = routeOf(args, from);
   if (error) return o.usage(64, error);
   if (warn) o.err(warn);

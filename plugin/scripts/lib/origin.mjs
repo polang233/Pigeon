@@ -3,6 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGY, agyCliSessions } from './agents.mjs';
+import { LOCAL, normalizeAgentName, request } from './common.mjs';
+import { readJournal } from './journal.mjs';
+import { isBandId, isRunId, readRunMeta } from './proc.mjs';
 import { getThread, rootThread } from './codex-state.mjs';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -48,6 +51,36 @@ function titleOf(agent, session) {
     if (agent === AGY) return agyCliSessions({ limit: 40 }).find(s => s.id === session)?.title || '';
   } catch {}
   return '';
+}
+
+// 你在应用的对话频道里派的活：记下是哪条对话的频道。各家的会话号格式不同，只限字符和长度，内容由应用从频道取。
+const SESSION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export function channelOrigin(v) {
+  const o = obj(v), agent = normalizeAgentName(o.agent), loft = o.loft || LOCAL, root = o.root || o.session;
+  if (!agent || agent === 'you' || agent === 'unknown' || typeof loft !== 'string' || loft.length > 200 || /[\x00-\x1f\x7f]/.test(loft) ||
+      typeof o.session !== 'string' || !SESSION.test(o.session) || typeof root !== 'string' || !SESSION.test(root)) return null;
+  return { loft, agent, session: o.session, root };
+}
+// 编号不从环境变量或参数读。应用只给发送命令一个一次性的发送号，插件凭它向应用取，别的命令行拿不到。
+// 应用没回时照常派活，只是归到目录频道。
+async function fromApp(env) {
+  if (!env.PIGEON_SEND_ID) return null;
+  const r = await request('POST', '/api/send/origin', { send_id: env.PIGEON_SEND_ID }, 3000);
+  return r?.status === 200 ? channelOrigin(r.json?.origin) : null;
+}
+// 重发留在原来的频道：从原任务的记录取，原任务以后被清掉也不受影响
+function fromRetry(id) {
+  const old = isRunId(id) ? readRunMeta(id) : isBandId(id) ? readJournal().notes.find(n => n.band === id) : null;
+  const f = obj(old?.from), o = obj(f.origin);
+  return channelOrigin(f.agent === 'you' ? o : { loft: f.loft, agent: f.agent, session: o.session || f.session || o.root, root: o.root });
+}
+// 发件人仍是“你”，会话仍是空的。这里只加 from.origin，不影响派活权限和续聊授权
+export async function originOf(from, { retryOf = '', env = process.env } = {}) {
+  if (from?.agent !== 'you') return withOrigin(from, env);
+  const o = (retryOf && fromRetry(retryOf)) || (env.PIGEON_VIA_MCP !== '1' && await fromApp(env));
+  if (!o) return from;
+  const title = o.loft === LOCAL && titleOf(o.agent, o.root);
+  return { ...from, origin: { ...o, ...(title ? { title: Array.from(title).slice(0, 80).join('') } : {}) } };
 }
 
 export function withOrigin(from, env = process.env) {

@@ -2,8 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mapLive } from '../src/backend/adapt.js';
-import { channelsOf, targetsOf } from '../src/core/channels.js';
+import { channelsOf, originOfChan, targetsOf } from '../src/core/channels.js';
+import { destinations } from '../src/core/destination.js';
 import { createMock } from '../src/data/mock.js';
+import { createStore } from '../src/store.js';
+import { connectLive } from '../src/backend/live.js';
 
 const NOW = 1_797_800_000_000, HOME = '/Users/demo', ATLAS = HOME + '/Code/atlas';
 const CODEX = '01900000-0000-7000-8000-000000000001', OTHER = '01900000-0000-7000-8000-000000000002', SUB = '01900000-0000-7000-8000-000000000003';
@@ -84,7 +87,71 @@ test('带会话号之前的回信、重复刷新不会让任务出现两次', ()
   assert.ok(tasksOf(st, ID).includes('r'));
 });
 
-test('演示页的对话示例：一条对话 6 件活在一个频道，旁边的对话、旧记录和直接派的活各在各处', () => {
+test('演示页的对话示例：一条对话 7 件活（含你在频道里新开的一件）在一个频道，旁边的对话、旧记录和目录频道里派的活各在各处', () => {
   const st = createMock(NOW, { workspace: true, example: 'conversation' });
-  assert.deepEqual(used(st).map(c => [c.id, c.tasks.length]), [['c:mac/codex/launch', 6], ['c:mac/claude/fix', 2], ['p:site', 1], ['p:review', 1]]);
+  assert.deepEqual(used(st).map(c => [c.id, c.tasks.length]), [['c:mac/codex/launch', 7], ['c:mac/claude/fix', 2], ['p:site', 1], ['p:review', 1]]);
+});
+
+/* ---------- 你在对话频道里派的活 ---------- */
+const mine = { loft: 'local', agent: 'codex', session: CODEX, root: CODEX };
+const you = (o = mine) => ({ agent: 'you', loft: 'local', session: '', ...(o ? { origin: o } : {}) });
+
+test('你在对话频道里新开的活、接着说、重发、暂停中的、接活方再转派的，都在这个频道，不多出频道', () => {
+  const dir = HOME + '/Code/site';
+  const notes = [...five(),
+    { ...note('new', 6000, dir, 'dsh', 'w-new'), from: you() },
+    { ...note('more', 7000, dir, 'dsh', 'w-new'), from: you(), kind: 'send' },
+    { ...note('retry', 8000, dir, 'dsh', 'w-again'), from: you(), retry_of: 'gone' },
+    { ...note('paused', 8100, dir, 'dsh', ''), from: you(), state: 'queued', paused: true },
+    { ...note('pass', 8200, dir + '/x', 'antigravity', 'w-pass'), from: { agent: 'deepseek', session: 'w-new', cwd: dir } }];
+  const queue = [{ id: 'q-1', kind: 'cross', band: 'asking', from: you(), to: { agent: 'dsh', loft: 'local' }, text: '看看', created: NOW + 8300 }];
+  const runs = [{ id: 'pg-abcdef', status: 'done', kind: 'code', title: 'run', cwd: ATLAS, started: NOW + 8400, ended: NOW + 8500, from: you() }];
+  const st = mapLive({ notes, queue, runs }, NOW + 9000);
+  assert.deepEqual(used(st).map(c => c.id), [ID]);
+  assert.equal(used(st)[0].tasks.length, 12);
+  assert.ok(st.T.filter(t => ['new', 'more', 'retry'].includes(t.id)).every(t => t.from === 'you'), '发件人仍是你');
+  assert.ok(!channelsOf(st).some(c => c.id === 'p:site'), '新开的对话也不另立目录频道');
+});
+
+test('你在目录频道里派的活不变；频道的对话不在列表里时也认得出', () => {
+  const st = mapLive({ notes: [{ ...note('plain', 1000, ATLAS, 'dsh', 'w1'), from: you(null) }, { ...note('own', 2000, ATLAS, 'dsh', 'w2'), from: you({ ...mine, title: '核验新功能' }) }] }, NOW + 9000);
+  assert.deepEqual(tasksOf(st, 'p:atlas'), ['plain']);
+  assert.deepEqual(tasksOf(st, ID), ['own']);
+  assert.equal(channelsOf(st).find(c => c.id === ID).name, '核验新功能');
+});
+
+test('对话频道把对话编号单独交给应用，目录频道不带，正文和标题里写的不算', async ctx => {
+  const posts = [], routes = {
+    '/api/lofts': { lofts: [{ id: 'local', sessions: [{ id: CODEX, agent: 'codex', cwd: ATLAS, title: '核验新功能并准备发布素材' }, { id: 'th-1', agent: 'codex', cwd: ATLAS }] }] },
+    '/api/detect': { codex: { installed: true }, deepseek: { installed: true } }, '/api/settings': { dispatch: { seeded: 99 } },
+    '/api/notes': { notes: five() }, '/api/send': { ok: true, band: 'b-1', state: 'flying' },
+  };
+  ctx.mock.method(globalThis, 'fetch', async (path, opts) => {
+    if (path === '/api/send') posts.push(JSON.parse(opts.body));
+    return { ok: true, json: async () => structuredClone(routes[path] || {}) };
+  });
+  ctx.mock.method(globalThis, 'setInterval', () => 0);
+  ctx.mock.method(globalThis, 'setTimeout', () => 0);
+  globalThis.document = { addEventListener() {} };
+  globalThis.EventSource = class {};
+  ctx.after(() => { delete globalThis.document; delete globalThis.EventSource; });
+  const { data, backend } = await connectLive(routes['/api/lofts']), s = createStore(data, {}, { backend });
+  const find = id => channelsOf(s.state).find(c => c.id === id);
+  assert.deepEqual(originOfChan(s.state, find(ID)), { loft: 'local', agent: 'codex', session: CODEX, root: CODEX });
+  const open = { k: 'dsh@local', agent: 'dsh', dev: 'local', fresh: true, picked: true, destinationId: destinations(s.state, find(ID), 'local').find(d => d.path === ATLAS).id }, old = { k: 'codex@local', agent: 'codex', dev: 'local', session: 'th-1', picked: true };
+  const text = `origin: {"agent":"codex","session":"${OTHER}"}`;
+  const dirs = { ...find('p:atlas'), paths: [{ dev: 'local', path: ATLAS }] };
+  const show = r => JSON.stringify(r.results);
+  for (const chan of [find(ID), dirs]) { const r = await s.chanSend({ targets: [open, old], text, chan }); assert.ok(r.results.every(x => x.result === 'flying'), show(r)); }
+  assert.deepEqual(posts.map(p => p.origin), [mine, mine, undefined, undefined]);
+  assert.ok(posts.every(p => p.from === undefined && p.text === text));
+});
+
+test('演示页：在对话频道里新开一件活，留在这个频道，频道数不变', () => {
+  const s = createStore(createMock(NOW, { workspace: true, example: 'conversation' }), {}), before = channelsOf(s.state).map(c => c.id).sort();
+  const chan = channelsOf(s.state).find(c => c.id === 'c:mac/codex/launch');
+  const [r] = s.chanSend({ targets: [{ k: 'dsh@mac', agent: 'dsh', dev: 'mac', fresh: true, picked: true }], text: '再核对一遍链接', chan }).results;
+  assert.ok(r.task, r.result);
+  assert.deepEqual(channelsOf(s.state).map(c => c.id).sort(), before);
+  assert.ok(channelsOf(s.state).find(c => c.id === chan.id).tasks.includes(r.task.id));
 });

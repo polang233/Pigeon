@@ -12,7 +12,7 @@ import { magpieEnabled } from '../core/quota.js';
 import { secretsIn } from '../core/secrets.js';
 import { isCut, cutNote, by, tById, isPaused, validLead, validLeads, canLead, canTake, leadsOf, leadKeys, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
 import { destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
-import { LOOSE, channelsOf, mentionsOf, channelParams, channelName } from '../core/channels.js';
+import { LOOSE, channelsOf, mentionsOf, channelParams, channelName, originOfChan } from '../core/channels.js';
 import { APP, isAcp } from '../core/labels.js';
 import { promptText, promptTexts, targets, takes } from '../core/route.js';
 import { createDemo } from './demo.js';
@@ -977,6 +977,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       if (!takeable.length) return no(t('chan.send.mentionFirst'));
       // 必须在第一次 POST 之前核对整批路径；一旦开始投递，网络故障才按收件人单独处理。
       const latest = chan?.id ? channelsOf(st, ui.chan.extra).find(x => x.id === chan.id) : chan;
+      // 对话频道里派的活带上频道的对话，新开、接着说都留在这个频道。目录频道不带
+      const own = originOfChan(st, latest), origin = own && { origin:{ ...own, agent:toWire(own.agent) } };
       const plans = new Map();
       const continuing = m => m.agent==='opencode' && !m.fresh && !!m.session && m.acpResume===true &&
         m.dev===st.home && st.SRV?.agents?.opencode?.resume===true && sameSession(st,m)?.acpResume===true;
@@ -1008,8 +1010,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         const channel = w === 'claude' && channelName(chan, st.home);
         const body = isNew
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(title && title !== text ? { title } : {}), ...(channel ? { channel } : {}), ...channelParams(st, m),
-              ...(project ? { project } : {}), ...(w !== 'claude' && localCwd && m.dev === st.home ? { cwd: localCwd } : {}), why: { reason: '你在频道里派的' } }
-          : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, why: { reason: '你在频道里派的' } };
+              ...(project ? { project } : {}), ...(w !== 'claude' && localCwd && m.dev === st.home ? { cwd: localCwd } : {}), ...origin, why: { reason: '你在频道里派的' } }
+          : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, ...origin, why: { reason: '你在频道里派的' } };
         return sendOne(body);
       };
       let timer;

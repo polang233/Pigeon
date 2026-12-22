@@ -46,6 +46,8 @@ final class Hub: @unchecked Sendable {
     /// 应用自己派出去、命令还没跑完的活：send_id → 回话的闭包。跨设备的那件一排进等你的一队就先回话。
     /// 重发用的原文由插件存在数据目录里（派活原文），应用不在内存里留
     var pendingSends: [String: @Sendable (Int, Data) -> Void] = [:]
+    /// 在对话频道里派的活：send_id → 频道所属的对话。发送命令来取一次就删掉，见 takeSendOrigin
+    var pendingOrigins: [String: SendOrigin] = [:]
     var refreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshing = false
@@ -426,9 +428,12 @@ final class Hub: @unchecked Sendable {
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("POST", "/api/send"):
             performSend(req.body) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+        case ("POST", "/api/send/origin"):
+            let (status, body) = takeSendOrigin(req.body)
+            respondStatus(conn, status, body, keepAlive: keepAlive)
         case ("POST", "/api/open"):
             performOpen(req.body) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
-        case (_, "/api/send"), (_, "/api/open"):
+        case (_, "/api/send"), (_, "/api/send/origin"), (_, "/api/open"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("PUT", "/api/dispatch"):
             handleDispatchPut(req, conn: conn, keepAlive: keepAlive)

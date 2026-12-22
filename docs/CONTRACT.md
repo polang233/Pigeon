@@ -400,7 +400,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 - `model` 和 `effort` 是 `pigeon new --model / --effort` 指定的新对话模型和思考强度；没指定是空串，表示用对方的默认设置。本机经 `codex exec` 的 `-m` 和 `model_reasoning_effort` 生效，远程经中继站写进 `create_thread` 的 `model` 和 `thinking` 生效。`send` 给已有对话发时总是空串，已有对话换不了模型。
 - `state` 见下表，时间戳以毫秒计。任务记录不含完整正文，正文与重发原文另存。
 - `from.cwd` 是发件会话的工作目录，可用于归入项目频道。用户经应用派活和旧记录可能没有此字段。
-- `from.origin` 可选，只用于频道归类和显示：`{ session?, root?, title?, project? }`。`session` 是发件对话，`root` 是它的顶层对话，与 `from.session` 相同的不重复记。`title` 是顶层对话标题，最多 80 字。`project` 是发件目录所在的 git 仓库根，工作树算回主仓库。经 MCP 派活时，前两项取自 `tools/call` 的 `_meta`，只认已在接入配置里登记的 Codex 和反重力，值须为 UUID。这是客户端自报的编号，不得用于派活许可、`--parent-id` 核对或续聊授权。MCP 的 `pigeon_log` 和交回回执不含此字段。
+- `from.origin` 可选，只用于频道归类和显示：`{ session?, root?, title?, project? }`。`session` 是发件对话，`root` 是它的顶层对话，与 `from.session` 相同的不重复记。`title` 是顶层对话标题，最多 80 字。`project` 是发件目录所在的 git 仓库根，工作树算回主仓库。经 MCP 派活时，前两项取自 `tools/call` 的 `_meta`，只认已在接入配置里登记的 Codex 和反重力，值须为 UUID。这是客户端自报的编号，不得用于派活许可、`--parent-id` 核对或续聊授权。MCP 的 `pigeon_log` 和交回回执不含此字段。你在应用的对话频道里派的活，`from.agent` 仍是 `you`，`from.session` 仍为空，`from.origin` 是 `{ loft, agent, session, root, title? }`，写明频道所属的对话。它只能由应用交给插件，见 `POST /api/send/origin`。重发时从原任务的记录沿用。
 - 每条消息还有一个内部用的 `track` 对象（后台进程的截止时间、中继站对话和记录文件的位置等）。它是额外字段，读取方应忽略不认识的字段。
 - 给本机 `codex exec` 开的对话（`threads.source` 是 `exec`：`pigeon run --keep`、本机 `pigeon new` 开的）发消息：`via` 照旧是 `queue`，但不走 `codex queue`。实测（2026-12-16）Codex 桌面应用不替这种对话接排队的消息，排进去就一直躺在 `~/.codex/queue_1.sqlite` 里，看起来“进行中”、几个小时没回音。所以由看护进程接着这条对话跑一轮：`codex exec --json --skip-git-repo-check -C <对话的目录> -s <沙箱> resume <对话 id> -`（正文从标准输入给，用那条对话自己的模型；沙箱照开它的那件 run 的类型，审查、其他是 `read-only`，别的 `workspace-write`），`track.method` 是 `resume`，和本机新开对话一样能等到回信、能停，最多跟 4 小时。开它的那件 run 还在跑时不发，马上回“还在跑，等它做完或先 pigeon stop”（退出码 3）。
 
@@ -734,16 +734,19 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 | 请求 | 说明 |
 |---|---|
-| `POST /api/send` | 请求体见下。应用用自带的 `pigeon.mjs` 去发，发件人是 `you`。回 `{ "ok": true, "band": "b-…" }` 或 `{ "ok": false, "error": "…" }`；不支持的对象回 `501`。重发时请求体只要带 `retry_of`（原来那条的编号），应用跑 `pigeon resend <编号> --json`，原文和参数都从数据目录里的派活原文读；没有原文回 `400`。pigeon run 的活走 `POST /api/runs/<编号>/resend` |
+| `POST /api/send` | 请求体见下。应用用自带的 `pigeon.mjs` 去发，发件人是 `you`。回 `{ "ok": true, "band": "b-…" }` 或 `{ "ok": false, "error": "…" }`；不支持的对象回 `501`。重发时请求体只要带 `retry_of`（原来那条的编号），应用跑 `pigeon resend <编号> --json`，原文和参数都从数据目录里的派活原文读；没有原文回 `400`。pigeon run 的活走 `POST /api/runs/<编号>/resend`。`origin` 可选，见下 |
+| `POST /api/send/origin` | 供应用启动的发送命令使用。请求体 `{ "send_id": "…" }`，值取自 `PIGEON_SEND_ID`，回 `{ "origin": { loft, agent, session, root } }`。每个号只能取一次，没带 `origin`、取过、命令已结束或编造的号回 `404`，活照常派，按目录归类 |
 | `POST /api/open` | 请求体 `{ "loft": "…", "agent": "…", "session": "…" }`，跳回那个对话所在的应用。回 `{ "ok": true }` 或 `{ "ok": false, "error": "…" }` |
 
 ```json
 { "to": { "loft": "local", "agent": "codex", "session": "" }, "text": "…", "title": "", "cwd": "", "project": "",
-  "model": "", "effort": "", "why": { "kind": "lead", "reason": "…" }, "retry_of": "" }
+  "model": "", "effort": "", "why": { "kind": "lead", "reason": "…" }, "retry_of": "",
+  "origin": { "loft": "local", "agent": "codex", "session": "…", "root": "…" } }
 ```
 
 - 网页提交的 `text` 保留完整正文。`title` 可传短标题。新开任务优先显示 `to.title`。续聊的 `to.title` 通常是历史会话名，只有 `to.explicit_title === true` 表示本次明确给出的标题。其余场景从可显示的预览提取首句。摘要不能代替完整回信。
 - 本机频道给 Claude Code 发单可附 `channel`，值为单个项目名，最多 255 个 UTF-16 码元。路径分隔符、控制字符、`.` 和 `..` 不接受。这个字段只用于发件端点 `from.channel` 和本机重发。不能用它改变收件人的工作目录、正文或接收权限。
+- 在对话频道里派活时附 `origin`，新开和接着说都带，目录频道不带。只允许 `loft`、`agent`、`session`、`root` 四个字段，`loft` 默认 `local`，`root` 默认等于 `session`。编号限 128 个字符，只含字母、数字和 `._:-`，以字母或数字开头。格式不对回 `400`，整件不发。它只用于归类，不改 `from.agent`、`from.session`、派活许可和续聊核对。
 - `temp: true` 的 Codex 运行可以用线程号关联上下游，不能拿该线程号续聊。没有会话编号时生成的界面占位符也不能用于 `send`。
 - `to.session` 为空表示新开。本机频道按设备和完整目录绑定 `cwd`。跨设备只收 Codex，新开必须传目标设备项目的唯一 `project` ID，缺失回 `400`。网页和刘海只能在候选唯一时自动选择，目标失效须重选，不按最近活动或列表顺序改投。续聊由原会话定位。
 - CLI 的 `--project` 和 MCP 的 `project` 也必须明确指定远程项目，可用唯一匹配的 ID、名称或路径。新保存的重发原文绑定解析后的远端项目 ID 或本机目录。本机重发和补复制用 `cwdStamp` 比对真实路径、设备和目录标识。软链接改指或目录被替换时需要重新选择。

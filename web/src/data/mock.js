@@ -245,8 +245,8 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
 }
 
 // 对话频道示例（?workspace=1&example=conversation）。第一条对话照真实的一次交接编排：先后派出 5 件活，用了 4 个工作目录，
-// 其中一件是给已有对话接着发的，另有它的子对话派出的一件。这些都归进同一个频道。
-// 旁边有同项目的另一条对话、没有会话号的旧记录，和你直接派的活，用来对照。
+// 其中一件是给已有对话接着发的，另有它的子对话派出的一件，和你在这个频道里直接新开的一件。这些都归进同一个频道。
+// 旁边有同项目的另一条对话、没有会话号的旧记录，和你在目录频道里派的活，用来对照。
 function conversationExample(all) {
   const home = all.home, atlas = '/Users/demo/Code/atlas', work = atlas + '/.local/video';
   const session = (id, agent, title, cwd, more = {}) => {
@@ -262,6 +262,7 @@ function conversationExample(all) {
     session('outro', 'claude', t('sample.conv.atlas.outro'), '', { state: 'run', activity: 'typing', note: t('sample.conv.atlas.outroNote') }),
     session('copy', 'antigravity', t('sample.conv.atlas.copy'), atlas + '/.local/launch/materials'),
     session('frames', 'dsh', t('sample.conv.atlas.frames'), atlas + '/.local/recordings'),
+    session('check', 'antigravity', t('sample.conv.atlas.check'), work + '/toolbox-v2'),
     session('fix', 'claude', t('sample.conv.fix.title'), atlas, { state: 'idle' }),
     session('fix-code', 'codex', t('sample.conv.fix.code'), atlas),
     session('fix-review', 'dsh', t('sample.conv.fix.review'), atlas),
@@ -272,6 +273,7 @@ function conversationExample(all) {
   const job = (id, time, from, to, title, toCwd, more = {}) => ({ id, time, from, to, title, kind: '新开对话', state: 'home', dur: '1:20', ...(toCwd ? { toCwd, fromCwd: toCwd } : {}), ...more });
   const mine = { project: atlas };
   const T = [
+    job('check', '10:43', 'you', 'check', t('sample.conv.atlas.check'), work + '/toolbox-v2', { conv: 'launch', reply: t('sample.conv.atlas.checkReply') }),
     job('outro', '10:41', 'launch', 'outro', t('sample.conv.atlas.outro'), work + '/toolbox-v2', { ...mine, state: 'flying', dur: '4:42', doing: t('sample.conv.atlas.outroNote') }),
     job('copy-2', '10:36', 'launch', 'copy', t('sample.conv.atlas.copy2'), atlas + '/.local/launch/materials', { ...mine, kind: '发消息', reply: t('sample.conv.atlas.copyReply') }),
     job('copy-1', '10:34', 'launch', 'copy', t('sample.conv.atlas.copy'), atlas + '/.local/launch/materials', mine),

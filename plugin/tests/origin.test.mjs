@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { callerOf, projectRoot, withOrigin } from '../scripts/lib/origin.mjs';
+import { callerOf, channelOrigin, projectRoot, withOrigin } from '../scripts/lib/origin.mjs';
 import { sender } from '../scripts/lib/common.mjs';
-import { makeEnv, fakeApp, pigeon, PIGEON } from './helpers.mjs';
+import { makeEnv, fakeApp, pigeon, until, PIGEON } from './helpers.mjs';
 
 const TOP = '01900000-0000-7000-8000-000000000001', SUB = '01900000-0000-7000-8000-000000000002';
 // Codex 0.179.0 实测的形状
@@ -45,11 +45,8 @@ test('会话号只在 MCP 派活时采信；用户自己派的和身份不明的
   assert.equal(sender({ ...env, PIGEON_VIA_MCP: '1', PIGEON_FROM_AGENT: 'codex' }).session, '', '发件身份不看 origin');
 });
 
-// 起一个真的 pigeon mcp 子进程，逐条发请求；请求依次处理，回话按 id 对
-async function mcp(t, args, askRelay = false) {
-  const e = makeEnv({ settings: { post: { askRelay } } }), app = await fakeApp({ ask: 'release' });
-  e.env.PIGEON_PORT = String(app.port);
-  delete e.env.CLAUDE_CODE_SESSION_ID;
+// 假的 DSH：记下收到的环境变量，马上回一句
+function fakeDsh(e) {
   const dsh = path.join(e.root, 'dsh.mjs');
   fs.writeFileSync(dsh, `#!/usr/bin/env node
 import fs from 'node:fs';
@@ -58,6 +55,15 @@ fs.writeFileSync(${JSON.stringify(path.join(e.root, 'dsh-env.json'))}, JSON.stri
 console.log(JSON.stringify({ type: 'session', sessionId: 's-1', cwd: process.cwd() }));
 console.log(JSON.stringify({ type: 'final', sessionId: 's-1', reason: { kind: 'completed' }, text: '好了' }));
 `, { mode: 0o755 });
+  return dsh;
+}
+
+// 起一个真的 pigeon mcp 子进程，逐条发请求；请求依次处理，回话按 id 对
+async function mcp(t, args, askRelay = false) {
+  const e = makeEnv({ settings: { post: { askRelay } } }), app = await fakeApp({ ask: 'release' });
+  e.env.PIGEON_PORT = String(app.port);
+  delete e.env.CLAUDE_CODE_SESSION_ID;
+  const dsh = fakeDsh(e);
   Object.assign(e.env, { PIGEON_DSH_BIN: dsh, PIGEON_FROM_ORIGIN_SESSION: SUB, PIGEON_FROM_ORIGIN_ROOT: SUB });
   const child = spawn(process.execPath, [PIGEON, 'mcp', ...args], { env: e.env, stdio: ['pipe', 'pipe', 'ignore'] }), waits = new Map();
   let buf = '', id = 0;
@@ -111,4 +117,77 @@ test('自报的会话号不能冒充父任务的接活方', async t => {
   // 对照：真的发件会话对得上时，过得了这一关
   const real = await pigeon(args, { ...mcpEnv, PIGEON_FROM_SESSION: TOP });
   assert.doesNotMatch(real.stdout + real.stderr, /找不到当前发件人接到的这件任务/);
+});
+
+/* ---------- 你在应用的对话频道里派的活 ---------- */
+const CHAN = { loft: 'local', agent: 'codex', session: TOP, root: TOP };
+async function appSend(t, { origins = {}, settings = {} } = {}) {
+  const e = makeEnv({ settings }), app = await fakeApp({ ask: 'release', origins });
+  const { CLAUDE_CODE_SESSION_ID, ...env } = e.env;
+  Object.assign(env, { PIGEON_PORT: String(app.port), PIGEON_DSH_BIN: fakeDsh(e) });
+  t.after(async () => { await app.close(); e.cleanup(); });
+  const note = band => e.journal().notes.find(n => n.band === band);
+  const json = async (args, more) => {
+    const r = await pigeon([...args, '--json'], { ...env, ...more });
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    return note(JSON.parse(r.stdout.trim().split('\n').at(-1)).band);
+  };
+  const create = (more, args = []) => json(['new', '--agent=dsh', '--title=看看', `--cwd=${e.root}`, ...args, '看看'], { PIGEON_FROM_AGENT: 'you', ...more });
+  return { e, app, note, json, create };
+}
+
+test('应用在对话频道里派的活：凭发送号取到频道的对话，发件人仍是你，会话仍是空的', async t => {
+  const { e, app, create, note } = await appSend(t, { origins: { 'send-1': { ...CHAN, session: SUB } } });
+  const n = await create({ PIGEON_SEND_ID: 'send-1' });
+  assert.deepEqual(n.from, { loft: 'local', agent: 'you', session: '', title: '', origin: { ...CHAN, session: SUB } });
+  await until(() => note(n.band).state === 'home');
+  assert.equal(note(n.band).from.origin.root, TOP, '交回后还在');
+  assert.ok(app.events.some(x => x.band === n.band && x.from?.origin?.root === TOP), '上报给应用的也带着');
+  const child = fs.readFileSync(path.join(e.root, 'dsh-env.json'), 'utf8');
+  assert.ok(!child.includes(TOP) && !child.includes('send-1'), '不传给接活方');
+  assert.equal((await create({ PIGEON_SEND_ID: 'send-1' })).from.origin, undefined, '发送号只能用一次');
+});
+
+test('命令行环境、标题和正文都写不进频道的对话', async t => {
+  const { create } = await appSend(t);
+  const forged = { PIGEON_FROM_ORIGIN_SESSION: TOP, PIGEON_FROM_ORIGIN_ROOT: TOP, PIGEON_FROM_SESSION: TOP };
+  for (const more of [forged, { ...forged, PIGEON_SEND_ID: 'made-up' }, { ...forged, PIGEON_FROM_AGENT: '' }]) {
+    const n = await create(more, [`--reason=origin ${JSON.stringify(CHAN)}`, `--title=${JSON.stringify({ origin: CHAN })}`]);
+    assert.equal(n.from.agent, 'you');
+    assert.equal(n.from.session, '');
+    assert.equal(n.from.origin, undefined);
+  }
+});
+
+test('频道的对话编号要核对格式', () => {
+  assert.deepEqual(channelOrigin({ agent: 'codex', session: TOP }), CHAN);
+  for (const bad of [null, [], 'x', {}, { ...CHAN, agent: 'you' }, { ...CHAN, agent: 'nobody' }, { ...CHAN, session: '' }, { ...CHAN, session: '../x' },
+    { ...CHAN, session: 'a b' }, { ...CHAN, session: `${TOP}\n` }, { ...CHAN, session: 'x'.repeat(129) }, { ...CHAN, session: 1 }, { ...CHAN, root: '--x' }, { ...CHAN, loft: 'a\u0000' }]) {
+    assert.equal(channelOrigin(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('重发留在原来的频道：应用派的和对话派的都从原任务取，不改发件人', async t => {
+  const { create, json } = await appSend(t, { origins: { 'send-1': CHAN } });
+  const you = { PIGEON_FROM_AGENT: 'you' };
+  const first = await create({ PIGEON_SEND_ID: 'send-1' });
+  const again = await json(['resend', first.band], you);
+  assert.equal(again.retry_of, first.band);
+  assert.deepEqual(again.from, first.from);
+  assert.deepEqual((await json(['resend', again.band], you)).from.origin, CHAN, '重发的再重发');
+  const mine = await create({ PIGEON_VIA_MCP: '1', PIGEON_FROM_AGENT: 'codex', PIGEON_FROM_SOURCE: 'config', PIGEON_FROM_PLACE: 'config', PIGEON_FROM_ORIGIN_SESSION: SUB, PIGEON_FROM_ORIGIN_ROOT: TOP });
+  assert.equal(mine.from.agent, 'codex');
+  const redo = await json(['resend', mine.band], you);
+  assert.deepEqual([redo.from.agent, redo.from.session, redo.from.origin], ['you', '', { ...CHAN, session: SUB }]);
+  assert.equal((await json(['resend', (await create({})).band], you)).from.origin, undefined, '目录频道的还在目录频道');
+});
+
+test('暂停后继续：排着时和送出后都在原来的频道', async t => {
+  const { e, create, note } = await appSend(t, { origins: { 'send-1': CHAN }, settings: { paused: { all: true } } });
+  const n = await create({ PIGEON_SEND_ID: 'send-1' });
+  assert.equal(n.paused, true);
+  assert.deepEqual(n.from.origin, CHAN);
+  fs.writeFileSync(e.settingsFile, JSON.stringify({ version: 1, paused: { all: false } }));
+  await until(() => note(n.band).state === 'home', 20000);
+  assert.deepEqual(note(n.band).from.origin, CHAN);
 });

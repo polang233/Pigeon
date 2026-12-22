@@ -121,6 +121,29 @@ enum Runner {
     }
 }
 
+/// 对话频道所属的对话。只用于把活归进同一个频道，不是发件身份，也不参与派活权限和续聊授权。
+struct SendOrigin: Equatable, Sendable {
+    let loft: String, agent: String, session: String, root: String
+
+    private static let sessionID = try! NSRegularExpression(pattern: #"\A[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}\z"#)
+    private static func valid(_ id: String) -> Bool {
+        sessionID.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)) != nil
+    }
+
+    /// 只认请求体里单独的 `origin` 对象。多出来的字段、不认识的 agent、格式不对的编号都不收。
+    init?(_ value: Any?) {
+        guard let o = value as? [String: Any], Set(o.keys).isSubset(of: ["loft", "agent", "session", "root"]),
+              let agent = o["agent"] as? String, Hub.receivers.contains(agent),
+              let session = o["session"] as? String, Self.valid(session) else { return nil }
+        let loft = o["loft"] ?? "local", root = o["root"] ?? session
+        guard let loft = loft as? String, !loft.isEmpty, loft.utf16.count <= 200,
+              loft.rangeOfCharacter(from: .controlCharacters) == nil,
+              let root = root as? String, Self.valid(root) else { return nil }
+        self.loft = loft; self.agent = agent; self.session = session; self.root = root
+    }
+    var json: [String: Any] { ["loft": loft, "agent": agent, "session": session, "root": root] }
+}
+
 /// 应用自己派活：用自带的 `pigeon.mjs` 去发，发件人是你。
 extension Hub {
     static let sendTimeout: TimeInterval = 300
@@ -243,6 +266,12 @@ extension Hub {
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
         guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
 
+        var origin: SendOrigin?
+        if let given = req["origin"], !(given is NSNull) {
+            guard let parsed = SendOrigin(given) else { return completion(400, fail(400, "频道的对话编号格式不对").1) }
+            origin = parsed
+        }
+
         var args = [scripts.appendingPathComponent("pigeon.mjs").path]
         if session.isEmpty {
             var title = (req["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -274,15 +303,16 @@ extension Hub {
         }
         if let reason = (req["why"] as? [String: Any])?["reason"] as? String, !reason.isEmpty { args += ["--reason=\(reason)"] }
         args += ["--stdin", "--json"]
-        launchSend(node: node, arguments: args, stdin: Data(text.utf8), completion: completion)
+        launchSend(node: node, arguments: args, stdin: Data(text.utf8), origin: origin, completion: completion)
     }
 
     /// 跑发送的命令（send、new、resend）。原文由插件存到派活原文里，重发时从那里读，应用不再自己留
-    private func launchSend(node: String, arguments: [String], stdin: Data?, completion: @escaping @Sendable (Int, Data) -> Void) {
+    private func launchSend(node: String, arguments: [String], stdin: Data?, origin: SendOrigin? = nil, completion: @escaping @Sendable (Int, Data) -> Void) {
         // 子进程去问 /api/ask 时带回这个号，见 sendAsked
         let sendID = UUID().uuidString
         let env = sendEnvironment(nodePath: node).merging(["PIGEON_SEND_ID": sendID]) { _, new in new }
         pendingSends[sendID] = completion
+        pendingOrigins[sendID] = origin
         let queue = self.queue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let r = Runner.run(executable: node, arguments: arguments, stdin: stdin, environment: env,
@@ -290,6 +320,7 @@ extension Hub {
             let (status, out) = Self.interpretSend(r)
             queue.async { [weak self] in
                 guard let self else { return }
+                self.pendingOrigins[sendID] = nil
                 // 两次刷新之间退出登录或移除了命令，插件的最终检查优先。
                 if arguments.contains("--agent=claude"), let reply = self.bodyObject(out),
                    reply["reason"] as? String == "offline" {
@@ -299,6 +330,15 @@ extension Hub {
                 if let pending = self.pendingSends.removeValue(forKey: sendID) { pending(status, out) }
             }
         }
+    }
+
+    /// `POST /api/send/origin`：发送命令凭一次性的发送号取频道所属的对话。取过、过期、编造的号都回 404。
+    /// 编号不走环境变量和命令行参数，别的命令行没有发送号，写不进来。在 queue 上调用。
+    func takeSendOrigin(_ body: Data) -> (Int, Data) {
+        guard let id = bodyObject(body)?["send_id"] as? String, let origin = pendingOrigins.removeValue(forKey: id) else {
+            return (404, Self.jsonData(["ok": false]))
+        }
+        return (200, Self.jsonData(["origin": origin.json]))
     }
 
     /// 应用自己派的活走到了“等你确认”：先回界面，不用等你点完。在 queue 上调用。

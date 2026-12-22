@@ -189,6 +189,17 @@ test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与�
   const detail = await api('/api/notes/' + row.band);
   assert.equal(detail.body, text);
   assert.equal(detail.answer, '未授权');
+  // 对话频道里新开的活和它的重发，都带着频道的对话
+  const chan = { loft: 'local', agent: 'codex', session: '01900000-0000-7000-8000-00000000abcd', root: '01900000-0000-7000-8000-00000000dcba' };
+  const done = band => eventually(async () => (await api('/api/notes')).notes.find(n => n.band === band && ['home', 'lost', 'refused'].includes(n.state)));
+  const fresh = await api('/api/send', { text: '新开', cwd: tmp, to: { loft: 'local', agent: 'copilot' }, origin: chan });
+  assert.ok(fresh.ok, fresh.error);
+  const again = await api('/api/send', { retry_of: (await done(fresh.band)).band });
+  assert.ok(again.ok, again.error);
+  for (const band of [fresh.band, again.band]) {
+    const { from } = await done(band);
+    assert.deepEqual(from, { loft: 'local', agent: 'you', session: '', title: '', origin: chan });
+  }
   assert.ok((await action('remove')).ok);
 });
 
@@ -408,6 +419,15 @@ test('OpenCode 仅允许同一发起人明确续聊本机根任务，加载失�
   assert.equal(root.to.session, first.band);
   assert.ok(!JSON.stringify(root).includes('ses_原始编号'));
   const follow = { to:{ ...to, session:first.band, acpResume:true }, text:'继续' };
+  // 对话频道里派的活：新开和接着说都记在频道的对话下，发件人仍是用户，不影响续聊核对
+  const chan = { loft:'local', agent:'codex', session:'01900000-0000-7000-8000-00000000abcd', root:'01900000-0000-7000-8000-00000000abcd' };
+  assert.equal(root.from.origin, undefined, '目录频道的不带');
+  for (const origin of ['x', [chan.session], {}, { ...chan, agent:'you' }, { ...chan, session:'../x' }, { ...chan, session:chan.session + '\n' },
+    { ...chan, root:'--x' }, { ...chan, loft:'a\u0000' }, { ...chan, title:'冒充' }]) {
+    assert.equal((await request('/api/send', { to, text:'格式不对', cwd:tmp, origin })).status, 400, JSON.stringify(origin));
+  }
+  assert.equal((await request('/api/send', { to, text:'冒充', cwd:tmp, from:{ origin:chan } })).status, 400);
+  assert.equal((await request('/api/send/origin', { send_id:'made-up' })).status, 404);
   for (const recipient of [{ session:'ses_原始编号' }, {session:first.band+'@local'}, {session:''},
     { acpResume:false }, { agent:'gemini' }, { loft:'other' }]) {
     assert.ok((await request('/api/send', { ...follow, to:{...follow.to,...recipient} })).status >= 400);
@@ -417,11 +437,12 @@ test('OpenCode 仅允许同一发起人明确续聊本机根任务，加载失�
   assert.equal((await read(first.band)).to.acpResume, false);
   assert.equal((await request('/api/send', follow)).status, 409);
   await patchNote(first.band, { from:{agent:'you',loft:'local'} });
-  const next = await api('/api/send', follow);
+  const next = await api('/api/send', { ...follow, origin:chan });
   assert.ok(next.ok, next.error);
   const result = await read(next.band);
   assert.equal(result.state, 'home', result.error);
   assert.equal(result.to.session, first.band);
+  assert.deepEqual(result.from, { loft:'local', agent:'you', session:'', title:'', origin:chan });
   assert.equal((await request('/api/send', { ...follow, to:{...follow.to,session:next.band} })).status, 409);
   fs.writeFileSync(mode, 'missing');
   const failed = await api('/api/send', follow);

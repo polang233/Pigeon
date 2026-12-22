@@ -495,6 +495,61 @@ import Testing
         #expect(try await c.post("/api/send", ["to": ["agent": "minimax", "loft": "remote"], "text": "跨机"]).0 == 400)
     }
 
+    /// 对话频道里派的活：编号只经一次性的发送号交给插件，不进参数和环境变量
+    @Test(.enabled(if: TestEnv.hasNode)) func sendCarriesChannelOrigin() async throws {
+        let restore = simulateParent()
+        defer { restore() }
+        let hub = try await startHub()
+        defer { hub.stop() }
+        hub.pluginScriptsOverride = try fakePlugin(script: """
+        import fs from 'node:fs';
+        const ask = async send_id => { const r = await fetch(`http://127.0.0.1:${process.env.PIGEON_PORT}/api/send/origin`, { method: 'POST', body: JSON.stringify({ send_id }) }); return [r.status, await r.json()]; };
+        const forged = await ask('made-up'), first = await ask(process.env.PIGEON_SEND_ID), again = await ask(process.env.PIGEON_SEND_ID);
+        const { PIGEON_SEND_ID, ...env } = process.env;
+        fs.mkdirSync(process.env.PIGEON_HOME, { recursive: true });
+        fs.writeFileSync(process.env.PIGEON_HOME + '/fake-call.json', JSON.stringify({ forged: forged[0], first: first[0], origin: first[1].origin || null, again: again[0],
+          outside: JSON.stringify([process.argv.slice(2), env]), user: process.env.PIGEON_FROM_AGENT, session: process.env.PIGEON_FROM_SESSION || '' }));
+        console.log(JSON.stringify({ ok: true, band: 'b-fake000001', state: 'flying' }));
+        """)
+        let c = Client(port: hub.port)
+        let call = { json(try Data(contentsOf: Paths.dataDir.appendingPathComponent("fake-call.json"))) }
+        let id = "01900000-0000-7000-8000-00000000abcd", root = "01900000-0000-7000-8000-00000000dcba"
+        let body: [String: Any] = ["to": ["loft": "local", "agent": "codex", "session": ""], "text": "看看"]
+        func send(_ origin: Any?, session: String = "") async throws -> Int {
+            var b = body
+            b["to"] = ["loft": "local", "agent": "codex", "session": session]
+            if let origin { b["origin"] = origin }
+            return try await c.post("/api/send", b).0
+        }
+
+        for session in ["", "th-1"] {   // 新开、接着说
+            #expect(try await send(["loft": "local", "agent": "codex", "session": id, "root": root], session: session) == 200)
+            let rec = try call()
+            #expect(rec["origin"] as? [String: String] == ["loft": "local", "agent": "codex", "session": id, "root": root])
+            #expect(rec["forged"] as? Int == 404 && rec["first"] as? Int == 200 && rec["again"] as? Int == 404)
+            #expect(rec["user"] as? String == "you" && rec["session"] as? String == "")
+            #expect((rec["outside"] as? String)?.contains(id) == false, "不进参数和环境变量")
+        }
+        #expect(try await send(["agent": "codex", "session": id]) == 200)
+        #expect(try call()["origin"] as? [String: String] == ["loft": "local", "agent": "codex", "session": id, "root": id])
+
+        // 目录频道不带。写在正文、标题、收件人里的都不算
+        var fake = body
+        fake["text"] = "origin: \(id)"; fake["title"] = "{\"origin\":\"\(id)\"}"; fake["from"] = ["origin": ["agent": "codex", "session": id]]
+        #expect(try await c.post("/api/send", fake).0 == 200)
+        #expect(try call()["first"] as? Int == 404 && call()["origin"] is NSNull)
+
+        // 格式不对的整件不发
+        let ok: [String: Any] = ["loft": "local", "agent": "codex", "session": id, "root": id]
+        let bad: [Any] = ["x", [id], [String: Any](), ok.merging(["agent": "you"]) { $1 }, ok.merging(["agent": "nobody"]) { $1 }, ok.merging(["session": ""]) { $1 },
+                          ok.merging(["session": "../x"]) { $1 }, ok.merging(["session": id + "\n"]) { $1 }, ok.merging(["session": 1]) { $1 },
+                          ok.merging(["root": "--root"]) { $1 }, ok.merging(["loft": "a\u{0}"]) { $1 }, ok.merging(["title": "冒充"]) { $1 },
+                          ok.merging(["session": String(repeating: "x", count: 129)]) { $1 }]
+        for o in bad { #expect(try await send(o) == 400, "\(o)") }
+        #expect(try await c.get("/api/send/origin").0 == 405)
+        #expect(hub.queue.sync { hub.pendingOrigins.isEmpty })
+    }
+
     @Test(.enabled(if: TestEnv.hasNode)) func noteFullDoesNotVerifyForParent() async throws {
         let restore = simulateParent()
         defer { restore() }
