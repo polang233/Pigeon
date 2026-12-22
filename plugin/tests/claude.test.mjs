@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { makeEnv, deadPort, FIX, pigeon, until } from './helpers.mjs';
 import { dispatchPermission, isLeadAgent, leadsFromSettings } from '../scripts/lib/common.mjs';
 
@@ -140,7 +141,7 @@ test('单轮文本严格走 stdin，空目录和环境隔离，禁止续聊、�
   for (const args of [['--model', 'x'], ['--effort', 'high'], ['--loft', 'other'], ['--session', 'x'], ['--sandbox', 'auto']])
     assert.equal((await e.send(...args)).ok, false);
   assert.deepEqual(e.calls(), []);
-  const { band } = await e.send('--cwd', e.root, '--command', e.file('bin/agy'), '--tools', 'Bash');
+  const { band } = await e.send('--command', e.file('bin/agy'), '--tools', 'Bash');
   const note = await e.done(band);
   assert.equal(note.state, 'home', JSON.stringify(note));
   assert.equal(note.track.method, 'claude-code');
@@ -230,4 +231,132 @@ test('Codex 可验证已启用的 Claude Code，禁用时不能验证', async t 
   assert.ok(check.verification.matched);
   assert.equal(e.settings().agents.codex.lastVerified.agent, 'claude');
   assert.equal(e.prompts().length, 1);
+});
+
+const project = e => {
+  const cwd = e.file('proj');
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, 'a.txt'), '旧');
+  execFileSync('git', ['init', '-q', cwd]);
+  return fs.realpathSync(cwd);
+};
+const READ = ['--tools', 'Read,Glob,Grep', '--permission-mode', 'dontAsk'];
+const EDIT = ['--tools', 'Read,Glob,Grep,Edit,Write', '--permission-mode', 'acceptEdits'];
+const COMMON = ['-p', '--output-format', 'json', '--restricted', '--safe-mode', '--strict-mcp-config',
+  '--disable-slash-commands', '--no-chrome', '--permission-prompts', 'none'];
+
+test('带目录默认只读，权限只来自命令行参数，目录里的东西不被清理，交回文件变更', async t => {
+  const e = await setup(t), cwd = project(e);
+  for (const args of [[], ['--sandbox', 'read-only']]) {
+    const { band } = await e.send('--cwd', cwd, ...args);
+    const note = await e.done(band);
+    assert.equal(note.state, 'home', note.error);
+    assert.deepEqual([note.access, note.to.cwd, note.to.session, note.to.acpResume], ['read', cwd, band, true]);
+    assert.deepEqual(note.changes?.files, []);
+  }
+  assert.deepEqual(e.confirms(), []);
+  for (const c of e.prompts()) {
+    assert.equal(c.cwd, cwd);
+    assert.equal(c.input, '只发正文\n第二行');
+    assert.deepEqual(c.args.slice(0, -2), [...COMMON, ...READ]);
+    assert.equal(c.args.at(-2), '--session-id');
+    assert.ok(!c.env.some(k => /^(PIGEON|CLAUDE|ANTHROPIC|CODEX|NODE_OPTIONS)/.test(k)));
+  }
+  assert.notEqual(e.prompts()[0].args.at(-1), e.prompts()[1].args.at(-1));
+  assert.deepEqual(fs.readdirSync(cwd).sort(), ['.git', 'a.txt']);
+  assert.doesNotMatch(JSON.stringify(e.journal()), /PRIVATE_MARKER/);
+});
+
+test('可改每次都要用户放行，免确认的指挥也不例外，拦下就不启动', async t => {
+  const e = await setup(t), cwd = project(e);
+  e.env.FAKE_CONFIRM = 'deny';
+  assert.equal((await e.send('--cwd', cwd, '--sandbox', 'workspace-write')).reason, 'blocked');
+  assert.deepEqual(e.prompts(), []);
+  e.env.FAKE_CONFIRM = 'ok';
+  const { band } = await e.send('--cwd', cwd, '--sandbox', 'workspace-write');
+  const note = await e.done(band);
+  assert.equal(note.access, 'edit');
+  assert.deepEqual(e.prompts()[0].args.slice(0, -2), [...COMMON, ...EDIT]);
+  assert.deepEqual(note.changes.files.map(f => f.path), ['made.txt']);
+  assert.equal((await e.json('read', band)).access, 'edit');
+  assert.equal((await e.json('log')).notes.find(n => n.band === band).track.claudeSession, undefined);
+  assert.equal(e.confirms().length, 2);
+  assert.match(e.confirms()[1].text, /修改这个目录里的文件/);
+  assert.ok(e.confirms()[1].text.includes(cwd));
+  // 命令行重发和界面重发都要再问一次。界面上由用户新点选可改的（带发送号且非重发）已经选过
+  await e.done((await e.json('resend', band)).band);
+  assert.equal(e.confirms().length, 3);
+  Object.assign(e.env, { PIGEON_SEND_ID: 'test', PIGEON_FROM_AGENT: 'you' });
+  await e.done((await e.json('resend', band)).band);
+  assert.equal(e.confirms().length, 4);
+  assert.equal((await e.done((await e.send('--cwd', cwd, '--sandbox', 'workspace-write')).band)).state, 'home');
+  assert.equal(e.confirms().length, 4);
+});
+
+test('目录太宽、不存在、档位不对都不发，被拒绝的操作写进回信，旧版命令行不降级', async t => {
+  const e = await setup(t), cwd = project(e);
+  fs.symlinkSync(e.root, e.file('home-link'));
+  for (const args of [['--cwd', '/'], ['--cwd', e.root], ['--cwd', path.dirname(e.root)], ['--cwd', e.file('home-link')], ['--cwd', e.file('pigeon')],
+    ['--cwd', e.file('none')], ['--cwd', path.join(cwd, 'a.txt')], ['--sandbox', 'read-only'], ['--cwd', cwd, '--sandbox', 'danger-full-access'], ['--cwd', cwd, '--sandbox']])
+    assert.equal((await e.send(...args)).ok, false, args.join(' '));
+  assert.deepEqual(e.calls(), []);
+  e.mode('blocked');
+  const { band } = await e.send('--cwd', cwd);
+  assert.equal((await e.done(band)).state, 'home');
+  assert.match((await e.json('read', band)).answer, /^收到 🕊️\n\n（Pigeon：有 1 次操作因超出权限/);
+  for (const mode of ['unsupported', 'error', 'exit', 'tool']) {
+    e.mode(mode);
+    const n = e.prompts().length;
+    const note = await e.done((await e.send('--cwd', cwd)).band);
+    assert.deepEqual([note.state, note.to.acpResume, e.prompts().length], ['lost', undefined, n + 1], mode);
+  }
+});
+
+test('带目录的任务按编号续聊，权限逐轮决定，换目录、换发件人、没交回的都不续', async t => {
+  const e = await setup(t), cwd = project(e);
+  const { band } = await e.send('--cwd', cwd);
+  await e.done(band);
+  const say = (...args) => e.json('send', '--to', band, ...args, '--', '接着说');
+  const next = await e.done((await say()).band);
+  assert.deepEqual([next.state, next.kind, next.to.session, next.access], ['home', 'send', band, 'read'], next.error);
+  const [first, second] = e.prompts();
+  assert.deepEqual(second.args, [...COMMON, ...READ, '--resume', first.args.at(-1)]);
+  const edit = await e.done((await say('--sandbox', 'workspace-write')).band);
+  assert.equal(edit.access, 'edit');
+  assert.equal(e.confirms().length, 1);
+  assert.deepEqual(e.prompts()[2].args.slice(-6), [...EDIT, '--resume', first.args.at(-1)]);
+  // 从后一轮接着说，仍是同一条对话，默认回到只读
+  const third = await e.done((await e.json('send', '--to', edit.band, '再来')).band);
+  assert.deepEqual([third.access, third.to.session], ['read', band]);
+  assert.equal((await say('--cwd', e.root)).ok, false);
+  assert.equal((await say('--sandbox', 'auto')).ok, false);
+  e.env.CODEX_THREAD_ID = 'someone-else';
+  assert.equal((await say()).ok, false);
+  e.env.CODEX_THREAD_ID = 'sender';
+  // 会话被清理时明确失败，不悄悄新开
+  fs.unlinkSync(e.file('session-' + first.args.at(-1)));
+  const gone = await e.done((await say()).band);
+  assert.equal(gone.state, 'lost');
+  assert.match(gone.error, /没有自动新开/);
+  const n = e.prompts().length;
+  fs.renameSync(cwd, cwd + '-old');
+  fs.mkdirSync(cwd);
+  assert.equal((await say()).ok, false);
+  assert.equal(e.prompts().length, n);
+});
+
+for (const stop of [false, true]) test('改文件途中' + (stop ? '手动停止' : '超时') + '，整组结束，目录和已有改动保留', async t => {
+  const e = await setup(t), cwd = project(e);
+  e.mode('hang');
+  e.update(s => { s.agents.claude.timeoutMin = stop ? 1 : 0.03; });
+  const { band } = await e.send('--cwd', cwd, '--sandbox', 'workspace-write');
+  const c = await until(() => e.prompts()[0]);
+  await until(() => e.note(band).track.pgid === c.pid);
+  if (stop) assert.equal((await e.json('stop', band)).outcome, 'killed');
+  const note = await e.done(band);
+  assert.equal(note.state, stop ? 'stopped' : 'lost');
+  assert.throws(() => process.kill(-c.pid, 0), { code: 'ESRCH' });
+  assert.ok(fs.existsSync(path.join(cwd, 'made.txt')));
+  assert.deepEqual((await until(() => e.note(band).changes)).files.map(f => f.path), ['made.txt']);
+  assert.equal(note.to.acpResume, undefined);
 });

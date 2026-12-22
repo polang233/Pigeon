@@ -12,7 +12,11 @@ export function viaAgyCli(raw) {
 // 指挥选择交付物，接收端限制优先。不从模型名称猜测工具权限或固定分工。
 export const DELIVERABLES = ['concept', 'image', 'review', 'code'];
 function brief(id, deliverable) {
-  const textOnly = id === 'claude' || id === 'minimax';
+  const textOnly = id === 'minimax';
+  // 能读写项目文件，但没有命令和生图工具
+  if (id === 'claude' && deliverable === 'image') return '仅能交付画面描述或提示词，不能作为图片交付。';
+  if (id === 'claude' && deliverable === 'code')
+    return '给 cwd。要它改文件须传 sandbox=workspace-write，用户会在 Pigeon 里确认。它不能运行命令，测试由发起方执行。';
   switch (deliverable) {
     case 'concept':
       return '只要构思时，交代受众、情绪和硬性限制，先给两种不同方向及取舍。交给下一棒时只带选定方案与必须保留的细节。';
@@ -34,7 +38,7 @@ export function handoff(id, raw, deliverable = '') {
   if (id === 'codex') {
     guide = '本机新任务给 cwd，跨设备用 loft 和目标 project。写明可改文件和验收命令。要出图先确认有生图工具，给用途、参考、尺寸和透明要求，索取成品路径。';
   } else if (id === 'claude') {
-    guide = '仅本机 Claude Code CLI 一轮纯文字。附必要原文与判断标准，不指定模型和思考强度。不能用工具、读项目、续聊或转派，不投递给桌面窗口。';
+    guide = '仅本机 Claude Code CLI。不给 cwd 时只收文字。给 cwd 可读该目录，sandbox=workspace-write 才能改文件，每次由用户确认。不能运行命令、联网或转派，不指定模型和思考强度。带目录的任务交回后可用原编号续聊。';
   } else if (id === 'deepseek') {
     guide = '本机 CLI 用 dsh 和 cwd。复审可指定 sandbox=read-only，给比较范围，要求按文件和行号列证据。沿用自身模型，勿传 model、effort。';
   } else if (id === 'antigravity') {

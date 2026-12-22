@@ -675,7 +675,10 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
 @Suite struct SampleData {
     @Test func 示例齐全() {
         let m = NotchModel.sample(now: now)
-        #expect(Set(m.queue.map(\.kind)) == Set(QueueKind.allCases))
+        #expect(Set(m.queue.map(\.kind)) == Set(QueueKind.allCases).subtracting([.edit]))
+        // 改文件这种不能“以后直接放行”，并要写明目录
+        let edit = NotchModel.sampleItem(.edit)
+        #expect(!edit.project.isEmpty && !QueueLogic.buttons(for: edit, mode: .warn, now: now).leading.contains(.autoRelay))
         #expect(m.queue.first { $0.kind == .cross }?.deadline == now.addingTimeInterval(65))
         #expect(m.waitingCount == 4)
         #expect(m.liveSessions.count == 6)

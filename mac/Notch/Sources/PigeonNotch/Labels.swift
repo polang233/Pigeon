@@ -98,6 +98,7 @@ extension QueueKind {
         case .cross: tr("queue.kind.cross")
         case .relay: tr("queue.kind.relay")
         case .split: tr("queue.kind.split")
+        case .edit: tr("queue.kind.edit")
         }
     }
 }

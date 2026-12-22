@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -454,4 +454,61 @@ test('OpenCode 仅允许同一发起人明确续聊本机根任务，加载失�
   assert.equal(methods.filter(m => m === 'session/new').length, 1);
   assert.equal(methods.filter(m => m === 'session/load').length, 2);
   assert.equal(methods.filter(m => m === 'session/prompt').length, 2);
+});
+
+test('Claude Code 接项目目录：默认只读、可改留变更、可续聊、可停止、edit 确认入队', async () => {
+  const fixture = path.join(repo, 'plugin/tests/fixtures/fake-claude.mjs');
+  const proj = path.join(tmp, 'proj-claude');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(proj, 'a.txt'), '旧');
+  execFileSync('git', ['init', '-q', proj]);
+  fs.writeFileSync(path.join(tmp, 'scenario'), 'ok');
+  if (win) fs.writeFileSync(path.join(bin, 'claude.cmd'), `@"${process.execPath}" "${fixture}" %*\r\n`);
+  else fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
+  const add = await api('/api/agents/add', { agent: 'claude', places: ['cli'] });
+  assert.ok(add.ok, add.error);
+  const to = { agent: 'claude', loft: 'local', session: '' };
+  const readNote = band => eventually(async () => (await api('/api/notes')).notes
+    .find(n => n.band === band && ['home', 'refused', 'lost', 'stopped'].includes(n.state)));
+  // 不带目录保持纯文字
+  const plain = await api('/api/send', { to, text: '纯文字' });
+  const plainNote = await readNote(plain.band);
+  assert.deepEqual([plainNote.state, plainNote.access, plainNote.to.acpResume], ['home', undefined, undefined]);
+  assert.equal((await request('/api/send', { to, text: '越权', sandbox: 'workspace-write' })).status, 400);
+  assert.equal((await request('/api/send', { to, text: '越权', cwd: proj, sandbox: 'danger-full-access' })).status, 400);
+  // 带目录默认只读
+  const ro = await api('/api/send', { to, text: '只看项目', cwd: proj });
+  const roNote = await readNote(ro.band);
+  assert.deepEqual([roNote.state, roNote.access, roNote.to.acpResume, roNote.track], ['home', 'read', true, undefined]);
+  assert.deepEqual(roNote.changes?.files, []);
+  // 带目录可改，保留文件变更，并可按编号续聊（默认回到只读）
+  const rw = await api('/api/send', { to, text: '改文件', cwd: proj, sandbox: 'workspace-write' });
+  const rwNote = await readNote(rw.band);
+  assert.deepEqual([rwNote.state, rwNote.access], ['home', 'edit']);
+  assert.deepEqual(rwNote.changes?.files.map(f => f.path), ['made.txt']);
+  const full = await api('/api/notes/' + rw.band);
+  assert.equal(full.access, 'edit');
+  assert.equal(full.answer, '收到 🕊️');
+  const follow = await api('/api/send', { to: { ...to, session: ro.band, acpResume: true }, text: '接着看' });
+  const followNote = await readNote(follow.band);
+  assert.deepEqual([followNote.state, followNote.access, followNote.to.session], ['home', 'read', ro.band]);
+  assert.equal((await request('/api/send', { to: { ...to, session: plain.band, acpResume: true }, text: '不能续' })).status, 409);
+  // 手动停止保留已有改动
+  fs.rmSync(path.join(proj, 'made.txt'), { force: true });
+  fs.writeFileSync(path.join(tmp, 'scenario'), 'hang');
+  const hanging = await api('/api/send', { to, text: '改到一半', cwd: proj, sandbox: 'workspace-write' });
+  await eventually(async () => fs.existsSync(path.join(proj, 'made.txt')));
+  const stopped = await api('/api/notes/' + hanging.band + '/stop', {});
+  assert.equal(stopped.ok, true);
+  const stopNote = await readNote(hanging.band);
+  assert.equal(stopNote.state, 'stopped');
+  const withChanges = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === hanging.band)?.changes);
+  assert.deepEqual(withChanges.files.map(f => f.path), ['made.txt']);
+  // edit 确认入队带目录并可放行
+  const asking = request('/api/ask', { kind: 'edit', band: 'b-eeeeeeeeee', from: { agent: 'codex', loft: 'local' },
+    to: { agent: 'claude', loft: 'local', session: '' }, preview: '改文件', text: '改文件', chars: 3, project: proj });
+  const q = await eventually(async () => (await api('/api/queue')).items.find(x => x.kind === 'edit'));
+  assert.equal(q.project, proj);
+  assert.equal((await api('/api/queue/' + q.id, { action: 'release' })).action, 'release');
+  assert.equal((await (await asking).json()).action, 'release');
 });

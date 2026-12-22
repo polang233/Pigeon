@@ -1,9 +1,9 @@
-// Claude Code 只接收本机单轮文本。可执行文件、参数和子进程环境均不取自任务。
+// Claude Code 只在本机接活：不带目录时只收文字，带目录时分只读和可改。可执行文件、参数和子进程环境均不取自任务。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnJob, windows, findCommand } from './windows.mjs';
-import { disabledAgent, readSettingsFile, isEntryScript } from './common.mjs';
+import { disabledAgent, readSettingsFile, isEntryScript, pigeonDir } from './common.mjs';
 import { killGroup, onStopSignals } from './proc.mjs';
 import { t } from './i18n.mjs';
 
@@ -15,6 +15,35 @@ const LOGIN = ['auth', 'login', '--claudeai'];
 const PRINT = ['-p', '--output-format', 'json', '--tools', '', '--permission-mode', 'dontAsk',
   '--permission-prompts', 'none', '--safe-mode', '--strict-mcp-config', '--disable-slash-commands',
   '--no-session-persistence'];
+
+// 带目录的两档。能做什么由命令行自己限制，不写进提示词：
+// --tools 只放出列出的工具，没有 Bash 和联网。--restricted 把文件工具关在工作目录里（符号链接按真实位置算），
+// 也不读用户和项目的设置，项目里的 allow 规则放不开权限。要人批准的（.git、.claude 这些）没人可问，直接拒绝。
+// 旧版不认 --restricted 会直接失败，绝不去掉参数重试。
+export const CLAUDE_ACCESS = { 'read-only': 'read', 'workspace-write': 'edit' };
+const PROJECT = ['-p', '--output-format', 'json', '--restricted', '--safe-mode', '--strict-mcp-config',
+  '--disable-slash-commands', '--no-chrome', '--permission-prompts', 'none'];
+const ACCESS_ARGS = {
+  read: ['--tools', 'Read,Glob,Grep', '--permission-mode', 'dontAsk'],
+  edit: ['--tools', 'Read,Glob,Grep,Edit,Write', '--permission-mode', 'acceptEdits'],
+};
+export function projectArgs({ access, session, resume }) {
+  if (!Object.hasOwn(ACCESS_ARGS, access) || !session) throw new Error('claude access');
+  return [...PROJECT, ...ACCESS_ARGS[access], resume ? '--resume' : '--session-id', session];
+}
+
+// 根目录、主目录和它的上级会把密钥和别的项目一起放进来，Pigeon 自己的数据目录也不给。
+export function claudeProject(value) {
+  try {
+    const cwd = fs.realpathSync.native(path.resolve(value));
+    if (!fs.statSync(cwd).isDirectory()) return { error: t('cli.claude.noDir', { dir: value }) };
+    const real = p => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+    const holds = (dir, inner) => { const rel = path.relative(dir, inner); return !rel || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)); };
+    if (path.parse(cwd).root === cwd || holds(cwd, real(os.homedir())) || holds(real(pigeonDir()), cwd) || holds(cwd, real(pigeonDir())))
+      return { error: t('cli.claude.wideDir', { dir: value }) };
+    return { cwd };
+  } catch { return { error: t('cli.claude.noDir', { dir: value }) }; }
+}
 
 export function claudeCodeEnabled(raw) {
   const places = raw?.agents?.claude?.added?.places;
@@ -64,13 +93,14 @@ export function claudeCommand() {
 
 // 登录检查和接活都只让 CLI 自己取登录状态。白名单隔离发件身份、密钥、模型覆盖和脚本加载选项。
 // 不收集 stderr，stdout 仅在内存中解析一次，不把账号、会话号或错误明细写进记录。
-async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGroup, maxBytes }) {
-  let cwd;
+async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGroup, maxBytes, project }) {
+  // scratch 是自己建的空目录，结束就删。project 是用户的目录，绝不清理
+  let scratch;
   try {
     if (signal?.aborted || !Number.isFinite(deadline) || deadline <= Date.now()) return { error: 'timeout' };
     const tmp = os.tmpdir();
     if (!path.isAbsolute(tmp)) return { error: 'failed' };
-    cwd = fs.mkdtempSync(path.join(tmp, 'pigeon-claude-'));
+    const cwd = project || (scratch = fs.mkdtempSync(path.join(tmp, 'pigeon-claude-')));
     // 登录可能输出带授权参数的链接。三个描述符直接接空设备，连内存也不收集。
     const login = args === LOGIN;
     const child = spawnJob(bin, args, {
@@ -115,7 +145,7 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
     return { code, data: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) };
   } catch { return { error: 'failed' }; }
   finally {
-    if (cwd) { try { fs.rmSync(cwd, { recursive: true, force: true }); } catch {} }
+    if (scratch) { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch {} }
   }
 }
 
@@ -153,23 +183,29 @@ export function claudeCodeError(status) {
 }
 
 // 对刚检查过的同一程序发一轮。旧版不认安全参数就失败，绝不减掉参数重试。
-export async function claudeText(raw, { message, deadline, signal, onStart, ready }) {
+// project 有值时在那个目录里跑：{ cwd, access: 'read' | 'edit', session, resume }。
+export async function claudeText(raw, { message, deadline, signal, onStart, ready, project }) {
   const { cmd, status } = await inspect(raw, { deadline, signal, onStart });
   if (Date.now() >= deadline) return { error: t('cli.claude.timeout') };
   const error = claudeCodeError(status);
   if (error) return { refused: true, error };
   if (!(await ready())) return { refused: true, error: t('cli.claude.disabled') };
-  const r = await invoke(cmd.bin, PRINT, { message, deadline, signal, onStart });
-  if (r.error) return { error: t('cli.claude.' + r.error) };
-  const answer = claudeAnswer(r);
-  return answer ? { answer } : { error: t('cli.claude.failed') };
+  const r = await invoke(cmd.bin, project ? projectArgs(project) : PRINT,
+    { message, deadline, signal, onStart, ...(project ? { project: project.cwd, cleanupGroup: true } : {}) });
+  if (r.error && !(project && r.error === 'failed')) return { error: t('cli.claude.' + r.error) };
+  const answer = r.error ? '' : claudeAnswer(r, !!project);
+  if (!answer) return { error: t(project?.resume ? 'cli.claude.resumeFailed' : project ? 'cli.claude.projectFailed' : 'cli.claude.failed') };
+  // 被权限挡下的操作要让派活的人看到，不能只剩一句“已完成”
+  const denied = project ? r.data.permission_denials?.length || 0 : 0;
+  return { answer: denied ? answer.trimEnd() + '\n\n' + t('cli.claude.denied', { n: denied }) : answer };
 }
 
-function claudeAnswer({ code, data: d }) {
+// 带项目时会用工具，允许多轮和被拒绝的操作，其余核对一样。
+function claudeAnswer({ code, data: d }, project = false) {
   if (code !== 0 || d?.type !== 'result' || d.subtype !== 'success' || d.is_error !== false ||
       d.error || (d.errors != null && (!Array.isArray(d.errors) || d.errors.length)) ||
-      (d.stop_reason != null && d.stop_reason !== 'end_turn') || (d.num_turns != null && d.num_turns !== 1) ||
-      (d.permission_denials != null && (!Array.isArray(d.permission_denials) || d.permission_denials.length)) ||
+      (d.stop_reason != null && d.stop_reason !== 'end_turn') || (!project && d.num_turns != null && d.num_turns !== 1) ||
+      (d.permission_denials != null && (!Array.isArray(d.permission_denials) || (!project && d.permission_denials.length))) ||
       typeof d.result !== 'string' || !d.result.trim()) return '';
   return d.result;
 }

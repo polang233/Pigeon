@@ -12,12 +12,12 @@ const acpPlace = (optional = true) => ({ id: 'acp', label: '通过 ACP 接活', 
 
 export const CATALOG = [
   { id: 'claude', name: 'Claude Code', short: 'Claude', color: '#d97757', letter: 'C', receive: 'claude-code',
-    blurb: 'Claude Code 插件和 Claude 桌面应用的 MCP 可往外派活。另可启用 Claude Code 命令行，在本机接收单轮文本。',
+    blurb: 'Claude Code 插件和 Claude 桌面应用的 MCP 可往外派活。另可启用 Claude Code 命令行，在本机接活，能只读或修改你指定的项目目录。',
     places: [
       { id: 'plugin', label: 'Claude Code 插件（桌面版与 CLI）', kind: 'manual', surface: 'cli', how: '通过 Pigeon 插件派活。指挥只在命中分派规则时收到简短提示。' },
       { id: 'desktop', label: 'Claude 桌面应用（聊天）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Claude/claude_desktop_config.json', restart: '退出 Claude 桌面应用再打开' },
       { id: 'cli', label: '通过 Claude Code 命令行接活', kind: 'manual', surface: 'cli', optional: true,
-        how: '使用 Claude Code 自己的登录状态，每次在本机空目录处理一条文本。禁用工具，不续聊，不修改客户端配置。' },
+        how: '使用 Claude Code 自己的登录状态。不带目录时只处理文字，带目录时默认只读，可改要你选择。不能运行命令，不修改客户端配置。' },
     ] },
   { id: 'codex', name: 'Codex', short: 'Codex', color: '#3fc7a4', letter: 'X', receive: 'codex-app',
     blurb: 'OpenAI 的编程 agent。Pigeon 能给它的对话发消息、新开对话；接上 MCP 后它也能往外派活。',

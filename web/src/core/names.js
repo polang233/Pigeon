@@ -177,7 +177,7 @@ export function qInfo(st, q) {
     const t = q.band && tById(st, q.band);
     return { from, to: keyOfEnd(q.to), text: t ? (t.body || t.title) : q.preview, title: t ? t.title : q.preview, t };
   }
-  if (q.kind === 'relay') return { from, to: keyOfEnd(q.to), text: q.text || q.preview, title: q.preview };
+  if (q.kind === 'relay' || q.kind === 'edit') return { from, to: keyOfEnd(q.to), text: q.text || q.preview, title: q.preview };
   return { from, parts: q.parts.map(p => [keyOfEnd(p.to), p.preview]), title: t('names.splitTitle', { title: from.title, n: q.parts.length }) };
 }
 // 这件事要送到的几台设备

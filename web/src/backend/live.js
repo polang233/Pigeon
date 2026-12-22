@@ -11,7 +11,7 @@ import { settingsWriter } from './settings.js';
 import { magpieEnabled } from '../core/quota.js';
 import { secretsIn } from '../core/secrets.js';
 import { isCut, cutNote, by, tById, isPaused, validLead, validLeads, canLead, canTake, leadsOf, leadKeys, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
-import { destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
+import { accessOf, canResumeTask, destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
 import { LOOSE, channelsOf, mentionsOf, channelParams, channelName, originOfChan } from '../core/channels.js';
 import { APP, isAcp } from '../core/labels.js';
 import { promptText, promptTexts, targets, takes } from '../core/route.js';
@@ -964,7 +964,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       const connection = m => (st.CONN[m.dev] || []).find(c => c.a === m.agent);
       const allowed = m => canTake(connection(m)) && (!(isAcp(m.agent) || m.agent === 'claude') || m.dev === st.home);
       const list = (targets || []).map(m => {
-        const once = m.agent === 'claude' || (connection(m)?.singleTurn && !m.acpResume && m.agent !== 'opencode');
+        const once = connection(m)?.singleTurn && !m.acpResume && m.agent !== 'opencode';
         return pinRecipient(st, chan, once && !m.endpoint ? { ...m, fresh:true, session:'' } : m);
       });
       const takeable = list.filter(allowed);
@@ -980,11 +980,11 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       // 对话频道里派的活带上频道的对话，新开、接着说都留在这个频道。目录频道不带
       const own = originOfChan(st, latest), origin = own && { origin:{ ...own, agent:toWire(own.agent) } };
       const plans = new Map();
-      const continuing = m => m.agent==='opencode' && !m.fresh && !!m.session && m.acpResume===true &&
-        m.dev===st.home && st.SRV?.agents?.opencode?.resume===true && sameSession(st,m)?.acpResume===true;
+      const continuing = m => ['opencode','claude'].includes(m.agent) && !m.fresh && !!m.session && m.acpResume===true &&
+        m.dev===st.home && canResumeTask(st, sameSession(st,m));
       for (const m of takeable) {
-        const c = connection(m), resume=continuing(m), onlyNew = m.agent === 'claude' || c.singleTurn && !resume;
-        if (m.agent==='opencode' && m.session && !resume) {
+        const c = connection(m), resume=continuing(m), onlyNew = c.singleTurn && !resume;
+        if ((m.agent==='opencode' || m.acpResume) && m.session && !resume) {
           return {results:list.map(()=>({result:'no_target',error:t('chan.destination.session')}))};
         }
         const recipient = onlyNew && !m.endpoint ? { ...m, fresh:true, session:'' } : m;
@@ -995,23 +995,26 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
           const error = t(issue || 'chan.destination.session');
           return { results:list.map(() => ({ result:'no_target', error })) };
         }
-        plans.set(m, { route, session:pinned.endpoint || sameSession(st, pinned)?.wireSession || pinned.session });
+        plans.set(m, { pinned, route, session:pinned.endpoint || sameSession(st, pinned)?.wireSession || pinned.session });
       }
       // 一起发，每个各记各的结果（和 list 一一对应）：一个没发出、出了错都不影响别的，页面只留下没发出的那几个。
       // 整批到点、或者页面点了“停止等待”（stop 兑现）时，还没回的都记成 unknown
       const one = async m => {
         if (!takeable.includes(m)) return { result: 'skip' };
         const c = connection(m);
-        const w = toWire(m.agent), isNew = w === 'claude' || (c.singleTurn && !continuing(m)) || m.fresh || !m.session;
+        const w = toWire(m.agent), isNew = (c.singleTurn && !continuing(m)) || m.fresh || !m.session;
         const { route, session } = plans.get(m);
         const project = route?.project, localCwd = route?.path;
         // 跨设备的自动标题由插件在检查完整正文后生成，避免截断敏感串后漏掉打码。
         const title = m.dev === st.home ? briefTitle(text) : '';
         const channel = w === 'claude' && channelName(chan, st.home);
+        // 只读也写明。可改只来自这次在收件人旁边的选择，不从设置或上一次沿用
+        const access = w === 'claude' && accessOf(st, chan, plans.get(m).pinned);
+        const sandbox = access && access !== 'text' ? { sandbox: access === 'edit' ? 'workspace-write' : 'read-only' } : {};
         const body = isNew
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(title && title !== text ? { title } : {}), ...(channel ? { channel } : {}), ...channelParams(st, m),
-              ...(project ? { project } : {}), ...(w !== 'claude' && localCwd && m.dev === st.home ? { cwd: localCwd } : {}), ...origin, why: { reason: '你在频道里派的' } }
-          : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, ...origin, why: { reason: '你在频道里派的' } };
+              ...(project ? { project } : {}), ...(localCwd && m.dev === st.home ? { cwd: localCwd } : {}), ...sandbox, ...origin, why: { reason: '你在频道里派的' } }
+          : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, ...sandbox, ...origin, why: { reason: '你在频道里派的' } };
         return sendOne(body);
       };
       let timer;

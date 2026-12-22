@@ -124,6 +124,10 @@ extension NotchModel {
                              parts: [QueuePart(to: local(.codex, "", ""), preview: tr("sample.demo.preview2")),
                                      QueuePart(to: local(.cursor, "", ""), preview: tr("sample.demo.preview3")),
                                      QueuePart(to: local(.deepseek, "", ""), preview: tr("sample.demo.preview4"))])
+        case .edit:
+            return QueueItem(id: id, kind: .edit, from: local(.codex, "s2", tr("sample.s.s2.title")), to: local(.claude, "", ""),
+                             preview: tr("sample.demo.preview5"), text: tr("sample.demo.preview5"),
+                             project: "/Users/demo/Code/pigeon", created: now, deadline: now.addingTimeInterval(90))
         case .cross:
             return QueueItem(id: id, kind: .cross, band: "t-" + id.prefix(4).lowercased(), from: local(.claude, "s1", tr("sample.s.s1.title")),
                              to: Endpoint(agent: .codex, device: "remote-control:env_chen", deviceName: "CHEN", isLocal: false,

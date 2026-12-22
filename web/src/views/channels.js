@@ -15,7 +15,7 @@ import { mdPreview } from '../core/md.js';
 import { AG, LIVE, isAcp } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, leadsOf, canTake } from '../core/names.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, channelOrder, singleTurn, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
-import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
+import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { whyChip, whyHTML, ctxHTML, retryBtn, stopBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull, taskResultHTML } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
 import { mountTimeline, timelineShell } from './timeline.js';
@@ -396,7 +396,7 @@ function taskMsg(m) {
     ${task.body && asking ? html`<div class="mtext">${secretBody(st, task.body)}</div>${secretNote(st, task.body)}` : ''}${cutHTML(q)}
     ${trackHTML(task, x)}${outputsHTML(task)}
     <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
-      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${stopBtn(task, 'act')}${retryBtn(task, 'act pri')}</footer>
+      ${seeReply}<span class="sp"></span>${whyChip(task)}${accessTag(task)}${modelTag(mdlOf(task, b))}${ask}${stopBtn(task, 'act')}${retryBtn(task, 'act pri')}</footer>
     ${more ? messageDetails(task,!R) : ''}
     ${R ? replyBlock(task, R, F?.answer || task.reply, false) : ''}
   </article>`;
@@ -930,6 +930,7 @@ export function initChannels(s) {
     'chan-model': [changeRecipient, 'change'],
     'chan-custom': [changeRecipient, 'input'],
     'chan-reset': changeRecipient,
+    'chan-access': [changeRecipient, 'change'],
     'chan-effort': [changeRecipient, 'input'],
     'chan-unpick': ({ d }) => {
       if (locked()) return;

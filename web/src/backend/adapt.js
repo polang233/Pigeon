@@ -9,7 +9,7 @@ import { AG, ST, ACT, TH, agentName, registerAgent, isAcp, ACP_COMMANDS } from '
 import { mdPreview, briefTitle } from '../core/md.js';
 import { maskSecrets } from '../core/secrets.js';
 import { taskRows } from '../core/timeline.js';
-import { canResumeOpenCode } from '../core/destination.js';
+import { canResumeTask } from '../core/destination.js';
 import { cleanName, canReceiveAgent, GROK_ACP_PLACE, GROK_ACP_PROVIDER, isAcpPlace } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
@@ -77,6 +77,9 @@ export function taskResult(prev, p) {
   } else if (prev?.review) fields.review = prev.review;
   if (['ok', 'partial', 'unavailable'].includes(changes?.state) && Array.isArray(changes.files)) fields.changes = changes;
   else if (prev?.changes) fields.changes = prev.changes;
+  // Claude Code 这次能对项目做什么。派出时定下，之后不变
+  const access = prev?.access || p?.access;
+  if (['read', 'edit'].includes(access)) fields.access = access;
   return fields;
 }
 const taskLinks = p => ({
@@ -121,7 +124,7 @@ const endpoint = (o, old = {}) => {
   const origin = Object.entries(obj(v.origin)).filter(([k, x]) => ['loft', 'agent', 'session', 'root', 'title', 'project'].includes(k) && typeof x === 'string' && x);
   if (origin.length) out.origin = Object.fromEntries(origin);
   if (v.explicit_title === true) out.explicit_title = true;
-  if (Object.hasOwn(v, 'acpResume')) out.acpResume = v.acpResume === true && out.agent === 'opencode';
+  if (Object.hasOwn(v, 'acpResume')) out.acpResume = v.acpResume === true && ['opencode', 'claude'].includes(out.agent);
   else if (old.acpResume && !sameAddress(old, out)) delete out.acpResume;
   out.loft = out.loft || HOME; out.agent = out.agent || ''; out.session = out.session || ''; out.title = out.title || '';
   return out;
@@ -583,10 +586,10 @@ export function mapLive(raw, now = Date.now()) {
     .sort((a, b) => b.created - a.created || String(b.band).localeCompare(String(a.band)));
   // 每轮保留独立任务。根任务还在快照中时，以它的授权时间和目录为准。
   const byBand = new Map(notes.map(n => [n.band, n]));
-  const resumeNote = n => n.state === 'home' && !n.verification && n.to?.agent === 'opencode' &&
+  const resumeNote = n => n.state === 'home' && !n.verification && ['opencode', 'claude'].includes(n.to?.agent) &&
     (n.to.loft || HOME) === HOME && n.to.acpResume === true && n.to.session && n.to.cwd;
   const context = { mode:'live', home:HOME, SRV:S0, CONN, AGS };
-  const queue = (Array.isArray(raw.queue) ? raw.queue : []).filter(q => q && q.id && ['cross', 'relay', 'split'].includes(q.kind));
+  const queue = (Array.isArray(raw.queue) ? raw.queue : []).filter(q => q && q.id && ['cross', 'relay', 'split', 'edit'].includes(q.kind));
   const qByBand = new Map(queue.filter(q => q.band).map(q => [q.band, q]));
   const T = [];
   const live = s => ['queued', 'flying', 'delivered', 'asking'].includes(s);
@@ -603,7 +606,7 @@ export function mapLive(raw, now = Date.now()) {
       const s = S.find(x => x.id === to), root = byBand.get(n.to.session) || n;
       if (s?.stub && s.cwd === n.to.cwd && resumeNote(root) && root.to.session === n.to.session && root.to.cwd === n.to.cwd) {
         const proof = { acpResume:true, acpCreated:root.created };
-        if (canResumeOpenCode(context, { ...s, ...proof })) {
+        if (canResumeTask(context, { ...s, ...proof })) {
           Object.assign(s, proof);
           if (!s.title || n === root) s.title = title;
         }
@@ -625,7 +628,7 @@ export function mapLive(raw, now = Date.now()) {
   }
   // 队列里有、纸条还没到的：先按队列里的样子记一件“等你确认”
   const seen = new Set(T.map(t => t.id));
-  for (const q of queue) if ((q.kind === 'cross' || (q.kind === 'relay' && q.band)) && !seen.has(q.band || q.id)) {
+  for (const q of queue) if ((q.kind === 'cross' || (['relay', 'edit'].includes(q.kind) && q.band)) && !seen.has(q.band || q.id)) {
     const from = sender(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
@@ -678,6 +681,7 @@ export function mapLive(raw, now = Date.now()) {
     Q.push({ id: String(q.id), kind: q.kind, ...(q.band ? { band: q.band } : {}), from: { ...endFromWire(q.from), session: from === 'you' ? '' : from }, ...(q.to ? { to: endFromWire(q.to) } : {}), ...(parts ? { parts } : {}),
       preview: String(q.preview || ''), ...(q.rule ? { rule: String(q.rule) } : {}), created: Number(q.created) || now, ...(q.deadline ? { deadline: Number(q.deadline) } : {}),
       ...(Array.isArray(q.secrets) && q.secrets.length ? { secrets: q.secrets.map(String) } : {}), ...(q.text ? { text: String(q.text) } : {}),
+      ...(q.kind === 'edit' && q.project ? { project: String(q.project) } : {}),
       ...(q.chars ? { chars: Number(q.chars) } : {}), ...(Array.isArray(q.files) ? { files: q.files.map(String) } : {}), ...(q.paused ? { paused: true } : {}) });
   }
 

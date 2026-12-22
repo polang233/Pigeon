@@ -635,8 +635,10 @@ final class Hub: @unchecked Sendable {
         let bodies = Paths.dataDir.appendingPathComponent("bodies")
         for i in notes.indices {
             notes[i]["review"] = taskReview(notes[i]["band"] as? String ?? "", in: bodies)
-            if var track = notes[i]["track"] as? [String: Any], track.removeValue(forKey: "acpBinding") != nil {
-                notes[i]["track"] = track
+            if var track = notes[i]["track"] as? [String: Any] {
+                let removedAcp = track.removeValue(forKey: "acpBinding") != nil
+                let removedClaude = track.removeValue(forKey: "claudeSession") != nil
+                if removedAcp || removedClaude { notes[i]["track"] = track }
             }
         }
         for i in notes.indices where hasOrder(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }

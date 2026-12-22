@@ -244,8 +244,9 @@ extension Hub {
         }
         if agent == "claude" || ACPAgent(rawValue: agent) != nil {
             let receiver = (Settings.object()["agents"] as? [String: Any])?[agent] as? [String: Any]
-            let continuation = agent == "opencode" && loft == "local" && Self.isBand(session)
-                && receiver?["resume"] as? Bool == true
+            // Claude Code 带过目录、已交回的任务也能按编号续聊，插件会再核对目录和归属
+            let resumable = agent == "claude" || agent == "opencode" && receiver?["resume"] as? Bool == true
+            let continuation = resumable && loft == "local" && Self.isBand(session)
             let options = [continuation ? nil : to["session"], req["model"], req["effort"]]
             guard options.allSatisfy({ $0 == nil || $0 is NSNull || $0 as? String == "" }),
                   to["loft"] == nil || to["loft"] is NSNull || to["loft"] is String else {
@@ -266,6 +267,15 @@ extension Hub {
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
         guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
 
+        var sandbox: String?
+        if let given = req["sandbox"], !(given is NSNull) {
+            guard agent == "claude", let value = given as? String, ["read-only", "workspace-write"].contains(value),
+                  !session.isEmpty || !(req["cwd"] as? String ?? "").isEmpty else {
+                return completion(400, fail(400, tr("send.err.claudeAccess")).1)
+            }
+            sandbox = value
+        }
+
         var origin: SendOrigin?
         if let given = req["origin"], !(given is NSNull) {
             guard let parsed = SendOrigin(given) else { return completion(400, fail(400, "频道的对话编号格式不对").1) }
@@ -281,11 +291,10 @@ extension Hub {
             // 远端自动标题交给插件从完整正文生成，先检查敏感信息，后截断。
             if !title.isEmpty { args += ["--title=\(title)"] }
             if agent != "codex" { args += ["--agent=\(agent)"] }
-            // 频道可能自带目录，Claude Code 只收正文，空临时目录由插件创建。
-            if agent != "claude" {
-                if let p = req["project"] as? String, !p.isEmpty { args += ["--project=\(p)"] }
-                if loft == "local", let cwd = req["cwd"] as? String, !cwd.isEmpty { args += ["--cwd=\(cwd)"] }
-            } else if let channel = req["channel"] as? String, !channel.isEmpty,
+            // Claude Code 不带目录时只收正文，空临时目录由插件创建。带目录默认只读，可改由用户在收件人旁边选。
+            if agent != "claude", let p = req["project"] as? String, !p.isEmpty { args += ["--project=\(p)"] }
+            if loft == "local", let cwd = req["cwd"] as? String, !cwd.isEmpty { args += ["--cwd=\(cwd)"] }
+            if agent == "claude", let channel = req["channel"] as? String, !channel.isEmpty,
                       channel != ".", channel != "..", channel.utf16.count <= 255,
                       channel.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\").union(.controlCharacters)) == nil {
                 // 仅供 Pigeon 在发件人一侧归档，不能拿来设置收件人的运行目录。
@@ -294,13 +303,14 @@ extension Hub {
             if let m = req["model"] as? String, !m.isEmpty { args += ["--model=\(m)"] }
             if let e = req["effort"] as? String, !e.isEmpty { args += ["--effort=\(e)"] }
         } else {
-            // OpenCode 仅使用已交回的 Pigeon 编号。插件再次核对原项目、程序与会话归属。
-            if agent == "opencode" {
-                args += ["send", "--agent=opencode", "--to=\(session)"]
+            // OpenCode 和 Claude Code 仅使用已交回的 Pigeon 编号。插件再次核对原项目、程序与会话归属。
+            if agent == "opencode" || agent == "claude" {
+                args += ["send", "--agent=\(agent)", "--to=\(session)"]
             } else {
                 args += ["send", "--to=\(session)@\(loft)"]
             }
         }
+        if let sandbox { args += ["--sandbox=\(sandbox)"] }
         if let reason = (req["why"] as? [String: Any])?["reason"] as? String, !reason.isEmpty { args += ["--reason=\(reason)"] }
         args += ["--stdin", "--json"]
         launchSend(node: node, arguments: args, stdin: Data(text.utf8), origin: origin, completion: completion)

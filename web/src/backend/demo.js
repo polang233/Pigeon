@@ -3,7 +3,7 @@
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
 import { AGENTS, AG, APP, catText, isAcp, ACP_COMMANDS, LIVE } from '../core/labels.js';
 import { briefTitle } from '../core/md.js';
-import { destination } from '../core/destination.js';
+import { accessOf, destination } from '../core/destination.js';
 import { singleTurn, channelParams, channelName } from '../core/channels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, leadsOf, isLead, askOn, isPaused, online, endOf, removalImpact, validLead, validLeads, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
 import { targets, takes, routeOf } from '../core/route.js';
@@ -176,9 +176,9 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     return t;
   }
   // 转派、拆活放行后，新出来的任务（已经问过了，不再排队问）
-  function addTask(from, k, title, why) {
+  function addTask(from, k, title, why, extra = {}) {
     const [s, fresh] = sessionFor(k, title);
-    return launch(newTask(from, s, title, { kind: '转派', why, ctx: { tokens: 800, window: 200000, files: [] } }), { ask: false, fresh });
+    return launch(newTask(from, s, title, { kind: '转派', why, ctx: { tokens: 800, window: 200000, files: [] }, ...extra }), { ask: false, fresh });
   }
   // 你派的活为什么给它：和规则的建议对照着打标签
   function whyFor(text, k) {
@@ -205,10 +205,11 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       if (x.t) send(x.t);
       return { msg: t(masked ? 'demo.queue.releasedMasked' : 'demo.queue.released', { name: st.DEV[d].name }), fly: [x.from.agent, agOf(x.to)] };
     }
-    if (q.kind === 'relay') {
+    if (q.kind === 'relay' || q.kind === 'edit') {
       if (!ok) return { msg: t('demo.queue.relayBlocked', { name: AG[x.from.agent].name }) };
-      const r = addTask(x.from, x.to, x.text, { kind: 'rule', rule: q.rule });
-      return { msg: t(r === 'offline' ? 'demo.queue.offline' : 'demo.queue.relayed', { name: nameOf(st, x.to) }) };
+      const r = q.kind === 'edit' ? addTask(x.from, x.to, x.text, lazy({ kind: 'lead', reason: tk('demo.why.assignedByYou') }), { access: 'edit', toCwd: q.project })
+        : addTask(x.from, x.to, x.text, { kind: 'rule', rule: q.rule });
+      return { msg: t(r === 'no_target' ? 'chan.pick.unavailable' : r === 'offline' ? 'demo.queue.offline' : 'demo.queue.relayed', { name: nameOf(st, x.to) }) };
     }
     if (!ok) return { msg: t('demo.queue.splitBlocked') };
     x.parts.forEach(([k, v]) => addTask(x.from, k, v, lazy({ kind: 'lead', reason: tk('demo.why.splitApproved') })));
@@ -739,10 +740,10 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       if (fresh) {
         const cwd = to.cwd;
         [to] = sessionFor(keyOf(to), o.title);
-        if (cwd && isAcp(to.agent)) to.cwd = cwd;
+        if (cwd && (isAcp(to.agent) || o.access)) to.cwd = cwd;
       }
       if (to && to.state === 'error') { to.state = 'idle'; delete to.error; setText(to, 'note', 'state.idle'); }
-      const t = newTask(by(st, o.from) || by(st, 'you'), to || { id: o.to }, o.title, { kind: o.kind, body: o.body, why: o.why, ctx: o.ctx, retry_of: o.id });
+      const t = newTask(by(st, o.from) || by(st, 'you'), to || { id: o.to }, o.title, { kind: o.kind, body: o.body, why: o.why, ctx: o.ctx, ...(o.access ? { access: o.access, ...(o.toCwd ? { toCwd: o.toCwd } : {}) } : {}), retry_of: o.id });
       if (to?.agent === 'claude' && o.channel) t.channel = o.channel;
       const r = launch(t, { fresh });
       ui.tasks.open = t.id;
@@ -790,14 +791,17 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const given = !once && !x.fresh && x.session && by(st, x.session);
         const { model, effort } = channelParams(st, x);
         const [to, fresh] = given && keyOf(given) === k ? [given, false] : sessionFor(k, v, { m: model, t: effort || '' }, true);
-        const at = destination(st, chan, { ...x, fresh, dev:to.dev, agent:to.agent })?.selected;
-        const textOnly = to.agent === 'minimax' || to.agent === 'claude';
+        const target = { ...x, session:'', fresh, dev:to.dev, agent:to.agent };
+        const at = destination(st, chan, target)?.selected, access = fresh ? accessOf(st, chan, target) : '';
+        if (access && access !== 'text' && !at) return { result: 'no_target' };
+        const textOnly = to.agent === 'minimax' || access === 'text';
         if (fresh && at && !textOnly && !to.cwd) to.cwd = at.path;
         const why = x.lead && !x.picked ? lazy({ kind: 'lead', reason: tk('demo.why.channelLeader') }) : whyFor(v, k);
         const t = newTask(by(st, 'you'), to, v, { why, ctx: { tokens: Math.max(200, v.length * 40) + 900, window: 200000, files: [] } });
         // 单次文本没有可续聊的项目会话，目录只用于把记录留在当前频道。
         // 在对话频道里派的活留在那条对话的频道
         if (chan?.conv) t.conv = chan.conv;
+        if (access && !textOnly) t.access = access;
         if (to.agent === 'claude') t.channel = channelName(chan, st.home);
         else if (textOnly && at) t.toCwd = at.path;
         return { result: launch(t, { fresh }), task: t, fresh };
@@ -864,7 +868,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     // 演示：来一件转派或拆活。规矩开着就排进等你的一队，关了直接做
     incoming(kind) {
       const ev = structuredClone(st.DEMO[kind]);
-      const ask = kind === 'relay' ? askOn(st, 'relay') : askOn(st, 'split') && ev.parts.length >= 3;
+      const ask = kind === 'edit' || (kind === 'relay' ? askOn(st, 'relay') : askOn(st, 'split') && ev.parts.length >= 3);
       const q = { id: newId('q'), kind, ...ev, created: clock() };
       if (ask) { st.Q.push(q); ui.hud.q = st.Q.length - 1; m.hud('confirm'); emit('Q'); return { asked: true }; }
       const r = perform(q, true);

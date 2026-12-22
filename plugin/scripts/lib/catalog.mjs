@@ -10,7 +10,7 @@ import { windows, roaming, mcpArgs } from './windows.mjs';
 //          Pigeon 自己起 DSH 时用 --patch 带上 Pigeon MCP，见 agents.mjs 的 ensureDshPatch，不算在这里）
 // 路径里的 ~ 是 HOME，$CODEX_HOME、$COPILOT_HOME 默认是 ~/.codex、~/.copilot。
 //
-// receive：codex-app 经 Codex 应用，cli 经命令行，text 和 claude-code 仅本机单次文本，acp 按需启用的本机会话，none 还不能接活。
+// receive：codex-app 经 Codex 应用，cli 经命令行，text 仅本机单次文本，claude-code 本机文本或带目录的只读、可改，acp 按需启用的本机会话，none 还不能接活。
 // clientNames：MCP 握手时 clientInfo.name 里出现这些字就认成这一家（配置里没写 --client 时才用得上）。
 import os from 'node:os';
 import path from 'node:path';
@@ -19,7 +19,7 @@ import { acpPlace, grokAcpPlace } from './acp-agents.mjs';
 export const CATALOG = [
   {
     id: 'claude', name: 'Claude Code', short: 'Claude', color: '#d97757', letter: 'C',
-    blurb: 'Claude Code 插件和 Claude 桌面应用的 MCP 可往外派活。另可启用 Claude Code 命令行，在本机接收单轮文本。',
+    blurb: 'Claude Code 插件和 Claude 桌面应用的 MCP 可往外派活。另可启用 Claude Code 命令行，在本机接活，能只读或修改你指定的项目目录。',
     receive: 'claude-code', clientNames: ['claude-code', 'claude code', 'claude-ai', 'claude'],
     detect: { apps: ['Claude.app'], bins: ['claude'], dirs: ['~/.claude'] },
     places: [
@@ -30,7 +30,7 @@ export const CATALOG = [
         file: '~/Library/Application Support/Claude/claude_desktop_config.json', container: ['mcpServers'],
         detect: { apps: ['Claude.app'] }, restart: '退出 Claude 桌面应用再打开' },
       { id: 'cli', label: '通过 Claude Code 命令行接活', kind: 'manual', surface: 'cli', optional: true,
-        how: '使用 Claude Code 自己的登录状态，每次在本机空目录处理一条文本。禁用工具，不续聊，不修改客户端配置。' },
+        how: '使用 Claude Code 自己的登录状态。不带目录时只处理文字，带目录时默认只读，可改要你选择。不能运行命令，不修改客户端配置。' },
     ],
   },
   {

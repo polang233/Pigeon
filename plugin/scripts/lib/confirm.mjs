@@ -31,22 +31,24 @@ const SCRIPT_BLOCK = [
 const WHO = { codex: 'Codex', cursor: 'Cursor', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity' };
 import { familyOf } from './catalog.mjs';
 
-// ask：cross 往另一台电脑发；relay 接活的 agent 想把活再交给别人（本机的也问）
+// ask：cross 往另一台电脑发；relay 接活的 agent 想把活再交给别人（本机的也问）；edit 让 Claude Code 改文件
 export function confirmText({ band, from, kind, ask = 'cross', to, project, text, secrets }, waitS = CONFIRM_WAIT_S) {
   const who = from && from.agent === 'claude' ? `Claude Code（对话 ${String(from.session || '').slice(0, 8) || '未知'}）`
-    : WHO[from && from.agent] || (ask === 'relay' ? '一个经 Pigeon MCP 接入的 agent' : '终端里的命令');
+    : WHO[from && from.agent] || (ask !== 'cross' ? '一个经 Pigeon MCP 接入的 agent' : '终端里的命令');
   // 按码点数、按码点截（和 meta.mjs 一个口径），不会把 emoji 截成半个
   const body = String(text || '').trim(), cps = Array.from(body);
   const cut = cps.length > SHOW_CHARS;
   const shown = cut ? cps.slice(0, SHOW_CHARS).join('') + '…' : body;
   const more = cut ? `\n（共 ${cps.length} 字，这里只显示得下前 ${SHOW_CHARS} 字。看不全不能放行：打开 Pigeon 应用，在它的面板里看全文再放行）` : '';
   // 跨设备的收件人都是 Codex，不写；转派要写清交给哪家
-  const agentName = ask === 'relay' ? ` ${familyOf(to.agent)?.name || 'Codex'} ` : '';
-  const dest = kind === 'new'
+  const agentName = ask !== 'cross' ? ` ${familyOf(to.agent)?.name || 'Codex'} ` : '';
+  const dest = ask === 'edit' ? `${agentName.trim()}，目录 ${project}`
+    : kind === 'new'
     ? `在 ${to.loft_name} 的项目「${project || '未命名'}」里新开${agentName}对话「${to.title}」`
     : `${to.loft_name} 上的${agentName}对话「${to.title || to.session}」`;
   return [
-    ask === 'relay' ? `${who}想把活转给别的 agent。` : `${who}想往另一台电脑发一条消息。`,
+    ask === 'edit' ? `${who}想让 ${familyOf(to.agent)?.name || 'agent'} 修改这个目录里的文件。`
+      : ask === 'relay' ? `${who}想把活转给别的 agent。` : `${who}想往另一台电脑发一条消息。`,
     '',
     `送到：${dest}`,
     `编号：${band}`,

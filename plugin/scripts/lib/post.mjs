@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { dshRuntime } from './dsh-runtime.mjs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -26,10 +27,11 @@ import { t as tr } from './i18n.mjs';
 import { askApp, whyOf, ctxOf, toKeyOf, ASK_MAX_CHARS } from './meta.mjs';
 import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, signalPigeon, cwdStamp, saveOrder, readOrder, runOfThread, isRunId } from './proc.mjs';
 import { readRunCmd } from './run-read.mjs';
-import { CLAUDE, CLAUDE_METHOD, claudeCodeEnabled, claudeCodeStatus, claudeCodeError, claudeText } from './claude.mjs';
+import { CLAUDE, CLAUDE_ACCESS, CLAUDE_METHOD, claudeProject, claudeCodeEnabled, claudeCodeStatus, claudeCodeError, claudeText } from './claude.mjs';
 import { MMX, mmxBin, textChat } from './minimax.mjs';
 import { acpRoute, acpEnabled, grokAcpError, GROK_ACP_PROVIDER, isAcp } from './acp-agents.mjs';
 import { acpPrompt } from './acp.mjs';
+import { claudeBinding } from './claude-resume.mjs';
 import { boundSession, claimResume, recordBinding, scopeOf } from './acp-resume.mjs';
 import { beginChanges, finishChanges, discardChanges } from './changes.mjs';
 import { challenge, CHECK_LIMIT, canLaunchDispatchCheck, verifiedReceipt, rememberCheck } from './verification.mjs';
@@ -91,7 +93,7 @@ export function eventOf(note, extra = {}) {
     created: note.created, updated: note.updated, ...(note.ended ? { ended: note.ended } : {}),
     preview: '', answer_preview: '', error: note.error || '', progress: note.progress || '',
     reason: note.reason || '', retry_of: note.retry_of || '', paused: !!note.paused,
-    model: note.model || '', effort: note.effort || '',
+    model: note.model || '', effort: note.effort || '', ...(note.access ? { access: note.access } : {}),
     ...(note.changes ? { changes: note.changes } : {}),
     ...(note.verification ? { verification: note.verification } : {}),
     ...(note.why ? { why: note.why } : {}), ...(note.ctx ? { ctx: note.ctx } : {}),
@@ -187,11 +189,25 @@ export function makeNote({ band, kind, replyTo, chain, count, from, to, via, tex
 // 一个看护进程只跟一件活。先取文件变化再发布终态，避免页面读到已回信却缺变更的瞬间。
 let sampling = null;
 async function endSampling(band) {
-  if (sampling?.id !== band) return;
-  sampling.result ??= finishChanges(sampling);
-  const changes = await sampling.result;
-  sampling = null;
+  const s = sampling;
+  if (s?.id !== band) return;
+  s.result ??= finishChanges(s);
+  const changes = await s.result;
+  if (sampling === s && !s.flushing) sampling = null;
   return changes;
+}
+async function flushSampling(band) {
+  const s = sampling;
+  if (s?.id !== band) return;
+  s.flushing ??= (async () => {
+    try {
+      const changes = await endSampling(band);
+      if (changes) await move(band, { changes }, undefined, true);
+    } finally {
+      if (sampling === s) sampling = null;
+    }
+  })();
+  await s.flushing;
 }
 
 // 状态变了才发事件；force 时即使状态没变（比如只是标上暂停）也发一条
@@ -511,9 +527,16 @@ export async function sendCmd(args) {
   if (warn) o.err(warn);
 
   const target = String(args.to || '').trim();
-  if (agentOfArg(args.agent) === CLAUDE || (isBand(target) && getNote(target)?.to?.agent === CLAUDE))
-    return o.usage(64, tr('cli.claude.single'));
-  const res = resolveTarget(args.to);
+  const asked = isBand(target) ? getNote(target) : null;
+  const claude = agentOfArg(args.agent) === CLAUDE || asked?.to?.agent === CLAUDE;
+  // 续聊沿用原任务的目录。可改不沿用上一轮，这一轮没写就是只读
+  const root = claude && asked?.to?.agent === CLAUDE ? asked.to.session : '', bound = claude && claudeBinding(root, from);
+  if (claude) {
+    if (!bound) return o.usage(64, tr(asked?.to?.agent === CLAUDE && asked.access ? 'cli.claude.resumeUnavailable' : 'cli.claude.single'));
+    if (args.cwd) return o.usage(64, tr('cli.claude.resumeDir'));
+    if (args.sandbox && !Object.hasOwn(CLAUDE_ACCESS, args.sandbox)) return o.usage(64, tr('cli.claude.access'));
+  }
+  const res = claude ? { ok: true, target: { loft: LOCAL, loft_name: LOCAL_NAME, session: root, title: bound.title, cwd: bound.cwd, agent: CLAUDE } } : resolveTarget(args.to);
   if (res.ok && (res.target.agent === 'opencode' || agentOfArg(args.agent) === 'opencode')) {
     if (res.target.agent !== 'opencode' || !isBand(target) || args.sandbox || args.cwd ||
         !boundSession(raw,acpRoute(raw,'opencode').profile,res.target.session,from,res.target.cwd))
@@ -539,7 +562,7 @@ export async function sendCmd(args) {
   // send 的 to.title 也可能是沿用的会话名。只有本次明确提供的标题可用作任务名。
   if (title) note.to.explicit_title = true;
   // 原文先存下：没发出（没人理、连不上）的，用户也能点重发。收件人写成解析好的“对话@设备”
-  const retry = { to: to.agent === 'opencode' ? to.session : res.ok && to.session ? `${to.session}@${to.loft}` : String(args.to || '') };
+  const retry = { to: to.agent === 'opencode' || to.agent === CLAUDE ? to.session : res.ok && to.session ? `${to.session}@${to.loft}` : String(args.to || '') };
   if (title) retry.title = sc.title;
   else if (savedTitle || sc.title !== heading) retry.sessionTitle = sc.title;
   keepOrder(band, 'send', sc.text, args, retry);
@@ -550,7 +573,10 @@ export async function sendCmd(args) {
     const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，为防止 agent 互相无限传话，不再发送。`;
     await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80)); return o.refused(note, err, 'max_hops');
   }
-  if (to.agent === CLAUDE) return o.usage(64, tr('cli.claude.single'));
+  if (to.agent === CLAUDE) {
+    note.track.cwdStamp = cwdStamp(to.cwd);
+    return launchOther(o, note, { agent: CLAUDE, session: to.session, cwd: to.cwd, access: CLAUDE_ACCESS[args.sandbox || 'read-only'] }, post, args, text);
+  }
   if (to.agent === DSH || to.agent === AGY || to.agent === 'opencode') return launchOther(o, note, { agent: to.agent, session: to.session, cwd: to.cwd || '', via: to.via || '', mode: sandboxArg(args) }, post, args, text);
   const bin = codexBin();
   if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
@@ -627,11 +653,19 @@ export async function newCmd(args, verification = null) {
   if (effort && !EFFORTS.includes(effort)) return o.usage(64, `思考强度只能是 ${EFFORTS.join(' / ')}，收到「${args.effort}」。`);
   const agent = agentOfArg(args.agent || 'codex');
   if (!agent) return o.usage(64, tr('cli.new.unknownAgent', { agent: args.agent }));
-  if (agent === CLAUDE && (effort || model || args.sandbox || args.session || args['session-id'] || args.resume || args.continue || args.to))
+  if (agent === CLAUDE && (effort || model || args.session || args['session-id'] || args.resume || args.continue || args.to))
     return o.usage(64, tr('cli.claude.single'));
   if (isAcp(agent) && (effort || model)) return o.usage(64, tr('cli.acp.model'));
   if (agent === MMX && (effort || (model && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/.test(model)))) return o.usage(64, 'MiniMax 文本任务只支持模型名，不接受 --effort。');
   if (agent === DSH && (model || effort)) return o.usage(64, 'DeepSeek Harness 用它自己配的模型，--model 和 --effort 指定不了。');
+  // Claude Code 只用这次写明的目录，不从当前目录、项目或设置里猜。有目录默认只读
+  let claude = null;
+  if (agent === CLAUDE && (args.cwd || args.sandbox)) {
+    if (typeof args.cwd !== 'string' || !args.cwd.trim() || (args.sandbox && !Object.hasOwn(CLAUDE_ACCESS, args.sandbox))) return o.usage(64, tr('cli.claude.access'));
+    const dir = claudeProject(args.cwd.trim());
+    if (dir.error) return o.usage(64, dir.error);
+    claude = { cwd: dir.cwd, access: CLAUDE_ACCESS[args.sandbox || 'read-only'] };
+  }
   const { post, secrets, raw } = await loadSettings();
   const from = await originOf(sender(), { retryOf: args['retry-of'] });
   const { chain, count, warn, parent_id, error } = routeOf(args, from);
@@ -642,7 +676,7 @@ export async function newCmd(args, verification = null) {
   const channel = args.channel;
   if (agent === CLAUDE && from.agent === 'you' && typeof channel === 'string' && channel &&
       channel.length <= 255 && !/[\\/\x00-\x1f\x7f]/.test(channel) && channel !== '.' && channel !== '..') from.channel = channel;
-  // Claude Code 不绑定项目，不读其他客户端的项目或会话。
+  // Claude Code 的目录上面已单独核对，不读其他客户端的项目或会话。
   // Codex 验证只在看护进程新建的空目录里运行，审批和任务记录也不绑定发件项目。
   const noProject = agent === CLAUDE || (agent === 'codex' && !!verification);
   const lofts = noProject ? [] : readLofts().lofts;
@@ -666,6 +700,7 @@ export async function newCmd(args, verification = null) {
       ? String(agentCfg(raw, agent).cwd || '').trim().replace(/^~(?=\/|$)/, HOME) || HOME : '';
     to.cwd = path.resolve(pr.project?.path || args.cwd || setDir || process.cwd());
   }
+  if (claude) to.cwd = claude.cwd;
   // 模型和思考强度：本机新开对话由 codex exec 的 -m 和 -c 指定；经中继站的写进 create_thread 的 model 和 thinking
   const note = makeNote({ band, kind: 'new', replyTo: args['reply-to'], chain, count, from, to, via, text, model, effort, extra, track: { asker: process.pid } });
   if (to.cwd) note.track.cwdStamp = cwdStamp(to.cwd);
@@ -673,7 +708,7 @@ export async function newCmd(args, verification = null) {
     note.verification = verification;
     delete note.ctx;
   } else if (agent === CLAUDE) {
-    keepOrder(band, 'new', text, args, { agent, loft: LOCAL, title, ...(from.channel ? { channel: from.channel } : {}) });
+    keepOrder(band, 'new', text, args, { agent, loft: LOCAL, title, ...(claude ? { cwd: claude.cwd } : {}), ...(from.channel ? { channel: from.channel } : {}) });
   } else {
     // 重发绑定实际解析出的目录或设备项目 id。设置、项目别名和最近会话之后都可能改变。
     const destination = via === 'relay' ? { project:pr.project.id, projectPinned:true } : { cwd:to.cwd };
@@ -690,7 +725,7 @@ export async function newCmd(args, verification = null) {
     const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，不再发送。`;
     await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80)); return o.refused(note, err, 'max_hops');
   }
-  if (agent === CLAUDE) return launchOther(o, note, { agent }, post, args, text);
+  if (agent === CLAUDE) return launchOther(o, note, { agent, ...claude }, post, args, text);
   if (agent !== 'codex') {
     // 目录：命令里写的 > 在 Pigeon 应用里派的用设置里的（没设就是主目录）> 当前目录（Claude Code 派的就是它的项目）
     const cwd = to.cwd;
@@ -898,6 +933,7 @@ export async function watch(band) {
     try { if (watchChild && watchChild.pid) await killGroup(watchChild.pid, { graceMs: 2000 }); } catch {}
     try {
       if (!TERMINAL.has(getNote(band)?.state)) await move(band, { state: 'stopped', progress: '', error: tr('cli.stop.watcherSignal') });
+      else await flushSampling(band);
     } catch {}
     clean();
     process.exit(0);
@@ -910,8 +946,11 @@ export async function watch(band) {
     let d = null;
     if (needBody) { try { d = JSON.parse(await readStdin()); } catch {} }
     if (note.to.agent === CLAUDE || method === CLAUDE_METHOD || d?.agent === CLAUDE || d?.type === CLAUDE_METHOD) {
+      const t = note.track, project = !!note.access;
       if (note.to.agent !== CLAUDE || method !== CLAUDE_METHOD || d?.type !== method || d.agent !== CLAUDE ||
-          note.kind !== 'new' || note.to.loft !== LOCAL || note.via !== 'queue' || note.to.session || note.model || note.effort ||
+          (project ? !['read', 'edit'].includes(note.access) || !t.cwd || t.cwd !== note.to.cwd || !t.cwdStamp : note.kind !== 'new' || t.cwd || note.to.cwd) ||
+          (d.access || '') !== (note.access || '') || (d.cwd || '') !== (t.cwd || '') || (d.session || '') !== (note.to.session || '') ||
+          (note.kind === 'new' ? !!note.to.session || (project && !t.claudeSession) : !note.to.session) || note.to.loft !== LOCAL || note.via !== 'queue' || note.model || note.effort ||
           note.track.machine !== os.hostname() || !Number.isFinite(note.track.deadline) ||
           typeof d.message !== 'string' || !d.message.trim()) {
         await move(band, { state: 'refused', reason: 'blocked', error: tr('cli.claude.single') });
@@ -939,7 +978,7 @@ export async function watch(band) {
     }
     note = getNote(band);
     if (!note || TERMINAL.has(note.state)) return 0;
-    if (method === CLAUDE_METHOD) return await watchClaude(note, d, cancel.signal);
+    if (method === CLAUDE_METHOD && !note.track.cwd) return await watchClaude(note, d, cancel.signal);
     if (note.verification) {
       // 不在用户项目里进行首单验证；只清理本进程创建的临时目录，绝不使用记录里的路径做清理。
       const { raw } = await loadSettings();
@@ -951,7 +990,7 @@ export async function watch(band) {
       note.track = { ...note.track, cwd: scratch, deadline: Date.now() + CHECK_LIMIT };
       d = { ...d, cwd: scratch, sandbox: 'read-only' };
     }
-    if (['exec', 'resume', 'dsh', 'agycli', 'acp'].includes(method) && note.track.cwd && !note.verification) {
+    if (['exec', 'resume', 'dsh', 'agycli', 'acp', CLAUDE_METHOD].includes(method) && note.track.cwd && !note.verification) {
       const cwd = note.track.cwd;
       if (!fs.existsSync(cwd) || (note.track.cwdStamp !== undefined &&
           (!note.track.cwdStamp || note.track.cwdStamp !== cwdStamp(cwd)))) {
@@ -962,6 +1001,7 @@ export async function watch(band) {
       sampling = { id: band, cwd };
       if (stopping || TERMINAL.has(getNote(band)?.state)) { discardChanges(band); sampling = null; return 0; }
     }
+    if (method === CLAUDE_METHOD) return await watchClaude(note, d, cancel.signal);
     if (OWN_WATCH.includes(method) && method !== 'agy') {
       const settings = await loadSettings();
       if (stopping || TERMINAL.has(getNote(band)?.state) || !await receiverAllowed(note, settings.raw)) return 0;
@@ -978,10 +1018,7 @@ export async function watch(band) {
     return 1;
   } finally {
     clean();
-    if (sampling?.id === band) {
-      const changes = await endSampling(band);
-      if (changes) await move(band, { changes }, undefined, true);
-    }
+    await flushSampling(band);
   }
 }
 
@@ -1161,14 +1198,20 @@ async function launchOther(o, note, d, post, args, text) {
     : d.agent === MMX ? 'mmx' : d.agent === AGY ? (d.via === 'cli' ? 'agycli' : 'agy') : '';
   if (!method) return o.notReady(note, disabledMessage, 1, 'blocked');
   Object.assign(note.track, { method, cwd: d.cwd || '' });
+  if (d.access) {
+    note.access = d.access;
+    if (!d.session) note.track.claudeSession = randomUUID();
+  }
   if (d.agent === AGY && d.via === 'cli') { const m = String(cfg.mode || ''); if (AGY_CLI_MODES.includes(m)) d.mode = m; }
   // DSH、agy 是 Pigeon 自己起的、能改文件的进程：接活的 agent 往下转派时，先问你
-  const askKind = askKindOf('queue', note.from, raw, post, note.why);
+  // 让 Claude Code 改文件要用户自己选。在 Pigeon 里点的已经选过，重发、命令行和别的 agent 派的每次都问
+  const chosen = note.from.agent === 'you' && !!process.env.PIGEON_SEND_ID && !args['retry-of'];
+  const askKind = d.access === 'edit' && !chosen ? 'edit' : askKindOf('queue', note.from, raw, post, note.why);
   note.state = askKind ? 'asking' : 'queued';
   await addNote(note);
   await report(note, { preview: messageHead(text, 80) });
   if (askKind) {
-    const a = await askUser(note, post, { text, kinds: [], masked: [] }, d.cwd ? path.basename(d.cwd) : '', o, askKind);
+    const a = await askUser(note, post, { text, kinds: [], masked: [] }, askKind === 'edit' ? d.cwd : d.cwd ? path.basename(d.cwd) : '', o, askKind);
     if (!a.ok) { await move(band, { state: 'refused', reason: a.reason, error: a.error }); return o.refused(note, a.error, a.reason); }
     text = a.text;
     await move(band, { state: 'queued' });
@@ -1214,10 +1257,20 @@ async function watchClaude(note, d, signal) {
     await move(band, { state: 'refused', reason: 'blocked', error: tr('cli.claude.disabled') });
     return 1;
   }
+  const root = note.to.session, bound = root && claudeBinding(root, note.from);
+  if (root && (!bound || bound.cwd !== track.cwd)) {
+    await move(band, { state: 'refused', reason: 'no_target', error: tr('cli.claude.resumeUnavailable') });
+    return 1;
+  }
   const active = await move(band, { state: 'flying' });
   if (active?.state !== 'flying' || signal.aborted) return 0;
+  if (root && !(await claimResume(band, root))) {
+    await move(band, { state: 'refused', reason: 'blocked', error: tr('cli.acp.resumeBusy') });
+    return 1;
+  }
+  const project = note.access && { cwd: track.cwd, access: note.access, session: bound ? bound.id : track.claudeSession, resume: !!bound };
   const result = await claudeText(raw, {
-    message: d.message, deadline: track.deadline, signal, onStart: child => adoptChild(band, child),
+    ...(project ? { project } : {}), message: d.message, deadline: track.deadline, signal, onStart: child => adoptChild(band, child),
     ready: async () => {
       const { raw } = await loadSettings();
       return !signal.aborted && getNote(band)?.state === 'flying' && !disabledAgent(raw, CLAUDE) && claudeCodeEnabled(raw);
@@ -1229,7 +1282,8 @@ async function watchClaude(note, d, signal) {
     return 1;
   }
   saveAnswer(band, result.answer);
-  await move(band, { state: 'home' }, { answer_preview: messageHead(result.answer, 160) });
+  // 带目录的可以用这张任务编号接着聊。会话留在用户自己的 Claude Code 里，编号只记在 track
+  await move(band, { state: 'home', ...(project ? { to: { session: root || band, acpResume: true } } : {}) }, { answer_preview: messageHead(result.answer, 160) });
   return 0;
 }
 
@@ -1631,6 +1685,7 @@ export async function readCmd(args) {
       (TERMINAL.has(note.state) && note.state !== 'home'));
     console.log(JSON.stringify({ ok: !checkFailed, band, state: note.state, from: note.from, to: note.to, chain: note.chain, count: note.count,
       parent_id: note.parent_id, reply_to: note.reply_to, retry_of: note.retry_of, changes: note.changes,
+      ...(note.access ? { access: note.access } : {}),
       ...(note.verification ? { verification: note.verification } : {}),
       body: readBody(band), answer: answer || '', error: note.error || (checkFailed ? tr('cli.check.mismatch') : ''), progress: note.progress || '',
       session: note.to.session || '', agent: note.to.agent || 'codex', title: note.to.title || '', loft: note.to.loft || LOCAL }));
@@ -1735,7 +1790,7 @@ export async function logCmd(args) {
   try { await reapAll(); } catch {}
   const notes = recent(n);
   if (args.json) {
-    for (const note of notes) if (note.track) delete note.track.acpBinding;
+    for (const note of notes) if (note.track) { delete note.track.acpBinding; delete note.track.claudeSession; }
     console.log(JSON.stringify({ notes }, null, 2)); return 0;
   }
   if (!notes.length) { say('还没有任务记录。发一条：pigeon send --to <对话> "要说的话"'); return 0; }

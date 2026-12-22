@@ -45,18 +45,20 @@ export function sameDir(a, b) {
   try { return fs.realpathSync.native(a) === fs.realpathSync.native(b); } catch { return false; }
 }
 
+// 经本机界面明确点选，或同一发件方同一条对话。未报告来源会话的 MCP 不能猜历史。
+export function sameSender(from, first) {
+  return from?.loft === LOCAL && (from.agent === 'you' || !!(from.agent && from.agent !== 'unknown' && from.session &&
+    from.agent === first.from?.agent && from.session === first.from.session &&
+    first.from.loft === LOCAL && sameDir(first.from.cwd,from.cwd)));
+}
+
 export function boundSession(raw, profile, root, from, cwd) {
   if (!isBand(root)) return null;
   const first = getNote(root);
   if (aliasOf(first) !== root || first.kind !== 'new' || !sameDir(first.to.cwd,cwd) || !sameDir(first.track.cwd,cwd)) return null;
   const binding = first.track.acpBinding;
   if (!binding?.scope || !goodId(binding.id) || binding.scope !== scopeOf(raw,profile,cwd)) return null;
-  // 经本机界面明确点选，或同一发件方同一条对话。未报告来源会话的 MCP 不能猜历史。
-  if (from?.loft !== LOCAL) return null;
-  if (from.agent !== 'you' && !(from.agent && from.agent !== 'unknown' && from.session &&
-      from.agent === first.from?.agent && from.session === first.from.session &&
-      first.from.loft === LOCAL && sameDir(first.from.cwd,from.cwd))) return null;
-  return binding;
+  return sameSender(from, first) ? binding : null;
 }
 
 export function recordBinding(note, details, scope) {
@@ -69,7 +71,7 @@ export function recordBinding(note, details, scope) {
 export function claimResume(band,root) {
   return updateJournal(notes=>{
     const mine = notes.find(n=>n.band===band);
-    if (!mine || mine.state!=='flying' || mine.to?.agent!==agent || mine.to.session!==root ||
+    if (!mine || mine.state!=='flying' || !['opencode','claude'].includes(mine.to?.agent) || mine.to.session!==root ||
         notes.some(n=>n.band!==band && n.track?.acpWriter===root && ['flying','delivered'].includes(n.state))) return false;
     mine.track.acpWriter=root;
     return true;
