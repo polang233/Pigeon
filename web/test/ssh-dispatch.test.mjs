@@ -44,6 +44,8 @@ test('演示 SSH 走添加设备、原频道收件人、放行、回信补取和
   assert.ok(chan);
   const list = mentionsOf(st, chan).filter(m => m.dev === peer);
   assert.deepEqual(list.map(m => m.agent), ['copilot', 'dsh']);
+  // 远程的收件人不能带“本机单次”一类说明
+  assert.deepEqual([...new Set(list.map(m => m.sub))], ['新开对话']);
   const [pick] = editRecipient(st, chan, [], 0, 'chan-agent', recipientId(list[0]));
   assert.match(String(recipientsHTML(st, chan, [pick], false)), /Copilot[\s\S]*测试电脑/);
 

@@ -387,8 +387,9 @@ export function singleTurn(st, s) {
   if (s.agent === 'opencode' || (s.agent === 'claude' && s.acpResume === true)) return !canResumeTask(st, s.session && s.acpResume === true ? sameSession(st, s) : s);
   return !!s.noResume || s.agent === 'claude' || (isAcp(s.agent) && s.dev === st.home) || s.agent === 'minimax' || !!connOf(st, s)?.singleTurn;
 }
-const newLabel = a => t(a === 'claude' ? 'agents.claude.once' : isAcp(a) ? 'agents.acp.once' : 'common.newSession');
-const asNew = m => ({ ...m, session: '', sub: newLabel(m.agent), fresh: true });
+// “本机单次”一类说明只对本机成立，SSH 设备上的一律写新开对话
+const newLabel = (st, a, dev) => t(st.DEV[dev]?.link === 'ssh' ? 'common.newSession' : a === 'claude' ? 'agents.claude.once' : isAcp(a) ? 'agents.acp.once' : 'common.newSession');
+const asNew = (st, m) => ({ ...m, session: '', sub: newLabel(st, m.agent, m.dev), fresh: true });
 
 // 每个收件人单独带 order，随频道草稿保留。已有会话、DSH、Claude 和 ACP 都不接受模型参数。
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
@@ -455,7 +456,7 @@ export function mentionsOf(st, ch, q = '') {
   for (const d of Object.keys(st.DEV)) for (const c of st.CONN[d] || []) {
     const ssh = st.DEV[d].link === 'ssh';
     if (!canTake(c) || (ssh && st.DEV[d].online === false) || (c.a === 'claude' && d !== st.home && !ssh)) continue;
-    const sub = st.mode === 'live' && c.a === 'opencode' ? t('common.newSession') : newLabel(c.a);
+    const sub = st.mode === 'live' && c.a === 'opencode' ? t('common.newSession') : newLabel(st, c.a, d);
     out.push({ k: `${c.a}@${d}`, session: '', agent: c.a, dev: d, label: AG[c.a].name, sub, lead: false, fresh: true });
   }
   const w = q.trim().toLowerCase();
@@ -481,7 +482,7 @@ export function targetsOf(st, ch, picks) {
   if (picks.length) {
     const renew = m => !m.endpoint && !m.acpResume && !(st.mode === 'live' && m.agent === 'opencode' && m.session)
       && singleTurn(st, m) && (!m.fresh || m.session);
-    return picks.some(renew) ? picks.map(m => renew(m) ? asNew(m) : m) : picks;
+    return picks.some(renew) ? picks.map(m => renew(m) ? asNew(st, m) : m) : picks;
   }
   const locked = st.ui?.chan?.draftTargets?.[ch.id];
   if (locked) return locked;
@@ -495,10 +496,10 @@ export function targetsOf(st, ch, picks) {
     // 对话频道的指挥就是那一条对话，不会错投到同名目录里的另一条
     const ambiguous = !ch.conv && (ch.paths || []).filter(p => p.dev === s.dev).length > 1;
     const fresh = s.agent === 'opencode' || s.acpResume === true || singleTurn(st, s) || !belongs(st, ch, s) || ambiguous;
-    return [pinRecipient(st, ch, fresh ? asNew(target) : target)];
+    return [pinRecipient(st, ch, fresh ? asNew(st, target) : target)];
   }
   const la = ch.leadAgent;
-  if (la && !isYou(st) && AG[la.agent]) return [pinRecipient(st, ch, { k: `${la.agent}@${la.dev}`, session: '', agent: la.agent, dev: la.dev, label: AG[la.agent].name, sub: newLabel(la.agent), lead: true, fresh: true })];
+  if (la && !isYou(st) && AG[la.agent]) return [pinRecipient(st, ch, { k: `${la.agent}@${la.dev}`, session: '', agent: la.agent, dev: la.dev, label: AG[la.agent].name, sub: newLabel(st, la.agent, la.dev), lead: true, fresh: true })];
   return [];
 }
 
