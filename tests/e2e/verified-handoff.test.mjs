@@ -26,7 +26,7 @@ const fs = require('node:fs');
 const { createInterface } = require('node:readline');
 // 验证任务应在本轮临时目录中另建空目录，不能直接使用指挥的工作目录。
 if (process.argv.length !== 3 || process.argv[2] !== 'acp') process.exit(1);
-if (!process.cwd().startsWith(process.env.TMPDIR + '/pigeon-check-') || fs.readdirSync('.').length) process.exit(1);
+if (!process.cwd().startsWith(fs.realpathSync(process.env.TMPDIR) + '/pigeon-check-') || fs.readdirSync('.').length) process.exit(1);
 setTimeout(() => process.exit(1), 10000).unref();
 const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
 const sessionId = 'offline';

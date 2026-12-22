@@ -594,7 +594,7 @@
   "chan.details": "Details",
   "chan.dir.tip": "Grouped by folder: work you assigned directly, and records without a known starting session",
   "chan.empty": "No messages here yet. @ an agent below to assign work, or leave a note.",
-  "chan.group.other": "No project",
+  "chan.group.other": "By folder",
   "chan.handoff": "Handoff",
   "chan.idleProjects.count": "{labelStart}Projects without tasks · {labelEnd}{n}",
   "chan.input.aria": "Message {name}",

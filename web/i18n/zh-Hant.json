@@ -579,7 +579,7 @@
   "chan.details": "詳情",
   "chan.dir.tip": "按目錄歸類：你直接派的工作，和認不出發起對話的記錄",
   "chan.empty": "這個頻道還沒有訊息。在下面 @ 一個 agent 派工，或寫一句留言。",
-  "chan.group.other": "沒有專案",
+  "chan.group.other": "按目錄歸類",
   "chan.handoff": "派單說明",
   "chan.idleProjects.count": "{labelStart}沒有任務的專案 · {labelEnd}{n}",
   "chan.input.aria": "在 {name} 裡傳訊息",

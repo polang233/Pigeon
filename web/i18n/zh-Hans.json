@@ -579,7 +579,7 @@
   "chan.details": "详情",
   "chan.dir.tip": "按目录归类：你直接派的活，和认不出发起对话的记录",
   "chan.empty": "这个频道还没有消息。在下面 @ 一个 agent 派活，或者写一句留言。",
-  "chan.group.other": "没有项目",
+  "chan.group.other": "按目录归类",
   "chan.handoff": "派单说明",
   "chan.idleProjects.count": "{labelStart}没有任务的项目 · {labelEnd}{n}",
   "chan.input.aria": "在 {name} 里发消息",

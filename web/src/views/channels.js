@@ -215,9 +215,11 @@ function chlistHTML() {
       ${c.waiting ? html`<i class="flag wait" data-tip="${waiting}">${fmtNum(c.waiting)}</i>` : n && !on ? html`<i class="chun num">${fmtNum(n)}</i>` : ''}</button>`;
   };
   // 组的先后跟着组里最近有动静的频道，组内保持原来的顺序
+  // 项目里没有对话频道的那些目录收成一组，免得组名和频道名重复
+  const convs = new Set(busy.filter(c => c.conv && c.project.key).map(c => c.project.key));
   const groups = grouped && busy.length ? [...busy.reduce((m, c) => {
-    const k = c.project.key;
-    if (!m.has(k)) m.set(k, { name: c.project.name || t('chan.group.other'), list: [] });
+    const k = convs.has(c.project.key) ? c.project.key : '';
+    if (!m.has(k)) m.set(k, { name: k ? c.project.name : t('chan.group.other'), list: [] });
     m.get(k).list.push(c);
     return m;
   }, new Map()).values()] : null;
