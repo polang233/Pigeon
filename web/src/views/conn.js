@@ -831,6 +831,7 @@ function sheetHTML() {
       <label>${t('conn.ssh.port')}<input class="field2" type="number" data-action="sheet-text" data-f="port" min="1" max="65535" placeholder="22" value="${sh.port}"></label>
       <label>${t('conn.ssh.platform')}<select class="pick" data-action="sheet-os"><option value="unix" ${sh.os === 'unix' ? raw('selected') : ''}>macOS / Linux</option><option value="win" ${sh.os === 'win' ? raw('selected') : ''}>Windows</option></select></label>
     </div><h3>${t('conn.ssh.name')}</h3><input class="field2" data-action="sheet-text" data-f="alias" maxlength="24" value="${sh.alias}" aria-label="${t('conn.ssh.name')}">
+    ${sh.err ? html`<p class="ssh-err" role="alert">${sh.err}</p>` : ''}
     <p class="mpnote">${t(live() ? 'conn.ssh.help' : 'conn.ssh.demoHelp')}</p>` : live() ? liveStep2() : html`<h3>${t('conn.sheet.which')}</h3>${where}
              <h3>${t('conn.sheet.name')}</h3><input class="field2" id="dev-alias" data-action="sheet-text" data-f="alias" maxlength="24" placeholder="${alias}" value="${sh.alias || ''}" autocomplete="off" aria-label="${t('conn.sheet.nameAria')}">
              <h3>${t('conn.sheet.apps')} ${codex ? html`<span class="sp"></span><label class="only" data-tip="${t('conn.sheet.onlyTip')}"><span>${t('conn.sheet.only')}</span><button class="sw" type="button" role="switch" aria-checked="${bool(sh.only)}" data-action="sheet-only"></button></label>` : ''}</h3>
@@ -1069,13 +1070,14 @@ export function initConn(s) {
     'use-set': ({ d }) => store.set(`ui.conn.${d.k}`, d.v),
     closesheet: () => store.closeSheet(),
     sheetnext: () => store.sheetSet({ step: 2 }),
-    sheetback: () => store.sheetSet({ step: 1 }),
+    sheetback: () => store.sheetSet({ step: 1, err: '' }),
     sheetdone: guard(async () => {
       const sh = ui.conn.sheet;
       if (!sh || !sheetReady(sh)) return;
-      if (sh.link === 'ssh') store.sheetSet({ busy: true });
+      if (sh.link === 'ssh') store.sheetSet({ busy: true, err: '' });
       try { const name = await store.addDevice(); if (name) toast(t('conn.toast.added', { name })); }
-      catch (e) { toast(e.message); }
+      // SSH 连不上的原因留在弹窗里，方便改了再试；弹窗已关就用底部提示
+      catch (e) { if (sh.link === 'ssh' && ui.conn.sheet === sh) store.sheetSet({ err: e.message }); else toast(e.message); }
       finally { if (ui.conn.sheet === sh && sh.busy) store.sheetSet({ busy: false }); }
     }),
     'sheet-os': [({ value }) => store.sheetText('os', value), 'change'],

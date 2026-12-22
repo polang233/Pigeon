@@ -30,6 +30,10 @@ test('演示 SSH 走添加设备、原频道收件人、放行、回信补取和
   assert.match(render('sheet'), /data-link="ssh"/);
   store.sheetSet({ step: 2, link: 'ssh', host: 'user@demo', alias: '测试电脑' });
   assert.match(render('sheet'), /data-f="host"/);
+  assert.doesNotMatch(render('sheet'), /role="alert"/);
+  store.sheetSet({ err: '无法通过 SSH 连接 user@demo。' });
+  assert.match(render('sheet'), /role="alert">无法通过 SSH 连接 user@demo。/);
+  store.sheetSet({ err: '' });
   assert.doesNotMatch(render('sheet'), /data-action="sheet-app"|name="band"/);
   assert.equal(store.addDevice(), '测试电脑');
   const peer = Object.keys(st.DEV).find(d => st.DEV[d].link === 'ssh');

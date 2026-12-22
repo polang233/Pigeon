@@ -2206,4 +2206,6 @@ button.brand:hover .mk { color:var(--accent); }
 .ssh-endpoint label { display:grid; gap:4px; min-width:0; }
 .ssh-endpoint label:first-child { flex:1 1 220px; }
 .ssh-endpoint input[type="number"] { width:85px; }
+.ssh-endpoint :is(.field2, .pick) { height:36px; }
+.ssh-err { margin:10px 0 0; color:var(--wait); overflow-wrap:anywhere; }
 .ssh-agents .agchip { cursor:default; }
