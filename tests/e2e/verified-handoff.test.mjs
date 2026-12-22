@@ -350,8 +350,13 @@ test('Claude Code 只启用命令行接收，登录前拒收，登录后完成 M
       assert.equal(result.state,'home');
       assert.deepEqual(JSON.parse(read(calls)),{empty:true,token:true});
       // 频道名仅存放在本机发件端点。接收方只能看到原文，不能获得频道名或目录。
-      const msg=await api('/api/send','POST',{to:{loft:'local',agent:'claude'},channel:'Private-Channel',
-        text:'只读评审\n按 Markdown 格式给结论，不需要工具。',title:'只读评审',cwd:'/Private-Channel'});
+      const review={to:{loft:'local',agent:'claude'},channel:'Private-Channel',
+        text:'只读评审\n按 Markdown 格式给结论，不需要工具。',title:'只读评审'};
+      // 写了不存在的目录就不派，也不退回纯文字
+      const missing=await api('/api/send','POST',{...review,cwd:'/Private-Channel'});
+      assert.equal(missing.ok,false);
+      assert.match(missing.error,/目录/);
+      const msg=await api('/api/send','POST',review);
       assert.ok(msg.band);
       const ack=await tool('pigeon_wait',{band:msg.band,timeout_min:1});
       assert.equal(ack.state,'home');

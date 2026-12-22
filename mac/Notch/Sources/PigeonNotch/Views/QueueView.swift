@@ -130,11 +130,7 @@ struct QueueDetail: View {
             switch item.kind {
             case .cross:
                 RouteLine(from: item.from, to: item.to, device: item.to.deviceName).padding(.top, 2)
-                if !item.project.isEmpty {
-                    Label(item.project, systemImage: "folder")
-                        .font(.system(size: 11.5)).foregroundStyle(Theme.soft)
-                        .lineLimit(1).truncationMode(.middle).help(item.project).padding(.top, 4)
-                }
+                projectLabel
                 fullText(mode)
                 if let note = Secrets.note(kinds: item.secrets, found: Secrets.find(in: item.text).count, mode: mode) {
                     Label(note, systemImage: "key.fill")
@@ -142,8 +138,13 @@ struct QueueDetail: View {
                         .padding(.bottom, 6)
                 }
             case .relay:
-                Text(relayLine(item))
+                Text(whoLine("notch.queue.relay", item))
                     .font(.system(size: 12.5)).foregroundStyle(Theme.soft).padding(.top, 2)
+                fullText(mode)
+            case .edit:
+                Text(whoLine("notch.queue.edit", item))
+                    .font(.system(size: 12.5)).foregroundStyle(Theme.soft).padding(.top, 2)
+                projectLabel
                 fullText(mode)
             case .split:
                 Text(tr("notch.queue.split", ["title": item.from.sessionTitle.isEmpty ? item.preview : item.from.sessionTitle, "n": item.parts.count]))
@@ -165,6 +166,14 @@ struct QueueDetail: View {
                 .padding(.vertical, 8)
             }
             buttons(mode)
+        }
+    }
+
+    @ViewBuilder private var projectLabel: some View {
+        if !item.project.isEmpty {
+            Label(item.project, systemImage: "folder")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+                .lineLimit(1).truncationMode(.middle).help(item.project).padding(.top, 4)
         }
     }
 
@@ -227,11 +236,11 @@ struct QueueDetail: View {
     }
 }
 
-/// 转派那件的说明：“Codex（某对话）想把这件转给 Claude Code @ CHEN”，对象加粗
-private func relayLine(_ item: QueueItem) -> AttributedString {
+/// 转派、改文件那件的说明：“Codex（某对话）想把这件转给 Claude Code @ CHEN”，对象加粗
+private func whoLine(_ key: String, _ item: QueueItem) -> AttributedString {
     let who = item.from.sessionTitle.isEmpty ? item.from.displayName : tr("notch.queue.fromIn", ["name": item.from.displayName, "title": item.from.sessionTitle])
     let marker = "\u{1}"
-    let line = tr("notch.queue.relay", ["from": who, "to": marker])
+    let line = tr(key, ["from": who, "to": marker])
     var out = AttributedString()
     let pieces = line.components(separatedBy: marker)
     for (i, p) in pieces.enumerated() {
@@ -245,7 +254,7 @@ private func relayLine(_ item: QueueItem) -> AttributedString {
 enum QueueA11y {
     static func rowLabel(_ item: QueueItem, now: Date) -> String {
         var to = item.kind == .split ? L10n.list(item.parts.map(\.to.displayName)) : item.to.whoText
-        if item.kind == .cross, !item.project.isEmpty { to += " · " + item.project }
+        if item.kind == .cross || item.kind == .edit, !item.project.isEmpty { to += " · " + item.project }
         let when = item.kind == .cross ? item.deadline.map { TimeText.countdownShort($0, now: now) } : nil
         let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": item.from.displayName, "to": to, "preview": Secrets.masked(item.preview), "when": when ?? TimeText.ago(item.created, now: now)])
         return s

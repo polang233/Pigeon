@@ -237,7 +237,7 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_new',
-    description: '新任务返回 band。跨设备仅 Codex，需 project。Claude Code CLI、MiniMax 仅本机单次文本。ACP 在本机单轮执行，OpenCode 可选续聊。限制查 pigeon_agents。',
+    description: '新任务返回 band。跨设备仅 Codex，需 project。Claude Code CLI 本机文本，给 cwd 可看项目，改文件须 sandbox=workspace-write 并由用户确认。MiniMax 仅本机单次文本。ACP 在本机单轮执行，OpenCode 可选续聊。限制查 pigeon_agents。',
     inputSchema: {
       type: 'object',
       required: ['title', 'message'],
@@ -246,11 +246,11 @@ export const TOOLS = [
         loft: { type: 'string', description: '哪台设备：id 或名字（默认 local，这台电脑）' },
         title: { type: 'string', description: '新对话的标题，十几个字' },
         message: { type: 'string', description: '写全任务、交付语言和结果要求' },
-        cwd: { type: 'string', description: '本机新开对话的工作目录（通常是当前项目目录）' },
+        cwd: { type: 'string', description: '本机新开对话的工作目录（通常是当前项目目录）。claude 不给就只收文字' },
         project: { type: 'string', description: '别的电脑上新开对话的项目：id、名字或路径' },
         model: { type: 'string', description: '模型，Claude Code、DSH 和 ACP 不支持' },
         effort: { type: 'string', description: '思考强度，仅 Codex、Antigravity' },
-        sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: '只对 dsh：read-only 只读（复审用）' },
+        sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: '只对 dsh、claude：read-only 只读（复审用，claude 默认）。claude 改文件用 workspace-write，用户每次确认' },
         reason: { type: 'string', description: '给用户看的一句理由' },
         wait: { type: 'boolean', description: '等到回信再返回（默认 false，之后用 pigeon_wait）' },
         timeout_min: { type: 'number', description: 'wait=true 时最多等几分钟' },
@@ -261,7 +261,7 @@ export const TOOLS = [
   },
   {
     name: 'pigeon_send',
-    description: '续聊支持本机 Codex、DSH、Antigravity、已开启续聊的 OpenCode（用原任务编号），以及远程 Codex。忙时排队，返回 band。',
+    description: '续聊支持本机 Codex、DSH、Antigravity、已开启续聊的 OpenCode、带过目录的 Claude Code（用原任务编号），以及远程 Codex。忙时排队，返回 band。',
     inputSchema: {
       type: 'object',
       required: ['to', 'message'],
@@ -273,6 +273,7 @@ export const TOOLS = [
         timeout_min: { type: 'number', description: 'wait=true 时最多等几分钟' },
         parent_id: { type: 'string', description: '子任务填本会话收到的上游 b-… 或 pg-…，需要会话匹配或工作进程上下文，与 reply_to 互斥' },
         reply_to: { type: 'string', description: '回信链上一张 b-…' },
+        sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: '只对 claude 续聊，默认只读，改文件用户每次确认' },
         cwd: { type: 'string', description: '可选：你现在的工作目录（Pigeon 按它把消息归到项目频道）' },
       },
     },
@@ -634,6 +635,7 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
         const message = typeof args.message === 'string' ? args.message : '';
         if (!to || !message.trim()) return receiptText(dispatchReceipt({ ok: false, error: 'to 和 message 不能为空' }));
         const cliArgs = ['send', `--to=${to}`, '--stdin', '--json'];
+        if (typeof args.sandbox === 'string' && args.sandbox.trim()) cliArgs.push(`--sandbox=${args.sandbox.trim()}`);
         if (typeof args.reason === 'string' && args.reason.trim()) cliArgs.push(`--reason=${args.reason.trim()}`);
         if (typeof args.reply_to === 'string' && args.reply_to.trim()) cliArgs.push(`--reply-to=${args.reply_to.trim()}`);
         if (typeof args.parent_id === 'string' && args.parent_id.trim()) cliArgs.push(`--parent-id=${args.parent_id.trim()}`);

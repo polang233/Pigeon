@@ -16,6 +16,7 @@ import { acpRoute, isAcp } from '../plugin/scripts/lib/acp-agents.mjs';
 import { detect, list, plan, add, remove, probe } from '../plugin/scripts/lib/connect.mjs';
 import { CATALOG } from '../plugin/scripts/lib/catalog.mjs';
 import { loginFromHost } from '../plugin/scripts/lib/claude.mjs';
+import { claudeBinding } from '../plugin/scripts/lib/claude-resume.mjs';
 import { readRun } from '../plugin/scripts/lib/run-read.mjs';
 import { maskSecrets } from '../plugin/scripts/lib/secrets.mjs';
 import { pickLang } from '../plugin/scripts/lib/i18n.mjs';
@@ -139,6 +140,14 @@ function sendArgs(data) {
       !['codex', 'deepseek', 'antigravity', 'minimax', 'claude', 'copilot', 'gemini', 'opencode', 'cursor'].includes(to.agent)) fail(501, '此版本只支持本机单轮收件');
   if (to.session != null && typeof to.session !== 'string') fail(400);
   if ((isAcp(to.agent) || to.agent === 'claude') && (data.model || data.effort)) fail(400);
+  // Claude Code 的只读、可改两档，要带目录。可改由用户在收件人旁边选，默认只读
+  const sandbox = data.sandbox == null ? [] : ['--sandbox=' + data.sandbox];
+  if (sandbox.length && (to.agent !== 'claude' || !['read-only', 'workspace-write'].includes(data.sandbox) || (!to.session && data.cwd == null))) fail(400);
+  if (to.session && to.agent === 'claude') {
+    if (to.acpResume !== true || !isBandId(to.session) || data.cwd !== undefined || data.channel !== undefined) fail(400);
+    if (!claudeBinding(to.session, { agent: 'you', loft: 'local' })) fail(409, '原任务不允许续聊，请检查接入和项目目录');
+    return ['send', '--agent=claude', '--to=' + to.session, ...sandbox, '--stdin'];
+  }
   if (to.session) {
     if (to.agent !== 'opencode' || to.acpResume !== true || !isBandId(to.session) || data.cwd !== undefined || data.channel !== undefined) fail(400);
     const raw = settings(), original = getNote(to.session);
@@ -151,10 +160,7 @@ function sendArgs(data) {
   }
   if (to.acpResume != null) fail(400);
   const args = ['new', '--loft=local', '--stdin', '--agent=' + to.agent];
-  if (data.cwd != null) {
-    if (to.agent === 'claude') fail(400);
-    args.push('--cwd=' + projectDir(data.cwd));
-  }
+  if (data.cwd != null) args.push('--cwd=' + projectDir(data.cwd), ...sandbox);
   for (const key of ['title', 'channel', 'model', 'effort']) if (typeof data[key] === 'string' && data[key]) args.push('--' + key + '=' + data[key]);
   return args;
 }
@@ -215,7 +221,7 @@ export async function start(number = port(), notify = () => {}) {
   const changed = () => broadcast({ type: 'queue', items: items() });
   function ask(data, res) {
     const { send_id, ...request } = data;
-    if (!['cross', 'split', 'relay'].includes(data.kind) || typeof data.text !== 'string' ||
+    if (!['cross', 'split', 'relay', 'edit'].includes(data.kind) || typeof data.text !== 'string' ||
         !Number.isSafeInteger(data.chars) || data.chars < 0 || queue.size >= 64) return { action: 'block' };
     if (data.band && items().some(q => q.band === data.band)) return { action: 'block' };
     const created = Date.now(), id = 'q-' + randomUUID();

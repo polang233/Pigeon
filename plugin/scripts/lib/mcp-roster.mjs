@@ -101,14 +101,14 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
     const { available, enabled, error, evidence } = await receiver(raw, id, type, detail);
     const canTakeWork = enabled && available !== false;
     const resume = type === 'codex-app' || type === 'cli';
-    const mode = resume ? '可续聊' : type === 'acp' ? 'ACP 单轮' : '单次文本';
+    const mode = resume ? '可续聊' : type === 'acp' ? 'ACP 单轮' : type === 'claude-code' ? '文本或项目目录' : '单次文本';
     const how = error || ('agent=' + receiverId(id) + '，' + mode + (available === null ? '待核对' : ''));
     const row = { id, name: family?.name || String(entry.name || id), canTakeWork, how, available, isLead, isYou: id === caller };
     agents.push(row);
     if (!detail) continue;
 
     // supports 只描述协议能力。新开看本机所选入口，续聊还要看原对话，远端要另查目标设备。
-    row.supports = { local: resume ? ['new', 'send'] : type === 'none' ? [] : ['new'], remote: id === 'codex' ? ['new', 'send'] : [] };
+    row.supports = { local: resume || type === 'claude-code' ? ['new', 'send'] : type === 'none' ? [] : ['new'], remote: id === 'codex' ? ['new', 'send'] : [] };
     if (id === 'codex') {
       row.remote = { available: evidence?.receiverAvailable === false ? false : null, confirmRemote: raw.post?.confirmRemote !== false,
         how: '查 pigeon_lofts。需本机 Codex 应用和中继站，新开给 loft、project，续聊用 to=对话@设备。' };
@@ -119,6 +119,10 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
     if (evidence) Object.assign(row, evidence);
     if (enabled && id === 'opencode' && raw.agents?.opencode?.resume === true) {
       row.resume = '只可对已交回且 to.acpResume=true 的本机任务用 pigeon_send，to 填原 Pigeon 编号。限同一发件会话和原目录。';
+    }
+    if (enabled && id === 'claude') {
+      row.resume = '只可对带过目录、已交回且 to.acpResume=true 的本机任务用 pigeon_send，to 填原 Pigeon 编号。权限逐轮决定，默认只读。';
+      row.localNewPermissions = '无目录纯文字；带 cwd 默认 read-only，workspace-write 改文件每次由用户确认，不能运行命令';
     }
     if (enabled && resume) row.localNewPermissions = localPermissions(id, raw, evidence.via);
     if (enabled) row.handoff = handoff(id, raw, deliverable);

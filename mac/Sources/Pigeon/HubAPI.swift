@@ -68,7 +68,7 @@ extension Hub {
         let def = (post?["crossTimeoutSec"] as? NSNumber)?.intValue ?? 90
         switch asks.ask(body, conn: conn, keepAlive: keepAlive, defaultTimeoutSec: def > 0 ? def : 90) {
         case .invalid:
-            return respondStatus(conn, 400, Self.jsonData(["error": "kind 只能是 cross、relay、split"]), keepAlive: keepAlive)
+            return respondStatus(conn, 400, Self.jsonData(["error": "kind 只能是 cross、relay、split、edit"]), keepAlive: keepAlive)
         case .conflict:
             // 插件收到非 200 会另弹系统确认框。冲突的请求明确拦下，保留原请求。
             return respondStatus(conn, 200, Self.jsonData(["action": "block"]), keepAlive: keepAlive)

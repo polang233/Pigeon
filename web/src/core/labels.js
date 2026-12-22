@@ -54,7 +54,10 @@ export const LIVE = ['queued', 'flying', 'delivered'];
 // 没发出的原因（契约里的 reason）
 export const REASON = lazy({ blocked: tk('reason.blocked'), timeout: tk('reason.timeout'), no_target: tk('reason.no_target'), max_hops: tk('reason.max_hops'), offline: tk('reason.offline') });
 // 刘海里等你的三类事
-export const QK = lazy({ cross: tk('queue.kind.cross'), relay: tk('queue.kind.relay'), split: tk('queue.kind.split') });
+// Claude Code 接活的三档，见 destination.js 的 accessOf
+export const ACCESS = lazy({ read: tk('chan.access.read'), edit: tk('chan.access.edit'), text: tk('chan.access.text') });
+export const ACCESS_TIP = lazy({ read: tk('chan.access.tip.read'), edit: tk('chan.access.tip.edit'), text: tk('chan.access.tip.text') });
+export const QK = lazy({ cross: tk('queue.kind.cross'), relay: tk('queue.kind.relay'), split: tk('queue.kind.split'), edit: tk('queue.kind.edit') });
 
 // 接入页：一个 agent 能不能发、能不能收。对用户说能力，不说研发进度。图标颜色：yes 绿、part 黄、nope 灰
 export const CAP = lazy({

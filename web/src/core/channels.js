@@ -4,7 +4,7 @@
 // - 目录频道（id 以 p: 开头）：你直接派的活，和没有会话号的记录。目录末段相同的算同一个项目（本机的 ~/Code/pigeon 和
 //   Windows 上的 F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。
 // 手动拉进来的成员按频道记在 extra 里。
-import { pathKey, pinRecipient, canResumeOpenCode, openCodeInChannel, sameSession } from './destination.js';
+import { pathKey, pinRecipient, canResumeTask, resumableInChannel, sameSession } from './destination.js';
 import { taskRows, seqOf } from './timeline.js';
 import { AG, LIVE, isAcp, catText } from './labels.js';
 import { by, leadSession, leadSessionFor, leadsOf, isLead, keyOf, isYou, canTake, customModelsOf } from './names.js';
@@ -381,7 +381,7 @@ const connOf = (st, s) => s && st.CONN?.[s.dev]?.find(c => c.a === s.agent);
 // 旧演示中的远程 Cursor 对话经 Codex 中继，不是本机的 ACP 单轮任务。
 export function singleTurn(st, s) {
   if (!s) return false;
-  if (s.agent === 'opencode') return !canResumeOpenCode(st, s.session && s.acpResume === true ? sameSession(st, s) : s);
+  if (s.agent === 'opencode' || (s.agent === 'claude' && s.acpResume === true)) return !canResumeTask(st, s.session && s.acpResume === true ? sameSession(st, s) : s);
   return !!s.noResume || s.agent === 'claude' || (isAcp(s.agent) && s.dev === st.home) || s.agent === 'minimax' || !!connOf(st, s)?.singleTurn;
 }
 const newLabel = a => t(a === 'claude' ? 'agents.claude.once' : isAcp(a) ? 'agents.acp.once' : 'common.newSession');
@@ -433,9 +433,9 @@ export function mentionsOf(st, ch, q = '') {
     seen.add(id);
     const s = by(st, id);
     if (!s || s.relay || !canTake(connOf(st, s))) continue;
-    const resume = s.agent === 'opencode';
+    const resume = s.agent === 'opencode' || (s.agent === 'claude' && s.acpResume === true);
     if (resume) {
-      if (!openCodeInChannel(st, ch, s)) continue;
+      if (!resumableInChannel(st, ch, s)) continue;
     } else {
       if (singleTurn(st, s)) continue;
       // 历史只能补出缺失的目录。已知的当前位置不属于这个项目时，不能从旧任务串过去。
@@ -489,7 +489,7 @@ export function targetsOf(st, ch, picks) {
     const target = { k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false };
     // 对话频道的指挥就是那一条对话，不会错投到同名目录里的另一条
     const ambiguous = !ch.conv && (ch.paths || []).filter(p => p.dev === s.dev).length > 1;
-    const fresh = s.agent === 'opencode' || singleTurn(st, s) || !belongs(st, ch, s) || ambiguous;
+    const fresh = s.agent === 'opencode' || s.acpResume === true || singleTurn(st, s) || !belongs(st, ch, s) || ambiguous;
     return [pinRecipient(st, ch, fresh ? asNew(target) : target)];
   }
   const la = ch.leadAgent;

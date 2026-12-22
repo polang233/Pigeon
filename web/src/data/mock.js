@@ -183,6 +183,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   const DEMO = {
     openTask: 't-3a07', reply: 't-5c11', target: 'codex@win', clock: '10:43',
     relay: { from: { dev: 'mac', agent: 'cursor', session: 's4' }, to: { dev: 'mac', agent: 'codex', session: '' }, preview: t('sample.demo.preview'), rule: 'r2' },
+    edit: { from: { dev: 'mac', agent: 'codex', session: 's2' }, to: { dev: 'mac', agent: 'claude', session: '' }, preview: t('sample.demo.preview5'), project: '/Users/demo/Code/pigeon' },
     split: { from: { dev: 'mac', agent: 'claude', session: 's1' }, parts: [{ to: { dev: 'mac', agent: 'codex', session: '' }, preview: t('sample.demo.preview2') }, { to: { dev: 'mac', agent: 'cursor', session: '' }, preview: t('sample.demo.preview3') }, { to: { dev: 'mac', agent: 'dsh', session: '' }, preview: t('sample.demo.preview4') }] },
   };
 

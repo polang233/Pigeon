@@ -132,7 +132,7 @@ extension HubHTTPTests {
         hub.pluginScriptsOverride = scripts
         let record = Paths.dataDir.appendingPathComponent("fake-call.json")
         let body: [String: Any] = ["to": ["agent": "claude"], "text": "规划\n第二行", "model": "", "effort": "",
-                                   "cwd": "/ignored", "project": "ignored"]
+                                   "project": "ignored"]
         func send(_ request: [String: Any]) async -> Int {
             let payload = jsonBytes(request)
             return await withCheckedContinuation { result in
@@ -166,6 +166,20 @@ extension HubHTTPTests {
         #expect(await send(body) == 200)
         let call = json(try Data(contentsOf: record))
         #expect(call["args"] as? [String] == ["new", "--loft=local", "--title=规划", "--agent=claude", "--stdin", "--json"])
+        // 带目录：默认只读，可改要明确写。没有目录或档位不认识的都拒绝
+        func args(_ extra: [String: Any]) async throws -> [String]? {
+            guard await send(body.merging(extra) { _, new in new }) == 200 else { return nil }
+            return json(try Data(contentsOf: record))["args"] as? [String]
+        }
+        let head = ["new", "--loft=local", "--title=规划", "--agent=claude"]
+        #expect(try await args(["cwd": "/tmp/p"]) == head + ["--cwd=/tmp/p", "--stdin", "--json"])
+        #expect(try await args(["cwd": "/tmp/p", "sandbox": "workspace-write"]) == head + ["--cwd=/tmp/p", "--sandbox=workspace-write", "--stdin", "--json"])
+        #expect(try await args(["project": "p"]) == head + ["--stdin", "--json"])
+        #expect(try await args(["sandbox": "workspace-write"]) == nil)
+        #expect(try await args(["cwd": "/tmp/p", "sandbox": "danger-full-access"]) == nil)
+        #expect(try await args(["to": ["agent": "claude", "session": "b-123456789a"], "sandbox": "read-only"])
+                == ["send", "--agent=claude", "--to=b-123456789a", "--sandbox=read-only", "--stdin", "--json"])
+        #expect(try await args(["to": ["agent": "codex"], "sandbox": "read-only", "cwd": "/tmp/p"]) == nil)
         #expect(call["user"] as? Bool == true && call["port"] as? String == String(port))
         #expect(call["stdin"] as? String == "规划\n第二行")
         #expect(Settings.load() == original)
@@ -180,5 +194,27 @@ extension HubHTTPTests {
         hub.queue.sync { hub.loftsTickFired() }
         #expect(await send(body) == 501)
         #expect(!hub.dispatchInput.claude.ready)
+    }
+
+    @Test func claudeNotesStripSessionAndEditQueue() throws {
+        let journalFile = Paths.journalFile
+        let prior = try? Data(contentsOf: journalFile)
+        defer {
+            if let prior { try? prior.write(to: journalFile) }
+            else { try? FileManager.default.removeItem(at: journalFile) }
+        }
+        try FileManager.default.createDirectory(at: journalFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let journal: [String: Any] = ["notes": [[
+            "band": "b-123456789a", "state": "home", "access": "edit", "updated": 1000,
+            "from": ["agent": "you", "loft": "local"],
+            "to": ["agent": "claude", "loft": "local", "session": "b-123456789a", "acpResume": true, "cwd": "/tmp/p"],
+            "track": ["method": "claude-code", "claudeSession": "00000000-0000-4000-8000-000000000001", "cwd": "/tmp/p"],
+        ]]]
+        try jsonBytes(journal).write(to: journalFile)
+        let out = json(Hub.notesBody())
+        let note = try #require((out["notes"] as? [[String: Any]])?.first)
+        #expect(note["access"] as? String == "edit")
+        let track = try #require(note["track"] as? [String: Any])
+        #expect(track["claudeSession"] == nil)
     }
 }

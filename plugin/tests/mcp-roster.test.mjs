@@ -87,7 +87,10 @@ test('清单不执行命令，点名仅取这家的登录枚举，禁用、未�
   assert.equal(calls(), 'mmx auth status --output json\n');
   const c = one('claude');
   assert.deepEqual([c.claudeCode.login, c.canTakeWork, c.available], ['ok', true, true]);
-  assert.match(c.handoff, /纯文字.*不能用工具/);
+  assert.deepEqual(c.supports, { local: ['new', 'send'], remote: [] });
+  assert.match(c.resume, /acpResume=true.*默认只读/);
+  assert.match(c.localNewPermissions, /read-only.*workspace-write/);
+  assert.match(c.handoff, /不给 cwd 时只收文字.*用户确认.*不能运行命令/);
   settings.devices = { off: { local: ['minimax', 'claude'] } };
   for (const id of ['minimax', 'claude']) {
     const a = one(id);

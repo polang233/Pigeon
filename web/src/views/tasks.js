@@ -9,7 +9,7 @@ import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
 import { AG, REASON, TS, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
-import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
+import { g, taskSt, secretBody, secretNote, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
@@ -219,8 +219,8 @@ function drawerHTML(task) {
   const ask = decideHTML(st, task, q);
   const body = task.body || (q && q.text) || '';
   const from = a.id === 'you' ? AG[a.agent].name : t('tasks.meta.session', { agent: AG[a.agent].name, title: a.title });
-  const to = b.agent === 'claude' && b.stub && b.dev === st.home ? `Claude Code · ${t('agents.claude.once')}` : t('tasks.meta.session', { agent: AG[b.agent].name, title: b.title });
-  return html`<div class="panel drawer" data-part="drawer"><h3>${mdPreview(task.title)}</h3><p class="meta"><span class="mono">${task.id}</span> · ${from} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
+  const to = b.agent === 'claude' && b.stub && b.dev === st.home && !task.access ? `Claude Code · ${t('agents.claude.once')}` : t('tasks.meta.session', { agent: AG[b.agent].name, title: b.title });
+  return html`<div class="panel drawer" data-part="drawer"><h3>${mdPreview(task.title)}</h3><p class="meta"><span class="mono">${task.id}</span> · ${from} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.access ? html` · ${accessTag(task)}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
     ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
     ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}

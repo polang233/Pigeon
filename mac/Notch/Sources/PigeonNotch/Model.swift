@@ -126,7 +126,8 @@ public struct SessionInfo: Sendable, Hashable, Identifiable, Codable {
 
 /// 三类：跨设备发送（红标）、接活的 agent 往下转派、指挥拆活。
 public enum QueueKind: String, Sendable, Hashable, CaseIterable, Codable {
-    case cross, relay, split
+    /// edit：别的 agent 想让 Claude Code 改文件，每次都要你点
+    case cross, relay, split, edit
 }
 
 /// 拆活里的一件

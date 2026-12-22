@@ -3,7 +3,7 @@
 import { html, raw, bool } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
 import { svg, IC, icon, brand, agentColor } from '../icons.js';
-import { ST, TH, TS, LIVE, REASON } from '../core/labels.js';
+import { ST, TH, TS, LIVE, REASON, ACCESS, ACCESS_TIP } from '../core/labels.js';
 import { by, shortDev, secsLeft, isCut, cutNote } from '../core/names.js';
 import { qc, qTip } from '../core/quota.js';
 import { splitSecrets, secretsIn, secretKind } from '../core/secrets.js';
@@ -64,6 +64,9 @@ export const modelTag = (m, tip) => {
   const label = tip || (th ? t(m.run ? 'parts.model.thinking' : 'parts.model.effort', { model: m.m, effort: th[0] }) : t('parts.model.noEffort', { model: m.m }));
   return html`<span class="mdl ${m.run ? 'on' : ''}" data-tip="${label}"><span>${m.m}</span>${th ? raw(`<i class="think l${th[1]}"><b></b><b></b><b></b><b></b></i>`) : ''}</span>`;
 };
+// Claude Code 接的项目活：只读还是可改
+export const accessTag = task => task?.access
+  ? html`<span class="acc ${task.access}" data-tip="${ACCESS_TIP[task.access]}">${ACCESS[task.access]}</span>` : '';
 // 选思考强度：点第几格就是哪一档。lv 是这个模型分的几档，action 是点了以后的动作（参数 data-t）
 export const thinkPick = (lv, cur, action) => lv.length
   ? html`<span class="tpick" role="group" aria-label="${t('parts.effort')}">${lv.map(l => html`<button type="button" data-action="${action}" data-t="${l}" aria-pressed="${bool(l === cur)}" class="${lv.indexOf(l) <= lv.indexOf(cur) ? 'f' : ''}" aria-label="${TH[l][0]}"><i style="height:${5 + TH[l][1] * 3}px"></i></button>`)}<em>${TH[cur] ? TH[cur][0] : ''}</em></span>`

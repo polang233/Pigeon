@@ -118,7 +118,7 @@ const demoMoreHTML = () => {
   const remote = Object.keys(st.DEV).find(d => d !== st.home), fresh = !!st.DEMO?.fresh;
   const freshRow = row(t('set.demo.fresh'), t('set.demo.fresh.tip'), html`<span class="demo"><button class="ghost" type="button" data-action="demo-fresh" data-v="${fresh ? '' : '1'}">${t(fresh ? 'set.demo.fresh.off' : 'set.demo.fresh.on')}</button></span>`);
   if (fresh) return freshRow;
-  return html`${row(t('set.demo.in'), t('set.demo.in.tip'), html`<span class="demo"><button class="ghost" type="button" data-action="demo-in" data-kind="relay">${t('set.demo.relay')}</button><button class="ghost" type="button" data-action="demo-in" data-kind="split">${t('set.demo.split')}</button>
+  return html`${row(t('set.demo.in'), t('set.demo.in.tip'), html`<span class="demo"><button class="ghost" type="button" data-action="demo-in" data-kind="relay">${t('set.demo.relay')}</button><button class="ghost" type="button" data-action="demo-in" data-kind="edit">${t('set.demo.edit')}</button><button class="ghost" type="button" data-action="demo-in" data-kind="split">${t('set.demo.split')}</button>
     ${remote ? html`<button class="ghost" type="button" role="switch" aria-checked="${bool(!online(st, remote))}" data-action="demo-offline" data-dev="${remote}">${t('set.demo.offline', { dev: shortDev(st, remote) })}</button>` : ''}</span>`)}${freshRow}`;
 };
 // 横条：每个 agent 一行，开关、颜色、上下挪。颜色先列几种，选“自选”用系统的取色器

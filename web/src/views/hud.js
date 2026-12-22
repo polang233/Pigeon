@@ -49,8 +49,8 @@ function cgridHTML() {
     const on = (st.CONN[d] || []).filter(canTake);
     return on.length ? html`<span class="lb">${shortDev(st, d)}</span><span class="chips">${on.map(c => { const k = `${c.a}@${d}`; return html`<button class="chip" type="button" data-action="target" data-k="${k}" aria-pressed="${bool(k === target)}">${g(c.a, 'sm')}${SHORT[c.a]}</button>`; })}</span>` : '';
   });
-  if (isAcp(a) || a === 'minimax') return html`<div class="tgrid" data-part="cgrid">${rows}
-    <span class="lb">${isAcp(a) ? 'ACP' : 'mmx'}</span><span class="none" data-tip="${t(isAcp(a) ? 'agents.acp.scope' : 'agents.minimax.blurb')}">${t(!takes(st, target) ? 'chan.pick.unavailable' : isAcp(a) ? 'agents.acp.once' : 'chan.singleText')}</span></div>`;
+  if (isAcp(a) || a === 'minimax' || a === 'claude') return html`<div class="tgrid" data-part="cgrid">${rows}
+    <span class="lb">${a === 'claude' ? 'CLI' : isAcp(a) ? 'ACP' : 'mmx'}</span><span class="none" data-tip="${t(a === 'claude' ? 'agents.claude.scope' : isAcp(a) ? 'agents.acp.scope' : 'agents.minimax.blurb')}">${t(!takes(st, target) ? 'chan.pick.unavailable' : a === 'claude' ? 'agents.claude.once' : isAcp(a) ? 'agents.acp.once' : 'chan.singleText')}</span></div>`;
   const models = [...st.MODELS[a].map(([m]) => html`<button class="mchip" type="button" data-action="pick-model" data-m="${m}" aria-pressed="${bool(m === p.m)}">${m}</button>`),
     ...(st.MAGPIE.on ? st.MAGPIE.groups.map(([m, tip]) => html`<button class="mchip mg" type="button" data-action="pick-model" data-m="${m}" aria-pressed="${bool(m === p.m)}" data-tip="${t('hud.compose.magpieTip', { tip })}">${m}</button>`) : [])];
   const think = p.m.startsWith('group/') ? html`<span class="none">${t('hud.compose.magpieEffort')}</span>` : thinkPick(lv, p.t, 'pick-think');
@@ -117,6 +117,13 @@ function qDetail(q, x) {
     return html`<div class="qd"><p class="qline">${fill(t('notch.queue.relay'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p><div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
       ${r ? html`<p class="qnote">${t('hud.queue.ruleMatch', { rule: whenOf(r) })}</p>` : ''}
       ${q.paused ? held : cut || html`<div class="acts"><span>${jump}<button class="hbtn link" type="button" data-action="qauto" data-qid="${q.id}" data-tip="${t('notch.queue.autoRelay.tip')}">${t('queue.btn.autoRelay')}</button></span><span>${no} ${release()}</span></div>`}</div>`;
+  }
+  // 让 Claude Code 改文件：写明目录，每次都要点，没有“以后直接放行”
+  if (q.kind === 'edit') {
+    const from = x.from.id === 'you' ? AG[x.from.agent].name : t('notch.queue.fromIn', { name: AG[x.from.agent].name, title: x.from.title });
+    return html`<div class="qd"><p class="qline">${fill(t('notch.queue.edit'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p>
+      <p class="qnote">${icon('folder')} ${q.project}</p><div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release()}</span></div>`}</div>`;
   }
   return html`<div class="qd"><p class="qline">${t('notch.queue.split', { title: x.from.title, n: x.parts.length })}</p><div class="qparts">${x.parts.map(([k, v]) => html`<div>${g(agOf(k), 'sm')}<b>${SHORT[agOf(k)]}</b><span class="ell">${v}</span></div>`)}</div>
     ${q.paused ? held : html`<div class="acts"><span>${jump}</span><span>${no} <button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}">${t('queue.btn.releaseAll')}</button></span></div>`}</div>`;

@@ -201,6 +201,7 @@ struct ControlView: View {
                 Button("跨设备") { host.add(.cross) }
                 Button("转派") { host.add(.relay) }
                 Button("拆活") { host.add(.split) }
+                Button("改文件") { host.add(.edit) }
             }
             HStack {
                 Text("其他").frame(width: 56, alignment: .leading)

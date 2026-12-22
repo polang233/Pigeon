@@ -4,7 +4,7 @@ import Foundation
 /// 等你处理的一队。`POST /api/ask` 把一件事排进来，连接一直挂着，等你放行、拦下或到点。
 /// 正文只在内存里，应用退出就没了。所有状态只在 hub.queue 上访问。
 final class AskQueue: @unchecked Sendable {
-    static let kinds: Set<String> = ["cross", "relay", "split"]
+    static let kinds: Set<String> = ["cross", "relay", "split", "edit"]
     static let actions: Set<String> = ["release", "release_masked", "block"]
     /// 和插件 meta.mjs 的 ASK_MAX_CHARS 一样。超过的只留前面这些，chars 记全长，面板据此只给“拦下”
     static let maxText = 100_000
@@ -109,7 +109,7 @@ final class AskQueue: @unchecked Sendable {
             parts: kind == "split" ? body["parts"] as? [Any] : nil,
             waiters: [waiter])
         // 跨设备发送和转派都有等待上限（同一个设置），拆活还没有来源，不限
-        if kind == "cross" || kind == "relay" {
+        if kind != "split" {
             let given = (body["timeoutSec"] as? NSNumber)?.intValue ?? 0
             let sec = min(86400, max(1, given > 0 ? given : defaultTimeoutSec))
             item.deadline = now.addingTimeInterval(TimeInterval(sec))

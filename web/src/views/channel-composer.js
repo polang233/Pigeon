@@ -2,9 +2,9 @@
 import { html, raw } from '../html.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
-import { TH, isAcp } from '../core/labels.js';
+import { TH, ACCESS, ACCESS_TIP, isAcp } from '../core/labels.js';
 import { shortDev } from '../core/names.js';
-import { destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
+import { accessOf, destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
 import { channelOrder, mentionsOf, targetsOf, recipientId } from '../core/channels.js';
 import { g } from './parts.js';
 
@@ -22,9 +22,20 @@ export function editRecipient(st, c, picks, i, action, value) {
   const target = next[i];
   if (action === 'chan-destination') {
     if (!target || target.uncertain || !destination(st, c, target)?.choices.some(x => x.id === value)) return null;
-    const changed = { ...target, picked:true, destinationId:value };
+    // 可改是针对那一个目录点的，换目录后回到只读
+    const { access, ...rest } = target;
+    const changed = { ...rest, picked:true, destinationId:value };
     if (next.some((x,j) => j !== i && recipientId(x) === recipientId(changed))) return null;
     next[i] = changed;
+    return next;
+  }
+  if (action === 'chan-access') {
+    if (target?.agent !== 'claude' || !['read', 'edit', 'text'].includes(value) || (value === 'text' && !target.fresh)) return null;
+    const { access, destinationId, ...rest } = target;
+    // 只发文字不带目录。选回项目时重新核对当前唯一的目录，多个目录照旧要再选一次
+    const kept = value === 'text' ? '' : access === 'text' ? undefined : destinationId;
+    const changed = { ...rest, picked:true, access:value, ...(kept !== undefined ? { destinationId:kept } : {}) };
+    next[i] = pinRecipient(st, c, changed);
     return next;
   }
   const choice = target && channelOrder(st, target);
@@ -87,12 +98,21 @@ function destinationHTML(st, c, m, i, locked, used) {
     </select></label>`;
 }
 
+// Claude Code 这次能做什么。频道没有本机目录时只能发文字，不显示选择。
+function accessHTML(st, c, m, i, locked) {
+  const now = accessOf(st, c, m);
+  if (!now || (now === 'text' && m.access !== 'text')) return '';
+  const label = t('chan.access.label', { name:m.label });
+  return html`<select id="co-access-${i}" class="${now === 'edit' ? 'can-edit' : ''}" data-action="chan-access" data-i="${i}" aria-label="${label}" data-tip="${ACCESS_TIP[now]}" ${disabled(locked)}>
+    ${(m.fresh ? ['read', 'edit', 'text'] : ['read', 'edit']).map(x => html`<option value="${x}" ${selected(x === now)}>${ACCESS[x]}</option>`)}</select>`;
+}
+
 export function recipientsHTML(st, c, picks, locked) {
   const list = mentionsOf(st, c), targets = targetsOf(st, c, picks);
   const fresh = list.filter(x => x.fresh), existing = list.filter(x => !x.fresh);
   const used = new Set(targets.map(recipientId));
   const name = (m, compact = false) => {
-    const once = m.agent === 'minimax' || m.agent === 'claude';
+    const once = m.agent === 'minimax' || (m.agent === 'claude' && !m.acpResume && accessOf(st, c, m) === 'text');
     const hint = compact && once ? t('chan.order.text') : m.agent === 'minimax' ? t('chan.singleText') : m.sub;
     const path = !m.acpResume && m.session && (c.paths || []).filter(x => x.dev === m.dev).length > 1 && sameSession(st, m)?.cwd;
     return [m.label, m.dev !== st.home ? shortDev(st, m.dev, true) : '', path, hint].filter(Boolean).join(' · ');
@@ -122,6 +142,7 @@ export function recipientsHTML(st, c, picks, locked) {
         ${explicit ? html`<button type="button" class="px" data-action="chan-unpick" data-i="${i}" aria-label="${t('chan.pick.remove', { name: m.label })}" ${disabled(locked)}>${icon('x')}</button>` : ''}
       </span>
       ${available || m?.acpResume ? destinationHTML(st, c, m, i, locked, used) : ''}
+      ${available && !m.uncertain ? accessHTML(st, c, m, i, locked) : ''}
       ${m?.uncertain ? html`<span class="co-uncertain" role="status">${t('chan.order.unknown')}
         <button type="button" class="linkbtn" data-action="chan-checked" data-i="${i}" ${disabled(locked)}>${t('chan.order.checked')}</button>
       </span>` : freshTarget ? html`<button type="button" class="co-new-model" data-action="chan-fresh-model" data-i="${i}"
