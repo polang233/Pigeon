@@ -106,6 +106,7 @@ function qDetail(q, x) {
       context: ctx.files.length ? t('notch.queue.files', { n: ctx.files.length }) : t('hud.queue.contextText'), status,
     }) : status;
     return html`<div class="qd"><div class="route">${g(x.from.agent, 'sm')}<b>${AG[x.from.agent].name}</b><span class="arr">→</span>${g(agOf(x.to), 'sm')}<b>${AG[agOf(x.to)].name}</b><span class="badge">${devIc(st, d)}${st.DEV[d].name}</span></div>
+      ${q.fromDevice ? html`<p class="qnote">${t('conn.ssh.incoming', { name: q.fromDevice })}</p>` : ''}
       <div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
       <p class="qnote">${note}</p>
       ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release()}</span></div>`}</div>`;

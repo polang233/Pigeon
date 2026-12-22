@@ -455,6 +455,14 @@ pigeon new --agent antigravity --model gemini-4-neon --effort high --title "听�
 
 原来接入页 Codex 设置里的"生图先交给 Codex"，就是现在的第一条规则。原来那个开关关着的，这条规则也是关着的。交给的那家没装时，这条不会写进提示。
 
+## 跨电脑：SSH 派活
+
+两台电脑使用已有的 SSH 登录。在终端核对接收方的主机指纹后，在接收方的「接入 → 本机卡片」把「接收其他电脑的任务」设为「每次询问」，保持 Pigeon 打开。在发起方用「添加设备 → SSH」，设备卡片会显示能接活的 agent。在频道输入框选择对应的设备和 agent，可以指定对方列出的项目或使用对方默认目录。
+
+发出默认由发起方用户放行。接收方可以拒收、每次询问或直接接收。频道时间线显示进度和回信，打开任务可停止或在断线后补取。Pigeon 使用用户的 SSH 配置，不开启端口。SSH 路线只新开任务，不续聊或传文件。
+
+命令行可用 `pigeon device receive ask`、`pigeon device add user@host`、`pigeon device check <设备编号>`。派活用 `pigeon new --loft <设备编号> --agent <agent> --stdin`，按编号用 `pigeon wait`、`pigeon read`、`pigeon fetch` 或 `pigeon stop`。接收设备为 Windows 时，添加设备要指定 `--os win`。经 MCP 派活时，先用 `pigeon_agents(loft)` 查询接收方，再用 `pigeon_new` 发出。
+
 ## 跨电脑：设置中继站
 
 ### 它是怎么工作的

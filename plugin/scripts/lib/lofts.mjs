@@ -4,7 +4,7 @@ import { aliasOf } from './acp-resume.mjs';
 import { t as tr } from './i18n.mjs';
 import {
   loftsFile, readJson, readJsonStrict, backupBad, writeJsonAtomic, withLockSync, LockBusy,
-  LOCAL, LOCAL_NAME, waitIfStorageMovingSync, followMovedDir, readMovedMarker, ensureDataDir, isBand,
+  LOCAL, LOCAL_NAME, waitIfStorageMovingSync, followMovedDir, readMovedMarker, ensureDataDir, isBand, isPeer,
 } from './common.mjs';
 import { listThreads, listProjects, searchThreads, getThread } from './codex-state.mjs';
 import { DSH, AGY, dshSessions, agySessions, agyHub, agyCliSessions } from './agents.mjs';
@@ -43,8 +43,10 @@ export function localLoft(relays = []) {
   };
 }
 
-const merge = (old, loft, remote) => {
-  const out = { version: 1, updated: Date.now(), lofts: [loft, ...(remote || old.lofts.filter(l => l.id !== LOCAL))] };
+// remote 只换经中继站读到的那些；peers 只换经 SSH 直连的那些，两边互不影响
+const merge = (old, loft, remote, peers = null) => {
+  const kept = old.lofts.filter(l => l.id !== LOCAL);
+  const out = { version: 1, updated: Date.now(), lofts: [loft, ...(remote || kept.filter(l => !isPeer(l.id))), ...(peers || kept.filter(l => isPeer(l.id)))] };
   if (remote) out.remoteUpdated = Date.now();
   else if (old.remoteUpdated) out.remoteUpdated = old.remoteUpdated;
   return out;
@@ -56,7 +58,8 @@ export function buildLofts({ relays = [] } = {}, file = loftsFile()) {
 }
 // 写缓存：本机部分每次重建，远程部分用传进来的（没传就沿用旧缓存）。
 // 读旧缓存和写回放在同一把锁里，免得刷新远程和别处顺手更新本机时互相盖掉
-export function saveLofts({ relays = [], remote = null } = {}, file = null) {
+// peers：(原来的 SSH 设备) => 新的 SSH 设备，在锁里算
+export function saveLofts({ relays = [], remote = null, peers = null } = {}, file = null) {
   const dynamic = !file;
   const { loft, error } = localLoft(relays);
   const resolveTarget = () => {
@@ -85,7 +88,8 @@ export function saveLofts({ relays = [], remote = null } = {}, file = null) {
         const r = readJsonStrict(target);
         if (r.io) throw new Error('读不了设备缓存，这次没有写入：' + r.error);
         if (r.bad && !backupBad(target)) throw new Error('设备缓存坏了，也没能改名留底，这次没有写入');
-        const o = merge(readLofts(target), loft, remote); writeJsonAtomic(target, o); return { __ok: true, value: o };
+        const old = readLofts(target);
+        const o = merge(old, loft, remote, peers && peers(old.lofts.filter(l => isPeer(l.id)))); writeJsonAtomic(target, o); return { __ok: true, value: o };
       });
       if (step && step.__retryMoved) {
         if (attempt === 5) throw new Error('数据目录连续变更，未能写入设备缓存。');
@@ -167,6 +171,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
   if (!noJournal && isBand(s)) {
     const n = getNote(s);
     if (!n) return { ok: false, notFound: true, error: `任务记录里没有 ${s}。` };
+    if (isPeer(n.to?.loft)) return { ok: false, error: tr('cli.remote.single') };
     if (n.to?.agent === 'opencode' && aliasOf(n)) return { ok:true, target:targetOfNote(n) };
     if (isAcp(n.to?.agent)) return { ok: false, error: tr('cli.acp.single', { agent: n.to.agent }) };
     if (n.to?.agent === 'minimax') return { ok: false, error: 'MiniMax 只接单次文本任务。请用 pigeon new --agent minimax 发新任务。' };
@@ -180,6 +185,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
   if (where) {
     const loft = findLoft(lofts, where);
     if (!loft) return { ok: false, notFound: true, error: `没找到设备「${where}」。先跑 pigeon lofts 看看有哪些；远程设备要先 pigeon lofts --refresh` };
+    if (isPeer(loft.id)) return { ok: false, error: tr('cli.remote.single') };
     if (loft.id !== LOCAL) {
       const c = pick(loft.sessions || [], who);
       if (c.length > 1) return { ok: false, error: `「${who}」在 ${loft.name} 上对上了 ${c.length} 条对话，请用对话 id`, candidates: c };

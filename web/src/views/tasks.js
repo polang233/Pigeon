@@ -3,12 +3,12 @@
 // 状态和原因照契约：asking / queued / flying / delivered / home / refused（reason）/ lost / stopped，暂停是 paused 叠在上面。
 // 还没结束的能停下（先点一下“停止”，再点一下“确认停止”才停）。
 import { whenOf, takes } from '../core/route.js';
-import { html, fill } from '../html.js';
+import { html, fill, raw } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
 import { AG, REASON, TS, LIVE, STOPPABLE } from '../core/labels.js';
-import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById } from '../core/names.js';
+import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById, taskError } from '../core/names.js';
 import { g, taskSt, secretBody, secretNote, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
@@ -23,7 +23,7 @@ const FILTERS = lazy([['all', tk('common.all'), () => true], ['mine', tk('tasks.
 const listOf = () => st.T.filter(FILTERS.find(f => f[0] === ui.tasks.filter)[2]);
 // 能重发的：没回音、没人理、连不上、停下了、跑失败了。应用模式下要有存下的派活原文（retryable：插件存在数据目录里，命令行派的、重启以前派的都算）
 export function canRetry(task) {
-  if (!task || (st.mode === 'live' && !task.retryable)) return false;
+  if (!task || task.via === 'ssh' || (st.mode === 'live' && !task.retryable)) return false;
   const to = by(st, task.to);
   if (to?.agent === 'claude' && (to.dev !== st.home || cross(st, task) || !takes(st, keyOf(to)))) return false;
   return ['lost', 'stopped', 'failed'].includes(task.state) || (task.state === 'refused' && ['timeout', 'offline'].includes(task.reason));
@@ -38,14 +38,19 @@ export function retryBtn(task, cls = 'btn') {
   return html`<button class="${cls}" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>`;
 }
 // 能停下的：排队、进行中、已送达
-export const canStop = t => STOPPABLE.includes(t.state);
+export const canStop = t => STOPPABLE.includes(t.state) || (t.via === 'ssh' && t.state === 'lost');
 // 停止按钮：点一下先变成“确认停止”（几秒内再点才停），免得误点。armed 是等确认的那件
 let armed = '', armTimer = 0;
 export const stopArmed = id => armed === id;
 export function stopBtn(task, cls = 'ghost') {
-  if (!canStop(task)) return '';
+  if (!canStop(task) || (task.via === 'ssh' && st.DEV[by(st, task.to)?.dev]?.configured === false)) return '';
   const on = armed === task.id;
   return html`<button class="${cls} stopbtn ${on ? 'armed' : ''}" type="button" data-action="stop-task" data-id="${task.id}" data-tip="${t('tasks.stop.tip')}">${icon('x')}${t(on ? 'tasks.stop.confirm' : 'tasks.stop')}</button>`;
+}
+export function recoverBtn(task, cls = 'ghost') {
+  if (task.via !== 'ssh' || task.state !== 'lost' || st.DEV[by(st, task.to)?.dev]?.configured === false) return '';
+  const busy = fullOf(task.id)?.busy;
+  return html`<button class="${cls}" type="button" data-action="recover-task" data-id="${task.id}" ${busy ? raw('disabled') : ''}>${t(busy ? 'common.readFullBusy' : 'tasks.ssh.retrieve')}</button>`;
 }
 // 最后几步：pigeon run 的活记下的最后几条命令、改了哪些文件（超时、停下时看做到哪了）
 const STEP_KIND = lazy({ cmd: tk('tasks.steps.cmd'), edit: tk('tasks.steps.edit') });
@@ -180,7 +185,7 @@ export function taskResultHTML(task, { compact = false, section } = {}) {
   const answer = fullOf(task.id)?.answer || (st.mode !== 'live' ? task.reply : '');
   const reply = (answer || task.reply || '').trim();
   if (task.state !== 'home' || (!reply && !accepted)) return changes;
-  const cmd = readCommand(task.id, st.SETUP?.pigeonScript);
+  const cmd = task.via === 'ssh' ? '' : readCommand(task.id, st.SETUP?.pigeonScript);
   return html`${changes}<h4>${t('tasks.review.title')}</h4><div class="task-review">
     ${accepted ? html`<strong>${icon('check')}${t('tasks.review.accepted')}</strong>` : ''}
     <button type="button" class="ghost sm" data-action="review-task" data-id="${task.id}" data-accept="${accepted ? 'no' : 'yes'}">${t(accepted ? 'tasks.review.undo' : 'tasks.review.accept')}</button>
@@ -220,18 +225,18 @@ function drawerHTML(task) {
   const body = task.body || (q && q.text) || '';
   const from = a.id === 'you' ? AG[a.agent].name : t('tasks.meta.session', { agent: AG[a.agent].name, title: a.title });
   const to = b.agent === 'claude' && b.stub && b.dev === st.home ? `Claude Code · ${t('agents.claude.once')}` : t('tasks.meta.session', { agent: AG[b.agent].name, title: b.title });
-  return html`<div class="panel drawer" data-part="drawer"><h3>${mdPreview(task.title)}</h3><p class="meta"><span class="mono">${task.id}</span> · ${from} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
+  return html`<div class="panel drawer" data-part="drawer"><h3>${mdPreview(task.title)}</h3><p class="meta">${task.via === 'ssh' ? '' : html`<span class="mono">${task.id}</span> · `}${from}${task.fromDevice ? html` (${task.fromDevice})` : ''} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
     ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
     ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}
-    ${task.error && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${task.error}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
+    ${taskError(task) && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${taskError(task)}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
     ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: mdPreview(task.doing) })}</p>` : ''}
     ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdPreview(task.reply)}` : '') : fullHTML(task)}
     ${taskResultHTML(task)}
     ${lastStepsHTML(task)}
     ${(o => (o ? html`<h4>${t('outputs.title')}</h4>${o}` : ''))(outputsHTML(task))}
     ${whyHTML(task)}${ctxHTML(task)}
-    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${stopBtn(task)}${retryBtn(task)}${st.SETUP?.capabilities?.agentWindow === false || b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
+    <div class="insp" style="border:0;padding:0"><div class="acts">${ask}${recoverBtn(task)}${stopBtn(task)}${retryBtn(task)}${task.via === 'ssh' || st.SETUP?.capabilities?.agentWindow === false || b.id === 'you' || b.agent === 'claude' || (b.stub && st.mode === 'live') ? '' : html`<button class="ghost" type="button" data-action="jump" data-s="${b.id}">${icon('jump')}${jumpLabel(st, b)}</button>`}${task.state === 'home' && st.mode !== 'live' ? html`<button class="ghost" type="button" data-action="fwd">${t('tasks.forwardReply')}</button>` : ''}</div></div>
   </div>`;
 }
 
@@ -269,10 +274,13 @@ export function initTasks(s) {
       if (cmd) copyResult(cmd, 'tasks.review.readCopied');
     },
     'copy-reply': ({ d }) => {
-      const text = fullOf(d.id)?.answer || tById(st, d.id)?.reply;
-      if (text) copyResult(`${d.id}\n${text}`, 'tasks.review.copied');
+      const task = tById(st, d.id), text = fullOf(d.id)?.answer || task?.reply;
+      if (text) copyResult(task?.via === 'ssh' ? text : `${d.id}\n${text}`, 'tasks.review.copied');
     },
     'confirm-retry': ({ d }) => store.confirmRetry?.(d.id),
+    'recover-task': guard(({ d }) => after(store.recoverTask(d.id), state => {
+      if (state) toast(t(state === 'lost' ? 'tasks.ssh.noReply' : `task.${state}`));
+    }), ({ d }) => `recover-task:${d.id}`),
     'retry-task': ({ d }) => canRetry(tById(st, d.id)) && after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
     // 停下：第一下只是“确认停止”，几秒内再点一下才真停
     'stop-task': guard(({ d }) => {
@@ -283,7 +291,9 @@ export function initTasks(s) {
         return;
       }
       armed = ''; store.emit('T');
-      return after(store.stopTask(d.id), r => { if (r) toast(r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done')); });
+      return after(store.stopTask(d.id), r => {
+        if (r) toast(tById(st, d.id)?.via === 'ssh' && r.detail ? r.detail : r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done'));
+      });
     }),
     // 在分派规则里看：把这件的标题填进试算框
     'see-rule': ({ d }) => { store.setTry(tById(st, d.id).title); store.setView('route'); },

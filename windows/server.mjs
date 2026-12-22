@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { isEntryScript, settingsFiles, readJson, ensureDataDir, leadsFromSettings, writeJsonAtomic, withLock, pigeonDir, runsDir, codexBin, port } from '../plugin/scripts/lib/common.mjs';
+import { isEntryScript, isPeer, settingsFiles, readJson, ensureDataDir, leadsFromSettings, writeJsonAtomic, withLock, pigeonDir, runsDir, codexBin, port } from '../plugin/scripts/lib/common.mjs';
 import { matchingRules } from '../plugin/scripts/lib/hint.mjs';
 import { advice } from './advice.mjs';
 import { checker, version } from './release.mjs';
@@ -24,6 +24,7 @@ import { channelOrigin } from '../plugin/scripts/lib/origin.mjs';
 import { hasOrder, isBandId, readRunMeta } from '../plugin/scripts/lib/proc.mjs';
 import { storageSnapshot } from '../plugin/scripts/lib/storage.mjs';
 import { magpie, magpiePort } from './magpie.mjs';
+import { PROTOCOL } from '../plugin/scripts/lib/remote.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 冷启动在读取设置之前就能跳过本机不支持的接口。
@@ -70,7 +71,7 @@ function run(args, input = '', sendId = '') {
   if (sendId) env.PIGEON_SEND_ID = sendId;
   return new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [cli, ...args, '--json'], {
-      env, windowsHide: true, cwd: os.homedir(), timeout: sendId ? 300000 : 60000, maxBuffer: 8 << 20,
+      env, windowsHide: true, cwd: os.homedir(), timeout: args[0] === '_remote-run' ? 630000 : sendId ? 300000 : 60000, maxBuffer: 8 << 20,
     }, (err, out) => {
       try { resolve(JSON.parse(out.trim().split('\n').at(-1))); }
       catch { reject(Object.assign(Error(err?.killed ? '命令超时，结果未知' : '命令没有返回结果'), { status: 502 })); }
@@ -160,9 +161,11 @@ function sendArgs(data) {
 }
 function lofts() {
   const value = readJson(path.join(pigeonDir(), 'lofts.json'), {});
-  const here = value?.lofts?.find(l => l.id === 'local');
+  const saved = Array.isArray(value?.lofts) ? value.lofts : [];
+  const here = saved.find(l => l?.id === 'local');
+  const peers = saved.filter(l => isPeer(l?.id));
   return { version: 1, platform: 'windows', capabilities, updated: value?.updated || 0, lofts: [{ sessions: [], projects: [], ...here,
-    id: 'local', name: os.hostname(), online: true, os: 'win' }] };
+    id: 'local', name: os.hostname(), online: true, os: 'win' }, ...peers] };
 }
 function detected() {
   return Object.fromEntries(CATALOG.map(f => {
@@ -255,6 +258,15 @@ export async function start(number = port(), notify = () => {}) {
         return { setting, system: pickLang('system', languages), lang: pickLang(setting, languages) };
       }
       case 'GET /api/version': return version;
+      case 'GET /api/remote/ready': return run(['_remote-ready']);
+      case 'POST /api/remote/device': return run(['_device'], JSON.stringify(data));
+      case 'POST /api/remote/run': {
+        if (data.v !== PROTOCOL || !isBandId(data.band) || !isPeer(data.receiver)) fail(400);
+        // 应用持有这个进程；SSH 会话结束时，已交给应用的任务照常运行。
+        void run(['_remote-run'], JSON.stringify(data)).catch(() => {});
+        res.statusCode = 202;
+        return { ok: true };
+      }
       case 'POST /api/version/check':
         if (Object.keys(data).length) fail(400);
         return checkRelease();
@@ -334,10 +346,11 @@ export async function start(number = port(), notify = () => {}) {
         codex: { found: !!codexBin() }, checked: Object.entries(settings().agents || {}).flatMap(([lead, a]) => a?.lastVerified ? [{ lead, ...a.lastVerified }] : []), magpiePort: magpiePort() };
       case 'GET /api/changes': return run(['changes', 'list']);
       case 'POST /api/send': {
-        const args = sendArgs(data), id = randomUUID(), origin = data.retry_of ? null : sendOrigin(data.origin);
+        const peer = isPeer(data.to?.loft) && !data.retry_of;
+        const args = peer ? ['_remote-send'] : sendArgs(data), id = randomUUID(), origin = data.retry_of ? null : sendOrigin(data.origin);
         if (origin) origins.set(id, origin);
         const waiting = new Promise(resolve => pending.set(id, resolve));
-        try { return await Promise.race([waiting, run(args, data.retry_of ? '' : data.text, id)]); }
+        try { return await Promise.race([waiting, run(args, peer ? JSON.stringify(data) : data.retry_of ? '' : data.text, id)]); }
         finally { pending.delete(id); origins.delete(id); }
       }
       // 发送命令凭一次性的发送号来取，取过就没有了
@@ -358,8 +371,9 @@ export async function start(number = port(), notify = () => {}) {
     }
     if (method === 'GET' && (match = url.match(/^\/api\/notes\/(b-[a-f0-9]{10})$/))) return run(['read', match[1], '--passive']);
     if (method === 'POST' && (match = url.match(/^\/api\/notes\/(b-[a-f0-9]{10})\/stop$/))) {
+      const result = await run(['stop', match[1]]);
       for (const q of queue.values()) if (q.item.band === match[1]) q.finish('block');
-      return run(['stop', match[1]]);
+      return result;
     }
     if (method === 'POST' && (match = url.match(/^\/api\/tasks\/(b-[a-f0-9]{10})\/review$/))) {
       if (typeof data.accepted !== 'boolean') fail(400);

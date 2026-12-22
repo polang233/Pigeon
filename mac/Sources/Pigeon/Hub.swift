@@ -268,6 +268,18 @@ final class Hub: @unchecked Sendable {
         case ("POST", "/ev/codex"):
             let task = req.header("x-pigeon-task") ?? ""
             handleHook(req, conn: conn, keepAlive: keepAlive, codexTask: task)
+        case ("GET", "/api/remote/ready"):
+            performRemoteCommand("_remote-ready", input: nil) { [weak self] status, data in
+                self?.respondStatus(conn, status, data, keepAlive: keepAlive)
+            }
+        case ("POST", "/api/remote/device"):
+            performRemoteCommand("_device", input: req.body) { [weak self] status, data in
+                self?.respondStatus(conn, status, data, keepAlive: keepAlive)
+            }
+        case ("POST", "/api/remote/run"):
+            performRemoteCommand("_remote-run", input: req.body) { [weak self] status, data in
+                self?.respondStatus(conn, status, data, keepAlive: keepAlive)
+            }
         case (_, "/ev"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/events"):
@@ -316,7 +328,10 @@ final class Hub: @unchecked Sendable {
         case ("POST", _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
             let band = String(path.dropFirst("/api/notes/".count).dropLast("/stop".count))
             guard Self.isBand(band) else { return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("send.err.badBand")]), keepAlive: keepAlive) }
-            performStop(id: band) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+            performStop(id: band) { [weak self] status, body in
+                if status == 200 { self?.asks.block(band: band) }
+                self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+            }
         case (_, _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", _) where path.hasPrefix("/api/notes/"):

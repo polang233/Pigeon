@@ -13,10 +13,10 @@ import { $, part, patch, mpart, reduce } from '../dom.js';
 import { sectionHTML, followBottom } from './channel-details.js';
 import { mdPreview } from '../core/md.js';
 import { AG, LIVE, isAcp } from '../core/labels.js';
-import { by, cross, shortDev, jumpLabel, leadsOf, canTake } from '../core/names.js';
+import { by, cross, shortDev, jumpLabel, leadsOf, canTake, taskError } from '../core/names.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, channelOrder, singleTurn, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, decideHTML, leftHTML, cutHTML } from './parts.js';
-import { whyChip, whyHTML, ctxHTML, retryBtn, stopBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull, taskResultHTML } from './tasks.js';
+import { whyChip, whyHTML, ctxHTML, retryBtn, stopBtn, recoverBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull, taskResultHTML } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
 import { mountTimeline, timelineShell } from './timeline.js';
 import { registerAll, guard } from '../actions.js';
@@ -311,11 +311,11 @@ function trackHTML(task, x) {
     const tip = full.length > 20;
     return html`<span class="tln ${cls}" ${tip ? raw('tabindex="0"') : ''} data-tip="${tip ? text.slice(0, 400) : ''}">${content}</span>`;
   };
-  const shown = last ? mdPreview(last.text) : T?.note || t('chan.track.notStarted');
+  const shown = last ? mdPreview(last.text) : task.doing || T?.note || t('chan.track.notStarted');
   const line = task.state === 'asking' ? ln(task.paused ? t('parts.heldLong') : t('chan.phase.ask'))
     : task.state === 'queued' ? ln(task.paused ? t('chan.track.queuedPaused') : t('chan.track.queued'))
-    : live ? ln(shown, '', !!last)
-    : badAt ? ln(task.error ? t('common.labelTip', { label: head, tip: task.error }) : head, 'bad')
+    : live ? ln(shown, '', !!(last || task.doing))
+    : badAt ? ln(taskError(task) ? t('common.labelTip', { label: head, tip: taskError(task) }) : head, 'bad')
     : html`<span class="tln"></span>`;
   const meta = [n ? t(live ? 'chan.track.step' : 'chan.trail.steps', { n }) : '', task.dur || ''].filter(Boolean).join(' · ');
   const label = segs.map(([, phase], i) => cls(i) ? t('chan.track.phaseStatus', { phase, status: TRACK_WORD[cls(i)] }) : phase).join(t('common.sep'));
@@ -345,7 +345,7 @@ function messageDetails(task, showReply) {
   const why = info ? section('context', t('chan.handoff'),task.why?.reason || t('tasks.ctx.title'),
     () => html`${whyHTML(task)}${ctxHTML(task)}`) : '';
   return html`<div class="mdetail">
-    ${task.error && ['refused','lost','failed','stopped'].includes(task.state) ? html`<p class="note">${task.error}</p>` : ''}
+    ${taskError(task) && ['refused','lost','failed','stopped'].includes(task.state) ? html`<p class="note">${taskError(task)}</p>` : ''}
     ${trailBody(task,section)}
     ${asking ? '' : fullHTML(task,{reply:showReply, section})}
     ${why}${taskResultHTML(task,{compact:true,section})}
@@ -390,13 +390,13 @@ function taskMsg(m) {
   const R = m.reply ? by(st, m.reply.from) : noPrev && F?.answer ? b : null;
   const seeReply = noPrev && !R ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('chan.reply.loading') : F?.err ? t('chan.retryRead', { error: F.err }) : t(F ? 'chan.reply.none' : 'chan.reply.read')}</button>` : '';
   return html`<article class="msg card ${task.state} ${LIVE.includes(task.state) ? 'going' : ''}" id="m-${task.id}" data-id="${task.id}">
-    <header class="mh">${who(a, a.id !== 'you')}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
+    <header class="mh">${who(a, a.id !== 'you')}${task.fromDevice ? html`<span class="badge">${task.fromDevice}</span>` : ''}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
       <span class="sp"></span>${pill(task)}<time class="num">${task.time}</time></header>
     <div class="mtext ${more ? '' : 'clamp'}">${asking ? secretBody(st, mdPreview(task.title)) : mdPreview(task.title)}</div>
     ${task.body && asking ? html`<div class="mtext">${secretBody(st, task.body)}</div>${secretNote(st, task.body)}` : ''}${cutHTML(q)}
     ${trackHTML(task, x)}${outputsHTML(task)}
     <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
-      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${stopBtn(task, 'act')}${retryBtn(task, 'act pri')}</footer>
+      ${seeReply}<span class="sp"></span>${whyChip(task)}${modelTag(mdlOf(task, b))}${ask}${recoverBtn(task, 'act pri')}${stopBtn(task, 'act')}${retryBtn(task, 'act pri')}</footer>
     ${more ? messageDetails(task,!R) : ''}
     ${R ? replyBlock(task, R, F?.answer || task.reply, false) : ''}
   </article>`;
@@ -601,7 +601,7 @@ function draw(changed) {
 }
 // 要读过程的：在路上的活每隔 POLL 读一次；展开了的、做完的读一次（状态变了再读一次）
 const POLL = 3000;
-const STATIC = ['relay', 'agy'];
+const STATIC = ['relay', 'agy', 'ssh'];
 function wantTrails(c, tick = false) {
   if (!c || !store.loadTrail) return;
   const T = st.TRAIL || {}, board = new Set();

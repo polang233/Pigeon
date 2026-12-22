@@ -111,7 +111,7 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
     row.supports = { local: resume ? ['new', 'send'] : type === 'none' ? [] : ['new'], remote: id === 'codex' ? ['new', 'send'] : [] };
     if (id === 'codex') {
       row.remote = { available: evidence?.receiverAvailable === false ? false : null, confirmRemote: raw.post?.confirmRemote !== false,
-        how: '查 pigeon_lofts。需本机 Codex 应用和中继站，新开给 loft、project，续聊用 to=对话@设备。' };
+        how: 'Codex 中继需要本机 Codex 应用和中继站，新开给 loft、project，续聊用 to=对话@设备。SSH 设备用 pigeon_agents(loft) 查。' };
     }
     if (family && (evidence || type === 'none')) {
       row.detected = detected ?? (detect(family).found || !!evidence?.acp?.available || (id === 'cursor' && grokCliDiagnostic() === 'unified'));
@@ -127,5 +127,5 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
   const paused = raw.paused?.all === true || raw.paused?.lofts?.local === true;
   return { agents, dispatch, ...(paused && { localPaused: true }),
     note: detail ? 'available 看本机入口，登录看 login。isLead 按本机接入，dispatch 按当前连接，规则仍可要求确认。'
-      : 'available 看本机入口，null 待确认。单次文本仅列启用状态，传 agent 核对。跨设备仅 Codex，查 pigeon_lofts。' };
+      : 'available 看本机入口，null 待确认。单次文本仅列启用状态。SSH 设备用 pigeon_lofts 查编号，传 loft 列对方能接活的 agent。' };
 }

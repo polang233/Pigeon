@@ -80,7 +80,7 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 
 [通过 ACP 接活](docs/GUIDE.md#通过-acp-接活)和通过 MCP 往外派活分别开启。默认每次新开。OpenCode 可单独启用本机续聊，其他 ACP 入口仍为单轮。命令行保留已有项目权限。Windsurf、Cline、Claude 桌面应用可配置 MCP 往外派活。各家版本和登录状态不同，尚未逐一真机验证。
 
-往别的电脑发，走的是 Codex 自己的远程连接：那台电脑在 Codex 里连好就行，不用装 Pigeon，也不用配 SSH。代价是要在本机 Codex 里建一条“中继站”对话，每次转发跑一轮模型；设置方法见[使用说明](docs/GUIDE.md#跨电脑设置中继站)。
+要把新任务交给另一台电脑上已启用的 agent，在[接入 → 添加设备](docs/GUIDE.md#跨电脑ssh-派活)选择 SSH，然后回频道选择接收方。已有的 Codex 远程对话仍可经[中继站](docs/GUIDE.md#跨电脑设置中继站)继续发消息。
 
 ## 直接问 Pigeon
 

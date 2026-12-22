@@ -80,7 +80,7 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 
 [Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. OpenCode can resume eligible local sessions when explicitly enabled. Other ACP clients start a fresh session for each task. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
 
-Messages to another computer travel over Codex's own remote connection, so the other machine only needs to be connected in Codex. It doesn't need Pigeon, and you don't set up SSH. The cost: you create a relay session in Codex on this Mac, and forwarding messages uses model quota. Setup is covered in the [guide](docs/GUIDE.md#跨电脑设置中继站) (Chinese).
+To start a task on another computer, choose SSH in [Connections → Add device](docs/GUIDE.md#跨电脑ssh-派活), then select the recipient in your channel. Existing remote Codex conversations still work through the [Codex relay](docs/GUIDE.md#跨电脑设置中继站).
 
 ## Ask Pigeon
 

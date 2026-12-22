@@ -194,6 +194,36 @@ extension Hub {
         (status, Self.jsonData(["ok": false, "error": message]))
     }
 
+    private static func isSSHPeer(_ id: String) -> Bool {
+        id.range(of: #"\Apc-[0-9a-f]{16}\z"#, options: .regularExpression) != nil
+    }
+
+    func performRemoteCommand(_ command: String, input: Data?,
+                              completion: @escaping @Sendable (Int, Data) -> Void) {
+        let inbound = command == "_remote-run"
+        if inbound {
+            guard let input, input.count <= 2 * 1024 * 1024, let req = bodyObject(input),
+                  req["v"] as? Int == 1, let band = req["band"] as? String, Self.isBand(band),
+                  let receiver = req["receiver"] as? String, Self.isSSHPeer(receiver) else {
+                return completion(400, Self.jsonData(["ok": false]))
+            }
+        }
+        guard let node = Detector.which("node"), let scripts = scriptsDir() else {
+            return completion(503, Self.jsonData(["ok": false]))
+        }
+        let env = sendEnvironment(nodePath: node), queue = self.queue
+        let args = [scripts.appendingPathComponent("pigeon.mjs").path, command, "--json"]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Runner.run(executable: node, arguments: args, stdin: input, environment: env,
+                               cwd: Paths.home, timeout: inbound ? 86415 : 60)
+            if !inbound {
+                let (status, data) = Self.interpretRelay(r)
+                queue.async { completion(status, data) }
+            }
+        }
+        if inbound { completion(202, Self.jsonData(["ok": true])) }
+    }
+
     /// 插件存下的派活原文（`pigeon resend` 用）：消息在 `bodies/<编号>.order.json`，run 在 `runs/<编号>.order.json`
     static func orderURL(_ id: String) -> URL? {
         let range = NSRange(id.startIndex..., in: id)
@@ -231,6 +261,18 @@ extension Hub {
         guard Self.receivers.contains(agent) else {
             return completion(501, fail(501, tr("compose.notConnected", ["name": Self.agentLabel(agent)])).1)
         }
+        var origin: SendOrigin?
+        if let given = req["origin"], !(given is NSNull) {
+            guard let parsed = SendOrigin(given) else { return completion(400, fail(400, "频道的对话编号格式不对").1) }
+            origin = parsed
+        }
+        if Self.isSSHPeer(loft) {
+            guard session.isEmpty else { return completion(400, fail(400, tr("cli.remote.single")).1) }
+            guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
+            guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
+            return launchSend(node: node, arguments: [scripts.appendingPathComponent("pigeon.mjs").path, "_remote-send", "--json"],
+                              stdin: body, origin: origin, completion: completion)
+        }
         guard agent == "codex" || loft == "local" else {
             return completion(400, fail(400, tr("send.err.localOnly", ["name": Self.agentLabel(agent)])).1)
         }
@@ -265,12 +307,6 @@ extension Hub {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return completion(400, fail(400, tr("send.err.empty")).1) }
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
         guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
-
-        var origin: SendOrigin?
-        if let given = req["origin"], !(given is NSNull) {
-            guard let parsed = SendOrigin(given) else { return completion(400, fail(400, "频道的对话编号格式不对").1) }
-            origin = parsed
-        }
 
         var args = [scripts.appendingPathComponent("pigeon.mjs").path]
         if session.isEmpty {
