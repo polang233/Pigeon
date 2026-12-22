@@ -28,7 +28,7 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 - 指挥：本机的 Claude Code，也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）；可以同时选好几个，一个都不选时由你在 Pigeon 里直接派。
 - Codex 可在本机和远程接活。DeepSeek Harness 和 Antigravity 支持本机派单。Claude Code CLI 和 MiniMax CLI 只收单次文字。Cursor、Grok Build、Gemini CLI、Copilot CLI 和 OpenCode 通过 ACP 在本机接收任务。
 - 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
-- 添加设备只有"Codex 应用内"（经中继站重读远程电脑）；经 SSH、经 magpie 添加设备还处于预览置灰状态。
+- 添加设备可选“Codex 应用内”（经中继站重读远程电脑）或 SSH（[派给对方已启用的 agent](#跨电脑ssh-派活)）；经 magpie 添加设备仍是示例。
 - 客户端可通过 MCP 往外派活。Copilot CLI 和 VS Code 分别配置，前者使用 `~/.copilot/mcp-config.json` 或 `COPILOT_HOME` 指定的目录，后者使用 VS Code 的 `mcp.json`。OpenCode 目前只接活。
 
 ## 演示里的样子：打算做成什么样
@@ -455,6 +455,14 @@ pigeon new --agent antigravity --model gemini-4-neon --effort high --title "听�
 
 原来接入页 Codex 设置里的"生图先交给 Codex"，就是现在的第一条规则。原来那个开关关着的，这条规则也是关着的。交给的那家没装时，这条不会写进提示。
 
+## 跨电脑：SSH 派活
+
+两台电脑使用已有的 SSH 登录。在终端核对接收方的主机指纹后，在接收方的「接入 → 本机卡片」把「接收其他电脑的任务」设为「每次询问」，保持 Pigeon 打开。在发起方用「添加设备 → SSH」，设备卡片会显示能接活的 agent。在频道输入框选择对应的设备和 agent，可以指定对方列出的项目或使用对方默认目录。
+
+发出默认由发起方用户放行。接收方可以拒收、每次询问或直接接收。频道时间线显示进度和回信，打开任务可停止或在断线后补取。Pigeon 使用用户的 SSH 配置，不开启端口。SSH 路线只新开任务，不续聊或传文件。
+
+命令行可用 `pigeon device receive ask`、`pigeon device add user@host`、`pigeon device check <设备编号>`。派活用 `pigeon new --loft <设备编号> --agent <agent> --stdin`，按编号用 `pigeon wait`、`pigeon read`、`pigeon fetch` 或 `pigeon stop`。接收设备为 Windows 时，添加设备要指定 `--os win`。经 MCP 派活时，先用 `pigeon_agents(loft)` 查询接收方，再用 `pigeon_new` 发出。
+
 ## 跨电脑：设置中继站
 
 ### 它是怎么工作的
@@ -580,7 +588,7 @@ hook 配置在会话打开时读取，改完后请在那个项目里新开一个
 - 看不到 Codex 内部做了什么，只能从它的对话记录里读到每一轮的结果。
 - 除单独启用的 OpenCode 本机会话外，ACP 入口只支持新开一轮。能读取的其他对话仍以本机权限和客户端支持为准。
 - 这一轮端到端自动化测试覆盖了本机与远程发送、中继解析、统一 MCP 握手与各端接口，但没有拿真实的远程 Windows Codex 做一轮人工全链路回归。
-- 等你处理的一队里的 `split`（一次拆多件前问你）、会话失败后自动重试、以及经 SSH / magpie 添加远程设备仍在后续阶段规划中（见 [ROADMAP.md](ROADMAP.md)）。
+- 等你处理的一队里的 `split`（一次拆多件前问你）、会话失败后自动重试、以及经 magpie 添加远程设备仍在后续阶段规划中（见 [ROADMAP.md](ROADMAP.md)）。
 - 安装包把完整的 `web/`、`plugin/`（含 `mcp.mjs`）和 `.claude-plugin/marketplace.json` 打进应用，不用留着源码仓库。还没有 Apple Developer 证书，所以安装包没公证，第一次打开要放行一次（见上面"安装和第一次派活"）；签名、公证的那条路写在打包脚本里，还没真跑过。
 - 应用更新后，Claude Code 缓存里的插件还是旧版，要在 Claude Code 里用 `/plugin` 更新一下（设置 → 关于 会提示两边版本对不上）。
 - 中继站的指令和消息末尾那一行说明（`（Pigeon 纸条 b-…，来自…）`）还是旧词，因为 Codex 读它、命令行也解析它，要先拿真的 Codex 试过才能改。

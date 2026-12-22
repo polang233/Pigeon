@@ -56,7 +56,7 @@ function mpanelHTML(c) {
 
 /* ---------- 接入方式：每个 agent 自己的几种接法 ---------- */
 const relayTitle = id => ((st.RELAY?.relays || []).find(r => r.id === id) || {}).title || (st.S.find(s => s.id === id) || {}).title || (id ? id.slice(0, 8) + '…' : '');
-const hasRemote = () => Object.keys(st.DEV).some(d => d !== st.home);
+const hasRemote = () => Object.keys(st.DEV).some(d => d !== st.home && st.DEV[d].link !== 'ssh');
 
 function waysHTML(a, c) {
   const det = c && c.det && c.det.detail ? c.det.detail : '';
@@ -422,7 +422,7 @@ function chgSectionHTML() {
 /* ---------- 接入 agent ---------- */
 // 保留演示里的历史对话，远程设备不提供本机接收位置。
 const remoteAgent = a => a !== 'claude' && !isAcp(a);
-const connections = d => (st.CONN[d] || []).filter(c => d === st.home || remoteAgent(c.a));
+const connections = d => (st.CONN[d] || []).filter(c => d === st.home || (st.DEV[d]?.link !== 'ssh' && remoteAgent(c.a)));
 // 一台设备上的这个 agent：设备、接法、默认模型、能发能收、订阅、开关
 function devRowHTML(d, c) {
   const k = `${d}:${c.a}`, D = st.DEV[d], home = d === st.home;
@@ -622,19 +622,20 @@ function devPanelHTML(d) {
 
 /* ---------- 设备 ---------- */
 function devCardHTML(d) {
-  const D = st.DEV[d], L = LINK[D.link], home = d === st.home, list = connections(d);
+  const D = st.DEV[d], L = LINK[D.link], home = d === st.home, ssh = D.link === 'ssh', list = ssh ? st.CONN[d] || [] : connections(d);
   const expanded = !!ui.conn.open?.dev?.[d];
   const onN = list.filter(c => c.on && !c.na).length;
   const devStat = list.length ? t('conn.dev.agentCount', { n: onN, total: list.length }) : t(live() ? 'conn.dev.noApps' : 'conn.dev.noAgents');
   const retry = live() ? html`<button class="ghost sm" type="button" data-action="reconnect" data-dev="${d}" data-tip="${t('common.reconnectTip')}">${t('common.reconnect')}</button>` : html`<button class="ghost sm" type="button" data-action="reconnect" data-dev="${d}">${t('common.retry')}</button>`;
   const agChip = c => html`<button type="button" class="agchip ${c.on && !c.na ? '' : 'off'}" data-action="ag-jump" data-a="${c.a}" data-tip="${c.na ? t('conn.notWired') : c.on ? t(c.role === 'gate' ? 'conn.dev.chipTipGate' : c.role === 'via' ? 'conn.dev.chipTipVia' : 'conn.dev.chipTip') : t('conn.dev.off')}">${brand(c.a)}<span>${AG[c.a].name}</span>${c.role === 'gate' ? html`<i class="flag gate">${icon('door')}</i>` : ''}</button>`;
+  const receive = srv(st, ['remote', 'accept'], 'off');
   return html`<section class="dcard ${ui.conn.fresh === d ? 'fresh' : ''} ${expanded ? 'open' : 'fold'}">
     <header>
       <button type="button" class="dcard-main" data-action="dev-card-toggle" data-dev="${d}" aria-expanded="${bool(expanded)}">
         <span class="g dev lg">${devIc(st, d)}</span>
         <span class="dcard-id"><b class="dtitle">${D.name}</b><span class="chip2 link" data-tip="${t('common.labelTip', { label: L.label, tip: L.tip })}">${icOf(L)}<span>${L.label}</span></span>${isPaused(st, d) ? html`<span class="chip2 pz">${icon('pause')}<span>${t('ear.paused')}</span></span>` : ''}${online(st, d) ? '' : html`<span class="chip2 off" role="status">${icon('x')}<span>${t('common.offline')}</span></span>`}<span class="ag-stat mut">${devStat}</span></span>
       </button>
-      ${online(st, d) ? '' : retry}
+      ${ssh ? html`<button class="ghost sm" type="button" data-action="ssh-check" data-dev="${d}">${t('conn.ssh.check')}</button>` : online(st, d) ? '' : retry}
       <button class="ghost icon ${st.paused.dev[d] ? 'on' : ''}" type="button" data-action="pause-dev" data-dev="${d}" data-tip="${st.paused.dev[d] ? t('conn.dev.resumeTip') : t('conn.dev.pauseTip')}">${icon(st.paused.dev[d] ? 'play' : 'pause')}</button>
       <button class="ghost icon chev" type="button" data-action="dev-card-toggle" data-dev="${d}" aria-expanded="${bool(expanded)}" aria-label="${t(expanded ? 'conn.dev.collapse' : 'conn.dev.expand', { name: D.name })}">${icon(expanded ? 'up' : 'down')}</button>
     </header>
@@ -642,17 +643,21 @@ function devCardHTML(d) {
       <div class="dcard-acts">
         <h2 class="dname" data-action="rename" data-dev="${d}" data-tip="${named(st, d) ? t('conn.dev.renameTipHost', { host: D.host }) : t('conn.dev.renameTip')}"><span>${D.name}</span>${icon('pen')}</h2>
         <span class="sp"></span>
-        ${home ? '' : html`<button class="chip2 cxbtn" type="button" data-action="dev-panel" data-dev="${d}" aria-expanded="${bool(ui.conn.dp === d)}" data-tip="${t('conn.dev.settingsTip')}">${icon('gear')}<span>${t('conn.relay.title')}</span></button>`}
-        ${home ? '' : html`<button class="ghost icon" type="button" data-action="rm-dev" data-dev="${d}" data-tip="${live() ? t('conn.dev.removeTipLive') : t('conn.dev.removeTip')}">${icon('more')}</button>`}
+        ${home || ssh ? '' : html`<button class="chip2 cxbtn" type="button" data-action="dev-panel" data-dev="${d}" aria-expanded="${bool(ui.conn.dp === d)}" data-tip="${t('conn.dev.settingsTip')}">${icon('gear')}<span>${t('conn.relay.title')}</span></button>`}
+        ${home ? '' : html`<button class="ghost ${ssh ? 'sm' : 'icon'}" type="button" data-action="rm-dev" data-dev="${d}" data-tip="${ssh ? t('conn.ssh.remove') : live() ? t('conn.dev.removeTipLive') : t('conn.dev.removeTip')}">${ssh ? t('conn.ssh.remove') : icon('more')}</button>`}
       </div>
-      ${!home && ui.conn.dp === d ? devPanelHTML(d) : ''}
-      <div class="dags">${list.length ? list.map(agChip) : html`<p class="note">${live() ? t('conn.dev.noApps') : t('conn.dev.noAgents')}</p>`}</div>
+      ${home ? html`<div class="trow"><label for="ssh-receive">${t('conn.ssh.receive')}</label>
+        <select class="pick" id="ssh-receive" data-action="ssh-receive">${['off', 'ask', 'auto'].map(v => html`<option value="${v}" ${v === receive ? raw('selected') : ''}>${t(`conn.ssh.${v}`)}</option>`)}</select></div>`
+        : !ssh && ui.conn.dp === d ? devPanelHTML(d) : ''}
+      <div class="dags ${ssh ? 'ssh-agents' : ''}">${list.length ? list.map(c => ssh
+        ? html`<span class="agchip ${c.on ? '' : 'off'}">${brand(c.a)}<span>${AG[c.a].name}</span>${c.on ? '' : html`<small class="mut">${t('conn.ssh.unavailable')}</small>`}</span>` : agChip(c))
+        : html`<p class="note">${ssh ? t(D.checked ? 'conn.ssh.noAgents' : 'conn.ssh.unchecked') : live() ? t('conn.dev.noApps') : t('conn.dev.noAgents')}</p>`}</div>
     </div>` : ''}</section>`;
 }
 // 应用模式下移除过的设备列在下面，能恢复
 const hiddenHTML = () => (st.HIDDEN || []).length ? html`<div class="panel hiddendev"><span class="mut">${t('conn.hidden')}</span>${st.HIDDEN.map(h => html`<span class="hd"><b>${h.name}</b><button class="ghost sm" type="button" data-action="restore-dev" data-dev="${h.id}">${icon('undo')}${t('conn.restore')}</button></span>`)}</div>` : '';
-const devsHTML = () => html`<div data-part="devs"><div class="sechead"><h2 id="sec-dev">${t('conn.devs.title')}</h2><span class="sp"></span>${st.SETUP?.capabilities?.remote === false ? '' : html`<button class="btn sm" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button>`}</div>
-  <div class="dcards">${Object.keys(st.DEV).map(devCardHTML)}</div>${live() ? hiddenHTML() : ''}</div>`;
+const devsHTML = () => html`<div data-part="devs"><div class="sechead"><h2 id="sec-dev">${t('conn.devs.title')}</h2><span class="sp"></span><button class="btn sm" type="button" data-action="adddev">${icon('plus')}${t('common.addDevice')}</button></div>
+  <div class="dcards">${Object.keys(st.DEV).filter(d => st.DEV[d].configured !== false).map(devCardHTML)}</div>${live() ? hiddenHTML() : ''}</div>`;
 
 /* ---------- 页头：跳到哪一节、magpie 连没连上、图例 ---------- */
 function headHTML() {
@@ -766,6 +771,7 @@ function rmHTML() {
       <div class="sheet-head"><h2>${t('conn.rm.title', { name: D.name })}</h2><span class="sp"></span><button class="x" type="button" data-action="rm-cancel" aria-label="${t('menu.close')}">${icon('x')}</button></div>
       <div class="sheet-body"><p id="rm-desc">${imp.isLead
         ? t('conn.rm.isLead', { name: leadsOf(st).filter(l => l.dev === d).map(l => nameOf(st, `${l.agent}@${l.dev}`)).join(t('common.listSep')) })
+        : D.link === 'ssh' ? t('conn.ssh.removeTip')
         : fill(t(live() ? 'conn.rm.live' : 'conn.rm.demo'), { sessions: html`<b>${fmtNum(imp.sessions)}</b>`, tasks: html`<b>${fmtNum(imp.tasks)}</b>`, queue: html`<b>${fmtNum(imp.queue)}</b>` })}</p></div>
       <div class="sheet-foot"><span class="sp"></span>${imp.isLead
         ? html`<button class="btn" type="button" data-action="rm-cancel" data-focus="rm-ok">${t('notch.over.gotIt')}</button>`
@@ -776,8 +782,8 @@ function rmHTML() {
 /* ---------- 添加设备：先选怎么连，再选哪台 ---------- */
 // 每种连法一句说明；应用里还没做的两种置灰，写清楚为什么
 const LINK_DESC = lazy({ codex: tk('conn.sheet.link.codex'), ssh: tk('conn.sheet.link.ssh'), magpie: tk('conn.sheet.link.magpie') });
-const LIVE_NO = lazy({ ssh: tk('conn.sheet.liveNo.ssh'), magpie: tk('conn.sheet.liveNo.magpie') });
 function sheetReady(sh) {
+  if (sh.link === 'ssh') return !sh.busy && (sh.step === 1 || Boolean(sh.host.trim()) && (!sh.port || /^\d{1,5}$/.test(sh.port) && +sh.port > 0 && +sh.port <= 65535));
   if (live()) return sh.step === 1 ? sh.link === 'codex' : !!srv(st, ['post', 'relayThread'], '');
   const codex = sh.link === 'codex', viaMp = sh.link === 'magpie', mf = st.MP_FOUND.find(f => f.id === sh.mp);
   const mpApps = mf ? sh.apps.filter(a => mf.apps.includes(a)) : [];
@@ -785,7 +791,7 @@ function sheetReady(sh) {
 }
 // 应用模式的第二步：说明会做什么、花 token，列出现在知道的远程电脑（移除过的能恢复）
 function liveStep2() {
-  const relay = srv(st, ['post', 'relayThread'], ''), known = Object.keys(st.DEV).filter(d => d !== st.home);
+  const relay = srv(st, ['post', 'relayThread'], ''), known = Object.keys(st.DEV).filter(d => d !== st.home && st.DEV[d].link === 'codex');
   return html`<h3>${t('conn.sheet.viaCodex')}</h3>
     <p class="mpnote">${t('conn.sheet.liveNote')}</p>
     <p class="snote">${icon('key')}<span>${t('conn.sheet.cost')}</span></p>
@@ -798,9 +804,10 @@ function liveStep2() {
 function sheetHTML() {
   const sh = ui.conn.sheet;
   if (!sh) return html`<div data-part="sheet" hidden></div>`;
-  const codex = sh.link === 'codex', viaMp = sh.link === 'magpie', mpOff = st.MPQ.state === 'off';
-  const opts = ['codex', 'ssh', 'magpie'].map(k => { const no = live() ? LIVE_NO[k] || '' : k === 'magpie' && mpOff ? t('conn.sheet.mpOff') : '';
-    const demoOnly = !live() && k !== 'codex';
+  const codex = sh.link === 'codex', ssh = sh.link === 'ssh', viaMp = sh.link === 'magpie', mpOff = st.MPQ.state === 'off';
+  const opts = ['codex', 'ssh', 'magpie'].filter(k => k !== 'codex' || st.SETUP?.capabilities?.remote !== false).map(k => {
+    const no = k !== 'magpie' ? '' : live() ? t('conn.sheet.liveNo.magpie') : mpOff ? t('conn.sheet.mpOff') : '';
+    const demoOnly = !live() && k === 'magpie';
     return html`<button type="button" class="opt ${sh.link === k && !no ? 'on' : ''}" data-action="sheet-link" data-link="${k}" ${no ? raw('disabled') : ''} aria-describedby="opt-${k}">
       <span class="opt-ic">${icOf(LINK[k])}</span><b>${LINK[k].label}</b>${no ? html`<em>${live() ? t('conn.sheet.notYet') : t('conn.sheet.off')}</em>` : demoOnly ? html`<em data-tip="${t('conn.sheet.demoTip')}">${t('conn.sheet.demo')}</em>` : ''}
       <small id="opt-${k}" class="${no ? 'optno' : 'mut'}">${no || LINK_DESC[k]}</small></button>`; });
@@ -811,16 +818,20 @@ function sheetHTML() {
       ${chk(mf.mcp, t('conn.sheet.mp.mcp'), t('conn.sheet.mp.mcpFix'))}
       ${chk(mf.helper, mf.helper ? t('conn.sheet.mp.helperFound', { names: mf.apps.map(a => AG[a].name).join(t('common.listSep')) }) : t('conn.sheet.mp.helper'), t('conn.sheet.mp.helperFix'))}</ul>` : ''}
     <p class="mpnote mut">${t('conn.sheet.mp.note')}</p>`;
-  const where = viaMp ? mpWhere : codex
-    ? html`<div class="found">${st.FOUND.map(f => html`<button type="button" class="fd ${sh.name === f.name ? 'on' : ''}" data-action="sheet-found" data-name="${f.name}" ${f.added ? html`disabled data-tip="${t('conn.sheet.added')}"` : ''}>${svg(IC[f.os])}<span>${f.name}</span></button>`)}</div>`
-    : html`<input class="field2" id="ssh-host" data-action="sheet-text" data-f="host" placeholder="user@host" value="${sh.host || ''}" autocomplete="off" aria-label="${t('conn.sheet.sshAria')}">`;
+  const where = viaMp ? mpWhere
+    : html`<div class="found">${st.FOUND.map(f => html`<button type="button" class="fd ${sh.name === f.name ? 'on' : ''}" data-action="sheet-found" data-name="${f.name}" ${f.added ? html`disabled data-tip="${t('conn.sheet.added')}"` : ''}>${svg(IC[f.os])}<span>${f.name}</span></button>`)}</div>`;
   const apps = AGENTS.filter(remoteAgent).map(a => {
     const gate = codex && sh.only && a === 'codex', on = gate || sh.apps.includes(a), miss = viaMp && mf && !mf.apps.includes(a);
     return html`<button type="button" class="app ${on && !miss ? 'on' : ''}" data-action="sheet-app" data-a="${a}" ${gate || miss ? raw('disabled') : ''} ${miss ? html`data-tip="${t('conn.sheet.appMissing')}"` : ''} aria-pressed="${bool(on && !miss)}">
       <span class="g">${brand(a)}</span><b>${AG[a].name}</b>${gate ? html`<i class="flag gate" data-tip="${t('stage.group.gate')}">${icon('door')}</i>` : codex && sh.only && on ? html`<em data-tip="${t('conn.sheet.viaTip')}">${icon('via')}</em>` : ''}<i class="tick">${icon('check')}</i></button>`;
   });
   const alias = (viaMp ? mf && mf.host : codex ? sh.name : (sh.host || '').trim().split('@').pop()) || t('conn.sheet.aliasPh');
-  const step2 = live() ? liveStep2() : html`<h3>${codex || viaMp ? t('conn.sheet.which') : t('conn.sheet.addr')}</h3>${where}
+  const step2 = ssh ? html`<div class="ssh-endpoint">
+      <label>${t('conn.ssh.host')}<input class="field2" data-action="sheet-text" data-f="host" maxlength="255" placeholder="user@host" value="${sh.host}" spellcheck="false" autocomplete="off"></label>
+      <label>${t('conn.ssh.port')}<input class="field2" type="number" data-action="sheet-text" data-f="port" min="1" max="65535" placeholder="22" value="${sh.port}"></label>
+      <label>${t('conn.ssh.platform')}<select class="pick" data-action="sheet-os"><option value="unix" ${sh.os === 'unix' ? raw('selected') : ''}>macOS / Linux</option><option value="win" ${sh.os === 'win' ? raw('selected') : ''}>Windows</option></select></label>
+    </div><h3>${t('conn.ssh.name')}</h3><input class="field2" data-action="sheet-text" data-f="alias" maxlength="24" value="${sh.alias}" aria-label="${t('conn.ssh.name')}">
+    <p class="mpnote">${t(live() ? 'conn.ssh.help' : 'conn.ssh.demoHelp')}</p>` : live() ? liveStep2() : html`<h3>${t('conn.sheet.which')}</h3>${where}
              <h3>${t('conn.sheet.name')}</h3><input class="field2" id="dev-alias" data-action="sheet-text" data-f="alias" maxlength="24" placeholder="${alias}" value="${sh.alias || ''}" autocomplete="off" aria-label="${t('conn.sheet.nameAria')}">
              <h3>${t('conn.sheet.apps')} ${codex ? html`<span class="sp"></span><label class="only" data-tip="${t('conn.sheet.onlyTip')}"><span>${t('conn.sheet.only')}</span><button class="sw" type="button" role="switch" aria-checked="${bool(sh.only)}" data-action="sheet-only"></button></label>` : ''}</h3>
              <div class="apps">${apps}</div>`;
@@ -832,7 +843,7 @@ function sheetHTML() {
         ${step === 1 ? html`<h3>${t('conn.sheet.how')}</h3><div class="opts">${opts}</div>` : step2}
       </div>
       <div class="sheet-foot">${step === 2 ? html`<button class="ghost" type="button" data-action="sheetback">${t('conn.sheet.back')}</button>` : ''}<span class="sp"></span>
-        <button class="btn" type="button" data-action="${step === 1 ? 'sheetnext' : live() ? 'sheet-refresh' : 'sheetdone'}" ${sheetReady({ ...sh, step }) ? '' : raw('disabled')}>${step === 1 ? t('conn.sheet.next') : live() ? t('common.reconnect') : t('conn.sheet.add')}</button></div>
+        <button class="btn" type="button" data-action="${step === 1 ? 'sheetnext' : live() && !ssh ? 'sheet-refresh' : 'sheetdone'}" ${sheetReady(sh) ? '' : raw('disabled')}>${step === 1 ? t('conn.sheet.next') : sh.busy ? t('conn.ssh.pending') : live() && !ssh ? t('common.reconnect') : t('conn.sheet.add')}</button></div>
     </div></div>`;
 }
 
@@ -970,7 +981,7 @@ export function mountConn(main) {
     store.on(['STORAGE', 'SRV', 'ui.conn.open', 'ui.conn.movingStorage', 'ui.conn.storageDraft', 'ui.conn.storageMoveProgress', 'ui.conn.storageMoveErr', 'ui.conn.recoveringStorage', 'ui.conn.storageAbandonRes'], storage),
     store.on(['CHG', 'ui.conn.chg', 'ui.conn.open', 'DEV', 'STORAGE'], chg),
     store.on(['ui.conn.add', 'ui.conn.scanning', 'ui.conn.claudeLogin', 'DEV'], agsheet),
-    store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY'], devs),
+    store.on(['DEV', 'paused', 'ui.conn.mp', 'ui.conn.open', 'RELAY', 'SRV'], devs),
     store.on(['SETUP', 'HOOKS', 'S', 'T', 'DEV', 'lead', 'ui.conn.open', 'ui.conn.checking', 'ui.conn.checkLead', 'ui.conn.checkAgent'], setup),
     store.on(['RULES2'], () => part(main, 'rules2', rules2HTML())),
     store.on(['ui.conn.sheet', 'SUB', 'DEV', 'SRV', 'RELAY'], sheet),
@@ -1045,7 +1056,7 @@ export function initConn(s) {
       if (ui.conn.rmag) store.set('ui.conn.rmag', '');
       store.toggleConnAg(d.a);
     },
-    'dev-card-toggle': ({ d }) => { const willOpen = !ui.conn.open?.dev?.[d.dev]; store.toggleConnDev(d.dev); if (willOpen && d.dev !== st.home) store.loadRelay?.(); },
+    'dev-card-toggle': ({ d }) => { const willOpen = !ui.conn.open?.dev?.[d.dev]; store.toggleConnDev(d.dev); if (willOpen && st.DEV[d.dev]?.link === 'codex') store.loadRelay?.(); },
     'setup-cx-hooks': guard(() => after(store.setCodexHooks(true), h => toast(h.installed ? t('conn.toast.hooksOn') : t('conn.toast.hooksFail'))), 'cx-hooks'),
     'copy-cmd': ({ d }) => { navigator.clipboard?.writeText(d.v || '').then(() => toast(t('conn.toast.copied')), () => toast(t('conn.toast.copyManual'))); },
     'conn-jump': ({ d }) => {
@@ -1059,7 +1070,27 @@ export function initConn(s) {
     closesheet: () => store.closeSheet(),
     sheetnext: () => store.sheetSet({ step: 2 }),
     sheetback: () => store.sheetSet({ step: 1 }),
-    sheetdone: () => { const n = store.addDevice(); toast(t('conn.toast.added', { name: n })); },
+    sheetdone: guard(async () => {
+      const sh = ui.conn.sheet;
+      if (!sh || !sheetReady(sh)) return;
+      if (sh.link === 'ssh') store.sheetSet({ busy: true });
+      try { const name = await store.addDevice(); if (name) toast(t('conn.toast.added', { name })); }
+      catch (e) { toast(e.message); }
+      finally { if (ui.conn.sheet === sh && sh.busy) store.sheetSet({ busy: false }); }
+    }),
+    'sheet-os': [({ value }) => store.sheetText('os', value), 'change'],
+    'ssh-receive': [guard(async ({ value, el }) => {
+      el.disabled = true;
+      try { await store.setSSHReceive(value); }
+      catch (e) { toast(e.message); el.value = srv(st, ['remote', 'accept'], 'off'); }
+      finally { el.disabled = false; }
+    }, 'ssh-receive'), 'change'],
+    'ssh-check': guard(async ({ d, el }) => {
+      el.disabled = true; el.textContent = t('conn.ssh.pending');
+      try { const msg = await store.checkSSH(d.dev); if (msg) toast(msg); }
+      catch (e) { toast(e.message); }
+      finally { el.disabled = false; el.textContent = t('conn.ssh.check'); }
+    }, ({ d }) => `ssh-check:${d.dev}`),
     // 应用模式的“添加设备”：经中继对话重新读一次远程电脑
     'sheet-refresh': guard(() => after(store.refreshRemote(), msg => { store.closeSheet(); toast(msg); })),
     'sheet-link': ({ d }) => store.sheetSet({ link: d.link, only: d.link === 'codex' }),
@@ -1076,7 +1107,11 @@ export function initConn(s) {
     },
     'rm-cancel': () => store.cancelRemove(),
     // 确认框已经收起（第一下生效了）就不再删一遍
-    'rm-dev-ok': guard(({ d }) => ui.conn.rm === d.dev && after(store.removeDevice(d.dev), n => { if (n) toast(live() ? t('conn.toast.removedLive', { name: n }) : t('conn.toast.removed', { name: n })); })),
+    'rm-dev-ok': guard(({ d }) => {
+      if (ui.conn.rm !== d.dev) return;
+      const ssh = st.DEV[d.dev]?.link === 'ssh';
+      return after(store.removeDevice(d.dev), name => { if (name) toast(t(ssh ? 'conn.ssh.removed' : live() ? 'conn.toast.removedLive' : 'conn.toast.removed', { name })); });
+    }),
     'restore-dev': guard(({ d }) => after(store.restoreDevice(d.dev), n => toast(t('conn.toast.restored', { name: n })))),
     'pause-dev': guard(({ d }) => { const n = st.DEV[d.dev].name; return after(store.togglePauseDev(d.dev), r => toast(r.paused ? t('conn.toast.paused', { name: n }) : r.sent ? t('conn.toast.resumedSent', { name: n, n: r.sent }) : t('conn.toast.resumed', { name: n }))); }),
     plan: () => store.togglePlan(),

@@ -1,4 +1,5 @@
 import { canTake } from './names.js';
+import { t } from '../i18n.js';
 
 // 频道名只组织历史。实际派发分别绑定设备、完整目录或目标设备的项目 id。
 const windows = p => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(p);
@@ -25,6 +26,12 @@ export function destinations(st, ch, dev) {
     const id = stamp(dev, path, project);
     out.set(id, { id, path, project, label: path || name || project });
   };
+  if (st.DEV?.[dev]?.link === 'ssh') {
+    // 对方的项目与当前频道独立。缺省目录由收件方决定。
+    add('', '', t('chan.destination.peerDefault'));
+    for (const p of st.DEV[dev].projects || []) if (valid(p.id)) add(p.path || '', p.id, p.name);
+    return [...out.values()];
+  }
   if (dev === st.home || st.mode !== 'live') {
     for (const path of paths.values()) add(path);
   } else {
@@ -81,6 +88,7 @@ export function resumableInChannel(st, ch, s) {
 // Claude Code 接活的三档：text 只回文字，read 只看项目，edit 可改文件。有目录时默认只读，edit 只能来自用户的选择。
 export function accessOf(st, ch, m) {
   if (m?.agent !== 'claude') return '';
+  if (st.DEV?.[m.dev]?.link === 'ssh') return 'text';
   if (m.session && !m.fresh) return m.access === 'edit' ? 'edit' : 'read';
   return !destination(st, ch, m) ? 'text' : m.access === 'edit' ? 'edit' : 'read';
 }
@@ -88,12 +96,15 @@ export function accessOf(st, ch, m) {
 // 已经选定过，包含“当时没有唯一选项”的情形，列表变化后都不能自动换项目。
 export function destination(st, ch, m) {
   if (!m || (m.session && !m.fresh)) return null;
+  const ssh = st.DEV?.[m.dev]?.link === 'ssh';
+  if (ssh && (m.agent === 'minimax' || m.agent === 'claude')) return null;
   const choices = destinations(st, ch, m.dev);
   // Claude Code 没有目录时照旧只收文字。选过的目录消失则仍要报错，不能悄悄换成纯文字。
   if (m.agent === 'claude' && (m.access === 'text' || (!choices.length && !m.destinationId))) return null;
   if (m.dev === st.home && !ch?.key && !choices.length && !m.destinationId) return null;
   const wanted = m.destinationId;
-  const selected = wanted === undefined ? (choices.length === 1 ? choices[0] : null)
+  const matching = ssh && ch?.key ? choices.filter(x => x.project && last(x.path || x.project) === (ch.conv ? ch.project?.key : ch.key)) : [];
+  const selected = wanted === undefined ? (ssh ? (matching.length === 1 ? matching[0] : choices[0]) : choices.length === 1 ? choices[0] : null)
     : choices.find(x => x.id === wanted);
   const issue = selected ? '' : wanted ? 'changed' : choices.length ? 'choose' : 'missing';
   return { choices, selected, issue };
@@ -113,6 +124,7 @@ export function pinRecipient(st, ch, m) {
 export function recipientIssue(st, ch, m) {
   if (m.uncertain) return 'chan.order.checkFirst';
   if (m.dev !== st.home && st.DEV?.[m.dev]?.online === false) return 'chan.destination.offline';
+  if (st.DEV?.[m.dev]?.link === 'ssh' && (m.session || m.endpoint)) return 'chan.destination.session';
   const resume = m.acpResume || (m.agent === 'opencode' && (m.session || m.endpoint));
   if (resume && (m.acpResume !== true || m.fresh !== false || !m.session)) return 'chan.destination.session';
   if (m.session && !m.fresh) {

@@ -12,7 +12,8 @@ import { rankDispatch, readOnlyReceiver, stayLocal, taskTypes } from '../core/sm
 import { kindsIn, maskSecrets } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
 import { IMAGE_ID, IMAGE_WORDS, intentOf } from '../core/assistant.js';
-import { setAt, agentsFromWire, fromWire, toWire, mcpPresent, acpConn, claudeConn } from './adapt.js';
+import { setAt, agentsFromWire, fromWire, toWire, mcpPresent, acpConn, claudeConn, sshConnections } from './adapt.js';
+import { demoSshLoft } from '../data/ssh-demo.js';
 import { CATALOG, FILES, WRAPPER, demoAfter, demoAgents, demoChanges } from '../data/agents-demo.js';
 import { outputsKeep, baseOf } from '../core/outputs.js';
 
@@ -123,6 +124,16 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   }
   st.STORAGE ??= buildDemoStorage();
   const end = s => ({ dev: s.dev, agent: s.agent, session: s.id === 'you' ? '' : s.id });
+  const sshFixtures = new Map(), sshPending = new Map(), sshSeen = new Set();
+  const ssh = s => st.DEV[s?.dev]?.link === 'ssh';
+  function finishSSH(task, now) {
+    const to = by(st, task.to);
+    task.state = 'home'; task.ended = now;
+    delete task.error; delete task.doing;
+    setText(task, 'reply', 'conn.ssh.demoAnswer');
+    if (to) { to.state = 'done'; delete to.activity; }
+    sshPending.delete(task.id);
+  }
 
   /* ---------- 任务怎么发出去 ---------- */
   const approvals = new WeakMap();
@@ -137,6 +148,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     approvals.delete(t);
     t.state = 'flying'; delete t.paused; t.dur = '0:01';
     if (to) { to.state = 'run'; to.activity = 'thinking'; setText(to, 'note', 'demo.session.received'); delete to.error; }
+    if (t.via === 'ssh') {
+      const interrupted = !sshSeen.has(to.dev);
+      sshSeen.add(to.dev);
+      t.state = 'delivered';
+      setText(t, 'doing', 'conn.ssh.demoWorking');
+      sshPending.set(t.id, { at: clock() + 3000, interrupted });
+    }
     return true;
   }
   // 没发出：reason 见 labels.js 的 REASON。在等确认的那个对话回到空闲
@@ -152,8 +170,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   function launch(t, { ask = true, fresh = false, snoozeOk = false } = {}) {
     const to = by(st, t.to), from = by(st, t.from);
     if (!to || !st.DEV[to.dev]) { refuse(t, 'no_target'); return 'no_target'; }
-    if (to.agent === 'claude' && from.dev !== st.home) { refuse(t, 'no_target'); return 'no_target'; }
-    if (singleTurn(st, to) && (to.dev !== st.home || !takes(st, keyOf(to)) || !fresh)) {
+    if (to.agent === 'claude' && from.dev !== st.home && !ssh(to)) { refuse(t, 'no_target'); return 'no_target'; }
+    if (singleTurn(st, to) && (to.dev !== st.home && !ssh(to) || !takes(st, keyOf(to)) || !fresh)) {
       refuse(t, 'no_target'); return 'no_target';
     }
     // 暂时停用中的不收新活，除非用户点了“这次照派”
@@ -162,13 +180,16 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       approvals.set(t, snoozeRecord(to.agent));
     }
     if (!online(st, to.dev)) { refuse(t, 'offline'); return 'offline'; }
-    if (ask && from.dev !== to.dev && askOn(st, 'cross')) {
+    const askKind = t.access === 'edit' ? 'edit' : from.dev !== to.dev && askOn(st, 'cross') ? 'cross' : '';
+    if (ask && askKind) {
       t.state = 'asking';
       // 新开的、或者闲着的对话：标成等你（它在等这件确认）；正在干活的不动
       if (fresh || to.state === 'idle' || to.state === 'done') { to.state = 'wait'; to.activity = 'waiting'; setText(to, 'note', 'demo.session.waitingForApproval'); }
       const found = kindsIn(t.body || t.title), now = clock();
-      st.Q.push({ id: newId('q'), kind: 'cross', band: t.id, from: end(from), to: end(to), preview: t.title.slice(0, 80), ...(t.why?.rule ? { rule: t.why.rule } : {}),
-        created: now, deadline: now + st.settings.crossTimeoutSec * 1000, ...(found.length ? { secrets: found } : {}) });
+      st.Q.push({ id: newId('q'), kind: askKind, band: t.id, from: end(from), to: end(to), preview: t.title.slice(0, 80), ...(t.why?.rule ? { rule: t.why.rule } : {}),
+        created: now, deadline: now + st.settings.crossTimeoutSec * 1000,
+        ...(askKind === 'edit' ? { project: to.cwd } : {}),
+        ...(askKind === 'edit' || t.via === 'ssh' ? { text: t.body, chars: Array.from(t.body).length } : {}), ...(found.length ? { secrets: found } : {}) });
       return 'asking';
     }
     if (isPaused(st, to.dev)) { t.state = 'queued'; t.paused = true; if (fresh) setText(to, 'note', 'demo.session.queuedWhilePaused'); return 'paused'; }
@@ -209,9 +230,9 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   // 放行或拦下：真的去做
   function perform(q, ok, opt = {}) {
     const x = qInfo(st, q);
-    if (q.kind === 'cross') {
+    if (q.kind === 'cross' || (q.kind === 'edit' && x.t)) {
       if (!ok) { refuse(x.t, 'blocked'); return { msg: t('common.queueBlocked') }; }
-      if (agOf(x.to) === 'claude') { refuse(x.t, 'no_target'); return { msg: t('chan.pick.unavailable') }; }
+      if (agOf(x.to) === 'claude' && (q.kind === 'edit' ? !takes(st, x.to) : x.t?.via !== 'ssh')) { refuse(x.t, 'no_target'); return { msg: t('chan.pick.unavailable') }; }
       const d = dvOf(x.to);
       if (!online(st, d)) {
         refuse(x.t, 'offline');
@@ -339,7 +360,23 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     // 连不连得上（设置里“演示：断开”用）
     setOnline(d, on) { if (st.DEV[d]) { st.DEV[d].online = on; emit('DEV'); } },
     // 接入页、指挥台的“重试”：把那台连回来
-    reconnect(d) { be.setOnline(d, true); return t('demo.device.reconnected', { name: st.DEV[d].name }); },
+    reconnect(d) {
+      if (st.DEV[d]?.link === 'ssh') return be.checkSSH(d);
+      be.setOnline(d, true);
+      return t('demo.device.reconnected', { name: st.DEV[d].name });
+    },
+    checkSSH(d) {
+      const fixture = sshFixtures.get(d);
+      if (!fixture || st.DEV[d]?.configured === false) return null;
+      st.CONN[d] = sshConnections(fixture.agents);
+      st.DEV[d].checked = clock();
+      be.setOnline(d, true);
+      return t('conn.ssh.connected');
+    },
+    setSSHReceive(accept) {
+      st.SRV = { ...st.SRV, remote: { accept } };
+      emit('SRV');
+    },
     toggleConn(d, a) { const c = st.CONN[d].find(x => x.a === a); c.on = !c.on; emit('DEV'); },
     // 接入页里改一个 agent 的默认模型、思考强度。刘海派活那边记的选择跟着作废，下次按新的默认来
     setConnModel(d, a, mdl) {
@@ -596,7 +633,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         if (!w.acp.available) return { ok: false, agent, error: t('agents.acp.missing', { command: w.acp.command }) };
         return { ok: true, agent, protocolVersion: 1 };
       }
-      return { ok: true, agent, tools: ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models'], seen: w?.seen || null };
+      return { ok: true, agent, tools: ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_stop', 'pigeon_conversation', 'pigeon_log', 'pigeon_models'], seen: w?.seen || null };
     },
     setAgentPref(id, k, v) {
       if (id === 'minimax' || id === 'opencode') return null;
@@ -702,6 +739,12 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     // 指挥在那台上时不让删，返回 null
     removeDevice(d) {
       const D = st.DEV[d]; if (!D) return null;
+      if (D.link === 'ssh') {
+        D.configured = false; D.online = false; delete st.CONN[d];
+        ui.conn.rm = '';
+        emit('DEV', 'ui.conn.rm');
+        return D.name;
+      }
       const imp = removalImpact(st, d);
       if (imp.isLead) return null;
       const f = st.FOUND.find(x => x.name === D.host);
@@ -724,6 +767,17 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     addDevice() {
       const sh = ui.conn.sheet, codex = sh.link === 'codex', viaMp = sh.link === 'magpie', id = 'd' + clock().toString(36);
+      if (sh.link === 'ssh') {
+        const host = sh.host.trim(), peer = Object.keys(st.DEV).find(k => st.DEV[k].link === 'ssh' && st.DEV[k].host === host) || newId('ssh-');
+        const def = host.split('@').pop(), fixture = demoSshLoft(sh.os);
+        sshFixtures.set(peer, fixture);
+        st.DEV[peer] = { name: cleanName(sh.alias) || def, def, host, os: fixture.os, projects: fixture.projects, link: 'ssh', configured: true };
+        be.checkSSH(peer);
+        ui.conn.fresh = peer;
+        m.toggleConnDev(peer, true);
+        m.closeSheet();
+        return st.DEV[peer].name;
+      }
       const f = st.FOUND.find(x => x.name === sh.name), mf = st.MP_FOUND.find(x => x.id === sh.mp);
       const host = viaMp ? mf.host : codex ? sh.name : sh.host.trim().split('@').pop();
       st.DEV[id] = { name: cleanName(sh.alias) || host, def: host, host, os: viaMp ? mf.os : codex ? f.os : 'linux', link: sh.link, online: true, mp: viaMp ? mf.id : undefined };
@@ -793,13 +847,23 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 
     // 停下一件还没结束的活（演示：只改状态，说一句做到哪了）
     stopTask(id) {
-      const o = tById(st, id); if (!o || !['queued', 'flying', 'delivered'].includes(o.state)) return null;
+      const o = tById(st, id); if (!o || !(['queued', 'flying', 'delivered'].includes(o.state) || o.via === 'ssh' && o.state === 'lost')) return null;
+      sshPending.delete(id);
+      if (o.via === 'ssh') { st.Q = st.Q.filter(q => q.band !== id); m.clampQueue(); }
       o.state = 'stopped'; o.ended = clock(); delete o.doing; delete o.paused;
       setText(o, 'error', 'demo.task.stopped');
       const to = by(st, o.to);
       if (to && to.state === 'run') { to.state = 'idle'; delete to.activity; setText(to, 'note', 'state.idle'); }
-      emit('T', 'S');
+      emit('T', 'S', ...(o.via === 'ssh' ? ['Q'] : []));
       return { ok: true, detail: t('demo.task.stopped') };
+    },
+    recoverTask(id) {
+      const task = tById(st, id), job = sshPending.get(id);
+      if (task?.via !== 'ssh' || task.state !== 'lost' || !job) return null;
+      finishSSH(task, clock());
+      be.loadFull(id);
+      emit('T', 'S');
+      return task.state;
     },
 
     /* ---------- 刘海上派活、等你的一队 ---------- */
@@ -826,22 +890,25 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       if (!v || !targets.length) return { empty: true };
       const results = targets.map(x => {
         const k = x.k || keyOf(x), once = singleTurn(st, endOf(k));
-        if ((once || isAcp(agOf(k))) && (dvOf(k) !== st.home || !takes(st, k))) return { result: 'no_target' };
+        const peer = ssh(endOf(k));
+        if (peer && (x.session || !takes(st, k)) || !peer && (once || isAcp(agOf(k))) && (dvOf(k) !== st.home || !takes(st, k))) return { result: 'no_target' };
         const given = !once && !x.fresh && x.session && by(st, x.session);
         const { model, effort } = channelParams(st, x);
-        const [to, fresh] = given && keyOf(given) === k ? [given, false] : sessionFor(k, v, { m: model, t: effort || '' }, true);
+        const body = peer ? maskSecrets(v) : v;
+        const [to, fresh] = given && keyOf(given) === k ? [given, false] : sessionFor(k, body, { m: model, t: effort || '' }, true);
         const target = { ...x, session:'', fresh, dev:to.dev, agent:to.agent };
         const at = destination(st, chan, target)?.selected, access = fresh ? accessOf(st, chan, target) : '';
         if (access && access !== 'text' && !at) return { result: 'no_target' };
         const textOnly = to.agent === 'minimax' || access === 'text';
         if (fresh && at && !textOnly && !to.cwd) to.cwd = at.path;
         const why = x.lead && !x.picked ? lazy({ kind: 'lead', reason: tk('demo.why.channelLeader') }) : whyFor(v, k);
-        const t = newTask(by(st, 'you'), to, v, { why, ctx: { tokens: Math.max(200, v.length * 40) + 900, window: 200000, files: [] } });
+        const t = newTask(by(st, 'you'), to, body, { why, ctx: { tokens: Math.max(200, v.length * 40) + 900, window: 200000, files: [] } });
         // 单次文本没有可续聊的项目会话，目录只用于把记录留在当前频道。
         // 在对话频道里派的活留在那条对话的频道
         if (chan?.conv) t.conv = chan.conv;
         if (access && !textOnly) t.access = access;
-        if (to.agent === 'claude') t.channel = channelName(chan, st.home);
+        if (peer) { t.via = 'ssh'; to.noResume = true; m.keepTaskFolder(t.id, chan); }
+        else if (to.agent === 'claude') t.channel = channelName(chan, st.home);
         else if (textOnly && at) t.toCwd = at.path;
         return { result: launch(t, { fresh, snoozeOk: snoozeAgents.includes(to.agent) }), task: t, fresh };
       });
@@ -890,18 +957,29 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     // 转派以后不再问：关掉协作规矩里那一条，再放行这一件
     qAuto(id) { return be.qDo(id, true, { auto: true }); },
-    // 跨设备的到点没人理：不发，reason=timeout。返回超时的那几件任务
+    // 到期仍未确认的任务记成 timeout。
     expire(now = clock()) {
       const out = [];
+      let changed = false;
+      for (const [id, job] of sshPending) {
+        const task = tById(st, id);
+        if (!task || now < job.at || task.state !== 'delivered') continue;
+        if (job.interrupted) {
+          task.state = 'lost'; task.ended = now; delete task.doing;
+          setText(task, 'error', 'tasks.ssh.noReply');
+        } else finishSSH(task, now);
+        changed = true;
+      }
       for (let i = st.Q.length - 1; i >= 0; i--) {
         const q = st.Q[i];
-        if (q.kind !== 'cross' || q.paused || !q.deadline || q.deadline > now) continue;
+        if (!['cross', 'edit'].includes(q.kind) || q.paused || !q.deadline || q.deadline > now) continue;
         st.Q.splice(i, 1);
         const t = q.band && tById(st, q.band);
         refuse(t, 'timeout');
         out.push(t || { title: q.preview });
       }
       if (out.length) { m.clampQueue(); emit('Q', 'T', 'S'); }
+      else if (changed) emit('T', 'S');
       return out;
     },
     // 演示：来一件转派或拆活。规矩开着就排进等你的一队，关了直接做

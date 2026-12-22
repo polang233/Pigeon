@@ -31,7 +31,7 @@ export function editRecipient(st, c, picks, i, action, value) {
     return next;
   }
   if (action === 'chan-access') {
-    if (target?.agent !== 'claude' || !['read', 'edit', 'text'].includes(value) || (value === 'text' && !target.fresh)) return null;
+    if (target?.agent !== 'claude' || st.DEV?.[target.dev]?.link === 'ssh' || !['read', 'edit', 'text'].includes(value) || (value === 'text' && !target.fresh)) return null;
     const { access, destinationId, ...rest } = target;
     // 只发文字不带目录。选回项目时重新核对当前唯一的目录，多个目录照旧要再选一次
     const kept = value === 'text' ? '' : access === 'text' ? undefined : destinationId;
@@ -102,7 +102,7 @@ function destinationHTML(st, c, m, i, locked, used) {
 // Claude Code 这次能做什么。频道没有本机目录时只能发文字，不显示选择。
 function accessHTML(st, c, m, i, locked) {
   const now = accessOf(st, c, m);
-  if (!now || (now === 'text' && m.access !== 'text')) return '';
+  if (!now || st.DEV?.[m.dev]?.link === 'ssh' || (now === 'text' && m.access !== 'text')) return '';
   const label = t('chan.access.label', { name:m.label });
   return html`<select id="co-access-${i}" class="${now === 'edit' ? 'can-edit' : ''}" data-action="chan-access" data-i="${i}" aria-label="${label}" data-tip="${ACCESS_TIP[now]}" ${disabled(locked)}>
     ${(m.fresh ? ['read', 'edit', 'text'] : ['read', 'edit']).map(x => html`<option value="${x}" ${selected(x === now)}>${ACCESS[x]}</option>`)}</select>`;

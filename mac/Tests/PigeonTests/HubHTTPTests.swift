@@ -471,6 +471,34 @@ import Testing
         #expect(try await c.request("PATCH", "/api/settings", body: Data("[1]".utf8)).0 == 400)
     }
 
+    @Test(.enabled(if: TestEnv.hasNode)) func sshHandoffUsesStandardInput() async throws {
+        let hub = try await startHub()
+        defer { hub.stop() }
+        hub.pluginScriptsOverride = try fakePlugin(script: Self.recorder)
+        let c = Client(port: hub.port)
+        let raw: [String: Any] = ["to": ["loft": "pc-0123456789abcdef", "agent": "copilot"], "text": "中文 & %PATH% \n"]
+        let (status, data) = try await c.post("/api/send", raw)
+        #expect(status == 200 && json(data)["ok"] as? Bool == true)
+        let capture = Paths.dataDir.appendingPathComponent("fake-call.json")
+        let sent = json(try Data(contentsOf: capture))
+        #expect(sent["args"] as? [String] == ["_remote-send", "--json"])
+        #expect(json(Data((sent["stdin"] as? String ?? "").utf8))["text"] as? String == raw["text"] as? String)
+
+        let incoming: [String: Any] = ["v": 1, "receiver": "pc-0123456789abcdef", "band": "b-1234567890", "text": "接收"]
+        #expect(try await c.post("/api/remote/run", incoming.merging(["v": 99]) { _, next in next }).0 == 400)
+        #expect(try await c.post("/api/remote/run", incoming).0 == 202)
+        var received: [String: Any] = [:]
+        for _ in 0..<80 {
+            if let body = try? Data(contentsOf: capture) {
+                received = json(body)
+                if (received["args"] as? [String])?.first == "_remote-run" { break }
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(received["args"] as? [String] == ["_remote-run", "--json"])
+        #expect(json(Data((received["stdin"] as? String ?? "").utf8))["text"] as? String == "接收")
+    }
+
     @Test(.enabled(if: TestEnv.hasNode)) func sendAndRetry() async throws {
         let restore = simulateParent()
         defer { restore() }

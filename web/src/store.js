@@ -63,7 +63,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       tasks: { open: data.DEMO.openTask, filter: 'all', retries: new Map() },
       // 频道：id 选中的频道（空串是还没选，'all' 是全部任务），focus 要滚到并亮一下的那件任务，
       // picks 每个频道输入框里 @ 了谁，mode task 派活 / note 留言，drafts 每个频道输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
-      chan: { id: '', focus: '', focusKind: '', picks: {}, draftTargets: {}, requirePick: {}, unchecked: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
+      chan: { id: '', focus: '', focusKind: '', picks: {}, draftTargets: {}, requirePick: {}, unchecked: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true, taskFolders: { ...saved.taskFolders } },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
       // setupFold：还差几步时检查清单默认展开，用户点了收起（只记这一次打开）；checking：正在重新检查
       conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false, setupFold: false, checking: false, checkLead: '', checkAgent: '',
@@ -201,7 +201,11 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     askRemove(d) { ui.conn.rm = d; emit('ui.conn.rm'); },
     cancelRemove() { ui.conn.rm = ''; emit('ui.conn.rm'); },
     // 添加设备的面板
-    openSheet() { ui.conn.sheet = { step: 1, link: 'codex', only: true, apps: ['claude', 'cursor'], name: '', host: '', alias: '', mp: '' }; emit('ui.conn.sheet'); },
+    openSheet() {
+      const link = st.SETUP?.capabilities?.remote === false ? 'ssh' : 'codex';
+      ui.conn.sheet = { step: 1, link, only: link === 'codex', apps: ['claude', 'cursor'], name: '', host: '', port: '', os: 'unix', alias: '', mp: '' };
+      emit('ui.conn.sheet');
+    },
     closeSheet() { ui.conn.sheet = null; emit('ui.conn.sheet'); },
     sheetSet(patch) { Object.assign(ui.conn.sheet, patch); emit('ui.conn.sheet'); },
     sheetToggleApp(a) { const sh = ui.conn.sheet; sh.apps = sh.apps.includes(a) ? sh.apps.filter(x => x !== a) : [...sh.apps, a]; emit('ui.conn.sheet'); },
@@ -217,6 +221,14 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     openTask(id) { ui.tasks.open = id; emit('ui.tasks'); },
     /* ---------- 频道 ---------- */
     setChan(id) { if (ui.chan.id !== id) { ui.chan.id = id; ui.chan.focus = ''; ui.chan.focusKind = ''; } emit('ui.chan'); },
+    keepTaskFolder(id, ch) {
+      if (!id || !ch || ch.conv || !ch.id?.startsWith('p:')) return;
+      const folders = ui.chan.taskFolders;
+      folders[id] = ch.key ? ch.name : '';
+      const keys = Object.keys(folders);
+      for (const k of keys.slice(0, Math.max(0, keys.length - 250))) delete folders[k];
+      emit('ui.chan.taskFolders', 'T');
+    },
     // 从别处点开一件任务：没在看“全部”就翻到它所在的频道，滚过去亮一下
     chanFocus(taskId, kind = '') {
       const t = st.T.find(x => x.id === taskId); if (!t) return;

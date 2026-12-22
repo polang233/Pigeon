@@ -292,6 +292,11 @@ test('有目录默认只读，可改要在收件人旁边选，换目录后回�
   assert.notEqual(recipientId(edit(two, text, 'chan-access', 'read')[0]), '');
   const done = s.chanSend({ targets: changed, text: '改一下', chan: one }).results[0].task;
   assert.deepEqual([done.access, taskCwd(st, done)], ['edit', '/sample']);
+  assert.equal(done.state, 'asking');
+  const approval = st.Q.find(q => q.band === done.id);
+  assert.deepEqual([approval.kind, approval.project], ['edit', '/sample']);
+  s.qDo(approval.id, true);
+  assert.equal(done.state, 'flying');
   assert.equal(accessOf(st, one, targetsOf(st, one, [])[0]), 'read', '上一次的选择不沿用');
 });
 

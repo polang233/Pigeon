@@ -141,7 +141,7 @@ export function isIgnorableDataDirEntry(name, { isDefault = false } = {}) {
   if (/^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$/.test(s)) return true;
   if (/^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$/.test(s)) return true;
   if (isDefault) {
-    if (s === 'pigeon-mcp' || s === 'codex-hook.sh' || s === DSH_PATCH_FILE || s === MOVING_MARKER_FILE) return true;
+    if (ENTRY_SCRIPTS.includes(s) || s === 'pigeon-remote' || s === 'pigeon-remote.cmd' || s === DSH_PATCH_FILE || s === MOVING_MARKER_FILE) return true;
     if (/^\.pigeon-moving\.json\./.test(s)) return true;
     if (/^\.pigeon-moving-[a-z0-9]+\.log$/.test(s)) return true;
   }
@@ -574,6 +574,8 @@ export const settingsFiles = () => process.env.PIGEON_SETTINGS_FILE
   : [windows ? path.join(roaming(), 'Pigeon/settings.json') : path.join(homeDir(), 'Library/Application Support/Pigeon/settings.json')];
 
 export const LOCAL = 'local';
+// 经 SSH 直连的设备（remote.mjs）。两台电脑对同一台设备用同一个编号，别的远程设备都是经 Codex 中转的
+export const isPeer = id => /^pc-[0-9a-f]{16}$/.test(String(id || ''));
 export const LOCAL_NAME = windows ? '这台 Windows 电脑' : '这台 Mac';
 
 /* ---------- 文字 ---------- */
@@ -621,6 +623,8 @@ export function request(method, p, body, timeout = 600, extraHeaders = {}) {
     const req = http.request({ host: '127.0.0.1', port: port(), path: p, method, timeout, headers }, res => {
       const chunks = [];
       res.on('data', c => chunks.push(c));
+      res.on('error', () => resolve(null));
+      res.on('aborted', () => resolve(null));
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
         try { resolve({ status: res.statusCode, json: JSON.parse(text) }); } catch { resolve({ status: res.statusCode, json: null }); }
@@ -1550,6 +1554,7 @@ export function normalizeAgentName(v) {
 // 与 Swift 的 Dispatch.Roster 同步。迁移后移除的客户端即使还没退出，也不保留指挥权限。
 export function disabledAgent(raw, agent, loft = LOCAL) {
   if (raw?.devices?.hidden?.includes?.(loft) || raw?.devices?.off?.[loft]?.includes?.(agent)) return true;
+  if (isPeer(loft)) return false; // 能不能接由那台电脑决定，派之前握手时核对
   if (loft !== LOCAL) return agent === 'minimax' || isAcp(agent);
   const entry = raw?.agents?.[agent];
   return (raw?.connect?.v >= 1 || Object.hasOwn(entry || {}, 'added')) && !entry?.added;
@@ -1642,6 +1647,13 @@ export function isLeadAgent(raw, agent, loft = LOCAL, { viaMcp = false, place = 
 export function dispatchPermission(from, raw, { viaMcp = process.env.PIGEON_VIA_MCP === '1',
   source = process.env.PIGEON_FROM_SOURCE || '', place = process.env.PIGEON_FROM_PLACE || '' } = {}) {
   const a = from?.agent;
+  // 别的电脑经 SSH 派来的：只看这台的接收设置，那边报来的身份不能换来免确认
+  if (isPeer(from?.loft)) {
+    if (raw?.devices?.hidden?.includes?.(from.loft)) return 'no';
+    const policy = raw?.remote?.accept;
+    if (policy === 'ask') return 'ask';
+    return policy === 'auto' ? 'direct' : 'no';
+  }
   if (!viaMcp && (!a || a === 'you')) return 'direct';
   if (!a || a === 'unknown' || a === 'you') return 'ask';
   if (a === 'claude' && place && place !== (viaMcp ? 'desktop' : 'plugin')) return 'no';
@@ -1744,6 +1756,8 @@ export function watcherEnv(agent, env = process.env) {
   const next = receiverEnv(agent, env);
   if (!agent && env.CODEX_HOME !== undefined) next.CODEX_HOME = env.CODEX_HOME;
   if (agent === 'cursor' && env.GROK_HOME !== undefined) next.GROK_HOME = env.GROK_HOME;
+  // 经 SSH 派到别的电脑时，看护进程只跑 ssh。代理的套接字地址不是密钥
+  if (agent === 'ssh') for (const k of ['SSH_AUTH_SOCK', 'PIGEON_SSH_BIN']) if (env[k] !== undefined) next[k] = env[k];
   if (agent === 'deepseek' && env.PIGEON_MCP_SCRIPT !== undefined) next.PIGEON_MCP_SCRIPT = env.PIGEON_MCP_SCRIPT;
   return next;
 }

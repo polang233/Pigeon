@@ -122,7 +122,8 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
 
     const list = await client.call({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     const names = list.result.tools.map(t => t.name);
-    assert.deepEqual(names, ['pigeon_whoami', 'pigeon_verify', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_conversation', 'pigeon_log', 'pigeon_models']);
+    assert.deepEqual(names, ['pigeon_whoami', 'pigeon_verify', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_stop', 'pigeon_conversation', 'pigeon_log', 'pigeon_models']);
+    assert.ok(Array.from(list.result.tools.find(t => t.name === 'pigeon_new').description).length <= 100);
 
     // 3. resources/list & resources/read
     const resList = await client.call({ jsonrpc: '2.0', id: 4, method: 'resources/list' });

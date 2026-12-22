@@ -96,6 +96,7 @@ const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open)
 // 演示截图可指定语言，不写入真实应用的偏好。
 if (['zh-Hans','zh-Hant','en'].includes(demoLang)) saved.settings = { ...saved.settings, lang:demoLang };
 saved.stageWidth = load(KEY.stageWidth);
+if (live) saved.taskFolders = load(`${P}-task-folders`);
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;
 if (workspace && !example) {
@@ -153,6 +154,7 @@ store.on(['ui.open'], () => save(KEY.open, st.ui.open));
 store.on(['ui.conn.open'], () => save(KEY.connOpen, st.ui.conn.open));
 store.on(['ui.stage.insp'], () => save(KEY.stageInsp, st.ui.stage.insp));
 store.on(['ui.stage.width'], () => save(KEY.stageWidth, st.ui.stage.width));
+if (live) store.on(['ui.chan.taskFolders'], () => save(`${P}-task-folders`, st.ui.chan.taskFolders));
 // 跟随系统时，系统明暗变了也要重画指挥台（场景、连线颜色）
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (st.settings.theme === 'system') store.emit('settings.theme'); });
 

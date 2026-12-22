@@ -147,6 +147,11 @@ final class AskQueue: @unchecked Sendable {
         return decision == action
     }
 
+    func block(band: String) {
+        guard let id = items.first(where: { $0.band == band })?.id else { return }
+        _ = resolve(id: id, action: "block")
+    }
+
     /// 挂着的连接断了：没人等了的就拿掉。拿掉了返回 true
     @discardableResult
     func connectionClosed(_ connID: ObjectIdentifier) -> Bool {

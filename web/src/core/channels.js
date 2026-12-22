@@ -126,7 +126,8 @@ export function originsOf(st) {
   for (const t of st.T) out.set(t.id, conv(t, new Set()));
   return out;
 }
-const folderOf = (st, t) => t.channel || t.project || taskCwd(st, t);
+const sentFolder = (st, task) => task.via === 'ssh' ? st.ui?.chan?.taskFolders?.[task.id] : undefined;
+const folderOf = (st, t) => sentFolder(st, t) ?? (t.channel || t.project || taskCwd(st, t));
 export function taskChan(st, t, origins = originsOf(st)) {
   const s = origins.get(t.id) && by(st, origins.get(t.id));
   return s ? convIdOf(s) : chanIdOf(projectKey(folderOf(st, t)));
@@ -179,7 +180,7 @@ export function channelsOf(st, extra = {}) {
   st.T.forEach((t, i) => {
     const owner = by(st, origins.get(t.id)), w = owner ? by(st, isReply(t) ? t.from : t.to) : workerOf(st, t);
     const place = owner ? endpointPlace(st, t, w) : taskPlace(st, t, w);
-    const location = t.channel || t.project || place.cwd;
+    const location = sentFolder(st, t) ?? (t.channel || t.project || place.cwd);
     const c = owner ? convOf(owner) : get(projectKey(location), location);
     if (place.cwd && (owner || !t.channel || projectKey(place.cwd) === c.key)) addPath(c, place);
     if (owner && (t.project || place.cwd)) c.places.push(t.project || place.cwd);
@@ -219,9 +220,10 @@ export function channelsOf(st, extra = {}) {
     const c = s && (map.get(convIdOf(top)) || map.get(chanIdOf(projectKey(cwdOf(st, s)))));
     if (c) c.waiting++;
   }
-  const canStartClaude = (st.CONN[st.home] || []).some(c => c.a === 'claude' && canTake(c));
-  if (canStartClaude) get('', '');
-  const out = [...map.values()].filter(c => c.key || c.tasks.length || canStartClaude);
+  const canStartLoose = (st.CONN[st.home] || []).some(c => c.a === 'claude' && canTake(c)) ||
+    Object.keys(st.DEV).some(d => st.DEV[d].link === 'ssh' && st.DEV[d].online !== false && (st.CONN[d] || []).some(canTake));
+  if (canStartLoose) get('', '');
+  const out = [...map.values()].filter(c => c.key || c.tasks.length || canStartLoose);
   out.forEach(c => {
     // 项目：派活时记下的仓库根，多数决定；没记仓库根的子目录并到同一条对话用过的上级目录。都没有才看对话自己的目录
     if (c.conv) {
@@ -381,6 +383,7 @@ const connOf = (st, s) => s && st.CONN?.[s.dev]?.find(c => c.a === s.agent);
 // 旧演示中的远程 Cursor 对话经 Codex 中继，不是本机的 ACP 单轮任务。
 export function singleTurn(st, s) {
   if (!s) return false;
+  if (st.DEV[s.dev]?.link === 'ssh') return true;
   if (s.agent === 'opencode' || (s.agent === 'claude' && s.acpResume === true)) return !canResumeTask(st, s.session && s.acpResume === true ? sameSession(st, s) : s);
   return !!s.noResume || s.agent === 'claude' || (isAcp(s.agent) && s.dev === st.home) || s.agent === 'minimax' || !!connOf(st, s)?.singleTurn;
 }
@@ -391,6 +394,7 @@ const asNew = m => ({ ...m, session: '', sub: newLabel(m.agent), fresh: true });
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 export function channelOrder(st, target) {
   const { agent, dev, order } = target, conn = connOf(st, target);
+  if (st.DEV[dev]?.link === 'ssh') return null;
   if (!canTake(conn) || (!target.fresh && target.session && !singleTurn(st, target))) return null;
   if (agent !== 'codex' && (dev !== st.home || !['antigravity', 'minimax'].includes(agent))) return null;
   const model = (order?.model ?? conn.model ?? '').trim();
@@ -432,7 +436,7 @@ export function mentionsOf(st, ch, q = '') {
     if (!id || id === 'you' || seen.has(id)) continue;
     seen.add(id);
     const s = by(st, id);
-    if (!s || s.relay || !canTake(connOf(st, s))) continue;
+    if (!s || s.relay || st.DEV[s.dev]?.link === 'ssh' || !canTake(connOf(st, s))) continue;
     const resume = s.agent === 'opencode' || (s.agent === 'claude' && s.acpResume === true);
     if (resume) {
       if (!resumableInChannel(st, ch, s)) continue;
@@ -449,7 +453,8 @@ export function mentionsOf(st, ch, q = '') {
       ...(resume ? { acpResume:true, cwd:s.cwd } : {}) });
   }
   for (const d of Object.keys(st.DEV)) for (const c of st.CONN[d] || []) {
-    if (!canTake(c) || !st.DEV[d] || (c.a === 'claude' && d !== st.home)) continue;
+    const ssh = st.DEV[d].link === 'ssh';
+    if (!canTake(c) || (ssh && st.DEV[d].online === false) || (c.a === 'claude' && d !== st.home && !ssh)) continue;
     const sub = st.mode === 'live' && c.a === 'opencode' ? t('common.newSession') : newLabel(c.a);
     out.push({ k: `${c.a}@${d}`, session: '', agent: c.a, dev: d, label: AG[c.a].name, sub, lead: false, fresh: true });
   }

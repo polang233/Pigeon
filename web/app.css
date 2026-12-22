@@ -2201,3 +2201,9 @@ button.brand:hover .mk { color:var(--accent); }
   :root[data-chrome="native"] .side-top { height:78px; padding-top:42px; }
   :root[data-chrome="native"] .brand { display:inline-flex; }
 }
+
+.ssh-endpoint { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
+.ssh-endpoint label { display:grid; gap:4px; min-width:0; }
+.ssh-endpoint label:first-child { flex:1 1 220px; }
+.ssh-endpoint input[type="number"] { width:85px; }
+.ssh-agents .agchip { cursor:default; }

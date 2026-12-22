@@ -283,14 +283,14 @@ test('可改每次都要用户放行，免确认的指挥也不例外，拦下�
   assert.equal(e.confirms().length, 2);
   assert.match(e.confirms()[1].text, /修改这个目录里的文件/);
   assert.ok(e.confirms()[1].text.includes(cwd));
-  // 命令行重发和界面重发都要再问一次。界面上由用户新点选可改的（带发送号且非重发）已经选过
+  // 命令行、界面新派和重发都要逐次确认。
   await e.done((await e.json('resend', band)).band);
   assert.equal(e.confirms().length, 3);
   Object.assign(e.env, { PIGEON_SEND_ID: 'test', PIGEON_FROM_AGENT: 'you' });
   await e.done((await e.json('resend', band)).band);
   assert.equal(e.confirms().length, 4);
   assert.equal((await e.done((await e.send('--cwd', cwd, '--sandbox', 'workspace-write')).band)).state, 'home');
-  assert.equal(e.confirms().length, 4);
+  assert.equal(e.confirms().length, 5);
 });
 
 test('目录太宽、不存在、档位不对都不发，被拒绝的操作写进回信，旧版命令行不降级', async t => {

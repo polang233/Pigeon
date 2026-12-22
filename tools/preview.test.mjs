@@ -38,6 +38,7 @@ test('从打包后的模块读取三语、双指挥分支及全新安装', async
   const { createMock } = await import('pigeon/src/data/mock.js');
   const { createStore } = await import('pigeon/src/store.js');
   const { stageFlow } = await import('pigeon/src/core/stage-flow.js');
+  const { channelsOf, mentionsOf } = await import('pigeon/src/core/channels.js');
   const { LANGS, table, setLang } = await import('pigeon/src/i18n.js');
   const { SKINS } = await import('pigeon/src/core/labels.js');
   const { plainFace, preloadPets } = await import('pigeon/src/views/faces.js');
@@ -81,6 +82,20 @@ test('从打包后的模块读取三语、双指挥分支及全新安装', async
       }
     }
   }
+  const time = Date.now(), store = createStore(createMock(time, { workspace: true }), {}, { clock: () => time });
+  store.openSheet();
+  store.sheetSet({ link: 'ssh', step: 2, host: 'user@demo' });
+  store.addDevice();
+  const ch = channelsOf(store.state)[0];
+  const target = mentionsOf(store.state, ch).find(m => m.agent === 'copilot' && store.state.DEV[m.dev].link === 'ssh');
+  const { task, result } = store.chanSend({ targets: [target], text: 'Check a draft', chan: ch }).results[0];
+  assert.equal(result, 'asking');
+  store.qDo(store.state.Q.find(q => q.band === task.id).id, true);
+  assert.equal(task.state, 'delivered');
+  store.expire(time + 4000);
+  assert.equal(task.state, 'lost');
+  assert.equal(store.recoverTask(task.id), 'home');
+  assert.ok(store.state.FULL[task.id].answer);
 });
 
 test('内联美术脚本、动作图、插画和标志可独立使用', () => {

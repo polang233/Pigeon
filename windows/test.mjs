@@ -502,6 +502,12 @@ test('Claude Code 接项目目录：默认只读、可改留变更、可续聊�
   const to = { agent: 'claude', loft: 'local', session: '' };
   const readNote = band => eventually(async () => (await api('/api/notes')).notes
     .find(n => n.band === band && ['home', 'refused', 'lost', 'stopped'].includes(n.state)));
+  const releaseEdit = async band => {
+    const q = await eventually(async () => (await api('/api/queue')).items.find(x => x.band === band));
+    assert.equal(q.kind, 'edit');
+    assert.equal(q.project, fs.realpathSync(proj));
+    assert.equal((await api('/api/queue/' + q.id, { action: 'release' })).action, 'release');
+  };
   // 不带目录保持纯文字
   const plain = await api('/api/send', { to, text: '纯文字' });
   const plainNote = await readNote(plain.band);
@@ -515,6 +521,9 @@ test('Claude Code 接项目目录：默认只读、可改留变更、可续聊�
   assert.deepEqual(roNote.changes?.files, []);
   // 带目录可改，保留文件变更，并可按编号续聊（默认回到只读）
   const rw = await api('/api/send', { to, text: '改文件', cwd: proj, sandbox: 'workspace-write' });
+  assert.equal(rw.state, 'asking');
+  assert.ok(!fs.existsSync(path.join(proj, 'made.txt')));
+  await releaseEdit(rw.band);
   const rwNote = await readNote(rw.band);
   assert.deepEqual([rwNote.state, rwNote.access], ['home', 'edit']);
   assert.deepEqual(rwNote.changes?.files.map(f => f.path), ['made.txt']);
@@ -529,6 +538,8 @@ test('Claude Code 接项目目录：默认只读、可改留变更、可续聊�
   fs.rmSync(path.join(proj, 'made.txt'), { force: true });
   fs.writeFileSync(path.join(tmp, 'scenario'), 'hang');
   const hanging = await api('/api/send', { to, text: '改到一半', cwd: proj, sandbox: 'workspace-write' });
+  assert.equal(hanging.state, 'asking');
+  await releaseEdit(hanging.band);
   await eventually(async () => fs.existsSync(path.join(proj, 'made.txt')));
   const stopped = await api('/api/notes/' + hanging.band + '/stop', {});
   assert.equal(stopped.ok, true);

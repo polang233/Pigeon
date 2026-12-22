@@ -130,6 +130,10 @@ struct QueueDetail: View {
             switch item.kind {
             case .cross:
                 RouteLine(from: item.from, to: item.to, device: item.to.deviceName).padding(.top, 2)
+                if !item.from.isLocal {
+                    Text(tr("conn.ssh.incoming", ["name": item.from.deviceName]))
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.soft).padding(.top, 4)
+                }
                 projectLabel
                 fullText(mode)
                 if let note = Secrets.note(kinds: item.secrets, found: Secrets.find(in: item.text).count, mode: mode) {
@@ -256,7 +260,8 @@ enum QueueA11y {
         var to = item.kind == .split ? L10n.list(item.parts.map(\.to.displayName)) : item.to.whoText
         if item.kind == .cross || item.kind == .edit, !item.project.isEmpty { to += " · " + item.project }
         let when = item.kind == .cross ? item.deadline.map { TimeText.countdownShort($0, now: now) } : nil
-        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": item.from.displayName, "to": to, "preview": Secrets.masked(item.preview), "when": when ?? TimeText.ago(item.created, now: now)])
+        let from = item.from.isLocal ? item.from.displayName : item.from.displayName + " · " + item.from.deviceName
+        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": from, "to": to, "preview": Secrets.masked(item.preview), "when": when ?? TimeText.ago(item.created, now: now)])
         return s
     }
 

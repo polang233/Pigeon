@@ -4,7 +4,7 @@ import { brand, icon } from '../icons.js';
 import { $, morph } from '../dom.js';
 import { t, fmtDay, fmtTime, fmtNum } from '../i18n.js';
 import { AG, SHORT, TS, REASON } from '../core/labels.js';
-import { devName, shortDev } from '../core/names.js';
+import { devName, shortDev, taskError } from '../core/names.js';
 import { outputsView } from '../core/outputs.js';
 import { mdPreview } from '../core/md.js';
 import { durZh } from '../core/time.js';
@@ -121,11 +121,12 @@ export function runParty(row, session) {
 
 function partyHTML(st, session, reply, row) {
   const { agent, dev } = session;
+  const source = session === row.from ? row.task.fromDevice : '';
   const show = agent !== 'you' && dev !== st.home;
   const role = runParty(row, session);
   return html`<span class="tl-party${role ? ' tl-role' : ''}" style="--c:${color(agent)}" data-tip="${[name(agent), agent !== 'you' && devName(st, dev), session.title].filter(Boolean).join(t('common.sep'))}">
     ${reply && !role ? '' : html`<span class="tl-brand" aria-hidden="true">${brand(agent)}</span>`}<b class="ell">${role || short(agent)}</b>
-    ${show ? html`<span class="tl-device">${devIc(st, dev)}<span class="ell">${shortDev(st, dev)}</span></span>` : ''}
+    ${source || show ? html`<span class="tl-device">${show ? devIc(st, dev) : ''}<span class="ell">${source || shortDev(st, dev)}</span></span>` : ''}
   </span>`;
 }
 
@@ -137,12 +138,13 @@ export function cardHTML(st, event, options) {
   const text = back ? result || t('task.home') : title;
   const trail = st.TRAIL?.[id]?.steps?.at(-1);
   const sub = mdPreview(status === 'run' ? trail?.text || task.doing
-    : task.error || REASON[task.reason] || (task.stale && t('tasks.stale')) || (reply && !back && task.reply));
+    : taskError(task) || REASON[task.reason] || (task.stale && t('tasks.stale')) || (reply && !back && task.reply));
   const accepted = reply && task.review?.accepted;
   const showStatus = accepted || (status !== 'ok' && status !== 'relay');
   const person = s => {
     const role = runParty(row, s);
     if (role) return [name(s.agent), role].join(' · ');
+    if (s === row.from && task.fromDevice) return t('names.agentAt', { name: name(s.agent), device: task.fromDevice });
     return s.dev === st.home || s.agent === 'you' ? name(s.agent)
       : t('names.agentAt', { name:name(s.agent), device:devName(st, s.dev) });
   };
