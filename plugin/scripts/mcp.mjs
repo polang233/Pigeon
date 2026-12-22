@@ -30,6 +30,7 @@ import { DELIVERABLES } from './lib/handoff.mjs';
 import { familyOf, familyFromClientName } from './lib/catalog.mjs';
 import { readConversation, logRead } from './lib/convo.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
+import { callerOf } from './lib/origin.mjs';
 import { CHECK_RECONNECT, dispatchCheckPermission, mcpCheckNeedsReconnect } from './lib/verification.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -117,7 +118,7 @@ export function cliJson(text) {
   return lastJsonLine(t);
 }
 
-function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', checkClient = '', startedAt, cwd = '', timeoutMs = 60000, signal } = {}) {
+function runPigeonCli(args, { stdinText = null, client = '', place = '', source = '', checkClient = '', startedAt, caller = null, cwd = '', timeoutMs = 60000, signal } = {}) {
   return new Promise(resolve => {
     // 经 MCP 来的都标上 PIGEON_VIA_MCP、PIGEON_FROM_SOURCE、PIGEON_FROM_PLACE：
     // 认不出或仅凭握手自报客户端名的不能免确认（见 common.mjs 的 isRelayFrom）
@@ -150,6 +151,10 @@ function runPigeonCli(args, { stdinText = null, client = '', place = '', source 
       delete env.CODEX_SESSION_ID;
     }
     if (client !== 'claude') delete env.CLAUDE_CODE_SESSION_ID;
+    // 只供频道归类，不进 PIGEON_FROM_SESSION，见 lib/origin.mjs
+    delete env.PIGEON_FROM_ORIGIN_SESSION;
+    delete env.PIGEON_FROM_ORIGIN_ROOT;
+    if (configured && caller) Object.assign(env, { PIGEON_FROM_ORIGIN_SESSION: caller.session, PIGEON_FROM_ORIGIN_ROOT: caller.root });
     if (cwd) env.PIGEON_FROM_CWD = cwd;
     const child = execFile(process.execPath, [PIGEON_SCRIPT, ...args], {
       env,
@@ -485,7 +490,8 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
   }
 
   // 每次调用自己的 signal：客户端发 notifications/cancelled 时停掉正在跑的子进程，后面的等回信、读回信也不再做
-  async function callTool(name, args = {}, signal, progressToken) {
+  async function callTool(name, args = {}, signal, meta) {
+    const progressToken = meta?.progressToken, caller = who.from === 'config' ? callerOf(who.agent, meta) : null;
     const current = connection, checkedAs = identified;
     const run = async (a, o = {}) => {
       if (signal && signal.aborted) throw new Error('已取消');
@@ -524,7 +530,7 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
     };
     const dispatch = async (cliArgs, message) => {
       const wait = args.wait === true;
-      const r = await run(cliArgs, { stdinText: message, client: activeClient,
+      const r = await run(cliArgs, { stdinText: message, client: activeClient, caller,
         cwd: typeof args.cwd === 'string' && args.cwd.trim() ? path.resolve(args.cwd.trim()) : '', timeoutMs: wait ? waitMs : 180000 });
       const data = cliJson(r.stdout);
       const receipt = dispatchReceipt(data, { wait, code: r.code, timedOut: r.timedOut });
@@ -682,7 +688,7 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
           stateLabel: STATE_ZH[x.state] || x.state,
           kind: x.kind,
           via: x.via,
-          from: x.from,
+          from: { ...x.from, origin: undefined },
           to: x.to,
           created: x.created,
           updated: x.updated,
@@ -767,7 +773,7 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
         if (isNotification && ['pigeon_whoami', 'pigeon_verify', 'pigeon_wait'].includes(params.name)) return null;
         if (!params.name) return fail(-32602, 'Missing tool name');
         try {
-          return reply(await callTool(String(params.name), params.arguments || {}, signal, params._meta?.progressToken));
+          return reply(await callTool(String(params.name), params.arguments || {}, signal, params._meta));
         } catch (e) {
           return reply(toolText({ ok: false, error: e?.message || String(e) }, true));
         }

@@ -54,9 +54,9 @@ if (chrome) {
 const fresh = !live && new URLSearchParams(location.search).get('fresh') === '1';
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
 const workspace = !live && !fresh && new URLSearchParams(location.search).get('workspace') === '1';
-const example = workspace && new URLSearchParams(location.search).get('example') === 'export';
+const example = workspace && ['export', 'conversation'].find(x => x === new URLSearchParams(location.search).get('example'));
 const demoLang = workspace && new URLSearchParams(location.search).get('lang');
-const P = example ? 'pigeon-export' : workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
+const P = example ? `pigeon-${example}` : workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
 const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp`, stageWidth: `${P}-stage-width` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };

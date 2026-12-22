@@ -84,6 +84,7 @@ const taskLinks = p => ({
   ...(p?.from?.agent === 'you' && p?.to?.agent === 'claude' && p.from.channel ? { channel: String(p.from.channel) } : {}),
   ...(p?.from?.cwd ? { fromCwd: String(p.from.cwd) } : {}),
   ...(p?.to?.cwd ? { toCwd: String(p.to.cwd) } : {}),
+  ...(p?.from?.origin?.project ? { project: String(p.from.origin.project) } : {}),
 });
 // 保留预览中的行界和 Markdown，详情、复制和单行预览分别消费。
 function head(src, limit) {
@@ -116,6 +117,9 @@ const endpoint = (o, old = {}) => {
     if (v[k] == null || v[k] === '' || (k === 'title' && !String(v[k]).trim())) continue;
     out[k] = String(v[k]);
   }
+  // 发起的对话（插件 lib/origin.mjs）。只用于归类和显示
+  const origin = Object.entries(obj(v.origin)).filter(([k, x]) => ['session', 'root', 'title', 'project'].includes(k) && typeof x === 'string' && x);
+  if (origin.length) out.origin = Object.fromEntries(origin);
   if (v.explicit_title === true) out.explicit_title = true;
   if (Object.hasOwn(v, 'acpResume')) out.acpResume = v.acpResume === true && out.agent === 'opencode';
   else if (old.acpResume && !sameAddress(old, out)) delete out.acpResume;
@@ -556,6 +560,18 @@ export function mapLive(raw, now = Date.now()) {
     return identify({ id, agent: a, dev, title: label, state, model: '', think: '', note: t(e.session ? 'live.session.unlisted.tip' : 'live.session.new.tip'), stub: true, ...(!e.session ? { noResume:true } : {}), ...(e.cwd ? { cwd: e.cwd } : {}) });
   }
 
+  // 发件的对话。会话号可能只记在 origin 里；子代理挂到它的顶层对话下，标题属于顶层对话。
+  // 从 origin 认出的对话不拿这件活的目录当自己的目录，两者可以不同。
+  function sender(e, tag, opt) {
+    const o = obj(e.origin), session = e.session || o.session || '', root = o.root || session;
+    if (!root || fromWire(e.agent) === 'you') return party(e, tag, opt);
+    const top = party({ ...e, session: root, title: o.title || (root === session ? e.title : ''), cwd: root === e.session ? e.cwd : '' }, tag, opt);
+    if (!session || root === session || !top) return top;
+    const id = party({ ...e, session, cwd: e.session ? e.cwd : '' }, tag, opt), s = S.find(x => x.id === id);
+    if (s && s.id !== top && !s.parent) s.parent = top;
+    return id;
+  }
+
   const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter(n => n && n.band)
     .sort((a, b) => b.created - a.created || String(b.band).localeCompare(String(a.band)));
   // 每轮保留独立任务。根任务还在快照中时，以它的授权时间和目录为准。
@@ -569,7 +585,7 @@ export function mapLive(raw, now = Date.now()) {
   const live = s => ['queued', 'flying', 'delivered', 'asking'].includes(s);
   for (const n of notes) {
     const q = qByBand.get(n.band), title = noteTitle(n, q);
-    const from = party(endpoint(n.from), `${n.band}:from`), to = party(endpoint(n.to), n.band);
+    const from = sender(endpoint(n.from), `${n.band}:from`), to = party(endpoint(n.to), n.band);
     if (!from || !to) continue;
     let state = NOTE_STATES.includes(n.state) ? n.state : 'queued';
     const stale = live(state) && state !== 'asking' && now - (Number(n.updated) || 0) > STALE;
@@ -603,7 +619,7 @@ export function mapLive(raw, now = Date.now()) {
   // 队列里有、纸条还没到的：先按队列里的样子记一件“等你确认”
   const seen = new Set(T.map(t => t.id));
   for (const q of queue) if ((q.kind === 'cross' || (q.kind === 'relay' && q.band)) && !seen.has(q.band || q.id)) {
-    const from = party(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
+    const from = sender(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
     T.push({ id: q.band || q.id, ...taskLinks(q), time: whenZh(created, now), created, from, to, kind: '发消息', title: noteTitle(null, q), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
@@ -616,7 +632,7 @@ export function mapLive(raw, now = Date.now()) {
       : r.status === 'failed' ? 'error' : r.status === 'done' ? 'done' : 'idle';
     const title = mdPreview(maskSecrets(r.title || ''), 40) || t('notify.codexTask');
     const error = r.status === 'failed' ? maskSecrets(r.summary || '').trim() || t('session.err.unfinished') : '';
-    const from = r.from?.agent ? party(endpoint(r.from), `${r.id}:from`)
+    const from = r.from?.agent ? sender(endpoint(r.from), `${r.id}:from`)
       : (r.session && find(HOME, r.session)?.id) || party({ loft: HOME, agent: 'claude' }, 'run-lead', { title: t('live.run.leadSession') });
     const thread = r.from?.agent || (r.thread && find(HOME, r.thread, 'codex')) ? r.thread : '';
     const to = party({ loft: HOME, agent: 'codex', session: thread, cwd: r.imageCheck ? '' : r.cwd }, `run:${r.id}`, { title, state: sstate });
@@ -649,7 +665,7 @@ export function mapLive(raw, now = Date.now()) {
 
   const Q = [];
   for (const q of queue) {
-    const from = party(endpoint(q.from), `${q.band || q.id}:from`);
+    const from = sender(endpoint(q.from), `${q.band || q.id}:from`);
     const parts = Array.isArray(q.parts) ? q.parts.map(p => ({ to: endFromWire(p.to), preview: String(p.preview || '') })) : undefined;
     if (!from || (q.kind !== 'split' && !party(queueTarget(q), q.band || q.id))) continue;
     Q.push({ id: String(q.id), kind: q.kind, ...(q.band ? { band: q.band } : {}), from: { ...endFromWire(q.from), session: from === 'you' ? '' : from }, ...(q.to ? { to: endFromWire(q.to) } : {}), ...(parts ? { parts } : {}),

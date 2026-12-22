@@ -1,6 +1,9 @@
-// 项目频道（设计见 docs/CHANNELS.md）。纯逻辑，不碰 DOM（测试见 test/channels.test.mjs）。
-// 0.3a 不存新数据：频道从对话的项目目录推出来。目录名相同的算同一个项目（本机的 ~/Code/pigeon 和 Windows 上的
-// F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。手动拉进来的成员按频道记在 extra 里。
+// 频道（设计见 docs/CHANNELS.md）。纯逻辑，不碰 DOM（测试见 test/channels.test.mjs、test/conversation-channels.test.mjs）。
+// 不存新数据，频道从任务记录推出来，有两种：
+// - 对话频道（id 以 c: 开头）：发起的那条顶层对话。它派出的活、接活方再转派的活、它的子对话派的活都在里面，项目只是属性。
+// - 目录频道（id 以 p: 开头）：你直接派的活，和没有会话号的记录。目录末段相同的算同一个项目（本机的 ~/Code/pigeon 和
+//   Windows 上的 F:\Code\pigeon 是一个频道），任务归进干活那一方所在的频道。
+// 手动拉进来的成员按频道记在 extra 里。
 import { pathKey, pinRecipient, canResumeOpenCode, openCodeInChannel, sameSession } from './destination.js';
 import { taskRows, seqOf } from './timeline.js';
 import { AG, LIVE, isAcp, catText } from './labels.js';
@@ -13,7 +16,7 @@ export const projectKey = p => baseName(p).toLowerCase();
 export const chanIdOf = key => `p:${key}`;
 // 只收文本的本机 Claude Code 没有工作目录。发件侧只记频道名，单独归档，不把它当成路径。
 export function channelName(ch, home) {
-  const name = ch?.key ? ch.name : baseName(ch?.paths?.find(p => p.dev === home)?.path);
+  const name = ch?.conv ? ch.project.name : ch?.key ? ch.name : baseName(ch?.paths?.find(p => p.dev === home)?.path);
   return typeof name === 'string' && name && name !== '.' && name !== '..' &&
     !/[\\/\x00-\x1f\x7f]/.test(name) && name.length <= 255 ? name : '';
 }
@@ -79,7 +82,51 @@ function endpointPlace(st, t, worker) {
   return { cwd: '' };
 }
 export const taskCwd = (st, t) => taskPlace(st, t, workerOf(st, t)).cwd;
-export const taskChan = (st, t) => chanIdOf(projectKey(t.channel || taskCwd(st, t)));
+
+/* ---------- 对话频道 ---------- */
+// 没有会话号的占位对话（adapt.js 给的编号是“agent@设备#…”）认不出是哪一条，不能当频道
+const known = s => !!s && s.id !== 'you' && !s.relay && !(s.stub && !s.wireSession && s.id.startsWith(`${s.agent}@${s.dev}#`));
+export const convIdOf = s => `c:${s.dev}/${s.agent}/${s.wireSession || s.id}`;
+const fresh = t => t.kind === '新开对话' || t.kind === 'new';
+
+// 每件任务由哪条顶层对话发起：Map(任务编号 → 对话 id)，认不出的是空串。
+// 沿父任务、回信、重发和链首往上找到最早那一件，看它的发件人。发件的对话若是别的对话派活时新开的，再往上归。
+// 用户直接派的活跟着收件的对话走，那条对话自己没有发起过活时留在目录频道。
+export function originsOf(st) {
+  const tasks = new Map(st.T.map(t => [t.id, t])), opened = new Map(), out = new Map(), first = new Map();
+  const top = id => { const s = id && id !== 'you' && by(st, id), x = s && topOf(st, s); return known(x) ? x.id : ''; };
+  const up = t => [t.parent_id, t.reply_to, t.retry_of, t.chain].map(id => id !== t.id && tasks.get(id)).find(Boolean);
+  const rootTask = t => {
+    const seen = new Set([t]);
+    for (let p; (p = up(t)) && !seen.has(p); t = p) seen.add(p);
+    return t;
+  };
+  for (const t of st.T) first.set(t.id, rootTask(t));
+  // 同一条对话只可能新开一次。T 从新到旧，留最早的
+  for (const t of st.T) if (fresh(t) && top(t.to) && top(t.to) !== top(t.from)) opened.set(top(t.to), t);
+  const starters = new Set(st.T.filter(t => first.get(t.id) === t && t.from !== 'you' && !isReply(t)).map(t => top(t.from)));
+  const conv = (t, seen) => {
+    const r = first.get(t.id);
+    if (out.has(r.id)) return out.get(r.id);
+    let id = '';
+    if (r.conv) id = r.conv;
+    else if (r.from === 'you') id = starters.has(top(r.to)) ? top(r.to) : '';
+    else {
+      id = top(isReply(r) ? r.to : r.from) || (isReply(r) ? top(r.from) : '');
+      const by0 = opened.get(id);
+      if (by0 && !seen.has(id) && first.get(by0.id) !== r) id = conv(by0, new Set([...seen, id])) || id;
+    }
+    out.set(r.id, id);
+    return id;
+  };
+  for (const t of st.T) out.set(t.id, conv(t, new Set()));
+  return out;
+}
+const folderOf = (st, t) => t.channel || t.project || taskCwd(st, t);
+export function taskChan(st, t, origins = originsOf(st)) {
+  const s = origins.get(t.id) && by(st, origins.get(t.id));
+  return s ? convIdOf(s) : chanIdOf(projectKey(folderOf(st, t)));
+}
 
 export { seqOf };
 // 现在发一条留言该排在哪：比所有已有的都靠后
@@ -90,7 +137,7 @@ export const seqNow = (st, now) => (st.mode === 'live' ? now : st.T.length + 0.5
 //   boss（这个频道里最近一次派活的是谁：对话 id，你派的是 'you'；没派过活就是 lead） }
 // 有活在路上的排最前面
 export function channelsOf(st, extra = {}) {
-  const map = new Map(), LS = leadsOf(st), L = leadSession(st);
+  const map = new Map(), origins = originsOf(st), LS = leadsOf(st), L = leadSession(st);
   const isLeadSess = s => !!s && s.id !== 'you' && isLead(st, s.agent, s.dev);
   const leadIds = LS.map(l => leadSessionFor(st, l)?.id).filter(Boolean);
   const get = (key, path) => {
@@ -101,22 +148,37 @@ export function channelsOf(st, extra = {}) {
   const join = (c, s) => {
     if (!s || s.id === 'you' || s.relay) return;
     s = topOf(st, s);
-    if (s === L || c.leads.includes(s.id) || c.members.includes(s.id)) return;
+    if ((s === L && !c.conv) || c.leads.includes(s.id) || c.members.includes(s.id)) return;
     c.members.push(s.id);
   };
   const addPath = (c, s) => { const p = cwdOf(st, s); if (p && !c.paths.some(x => x.dev === s.dev && pathKey(x.path) === pathKey(p))) c.paths.push({ dev: s.dev, path: p }); };
+  // 对话频道：指挥和发起人就是那条对话。收件人仍按每个目标自己的设备和完整目录核对，频道的 key 不参与
+  const convOf = s => {
+    const id = convIdOf(s);
+    if (!map.has(id)) {
+      map.set(id, { id, key: id, conv: s.id, name: s.title, project: null, places: [], paths: [], lead: s.id, leadAgent: { agent: s.agent, dev: s.dev }, leads: [s.id],
+        recentLead: '', recentLeadAt: -Infinity, members: [], tasks: [], waiting: 0, running: 0, live: 0, last: 0, boss: s.id, bossAt: Infinity });
+      addPath(map.get(id), s);
+    }
+    return map.get(id);
+  };
+  // 别的对话派活时开出来的对话算在那条对话的频道里，不再另立目录频道
+  const hired = new Set();
+  for (const t of st.T) if (origins.get(t.id)) { const s = by(st, t.to); if (s && fresh(t)) hired.add(topOf(st, s).id); }
   for (const s of st.S) {
-    if (s.parent || s.relay || !s.cwd) continue;
+    if (s.parent || s.relay || !s.cwd || hired.has(s.id)) continue;
     const c = get(projectKey(s.cwd), s.cwd);
     addPath(c, s);
     if (isLeadSess(s)) { if (!c.leads.includes(s.id)) c.leads.push(s.id); }
     else join(c, s);
   }
   st.T.forEach((t, i) => {
-    const w = workerOf(st, t), place = taskPlace(st, t, w);
-    const location = t.channel || place.cwd;
-    const c = get(projectKey(location), location);
-    if (place.cwd && (!t.channel || projectKey(place.cwd) === c.key)) addPath(c, place);
+    const owner = by(st, origins.get(t.id)), w = owner ? by(st, isReply(t) ? t.from : t.to) : workerOf(st, t);
+    const place = owner ? endpointPlace(st, t, w) : taskPlace(st, t, w);
+    const location = t.channel || t.project || place.cwd;
+    const c = owner ? convOf(owner) : get(projectKey(location), location);
+    if (place.cwd && (owner || !t.channel || projectKey(place.cwd) === c.key)) addPath(c, place);
+    if (owner && (t.project || place.cwd)) c.places.push(t.project || place.cwd);
     c.tasks.push(t.id);
     const seq = seqOf(st, t, i);
     c.last = Math.max(c.last, seq);
@@ -129,7 +191,7 @@ export function channelsOf(st, extra = {}) {
         const fid = f.id === 'you' ? 'you' : topOf(st, f).id;
         if (seq > c.bossAt) { c.boss = fid; c.bossAt = seq; }
         // 多个指挥时：记下这个频道里最近派过活的那个指挥
-        if (fid !== 'you' && isLeadSess(topOf(st, f)) && seq > c.recentLeadAt) {
+        if (!owner && fid !== 'you' && isLeadSess(topOf(st, f)) && seq > c.recentLeadAt) {
           c.recentLead = fid; c.recentLeadAt = seq;
           if (!c.leads.includes(fid)) c.leads.unshift(fid);
         }
@@ -149,14 +211,24 @@ export function channelsOf(st, extra = {}) {
   // 转派等你点头的那几件，算在发起转派的那个对话所在的频道
   for (const q of st.Q) {
     if (q.kind === 'cross' || (q.band && st.T.some(t => t.id === q.band))) continue;
-    const s = by(st, q.from.session), c = s && map.get(chanIdOf(projectKey(cwdOf(st, s))));
+    const s = by(st, q.from.session), top = s && topOf(st, s);
+    const c = s && (map.get(convIdOf(top)) || map.get(chanIdOf(projectKey(cwdOf(st, s)))));
     if (c) c.waiting++;
   }
   const canStartClaude = (st.CONN[st.home] || []).some(c => c.a === 'claude' && canTake(c));
   if (canStartClaude) get('', '');
   const out = [...map.values()].filter(c => c.key || c.tasks.length || canStartClaude);
   out.forEach(c => {
-    if (!isYou(st) && c.recentLead) c.lead = c.recentLead;
+    // 项目：派活时记下的仓库根，多数决定；没记仓库根的子目录并到同一条对话用过的上级目录。都没有才看对话自己的目录
+    if (c.conv) {
+      const n = new Map();
+      const above = p => c.places.reduce((a, q) => (pathKey(p).startsWith(pathKey(q) + '/') && q.length < a.length ? q : a), p);
+      for (const p of c.places.map(above)) { const k = projectKey(p), x = n.get(k) || { key: k, name: baseName(p), n: 0 }; x.n++; n.set(k, x); }
+      const best = [...n.values()].sort((a, b) => b.n - a.n)[0], cwd = cwdOf(st, by(st, c.conv));
+      c.project = best ? { key: best.key, name: best.name } : { key: projectKey(cwd), name: baseName(cwd) };
+      delete c.places;
+    } else c.project = { key: c.key, name: c.key ? c.name : '' };
+    if (!c.conv && !isYou(st) && c.recentLead) c.lead = c.recentLead;
     c.paths.sort((a, b) => (b.dev === st.home) - (a.dev === st.home) || a.dev.localeCompare(b.dev) || a.path.localeCompare(b.path));
     c.boss ||= c.lead;
     delete c.bossAt; delete c.recentLeadAt;
@@ -411,7 +483,8 @@ export function targetsOf(st, ch, picks) {
   if ((lead?.agent === 'claude' || isAcp(lead?.agent)) && (lead.dev !== st.home || !canTake(connOf(st, lead)))) return [];
   if (s) {
     const target = { k: keyOf(s), session: s.id, agent: s.agent, dev: s.dev, label: AG[s.agent].name, sub: s.title, lead: true, fresh: false };
-    const ambiguous = (ch.paths || []).filter(p => p.dev === s.dev).length > 1;
+    // 对话频道的指挥就是那一条对话，不会错投到同名目录里的另一条
+    const ambiguous = !ch.conv && (ch.paths || []).filter(p => p.dev === s.dev).length > 1;
     const fresh = s.agent === 'opencode' || singleTurn(st, s) || !belongs(st, ch, s) || ambiguous;
     return [pinRecipient(st, ch, fresh ? asNew(target) : target)];
   }

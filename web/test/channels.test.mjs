@@ -26,15 +26,21 @@ test('同名目录的对话归进一个频道，跨电脑也算；指挥不算�
   assert.ok(!chs.some(c => c.members.includes('s1a') || c.members.includes('s6a')));
 });
 
-test('任务归进干活那一方的频道；回信看发回来的那一方', () => {
+const LEAD = 'c:mac/claude/s1';
+const ofLead = st => channelsOf(st).find(c => c.id === LEAD);
+
+test('任务归进派活那条对话的频道，派到哪个项目、哪台电脑都一样；回信跟着回', () => {
   const st = freshState(), T = id => st.T.find(t => t.id === id);
-  assert.equal(taskChan(st, T('t-29e4')), 'p:site');            // 指挥派给 site 里的 DeepSeek
-  assert.equal(taskChan(st, T('t-4b90')), 'p:pigeon');          // Codex 回信给指挥
-  assert.equal(taskChan(st, T('t-9d31')), 'p:pigeon-installer');
+  assert.equal(taskChan(st, T('t-29e4')), LEAD);                // 指挥派给 site 里的 DeepSeek
+  assert.equal(taskChan(st, T('t-4b90')), LEAD);                // Codex 回信给指挥
+  assert.equal(taskChan(st, T('t-9d31')), LEAD);                // 派到 Windows 的另一个项目
+  assert.equal(taskChan(st, T('t-c0d5')), 'c:mac/codex/s2');    // Codex 自己发起的，另算
   const chs = channelsOf(st), all = chs.flatMap(c => c.tasks);
   assert.equal(all.length, st.T.length, '每件任务恰好在一个频道里');
   assert.equal(new Set(all).size, all.length);
-  assert.equal(chs.find(c => c.key === 'pigeon').waiting >= 1, true, '等你确认的那件算在 pigeon');
+  assert.equal(ofLead(st).waiting >= 1, true, '等你确认的那件算在发起对话');
+  assert.equal(ofLead(st).name, by(st, 's1').title);
+  assert.equal(ofLead(st).project.name, 'pigeon');
 });
 
 test('没有目录的任务放进“没有项目目录”；没任务时这个频道不出现', () => {
@@ -52,8 +58,8 @@ test('没有目录的任务放进“没有项目目录”；没任务时这个�
 });
 
 test('消息流从旧到新，回信紧跟在它的派活后面，留言按 seq 插进去', () => {
-  const st = freshState(), p = channelsOf(st).find(c => c.key === 'pigeon');
-  const msgs = streamOf(st, p, st.NOTES['p:pigeon']);
+  const st = freshState(), p = ofLead(st);
+  const msgs = streamOf(st, p, st.NOTES[LEAD]);
   for (let i = 1; i < msgs.length; i++) assert.ok(msgs[i - 1].seq <= msgs[i].seq);
   const i = msgs.findIndex(m => m.id === 't-5c11');
   assert.equal(msgs[i + 1].kind, 'reply'); assert.equal(msgs[i + 1].thread, 't-5c11'); assert.equal(msgs[i + 1].from, 's3');
@@ -105,14 +111,19 @@ test('多个指挥时，频道里不 @ 交给本频道最近派过活的指挥�
   const st = freshState();
   st.leads = [{ agent: 'claude', dev: 'mac' }, { agent: 'codex', dev: 'mac' }];
   st.lead = { kind: 'agent', agent: 'claude', dev: 'mac' };
-  // site 频道里 s2 (codex) 的 t-c0d5 比 s1 (claude) 的 t-29e4 更新 -> 选 s2
+  // 目录频道里只剩没有会话号的旧记录：codex 的 t-c0d5 比 claude 的 t-29e4 更新 -> 选 codex
+  const old = (agent, id) => { const x = { id: `${agent}@mac#${id}:from`, agent, dev: 'mac', title: '', cwd: '/Users/demo/Code/site', state: 'idle', stub: true, noResume: true }; st.S.push(x); return x.id; };
+  const cx = old('codex', 'a'), cl = old('claude', 'b');
+  st.T.find(t => t.id === 't-c0d5').from = cx;
+  st.T.find(t => t.id === 't-29e4').from = cl;
   const site1 = channelsOf(st).find(c => c.key === 'site');
-  assert.equal(site1.recentLead, 's2');
-  assert.equal(targetsOf(st, site1, [])[0].session, 's2');
-  // 现在让第一个指挥 s1 (claude) 在 site 频道里最新派一次活 -> 切回 s1
-  st.T.unshift({ id: 't-cl-new', from: 's1', to: 's5', title: '改标题', state: 'flying', created: Date.now() + 10000 });
+  assert.deepEqual(site1.tasks, ['t-c0d5', 't-29e4']);
+  assert.equal(site1.recentLead, cx);
+  assert.equal(targetsOf(st, site1, [])[0].agent, 'codex');
+  // 第一个指挥又派了一次更新的 -> 切回 claude
+  st.T.unshift({ id: 't-cl-new', from: cl, to: 's5', title: '改标题', state: 'flying', created: Date.now() + 10000 });
   const site2 = channelsOf(st).find(c => c.key === 'site');
-  assert.equal(site2.recentLead, 's1');
+  assert.equal(site2.recentLead, cl);
   assert.deepEqual(targetsOf(st, site2, []), [], '不把只外派的 Claude 当成收件人，也不转给别的指挥');
   st.CONN.mac.find(c => c.a === 'claude').inn = 'yes';
   assert.equal(targetsOf(st, site2, [])[0].session, '');
@@ -130,17 +141,18 @@ test('本机设备 id 不写死', () => {
   assert.ok(mentionsOf(st, p).some(m => m.k === 'codex@local'));
 });
 
-test('接活那一方没有目录时，按派活那一方的目录归', () => {
-  const st = freshState();
+test('认不出发起对话、接活那一方又没有目录时，按派活那一方的目录归', () => {
+  const st = freshState(), old = 'claude@mac#t-run:from';
+  st.S.push({ id: old, agent: 'claude', dev: 'mac', title: '', cwd: '/Users/demo/Code/pigeon', state: 'idle', stub: true, noResume: true });
   st.S.push({ id: 'stub1', agent: 'codex', dev: 'mac', title: '经 pigeon run 新开的', state: 'run', stub: true });
-  st.T.unshift({ id: 't-run', from: 's1', to: 'stub1', title: '生图', state: 'flying' });
+  st.T.unshift({ id: 't-run', from: old, to: 'stub1', title: '生图', state: 'flying' });
   assert.equal(taskChan(st, st.T[0]), 'p:pigeon');
   assert.ok(channelsOf(st).find(c => c.key === 'pigeon').members.includes('stub1'));
 });
 
 import { boardOf, bossLine } from '../src/core/channels.js';
 test('频道顶上的“现在”：按发起人分组，在路上的、刚交回的都在；发起人那行写它在做什么', () => {
-  const st = freshState(), p = channelsOf(st).find(c => c.key === 'pigeon');
+  const st = freshState(), p = ofLead(st);
   const gs = boardOf(st, p);
   assert.ok(gs.length, '示例里有活在路上');
   const g = gs[0];

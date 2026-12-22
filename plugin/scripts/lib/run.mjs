@@ -10,6 +10,7 @@ import { dshRuntime } from './dsh-runtime.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { whyOf, toKeyOf } from './meta.mjs';
+import { withOrigin } from './origin.mjs';
 import { authorizeRun, overHops } from './post.mjs';
 import { claudeCommand } from './claude.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
@@ -310,7 +311,7 @@ export async function run(args, { imageTrial = false } = {}) {
   const timeoutMin = timeoutMinFor(kind, s);
   const timeoutMs = timeoutMin * 60000;
   const t0 = Date.now();
-  const from = sender();
+  const from = withOrigin(sender());
   const origin = { from, ...delegationContext(from), ...(retryOf ? { retry_of: retryOf } : {}), ...(imageTrial ? { imageCheck:true } : {}) };
 
   waitIfStorageMovingSync();

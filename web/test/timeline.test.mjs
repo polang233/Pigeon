@@ -119,7 +119,7 @@ test('实时纸条从合并到网页适配保留接力、回信和重发字段',
 });
 
 test('pigeon 演示频道包含往返、三方接力、并行、失败和折叠历史', () => {
-  const st = createMock(NOW), channel = channelsOf(st).find(ch => ch.key === 'pigeon');
+  const st = createMock(NOW), channel = channelsOf(st).find(ch => ch.id === 'c:mac/claude/s1');
   const graph = timelineOf(st, channel, { now: NOW });
   assert.equal(phase('t-tl-failed', graph.rows), 'fail');
   assert.deepEqual(routes({ edges: graph.edges.filter(e => e.chain === 't-tl-first') }), [
@@ -207,7 +207,7 @@ test('真实纸条和 run 混合，事件与首次刷新画出相同的跨设备
   live = mergeRun(live, { phase: 'end', status: 'done' }, run.ended);
   const events = mapLive({ agents, notes: [mergeNote(null, note)], runs: [live] }, NOW);
   for (const st of [events, data]) {
-    const ch = channelsOf(st).find(c => c.key === 'one');
+    const ch = channelsOf(st).find(c => c.id === 'c:local/claude/a');
     const graph = timelineOf(st, ch, { now: NOW });
     assert.deepEqual(graph.rows.map(r => [r.id, r.from.dev, r.to.dev, r.chain]), [
       ['root', 'local', 'other', 'root'], ['run', 'other', 'local', 'root'],
@@ -260,7 +260,7 @@ test('等确认的转派先到队列或先到纸条都只算一次，发件人�
   }
 });
 
-test('按任务记录的目录归频道，显式回信不重复算预览', () => {
+test('同一条对话派到两个目录也在一个频道，显式回信不重复算预览', () => {
   const a = { agent: 'claude', session: 'a', cwd: '/first' };
   const b = { agent: 'codex', session: 'b', cwd: '/first' };
   const notes = [
@@ -268,9 +268,9 @@ test('按任务记录的目录归频道，显式回信不重复算预览', () =>
     { band: 'r', from: b, to: a, reply_to: 'p' },
     { band: 'another', from: a, to: { ...b, cwd: '/second' } },
   ].map((n, i) => ({ ...n, state: 'home', created: NOW + i, updated: NOW + i }));
-  const st = mapLive({ notes }, NOW), ch = channelsOf(st).find(c => c.key === 'first');
-  assert.deepEqual(streamOf(st, ch).map(m => m.id), ['p', 'r']);
-  assert.deepEqual(channelsOf(st).find(c => c.key === 'second').tasks, ['another']);
+  const st = mapLive({ notes }, NOW), ch = channelsOf(st).find(c => c.tasks.length);
+  assert.equal(ch.id, 'c:local/claude/a');
+  assert.deepEqual(streamOf(st, ch).map(m => m.id), ['p', 'r', 'another']);
 });
 
 test('接力在子目录里执行也留在主任务的频道', () => {
@@ -281,7 +281,8 @@ test('接力在子目录里执行也留在主任务的频道', () => {
     { band: 'start', from, to, state: 'home', created: NOW - 10, updated: NOW },
     { band: 'child', parent_id: 'start', chain: 'start', from: to, to: worker, state: 'home', created: NOW - 5, updated: NOW },
   ] }, NOW);
-  const channel = channelsOf(st).find(c => c.key === 'book');
+  const channel = channelsOf(st).find(c => c.tasks.length);
+  assert.equal(channel.project.name, 'book');
   assert.deepEqual(channel.tasks, ['child', 'start']);
   assert.equal(st.T[0].toCwd, worker.cwd);
   assert.deepEqual(routes(timelineOf(st, channel)), [
@@ -409,11 +410,12 @@ test('频道还有独立任务时，双指挥示例的两个分支都连上父�
 });
 
 test('导出频道里两项复查并行交回，后续测试独立进行，其他项目不串入', () => {
-  const st = createMock(NOW, { workspace: true, example: true });
+  const st = createMock(NOW, { workspace: true, example: 'export' });
   assert.equal(st.settings.palette, 'classic');
   assert.equal(st.Q.length, 0);
-  const channels = channelsOf(st);
-  assert.deepEqual(channels.map(c => c.name), ['ledger', 'site', 'pigeon']);
+  const channels = channelsOf(st).filter(c => c.tasks.length);
+  assert.deepEqual(channels.map(c => c.name), ['导出筛选后的账单', 'site', 'pigeon']);
+  assert.equal(channels[0].project.name, 'ledger');
   const graph = timelineGraph(timelineOf(st, channels[0]));
   assert.deepEqual(graph.events.map(e => [e.row.id, e.from, e.to]), [
     ['csv', 0, 1], ['csv-review', 1, 2], ['csv-format', 1, 0],
@@ -422,6 +424,6 @@ test('导出频道里两项复查并行交回，后续测试独立进行，其�
   assert.equal(graph.live.length, 1);
   assert.ok(graph.events.every(e => !e.detached));
   assert.equal(st.T.find(t => t.id === 'csv').changes.files.length, 2);
-  assert.equal(createMock(NOW, { fresh: true, workspace: true, example: true }).T.length, 0);
-  assert.equal(createMock(NOW, { example: true }).T.some(t => t.id === 'csv'), false);
+  assert.equal(createMock(NOW, { fresh: true, workspace: true, example: 'export' }).T.length, 0);
+  assert.equal(createMock(NOW, { example: 'export' }).T.some(t => t.id === 'csv'), false);
 });

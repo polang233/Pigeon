@@ -1,4 +1,4 @@
-// 频道：按项目分的群聊（设计见 docs/CHANNELS.md，现在是 0.3a 的原型）。
+// 频道：一条发起的对话一个，你直接派的活和认不出发起对话的记录按目录归（设计见 docs/CHANNELS.md）。
 // 左边是时间线、消息列表或全部任务，右边是可收起的频道列表。成员从频道头打开。
 // 在输入框里 @ 谁就是派活给谁，回信回到频道；没 @ 谁交给指挥；切成“留言”只记在频道里，不送给任何 agent。
 // 几块各自就地更新（dom.js 的 mpart，滚动位置、悬停都不丢）：chlist 频道列表、chhead 频道头（带“现在”和成员）、stream 消息流、picks 交给谁。
@@ -40,7 +40,8 @@ const sending = new Map();
 const busy = (id = current()?.id) => !!id && sending.has(id);
 let composing = false; // 输入法正在组合：这时不往输入框里写草稿
 let menu = { open: false, list: [], i: 0, at: -1 }; // @ 的候选框
-const VIEW_KEY = 'pigeon.chan.view';
+const VIEW_KEY = 'pigeon.chan.view', GROUP_KEY = 'pigeon.chan.group';
+let grouped = true; // 频道列表按项目分组，关掉就按最近有动静的排
 let timeline = null, timelineHistory = false, timelineDetail = '', timelineBack = false;
 const isTimeline = () => ui.chan.view === 'timeline';
 
@@ -204,22 +205,31 @@ function chlistHTML() {
       c.live ? t('chan.list.inFlight', { n: c.live }) : '',
       c.running ? t('chan.list.running', { n: c.running }) : '',
     ].filter(Boolean).join(t('common.sep'));
-    const label = [c.name, waiting, n ? t('notch.over.replies', { n }) : ''].filter(Boolean).join(t('common.sep'));
+    // 对话频道的名字是对话标题，不分组时项目名写在下面一行。目录频道说明为什么在这里
+    const under = !grouped && c.conv && c.project.name;
+    const label = [c.name, under, waiting, n ? t('notch.over.replies', { n }) : ''].filter(Boolean).join(t('common.sep'));
     // 悬停提示总带上名字：只剩头像或项目名截断时也看得到
-    return html`<button type="button" class="chi" id="chi-${c.id}" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} data-tip="${[c.name, tip].filter(Boolean).join(' · ')}" aria-label="${label}">
-      <span class="chface">${face}</span><span class="chn ell">${c.name}</span>
+    return html`<button type="button" class="chi" id="chi-${c.id}" data-action="chan" data-id="${c.id}" ${on ? raw('aria-current="page"') : ''} data-tip="${c.conv ? [c.name, AG[by(st, c.conv).agent].name, c.project.name].filter(Boolean).join(' · ') : [c.name, tip, c.key ? t('chan.dir.tip') : ''].filter(Boolean).join(' · ')}" aria-label="${label}">
+      <span class="chface">${c.conv ? face : html`<span class="chic">${icon(c.key ? 'folder' : 'more')}</span>`}</span><span class="chn"><span class="ell">${c.name}</span>${under ? html`<small class="ell">${under}</small>` : ''}</span>
       ${status ? html`<i class="chrun" data-tip="${status}"></i>` : ''}
       ${c.waiting ? html`<i class="flag wait" data-tip="${waiting}">${fmtNum(c.waiting)}</i>` : n && !on ? html`<i class="chun num">${fmtNum(n)}</i>` : ''}</button>`;
   };
+  // 组的先后跟着组里最近有动静的频道，组内保持原来的顺序
+  const groups = grouped && busy.length ? [...busy.reduce((m, c) => {
+    const k = c.project.key;
+    if (!m.has(k)) m.set(k, { name: c.project.name || t('chan.group.other'), list: [] });
+    m.get(k).list.push(c);
+    return m;
+  }, new Map()).values()] : null;
   const all = html`<button type="button" class="chi all" data-action="chan" data-id="all" aria-label="${t('chan.allTasks.count', { n: st.T.length })}" ${!c0 && ui.chan.id !== ASSISTANT ? raw('aria-current="page"') : ''} data-tip="${t('chan.allTasks.count', { n: st.T.length })}"><span class="chic">${icon('tasks')}</span><span class="chn">${t('tasks.title')}</span><span class="num mut">${fmtNum(st.T.length)}</span></button>`;
   const idleCount = t('chan.idleProjects.count', { n: idle.length });
   const idleLabel = fill(idleCount, { labelStart: html`<span class="lbl">`, labelEnd: html`</span>` });
   const idleTip = t('chan.idleProjects.count', { labelStart: '', labelEnd: '', n: idle.length });
-  return html`<aside class="chlist" data-part="chlist" aria-label="${t('nav.tasks')}"><div class="chlist-h" data-drag><b>${t('nav.tasks')}</b><span class="sp"></span>${st.SETUP?.capabilities?.projectChannels ? html`<button type="button" class="ghost sm" data-action="chan-new" aria-label="${t('chan.project.open')}" data-tip="${t('chan.project.open')}">${icon('folder')}<span>${t('chan.project.open')}</span></button>` : live() ? '' : html`<button class="ghost icon-btn" type="button" data-action="chan-new" aria-label="${t('chan.list.create')}" data-tip="${t('chan.list.create')}">${icon('plus')}</button>`}</div>
+  return html`<aside class="chlist" data-part="chlist" aria-label="${t('nav.tasks')}"><div class="chlist-h" data-drag><b>${t('nav.tasks')}</b><span class="sp"></span><button class="ghost icon-btn" type="button" data-action="chan-group" aria-pressed="${grouped ? 'true' : 'false'}" aria-label="${t('chan.list.byProject')}" data-tip="${t('chan.list.byProject')}">${icon('folder')}</button>${st.SETUP?.capabilities?.projectChannels ? html`<button type="button" class="ghost sm" data-action="chan-new" aria-label="${t('chan.project.open')}" data-tip="${t('chan.project.open')}">${icon('folder')}<span>${t('chan.project.open')}</span></button>` : live() ? '' : html`<button class="ghost icon-btn" type="button" data-action="chan-new" aria-label="${t('chan.list.create')}" data-tip="${t('chan.list.create')}">${icon('plus')}</button>`}</div>
     <button class="chi pa-pin" type="button" data-action="chan" data-id="${ASSISTANT}" aria-label="${t('assistant.title')}"
       ${ui.chan.id === ASSISTANT ? raw('aria-current="page"') : ''} data-tip="${t('assistant.title')}">
       <span class="chface">${brand('you')}</span><span class="chn">Pigeon</span>${icon('gear')}</button>
-    <div class="chis">${busy.map(item)}${idle.length ? html`<details class="chidle" id="ch-idle" ${idle.some(c => c0 && c0.id === c.id) ? raw('open') : ''}><summary aria-label="${idleTip}" data-tip="${idleTip}">${idleLabel}</summary>${idle.map(item)}</details>` : ''}</div>
+    <div class="chis">${groups ? groups.map(g => html`<section class="chgroup" aria-label="${g.name}"><h3 class="ell" data-tip="${g.name}">${g.name}</h3>${g.list.map(item)}</section>`) : busy.map(item)}${idle.length ? html`<details class="chidle" id="ch-idle" ${idle.some(c => c0 && c0.id === c.id) ? raw('open') : ''}><summary aria-label="${idleTip}" data-tip="${idleTip}">${idleLabel}</summary>${idle.map(item)}</details>` : ''}</div>
     ${all}</aside>`;
 }
 
@@ -227,11 +237,11 @@ function chlistHTML() {
 function chheadHTML(c) {
   const n = c.members.filter(id => !singleTurn(st, by(st, id))).length + (c.lead ? 1 : 0);
   const peopleLabel = t('chan.people.count', { n });
-  const hint = live()
+  const hint = c.conv ? t('chan.conv.intro', { title: c.name }) : live()
     ? (c.key ? t('chan.intro.liveProject', { name: c.name }) : t('chan.intro.liveNoProject'))
     : (c.key ? t('chan.intro.demoProject', { name: c.name }) : t('chan.intro.demoNoProject'));
-  return html`<div class="head chhead" data-part="chhead"><span class="chic big" data-tip="${hint}">${icon('folder')}</span><div class="chtitle"><h1>${c.name}</h1>
-      <p>${c.paths.length ? c.paths.map(p => html`<span class="chpath" data-tip="${t('common.labelTip', { label: st.DEV[p.dev]?.name || p.dev, tip: p.path })}">${devIc(st, p.dev)}<span class="mono">${shortPath(p.path)}</span></span>`) : html`<span class="mut">${t('chan.noProjectSessions')}</span>`}</p></div>
+  return html`<div class="head chhead" data-part="chhead"><span class="chic big" data-tip="${hint}">${c.conv ? ava(by(st, c.conv)) : icon('folder')}</span><div class="chtitle"><h1>${c.name}</h1>
+      <p>${c.conv && c.project.name ? html`<span class="chpath" data-tip="${t('chan.conv.project', { name: c.project.name })}">${icon('folder')}${c.project.name}</span>` : ''}${c.conv && c.paths.length > 1 ? html`<span class="chpath" tabindex="0" data-tip="${c.paths.map(p => p.path).join('\n')}">${t('chan.conv.dirs', { n: c.paths.length })}</span>` : c.paths.length ? c.paths.map(p => html`<span class="chpath" data-tip="${t('common.labelTip', { label: st.DEV[p.dev]?.name || p.dev, tip: p.path })}">${devIc(st, p.dev)}<span class="mono">${shortPath(p.path)}</span></span>`) : html`<span class="mut">${t('chan.noProjectSessions')}</span>`}</p></div>
     <span class="sp"></span><div class="seg sm chview" role="group" aria-label="${t('chan.timeline.switch')}">${[['timeline', 'route'], ['list', 'tasks']].map(([view, glyph]) =>
       html`<button type="button" data-action="chan-view" data-view="${view}" aria-pressed="${ui.chan.view === view ? 'true' : 'false'}">${icon(glyph)}${t(view === 'list' ? 'chan.timeline.list' : 'chan.timeline.title')}</button>`)}</div>
     ${nowHTML(c)}<button class="ghost num" type="button" id="ch-members" data-action="chan-people" aria-expanded="${ui.chan.people ? 'true' : 'false'}" aria-controls="ch-people" aria-haspopup="dialog" aria-label="${peopleLabel}" data-tip="${peopleLabel}">${icon('users')}<span>${fmtNum(n)}</span></button>
@@ -882,7 +892,7 @@ export function mountChannels(main) {
 export function initChannels(s) {
   store = s; st = s.state; ui = st.ui;
   ui.chan.view = 'timeline';
-  try { if (localStorage.getItem(VIEW_KEY) === 'list') ui.chan.view = 'list'; } catch {}
+  try { if (localStorage.getItem(VIEW_KEY) === 'list') ui.chan.view = 'list'; grouped = localStorage.getItem(GROUP_KEY) !== 'off'; } catch {}
   initOutputs(s); // 卡片和任务详情里的产出（缩略图、大图、复制到项目）
   registerAll({
     chan: ({ d }) => { store.setChan(d.id); sidebar.closeDrawer(); },
@@ -896,6 +906,11 @@ export function initChannels(s) {
       });
     }, 'compose:'),
     'chan-people': () => setPeople(!ui.chan.people, true),
+    'chan-group': () => {
+      grouped = !grouped;
+      try { localStorage.setItem(GROUP_KEY, grouped ? 'on' : 'off'); } catch {}
+      if (root) mpart(root, 'chlist', chlistHTML());
+    },
     'chan-view': ({ d }) => {
       if (!['list', 'timeline'].includes(d.view) || ui.chan.view === d.view) return;
       ui.chan.view = d.view;

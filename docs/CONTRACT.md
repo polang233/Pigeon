@@ -400,6 +400,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 - `model` 和 `effort` 是 `pigeon new --model / --effort` 指定的新对话模型和思考强度；没指定是空串，表示用对方的默认设置。本机经 `codex exec` 的 `-m` 和 `model_reasoning_effort` 生效，远程经中继站写进 `create_thread` 的 `model` 和 `thinking` 生效。`send` 给已有对话发时总是空串，已有对话换不了模型。
 - `state` 见下表，时间戳以毫秒计。任务记录不含完整正文，正文与重发原文另存。
 - `from.cwd` 是发件会话的工作目录，可用于归入项目频道。用户经应用派活和旧记录可能没有此字段。
+- `from.origin` 可选，只用于频道归类和显示：`{ session?, root?, title?, project? }`。`session` 是发件对话，`root` 是它的顶层对话，与 `from.session` 相同的不重复记。`title` 是顶层对话标题，最多 80 字。`project` 是发件目录所在的 git 仓库根，工作树算回主仓库。经 MCP 派活时，前两项取自 `tools/call` 的 `_meta`，只认已在接入配置里登记的 Codex 和反重力，值须为 UUID。这是客户端自报的编号，不得用于派活许可、`--parent-id` 核对或续聊授权。MCP 的 `pigeon_log` 和交回回执不含此字段。
 - 每条消息还有一个内部用的 `track` 对象（后台进程的截止时间、中继站对话和记录文件的位置等）。它是额外字段，读取方应忽略不认识的字段。
 - 给本机 `codex exec` 开的对话（`threads.source` 是 `exec`：`pigeon run --keep`、本机 `pigeon new` 开的）发消息：`via` 照旧是 `queue`，但不走 `codex queue`。实测（2026-12-16）Codex 桌面应用不替这种对话接排队的消息，排进去就一直躺在 `~/.codex/queue_1.sqlite` 里，看起来“进行中”、几个小时没回音。所以由看护进程接着这条对话跑一轮：`codex exec --json --skip-git-repo-check -C <对话的目录> -s <沙箱> resume <对话 id> -`（正文从标准输入给，用那条对话自己的模型；沙箱照开它的那件 run 的类型，审查、其他是 `read-only`，别的 `workspace-write`），`track.method` 是 `resume`，和本机新开对话一样能等到回信、能停，最多跟 4 小时。开它的那件 run 还在跑时不发，马上回“还在跑，等它做完或先 pigeon stop”（退出码 3）。
 

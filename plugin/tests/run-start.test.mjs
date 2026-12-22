@@ -97,7 +97,9 @@ test('转派到往返上限仍需放行，保留真实来源、上游链和打�
   assert.equal(e.app.asks.length, 1);
   assert.equal(e.app.suggests.at(-1).from, 'codex@local');
   for (const row of [m, start]) {
-    assert.deepEqual(row.from, { agent: 'codex', loft: 'local', session: '上游对话', cwd: e.root, title: '接活方' });
+    const { origin, ...from } = row.from;
+    assert.deepEqual(from, { agent: 'codex', loft: 'local', session: '上游对话', cwd: e.root, title: '接活方' });
+    assert.ok(!origin?.session);
     assert.equal(row.chain, 'pg-chain001');
     assert.equal(row.parent_id, 'pg-parent01');
     assert.equal(row.count, 2);

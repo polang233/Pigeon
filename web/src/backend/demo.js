@@ -796,6 +796,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const why = x.lead && !x.picked ? lazy({ kind: 'lead', reason: tk('demo.why.channelLeader') }) : whyFor(v, k);
         const t = newTask(by(st, 'you'), to, v, { why, ctx: { tokens: Math.max(200, v.length * 40) + 900, window: 200000, files: [] } });
         // 单次文本没有可续聊的项目会话，目录只用于把记录留在当前频道。
+        // 在对话频道里派的活留在那条对话的频道
+        if (chan?.conv) t.conv = chan.conv;
         if (to.agent === 'claude') t.channel = channelName(chan, st.home);
         else if (textOnly && at) t.toCwd = at.path;
         return { result: launch(t, { fresh }), task: t, fresh };

@@ -41,7 +41,7 @@ export function destinations(st, ch, dev) {
       const path = p.path || (matches?.size === 1 ? [...matches.values()][0] : '');
       if (!path && matches?.size > 1) continue;
       if (path && paths.has(pathKey(path))) add(path, p.id);
-      else if (ch?.key && last(path || p.name || '') === ch.key) add(path, p.id, p.name);
+      else if (ch?.key && last(path || p.name || '') === (ch.conv ? ch.project.key : ch.key)) add(path, p.id, p.name);
     }
   }
   const choices = ordered([...out.values()]);
@@ -70,7 +70,7 @@ export function canResumeOpenCode(st, s) {
 }
 
 export function openCodeInChannel(st, ch, s) {
-  return canResumeOpenCode(st, s) && (!ch?.key || last(s.cwd) === ch.key) &&
+  return canResumeOpenCode(st, s) && (!ch?.key || ch.conv || last(s.cwd) === ch.key) &&
     ch?.paths?.some(p => p.dev === st.home && pathKey(p.path) === pathKey(s.cwd));
 }
 
