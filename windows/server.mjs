@@ -142,7 +142,7 @@ function sendArgs(data) {
   const { to, text } = data;
   if (data.from !== undefined || data.project !== undefined) fail(400);
   if (!object(to) || typeof text !== 'string' || !text.trim() || to.loft !== 'local' ||
-      !['codex', 'deepseek', 'antigravity', 'minimax', 'claude', 'copilot', 'gemini', 'opencode', 'cursor'].includes(to.agent)) fail(501, '此版本只支持本机单轮收件');
+      !(isAcp(to.agent) || ['codex', 'deepseek', 'antigravity', 'minimax', 'claude'].includes(to.agent))) fail(501, '此版本只支持本机单轮收件');
   if (to.session != null && typeof to.session !== 'string') fail(400);
   if ((isAcp(to.agent) || to.agent === 'claude') && (data.model || data.effort)) fail(400);
   // Claude Code 的只读、可改两档，要带目录。可改由用户在收件人旁边选，默认只读

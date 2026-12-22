@@ -75,10 +75,11 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 | Cursor / Grok Build, Gemini CLI | Pigeon MCP | One local turn with ACP enabled |
 | GitHub Copilot | Separate MCP entries for VS Code and Copilot CLI | One local turn through the CLI with ACP enabled |
 | OpenCode | No | Local ACP, with optional session resumption |
+| Cline CLI, Qwen Code, Kilo Code CLI | Pigeon MCP, configured separately for each | Single-turn local analysis once ACP is enabled |
 | MiniMax CLI | No | One text request on this Mac, without project tools or follow-up |
 | Pigeon (you assign) | from the notch or a channel | — |
 
-[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. OpenCode can resume eligible local sessions when explicitly enabled. Other ACP clients start a fresh session for each task. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
+[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. OpenCode can resume eligible local sessions when explicitly enabled. Other ACP clients start a fresh session for each task. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. Cline CLI, Qwen Code and Kilo Code CLI have only been tested with stand-in programs, not real accounts. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
 
 To start a task on another computer, choose SSH in [Connections → Add device](docs/GUIDE.md#跨电脑ssh-派活), then select the recipient in your channel. Existing remote Codex conversations still work through the [Codex relay](docs/GUIDE.md#跨电脑设置中继站).
 

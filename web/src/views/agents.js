@@ -81,7 +81,9 @@ export function defaultPlaces(f, setup = '') {
     const s = f.places.find(p => p.id === 'desktop')?.st;
     return [s && (s.configured || f.detectedBy?.includes('Claude.app') && !s.error && !s.present) ? 'desktop' : 'plugin'];
   }
-  const p = filePlaces(f).find(p => (f.id === 'copilot' ? p.st?.detected : !p.optional)
+  const places = filePlaces(f);
+  if (f.id === 'cline' && f.acp?.available) places.sort((a, b) => Number(b.id === 'cli-config') - Number(a.id === 'cli-config'));
+  const p = places.find(p => (f.id === 'copilot' ? p.st?.detected : !p.optional || p.st?.detected)
     && !p.st?.error && !p.st?.disabled &&
     (!p.st?.present || p.st.configured || (p.st.ours && p.st.identity && p.st.old)));
   return p ? [p.id] : [];
@@ -324,7 +326,7 @@ export const grokStatus = f => f.grokAcp?.error || (f.grokAcp?.available === tru
     ? catText('agents.grokAcp.unknown', '当前接入接口尚未报告新版 Grok Build 的可用性。')
     : catText('agents.grokAcp.unavailable', 'Grok Build 本机接活当前不可用。'));
 
-export const acpScope = f => live() && f?.id === 'opencode'
+export const acpScope = f => f?.acp?.analysisMode ? t('agents.acp.analysisScope', { mode: f.acp.analysisMode }) : live() && f?.id === 'opencode'
   ? catText('agents.opencode.scope', '默认在本机项目目录中新开对话。模型和思考强度由 OpenCode 决定。')
   : t('agents.acp.scope');
 const resumeOn = () => st.SRV?.agents?.opencode?.resume === true;
@@ -352,7 +354,7 @@ function acpTestResult(tr, f) {
       : catText('agents.acp.loadUnknown', '加载会话能力未知。');
   const scope = f.id === 'opencode' ? catText('agents.opencode.probe', '自测只检查握手，未尝试加载对话。')
     : catText('agents.acp.singleTurn', '未验证本机续聊。默认仅支持 ACP 单轮对话。');
-  return html`<span class="ok">${t('agents.acp.ok')}</span><br>${capability}<br>${scope}`;
+  return html`<span class="ok">${t(tr.sessionReady ? 'agents.acp.sessionReady' : 'agents.acp.ok')}</span><br>${capability}<br>${scope}`;
 }
 
 function acpRows(f) {
@@ -370,7 +372,7 @@ function acpRows(f) {
     ${enabled && hasFilePlace(f) ? html`<button class="ghost sm" type="button" data-action="ag-acp-off" data-id="${f.id}" data-place="${place}">${t('agents.acp.disable')}</button>` : ''}
     ${live() ? html`<button class="ghost sm" type="button" data-action="ag-refresh">${t('conn.setup.recheck')}</button>` : ''}
     </span>
-    ${grok ? '' : loginHTML(f.login)}
+    ${grok ? '' : loginHTML(tr?.login || f.login)}
     <span class="lb">${t('conn.ways.receive')}</span><span class="mut">${acpScope(f)} ${t('agents.acp.permissions')}</span>
     ${live() && st.SETUP?.capabilities?.opencodeResume !== false && f.id === 'opencode' && enabled ? resumeRow() : ''}
     ${enabled && available && tr ? html`<span class="lb">${t('agents.acp.test')}</span><span class="${tr.busy ? 'mut' : tr.ok ? '' : 'bad'}" role="status">${acpTestResult(tr, f)}</span>` : ''}`;
@@ -680,7 +682,8 @@ export function initAgents(s) {
       const pending = ui.conn.test[key] = { busy: true }; store.emit('ui.conn.mp');
       let result;
       try { result = await store.testAgent(d.id, d.place ? [d.place] : undefined); }
-      catch (e) { result = { ok: false, error: e.message || String(e) }; }
+      catch (e) { result = { ok: false, error: e.message || String(e),
+        ...(e.body?.login === 'loggedOut' ? { login: 'loggedOut' } : {}) }; }
       if (ui.conn.test[key] !== pending) return;
       ui.conn.test[key] = result || { ok: false, error: t('agents.test.noReply') };
       store.emit('ui.conn.mp');

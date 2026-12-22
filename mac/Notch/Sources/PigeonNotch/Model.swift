@@ -8,12 +8,12 @@ import Foundation
 
 /// 哪一家 agent。you 是你自己：指挥可以是你，你在 Pigeon 里派的活发件人也是你。
 public enum AgentKind: String, Sendable, Hashable, CaseIterable, Codable {
-    case claude, codex, cursor, deepseek, antigravity, gemini, copilot, opencode, minimax, unknown, you
+    case claude, codex, cursor, deepseek, antigravity, gemini, copilot, opencode, cline, qwen, kilo, minimax, unknown, you
 
     /// 只有能打开对话的角色参与刘海的会话列表和光带。
     public var supportsSessions: Bool {
         switch self {
-        case .gemini, .copilot, .opencode, .minimax, .unknown, .you: false
+        case .gemini, .copilot, .opencode, .cline, .qwen, .kilo, .minimax, .unknown, .you: false
         default: true
         }
     }

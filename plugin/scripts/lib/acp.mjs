@@ -127,7 +127,7 @@ async function stop(child, exited, cancelSession) {
 }
 
 async function run(options, probe) {
-  const { command, args = [], argv0, grokCachedAuth, env, signal, text, resumeId, onSpawn, onReady, onUpdate } = options;
+  const { command, args = [], argv0, grokCachedAuth, analysisMode, env, signal, text, resumeId, onSpawn, onReady, onUpdate } = options;
   let { cwd, timeoutMs } = options;
   if (!probe && (typeof text !== 'string' || !text.trim())) throw new AcpError('text');
   if (signal != null && !(signal instanceof AbortSignal)) throw new AcpError('start');
@@ -137,7 +137,7 @@ async function run(options, probe) {
   if (loading) {
     checkSessionId(resumeId);
     if (resumeId.trim() !== resumeId) throw new AcpError('protocol');
-    if (grokCachedAuth) throw new AcpError('capabilities');
+    if (grokCachedAuth || analysisMode) throw new AcpError('capabilities');
     if (typeof cwd !== 'string' || !isAbsolute(cwd)) throw new AcpError('start');
   }
   timeoutMs ??= probe ? 5000 : 600000;
@@ -278,11 +278,12 @@ async function run(options, probe) {
     // v1 只有顶层 loadSession 明确为 true 才声明了 session/load。
     // 不透传对端元数据，也不把 sessionCapabilities.resume 当作加载历史。
     const declared = init.agentCapabilities?.loadSession === true;
-    if (probe) return {
+    const handshake = {
       protocolVersion: init.protocolVersion,
       agentCapabilities: { loadSession: declared },
     };
-    const canLoad = declared && !grokCachedAuth;
+    if (probe && !analysisMode) return handshake;
+    const canLoad = declared && !grokCachedAuth && !analysisMode;
     if (loading && !canLoad) throw new AcpError('capabilities');
     if (grokCachedAuth) {
       const auth = await request('authenticate', { methodId: 'cached_token', _meta: { headless: true } });
@@ -299,7 +300,16 @@ async function run(options, probe) {
       ({ sessionId } = session);
       checkSessionId(sessionId);
       if (grokCachedAuth) checkGrokModel(session);
+      if (analysisMode) {
+        // Cline 的 --plan 不进入 ACP 设置。Kilo 也要在 ACP 会话内切换。
+        // Qwen 从 argv 接收 plan；若会话回报其他档，先切到 plan 并等对端确认。
+        const mode = Array.isArray(session.configOptions) ? session.configOptions.find(opt => opt?.category === 'mode') : null;
+        if ((mode?.currentValue ?? session.modes?.currentModeId) !== analysisMode) {
+          await request('session/set_mode', { sessionId, modeId: analysisMode });
+        }
+      }
     }
+    if (probe) return { ...handshake, sessionReady: true };
     progress(t('cli.acp.transport.waiting'));
     if (failure) throw failure;
     // 完成握手之后再由看护进程核对派活状态。停止时不把正文写进管道。
@@ -335,9 +345,9 @@ async function run(options, probe) {
   }
 }
 
-// 探测只握手，不登录、不开对话、不发任务。CLI 本身能做什么仍取决于其运行环境。
-export async function probeAcp({ command, args, argv0, grokCachedAuth, cwd, env, timeoutMs, signal }) {
-  return run({ command, args, argv0, grokCachedAuth, cwd, env, timeoutMs, signal }, true);
+// 探测不登录、不发任务。分析模式的接收方还会在临时目录试建会话。
+export async function probeAcp({ command, args, argv0, grokCachedAuth, analysisMode, cwd, env, timeoutMs, signal }) {
+  return run({ command, args, argv0, grokCachedAuth, analysisMode, cwd, env, timeoutMs, signal }, true);
 }
 
 export async function acpPrompt(options) {

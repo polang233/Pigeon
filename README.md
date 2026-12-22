@@ -74,11 +74,12 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 | Antigravity | 添加，接 Pigeon MCP | 本机 |
 | Cursor / Grok Build、Gemini CLI | 接 Pigeon MCP | 启用 ACP 后，本机单轮 |
 | GitHub Copilot | VS Code 和 Copilot CLI 的 MCP 可分别接入 | Copilot CLI 启用 ACP 后，本机单轮 |
+| Cline CLI、Qwen Code、Kilo Code CLI | 各自接入 Pigeon MCP | 启用 ACP 后，本机单轮分析 |
 | OpenCode | 不支持 | 本机 ACP，默认单轮，可单独允许续聊 |
 | MiniMax CLI | 不支持 | 本机单次文本，不能读写项目或续聊 |
 | Pigeon（你自己派） | 在刘海或频道里派 | — |
 
-[通过 ACP 接活](docs/GUIDE.md#通过-acp-接活)和通过 MCP 往外派活分别开启。默认每次新开。OpenCode 可单独启用本机续聊，其他 ACP 入口仍为单轮。命令行保留已有项目权限。Windsurf、Cline、Claude 桌面应用可配置 MCP 往外派活。各家版本和登录状态不同，尚未逐一真机验证。
+[通过 ACP 接活](docs/GUIDE.md#通过-acp-接活)和通过 MCP 往外派活分别开启。默认每次新开。OpenCode 可单独启用本机续聊，其他 ACP 入口仍为单轮。命令行保留已有项目权限。Windsurf、Cline 的 VS Code 插件和 Claude 桌面应用也可配置 MCP 往外派活。Cline CLI、Qwen Code 和 Kilo Code CLI 使用替身测试，尚未用真实账号派活。[命令、版本与配置来源](docs/GUIDE.md#cline-qwen-和-kilo-的-cli)
 
 要把新任务交给另一台电脑上已启用的 agent，在[接入 → 添加设备](docs/GUIDE.md#跨电脑ssh-派活)选择 SSH，然后回频道选择接收方。已有的 Codex 远程对话仍可经[中继站](docs/GUIDE.md#跨电脑设置中继站)继续发消息。
 

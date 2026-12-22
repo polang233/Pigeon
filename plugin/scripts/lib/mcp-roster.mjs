@@ -50,7 +50,7 @@ async function receiver(raw, id, type, detail) {
   if (type === 'acp') {
     // acpStatus 只核对选择的安装入口，不能在查清单时启动 ACP、验证账户或切换提供方。
     const acp = acpStatus(raw, id);
-    const error = !acp.enabled ? '未启用 ACP 接活' : !acp.available ? 'ACP 入口不可用' : '';
+    const error = !acp.enabled ? '未启用 ACP 接活' : !acp.available ? acp.error || 'ACP 入口不可用' : '';
     return { enabled: acp.enabled, available: acp.enabled && acp.available, error,
       evidence: { acp, receiverAvailable: acp.available, login: 'unknown' } };
   }
@@ -103,7 +103,9 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
     const resting = enabled ? snoozeOf(raw, id) : null;
     const canTakeWork = enabled && available !== false && !resting;
     const resume = type === 'codex-app' || type === 'cli';
-    const mode = resume ? '可续聊' : type === 'acp' ? 'ACP 单轮' : type === 'claude-code' ? '文本或项目目录' : '单次文本';
+    const analysisMode = evidence?.acp?.analysisMode;
+    const mode = resume ? '可续聊' : type === 'acp' ? analysisMode ? `ACP 单轮分析（${analysisMode}）` : 'ACP 单轮'
+      : type === 'claude-code' ? '文本或项目目录' : '单次文本';
     const how = error || (resting && '用户暂时停用中，' + snoozeDetail(resting) + '，勿派给它') || ('agent=' + receiverId(id) + '，' + mode + (available === null ? '待核对' : ''));
     const row = { id, name: family?.name || String(entry.name || id), canTakeWork, how, available, isLead, isYou: id === caller, ...(resting && { snoozed: resting }) };
     agents.push(row);
@@ -127,6 +129,7 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
       row.localNewPermissions = '无目录纯文字；带 cwd 默认 read-only，workspace-write 改文件每次由用户确认，不能运行命令';
     }
     if (enabled && resume) row.localNewPermissions = localPermissions(id, raw, evidence.via);
+    if (enabled && analysisMode) row.localNewPermissions = `分析模式 ${analysisMode}，拒绝额外 ACP 权限请求`;
     if (enabled) row.handoff = handoff(id, raw, deliverable);
   }
   if (detail && !agents.length) return missing;

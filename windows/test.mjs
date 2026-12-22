@@ -166,6 +166,40 @@ test('Copilot CLI 停用只影响自己的 MCP 自测，保留 VS Code 和第三
 });
 
 const fixture = path.join(repo, 'plugin/tests/fixtures/fake-acp.mjs');
+test('新 ACP 家族的 npm 入口与 Windows 服务路由', async () => {
+  for (const [agent, pkg, entry, args] of [
+    ['cline', 'cline', 'bin/cline', ['--acp']],
+    ['qwen', '@qwen-code/qwen-code', 'dist/index.js', ['--acp', '--approval-mode', 'plan']],
+    ['kilo', '@kilocode/cli', 'bin/kilo', ['acp']],
+  ]) {
+    const root = path.join(bin, 'node_modules', pkg), script = path.join(root, entry);
+    const shim = path.join(bin, agent + '.cmd'), log = path.join(tmp, agent + '.log');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: pkg, bin: { [agent]: entry } }));
+    fs.writeFileSync(script, 'process.env.FAKE_ACP_LOG = ' + JSON.stringify(log) +
+      ';process.argv.splice(2, 0, "ask");import(' + JSON.stringify(pathToFileURL(fixture).href) + ');');
+    fs.writeFileSync(shim, '@exit /b 77');
+    const found = findCommand(agent, args, [bin]);
+    assert.deepEqual(found, { command: process.execPath, args: [fs.realpathSync(script), ...args] });
+    if (!win) fs.writeFileSync(path.join(bin, agent), '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 });
+
+    const action = verb => api('/api/agents/' + verb, { agent, places: ['acp'] });
+    assert.ok((await action('add')).ok);
+    try {
+      const probe = await action('test');
+      assert.equal(probe.sessionReady, true, probe.error);
+      const reply = await api('/api/send', { text: 'Windows 服务分析', cwd: tmp, to: { loft: 'local', agent } });
+      assert.ok(reply.ok, reply.error);
+      const note = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === reply.band &&
+        ['home', 'lost', 'refused'].includes(n.state)));
+      assert.equal(note.state, 'home', note.error);
+      assert.equal((await api('/api/notes/' + note.band)).answer, '未授权');
+    } finally {
+      await action('remove');
+    }
+  }
+});
+
 test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与权限拒绝', async t => {
   const action = name => api('/api/agents/' + name, { agent: 'copilot', places: ['acp'] });
   assert.equal((await action('test')).ok, false);

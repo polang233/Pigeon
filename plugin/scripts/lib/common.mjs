@@ -1715,6 +1715,9 @@ const receiverConfig = {
   gemini: ['GEMINI_CLI_HOME', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION'],
   copilot: ['COPILOT_HOME', 'GH_CONFIG_DIR'],
   opencode: ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR'],
+  cline: ['CLINE_DIR', 'CLINE_DATA_DIR', 'CLINE_MCP_SETTINGS_PATH'],
+  qwen: ['QWEN_HOME', 'QWEN_INSTALL_ROOT', 'QWEN_INSTALL_BIN_DIR', 'QWEN_INSTALL_LIB_DIR'],
+  kilo: ['KILO_CONFIG', 'KILO_CONFIG_DIR'],
 };
 // 终端可以用本家环境变量登录。MCP 客户端注入的密钥和端点不能覆盖收件方自己的登录。
 const terminalLogin = {
@@ -1725,6 +1728,9 @@ const terminalLogin = {
   gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS'],
   copilot: ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'],
   opencode: ['OPENCODE_API_KEY'],
+  cline: ['CLINE_API_KEY', 'CLINE_PROVIDER', 'CLINE_MODEL'],
+  qwen: ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'DASHSCOPE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  kilo: ['KILO_API_KEY'],
 };
 
 export function receiverEnv(agent, env = process.env, platform = process.platform) {

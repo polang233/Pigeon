@@ -113,6 +113,11 @@ test('接入、频道和指挥台直接画扩展标志，轮廓与原图一致�
   const paths = svg => [...new Set([...svg.matchAll(/<path\b[^>]* d="([^"]+)"/g)].map(m => m[1]))];
   for (const { id } of CATALOG.slice(5)) {
     const svg = String(brand(id));
+    if (id === 'qwen' || id === 'kilo') {
+      assert.match(svg, /^<i class="agmono" .*aria-hidden="true">[QK]<\/i>$/, id);
+      assert.ok(String(plainFace({ a: id }, 'sleeping', {})).includes(svg), id);
+      continue;
+    }
     assert.match(svg, /^<svg .*viewBox="0 0 24 24".*aria-hidden="true"><path /, id);
     assert.doesNotMatch(svg, /<use|href=|url\(| id=/, id);
     assert.deepEqual(paths(svg), paths(symbols.get(id)), id);

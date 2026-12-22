@@ -124,13 +124,36 @@ export const CATALOG = [
   },
   {
     id: 'cline', name: 'Cline', short: 'Cline', color: '#e6b34a', letter: 'Cl',
-    blurb: 'VS Code 里的 Cline 插件。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
-    receive: 'none', clientNames: ['cline'],
-    detect: { dirs: ['~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev'] },
+    blurb: 'Cline CLI 和 VS Code 插件可分别接入 MCP。CLI 可单独启用 ACP，在本机分析任务。',
+    receive: 'acp', clientNames: ['cline'],
+    detect: { bins: ['cline'] },
     places: [
       { id: 'config', label: 'Cline（VS Code 插件）', kind: 'json', surface: 'desktop',
         file: '~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json',
         container: ['mcpServers'], restart: '在 Cline 的 MCP 面板里重新连一下' },
+      { id: 'cli-config', label: 'Cline CLI · MCP 派活', kind: 'json', surface: 'cli', optional: true,
+        file: '$CLINE_MCP_SETTINGS_PATH', container: ['mcpServers'], privateConfig: true, restart: '重新打开 Cline CLI' },
+      acpPlace('cline'),
+    ],
+  },
+  {
+    id: 'qwen', name: 'Qwen Code', short: 'Qwen', color: '#7856d8', letter: 'Q',
+    blurb: 'Qwen Code 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    receive: 'acp', clientNames: ['qwen-code', 'qwen code'], detect: { bins: ['qwen'] },
+    places: [
+      { id: 'config', label: 'Qwen Code · MCP 派活', kind: 'json', surface: 'cli',
+        file: '$QWEN_HOME/settings.json', container: ['mcpServers'], privateConfig: true, restart: '重新打开 Qwen Code' },
+      acpPlace('qwen'),
+    ],
+  },
+  {
+    id: 'kilo', name: 'Kilo Code CLI', short: 'Kilo', color: '#a5b438', letter: 'K',
+    blurb: 'Kilo Code CLI 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    receive: 'acp', clientNames: ['kilocode', 'kilo code', 'kilo'], detect: { bins: ['kilo'] },
+    places: [
+      { id: 'config', label: 'Kilo Code CLI · MCP 派活', kind: 'json', surface: 'cli', commandArray: true,
+        file: '$KILO_CONFIG_HOME/kilo.jsonc', container: ['mcp'], privateConfig: true, restart: '重新打开 Kilo Code CLI' },
+      acpPlace('kilo'),
     ],
   },
   {
@@ -150,7 +173,8 @@ export const customId = name => {
 
 export const familyOf = id => CATALOG.find(f => f.id === id) || null;
 // 旧名字：dsh、agy 这些
-const ALIAS = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude', vscode: 'copilot' };
+const ALIAS = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude',
+  vscode: 'copilot', 'qwen-code': 'qwen', kilocode: 'kilo' };
 export const canonId = v => {
   const s = String(v || '').trim().toLowerCase();
   if (!s) return '';
@@ -178,6 +202,21 @@ export function expand(p) {
     const dir = process.env.COPILOT_HOME || '~/.copilot';
     return path.resolve(dir === '~' || dir.startsWith('~/') ? expand(dir) : dir, s.slice('$COPILOT_HOME/'.length));
   }
+  if (s === '$CLINE_MCP_SETTINGS_PATH') {
+    const file = process.env.CLINE_MCP_SETTINGS_PATH?.trim();
+    if (file) return path.resolve(file);
+    const home = process.env.CLINE_DIR?.trim() || expand('~/.cline');
+    const data = process.env.CLINE_DATA_DIR?.trim() || path.join(home, 'data');
+    return path.resolve(data, 'settings/cline_mcp_settings.json');
+  }
+  if (s === '$QWEN_HOME/settings.json') {
+    const dir = process.env.QWEN_HOME || '~/.qwen';
+    return path.join(path.resolve(expand(dir)), 'settings.json');
+  }
+  if (s === '$KILO_CONFIG_HOME/kilo.jsonc') {
+    const xdg = process.env.XDG_CONFIG_HOME;
+    return path.join(path.isAbsolute(xdg || '') ? xdg : expand('~/.config'), 'kilo', 'kilo.jsonc');
+  }
   if (s === '~' || s.startsWith('~/')) return path.join(os.homedir(), s.slice(1));
   return s;
 }
@@ -186,8 +225,9 @@ export const tilde = p => { const h = os.homedir(); return p === h ? '~' : p.sta
 
 // 这一项写成什么。--client 是哪一家，--place 是哪个位置：服务端靠它认身份
 export function entryValue(family, place, wrapper) {
-  const v = { ...(place.extra || {}), command: wrapper, args: [...mcpArgs(), '--client', family.id, '--place', place.id] };
-  return v;
+  const args = [...mcpArgs(), '--client', family.id, '--place', place.id];
+  if (place.commandArray) return { type: 'local', command: [wrapper, ...args], enabled: true };
+  return { ...(place.extra || {}), command: wrapper, args };
 }
 export const serverName = 'pigeon';
 

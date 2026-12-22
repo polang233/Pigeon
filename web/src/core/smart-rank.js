@@ -2,7 +2,7 @@
 const DAY = 86400000;
 const MIN_SAMPLES = 3;
 
-// 分数描述 Pigeon 的接收入口能交付什么。ACP 目前只明确支持单轮文本请求。
+// 分数描述 Pigeon 的接收入口能交付什么。分析模式只做评审、分析和文字任务。
 const strengths = {
   codex:       { code: 36, review: 32, imageRead: 34, imageMake: 36, text: 24, general: 30 },
   deepseek:    { code: 32, review: 36, imageRead: 30, text: 24, general: 29 },
@@ -13,12 +13,16 @@ const strengths = {
   copilot:     { text: 24 },
   opencode:    { text: 24 },
   cursor:      { text: 24 },
+  cline:       { review: 26, text: 24, general: 22 },
+  qwen:        { review: 26, text: 24, general: 22 },
+  kilo:        { review: 26, text: 24, general: 22 },
 };
 
 export function readOnlyReceiver(settings, agent) {
   return (agent === 'codex' && settings?.codex?.sandbox === 'read-only') ||
     (agent === 'deepseek' && settings?.agents?.deepseek?.sandbox === 'read-only') ||
-    (agent === 'antigravity' && settings?.agents?.antigravity?.mode === 'plan');
+    (agent === 'antigravity' && settings?.agents?.antigravity?.mode === 'plan') ||
+    ['cline', 'qwen', 'kilo'].includes(agent);
 }
 
 export const stayLocal = text => /(?:请|這次|这次|本次|你)?(?:不要|不用|禁止|别|別|不允许|不允許)(?:再|去|向外|继续|繼續)?(?:派活|派单|派單|转派|轉派|外派|委派|分派|分工|转交|轉交|调用其他|調用其他|调用其它|调用别的|交给其他|交給其他|交给别的)|(?:只由你|你自己)(?:来|來)?(?:完成|处理|處理|做)|\b(?:do not|don't|never)\s+(?:delegate|dispatch)\b/i.test(text);

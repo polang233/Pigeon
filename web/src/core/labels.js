@@ -5,8 +5,9 @@ import { tk, lazy, t, has } from '../i18n.js';
 
 // 能接进来的 agent，按这个顺序排（刘海的光带也是这个顺序）
 export const AGENTS = ['claude', 'codex', 'cursor', 'dsh', 'antigravity'];
-// ACP 只接这四家的本机命令。命令仅用于显示和演示，不随派活请求发送。
-export const ACP_COMMANDS = { cursor: 'cursor-agent acp', gemini: 'gemini --acp', copilot: 'copilot --acp --stdio', opencode: 'opencode acp' };
+// 命令仅用于显示和演示，不随派活请求发送。
+export const ACP_COMMANDS = { cursor: 'cursor-agent acp', gemini: 'gemini --acp', copilot: 'copilot --acp --stdio',
+  opencode: 'opencode acp', cline: 'cline --acp', qwen: 'qwen --acp --approval-mode plan', kilo: 'kilo acp' };
 export const isAcp = a => Object.hasOwn(ACP_COMMANDS, a);
 // 名字和身份色。you 是你自己：指挥可以是你，你在 Pigeon 里派的活发件人也是你
 export const AG = lazy({

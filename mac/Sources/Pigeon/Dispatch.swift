@@ -272,7 +272,7 @@ enum Dispatch {
     }
 
     private static let knownLeadAgents: Set<String> = [
-        "claude", "codex", "deepseek", "antigravity", "cursor", "gemini", "windsurf", "copilot", "cline",
+        "claude", "codex", "deepseek", "antigravity", "cursor", "gemini", "windsurf", "copilot", "cline", "qwen", "kilo",
     ]
 
     private static let leadAgentAliases: [String: String] = [

@@ -347,7 +347,7 @@ export const PROMPTS = [
     description: '按分派规则选一个 agent，用 Pigeon 把活派出去、等回信、把结果告诉你',
     arguments: [
       { name: 'task', description: '要交出去的活', required: true },
-      { name: 'agent', description: '交给谁（可选，不写就按规则选）：codex、dsh、antigravity、minimax（仅文本）、cursor、gemini、copilot、opencode（后四者为本机 ACP）', required: false },
+      { name: 'agent', description: `交给谁（可选，不写就按规则选）：codex、dsh、antigravity、minimax（仅文本）或本机 ACP（${ACP_IDS.join('、')}）`, required: false },
     ],
   },
   {

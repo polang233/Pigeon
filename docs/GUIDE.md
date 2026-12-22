@@ -26,7 +26,7 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 细节见 [CONTRACT.md](CONTRACT.md) 的"第一版真的能做的"。
 
 - 指挥：本机的 Claude Code，也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）；可以同时选好几个，一个都不选时由你在 Pigeon 里直接派。
-- Codex 可在本机和远程接活。DeepSeek Harness 和 Antigravity 支持本机派单。Claude Code CLI 和 MiniMax CLI 只收单次文字。Cursor、Grok Build、Gemini CLI、Copilot CLI 和 OpenCode 通过 ACP 在本机接收任务。
+- Codex 可在本机和远程接活。DeepSeek Harness 和 Antigravity 支持本机派单。Claude Code CLI 和 MiniMax CLI 只收单次文字。Cursor、Grok Build、Gemini CLI、Copilot CLI、OpenCode、Cline CLI、Qwen Code 和 Kilo Code CLI 通过 ACP 在本机接收任务。
 - 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
 - 添加设备可选“Codex 应用内”（经中继站重读远程电脑）或 SSH（[派给对方已启用的 agent](#跨电脑ssh-派活)）；经 magpie 添加设备仍是示例。
 - 客户端可通过 MCP 往外派活。Copilot CLI 和 VS Code 分别配置，前者使用 `~/.copilot/mcp-config.json` 或 `COPILOT_HOME` 指定的目录，后者使用 VS Code 的 `mcp.json`。OpenCode 目前只接活。
@@ -360,8 +360,11 @@ pigeon log -n 20
 | [Gemini CLI](https://geminicli.com/docs/cli/acp-mode/) | `gemini` | `gemini --acp` | Gemini CLI 的 MCP |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) | `copilot` | `copilot --acp --stdio` | VS Code 或 [Copilot CLI 的 MCP](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode` | `opencode acp` | 暂不支持 |
+| [Cline CLI](https://docs.cline.bot/usage/acp) | `cline` | `cline --acp` | Cline CLI 或原有 VS Code 插件的 MCP |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/) | `qwen` | `qwen --acp --approval-mode plan` | Qwen Code 的 MCP |
+| [Kilo Code CLI](https://kilo.ai/docs/code-with-ai/platforms/cli-reference#kilo-acp) | `kilo` | `kilo acp` | Kilo Code CLI 的 MCP |
 
-“ACP 自测”只检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)，不发任务，也不验证登录、额度或回信。找不到命令时检查安装位置，默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
+“ACP 自测”检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)。Cline、Qwen 和 Kilo 还会在临时目录建立分析会话。收到认证错误时，接入页或任务详情会提示；会话建立成功仍需实际任务确认模型可用性和额度。自测不发送提示词。找不到命令时可核对安装位置，Mac 默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
 
 以下用 `pigeon` 代指 `node plugin/scripts/pigeon.mjs`，以 Cursor 为例。先预览，再按需添加和自测：
 
@@ -385,6 +388,26 @@ pigeon new --agent cursor --cwd "$PWD" --title "检查文档" --reason "请另�
 ```
 
 默认每次新开一轮。命令行自己决定模型和思考强度。Pigeon 拒绝额外的 ACP 权限申请，但客户端仍拥有自己已取得的项目权限。提示里写“只读”不会改变沙箱。
+
+<a id="cline-qwen-和-kilo-的-cli"></a>
+
+#### Cline、Qwen 和 Kilo 的 CLI
+
+三家的接活均须在接入页手动启用，Pigeon 用它们的分析模式接收。以下版本是已查到的入口或发布下限。真实账号回信和 Windows 原生 CLI 未实测，接入流程使用替身验证。
+
+| CLI | ACP 版本和分析模式 | 如何核对登录或模型授权 |
+|---|---|---|
+| Cline | CLI 2.0 发布原生 `--acp`。普通 CLI 的 `-p` 是 Plan；ACP 分支不传递该选项，Pigeon 建会话后通过 `session/set_mode` 选择 `plan`。当前行为核对的是 3.0.77 源码。[2.0 发布](https://cline.bot/blog/announcing-cline-cli-2-0) · [CLI 参数入口](https://github.com/cline/cline/blob/main/apps/cli/src/main.ts) · [ACP 模式](https://github.com/cline/cline/blob/main/apps/cli/src/acp/acpAgent.ts) | `session/new` 会尝试支持的已存认证，缺少时返回 ACP 认证错误。当前 ACP 的已存认证主要是列出的 OAuth 提供商。通用 BYOK 可由 CLI 进程自己的 `CLINE_API_KEY`、`CLINE_PROVIDER`、`CLINE_MODEL` 提供，不能假定普通 CLI 保存的任意 BYOK 配置都能复用。[认证方式](https://github.com/cline/cline/blob/main/apps/cli/src/acp/auth.ts) · [会话认证](https://github.com/cline/cline/blob/main/apps/cli/src/acp/acpAgent.ts) |
+| Qwen Code | 稳定 `--acp` 从 v0.6.1 开始，v0.6.0 用旧的 `--experimental-acp`。使用 `--approval-mode plan` 做分析。[v0.6.0](https://github.com/QwenLM/qwen-code/blob/v0.6.0/packages/cli/src/config/config.ts) · [v0.6.1](https://github.com/QwenLM/qwen-code/blob/v0.6.1/packages/cli/src/config/config.ts) · [审批模式](https://qwenlm.github.io/qwen-code-docs/en/users/features/approval-mode/) | 在 CLI 用 `/doctor` 检查、用 `/auth` 配置，独立的 `qwen auth status` 已移除。ACP 建会话会检查已有认证，失败返回认证错误。[CLI 命令](https://qwenlm.github.io/qwen-code-docs/zh/users/features/commands/) · [ACP 认证](https://github.com/QwenLM/qwen-code/blob/main/packages/cli/src/acp-integration/acpAgent.ts) |
+| Kilo Code CLI | 1.x 重做版源码已有 `kilo acp`，npm 的 `kilo` 入口自 1.0.2 可确认，1.0.0/1.0.1 的包声明入口为 `cli`。最早完整兼容的版本未核实。Pigeon 采用已在 7.4.23 源码确认的会话内 `ask`。它允许部分只读 shell 工具，`kilo acp` 不收 `--agent ask`。[早期 ACP 源码](https://github.com/Kilo-Org/kilocode/blob/e50365425246ea94cebfaefaf2d65c49ddb2b9ff/packages/opencode/src/cli/cmd/acp.ts) · [npm 1.0.2 元数据](https://registry.npmjs.org/@kilocode%2fcli/1.0.2) · [7.4.23 模式处理](https://github.com/Kilo-Org/kilocode/blob/v7.4.23/packages/opencode/src/acp/service.ts) · [CLI 参数](https://kilo.ai/docs/code-with-ai/platforms/cli-reference#kilo-acp) · [Ask 的工具权限](https://kilo.ai/docs/automate/tools) | `kilo auth list` 可检查授权提供商，`/connect` 可配置。部分免费模型可匿名使用；ACP 握手、建会话都可能成功，模型缺认证可在收到任务后才报告。[认证](https://kilo.ai/docs/getting-started/setup-authentication) · [免费模型](https://kilo.ai/docs/getting-started/rate-limits-and-costs) · [ACP 错误处理](https://github.com/Kilo-Org/kilocode/blob/v7.10.0/packages/opencode/src/acp/service.ts) |
+
+| CLI | 常见安装入口 | 用户级 MCP | 许可和收费 |
+|---|---|---|---|
+| Cline | `cline`，npm 包 `cline`。macOS/Linux 通常在 npm 全局 `bin`，Windows 为 npm 全局 `cline.cmd`，当前平台包内有 `cline.exe`。[官方 CLI README](https://github.com/cline/cline/blob/main/apps/cli/README.md) · [Windows 包元数据](https://registry.npmjs.org/@cline%2fcli-windows-x64/3.0.77) | `~/.cline/data/settings/cline_mcp_settings.json`，`mcpServers.pigeon` 含 `command` 和 `args`。可用 `CLINE_MCP_SETTINGS_PATH` 覆盖，也支持 `CLINE_DATA_DIR`、`CLINE_DIR` 改目录。Pigeon 的 CLI 位置叫 `cli-config`。[MCP 文档](https://docs.cline.bot/mcp/mcp-overview) · [路径源码](https://github.com/cline/cline/blob/main/sdk/packages/shared/src/storage/paths.ts) | Apache-2.0。推理由所选提供商收费，也可用本地模型。Cline 停止新注册，现有积分和 ClinePass 用到 2027-01-15。[许可证](https://github.com/cline/cline/blob/main/LICENSE) · [官方变更公告](https://docs.cline.bot/joining-replit) |
+| Qwen Code | `qwen`，npm 包 `@qwen-code/qwen-code` 或 macOS Homebrew；独立安装版 macOS/Linux 通常是 `~/.local/bin/qwen`，Windows 用 `%LOCALAPPDATA%\qwen-code\bin\qwen.cmd` 或 npm shim。[快速开始](https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/) · [Unix 安装脚本](https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh) · [Windows 安装脚本](https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1) | `~/.qwen/settings.json`，或 `QWEN_HOME/settings.json`，`mcpServers.pigeon` 含 `command` 和 `args`。[MCP 文档](https://qwenlm.github.io/qwen-code-docs/zh/developers/tools/mcp-server/) · [路径源码](https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/config/storage.ts) | Apache-2.0。推理可走 Qwen Plus/Pro、ModelStudio 套餐或 API/BYOK，费用按所选服务结算。[许可证](https://github.com/QwenLM/qwen-code/blob/main/LICENSE) · [认证和计费方式](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) |
+| Kilo Code CLI | `kilo`，npm 包 `@kilocode/cli`，`kilocode` 是 npm 别名。macOS 可用 Homebrew，macOS/Linux/Windows 都有发行二进制，Windows 常见为 npm 的 `kilo.cmd` 或独立 `kilo.exe`。[安装与二进制](https://github.com/Kilo-Org/kilocode/tree/main/packages/opencode) · [发行包](https://github.com/Kilo-Org/kilocode/releases/tag/v7.10.0) · [npm 元数据](https://registry.npmjs.org/@kilocode%2fcli/7.10.0) | Pigeon 写 `~/.config/kilo/kilo.jsonc`（也支持 `XDG_CONFIG_HOME`），Kilo 还读 `kilo.json` 等层。项目配置可覆盖用户配置。条目是 `mcp.pigeon`，`type: "local"`、`command: [程序, ...参数]`、`enabled: true`。[MCP 文档](https://kilo.ai/docs/automate/mcp/using-in-cli) · [加载顺序源码](https://github.com/Kilo-Org/kilocode/blob/main/packages/opencode/src/config/config.ts) | MIT。免费、本地模型、Kilo Gateway 按量、Kilo Pass 或自带密钥均取决于所选模型和账户。[许可证](https://github.com/Kilo-Org/kilocode/blob/main/LICENSE) · [价格](https://kilo.ai/pricing) |
+
+npm 全局命令在 Unix 默认位于 `{prefix}/bin`，常见前缀还有 Homebrew 目录和用户 Node 版本管理器目录；Windows 默认位于 `%APPDATA%\npm`。Pigeon 会定位已装入口，Windows 上对 npm shim 直接调用已知包内的程序。接入预览和改动详情只显示这三家 CLI 的 Pigeon 条目，配置仍按现有台账机制备份和撤销。[npm 目录规则](https://docs.npmjs.com/cli/v11/configuring-npm/folders/)
 
 **仅接续 Pigeon 创建的 OpenCode 对话**
 
@@ -549,13 +572,13 @@ pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-f
 
 除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`，[12 个工具](CONTRACT.md#统一-mcp-服务pigeon-mcp)），支持本机 stdio MCP 的客户端接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
 
-在 Pigeon 的**接入**页点“添加 agent”，挑一家：Codex、Antigravity、Cursor、Gemini CLI、Windsurf、VS Code 里的 GitHub Copilot、Cline、Claude 桌面应用（Claude Code 装插件；DeepSeek Harness 由 Pigeon 用它的命令行派活，启动时自动带上 Pigeon MCP，它干活时也能往外派；只有想在它桌面应用里你自己开的对话里用，才要把给出的命令加进它的 MCP 设置）。Pigeon 先给你看会改哪个文件、加哪几行，确认了才写，只加这一项：
+在 Pigeon 的**接入**页点“添加 agent”，选择对应的 MCP 位置。Copilot 和 Cline 的编辑器与命令行位置各自独立，Qwen Code 和 Kilo Code CLI 也有各自的配置。Claude Code 可安装插件，DeepSeek Harness 接活时会自动带上 MCP，手动接入用于自己开的桌面对话。Pigeon 先预览会改哪个文件、加哪几行，确认后才写入。例如 Cursor 的条目：
 
 ```json
 "pigeon": { "command": "~/.config/pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
 ```
 
-Codex 是 `config.toml` 里的一张 `[mcp_servers.pigeon]` 表。别的内容一个字不动，注释、格式、顺序、链接、权限都照原样；移除时只去掉这一项，文件和加之前一样。每次改动都先把原文存进 `~/.config/pigeon/changes`，接入页的“Pigeon 改过的文件”里能看对比、一键还原（你后来又改过那个文件的，只撤 Pigeon 那几行）。Gemini CLI、Windsurf、GitHub Copilot、Cline、Claude 桌面应用只照它们的公开说明写了配置位置，还没在真机上添加、握手过。别的支持 MCP 的客户端也能接：选“别的支持 MCP 的客户端”，起个名字，把给出的几行放进它的配置。
+Codex 是 `config.toml` 里的一张 `[mcp_servers.pigeon]` 表，Kilo 使用 [`mcp.pigeon` 和命令数组](#cline-qwen-和-kilo-的-cli)。编辑仅针对 Pigeon 的条目，并保留原有的配置、注释和格式。每次改动都先把原文存进 `~/.config/pigeon/changes`，接入页的“Pigeon 改过的文件”里能看对比、一键还原。你后来又改过文件时，只撤 Pigeon 的条目。其他兼容客户端可选“别的支持 MCP 的客户端”，起个名字，把给出的几行放进它的配置。
 
 添加后在它的“设置”里定：不是指挥时能不能往外派活（先问我、直接派、不行），能不能读别家 agent 的对话（默认不行，打开了也打码、只给最近几条）。命令行也能做：
 

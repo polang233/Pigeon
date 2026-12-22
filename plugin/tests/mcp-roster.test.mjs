@@ -64,6 +64,22 @@ function fixture(t, agents) {
   return { write, file, settings, query, one, bin, calls, list: () => JSON.parse(run(['agents', 'list', '--json'])) };
 }
 
+test('Cline、Qwen 和 Kilo 只在启用后列为可接活，说明分析权限并且不启动 CLI', t => {
+  const { one, bin, calls, settings } = fixture(t, { cline: added('cli-config'), qwen: added('config'), kilo: added('config') });
+  for (const [agent, mode] of [['cline', 'plan'], ['qwen', 'plan'], ['kilo', 'ask']]) {
+    bin(agent);
+    assert.equal(one(agent).canTakeWork, false);
+    settings.agents[agent].added.places.push('acp');
+    const enabled = one(agent);
+    assert.equal(enabled.canTakeWork, true);
+    assert.equal(enabled.login, 'unknown');
+    assert.deepEqual(enabled.supports, { local: ['new'], remote: [] });
+    assert.match(enabled.localNewPermissions, new RegExp(mode));
+    assert.match(enabled.handoff, /代码审查/);
+  }
+  assert.equal(calls(), '');
+});
+
 test('清单不执行命令，点名仅取这家的登录枚举，禁用、未知和已移除不探测', t => {
   const { query, one, bin, calls, settings } = fixture(t, {
     claude: added('cli'), minimax: added(), codex: added('config'), antigravity: added(),

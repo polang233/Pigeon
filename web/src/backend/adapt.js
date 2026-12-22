@@ -27,7 +27,7 @@ export function sshConnections(agents = [], off = []) {
   }
   return [...rows.values()];
 }
-const LEAD_KNOWN = new Set(['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'gemini', 'windsurf', 'copilot', 'cline']);
+const LEAD_KNOWN = new Set(['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'gemini', 'windsurf', 'copilot', 'cline', 'qwen', 'kilo']);
 const LEAD_ALIAS = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude', vscode: 'copilot' };
 const isCustomLeadAgent = s => /^x-[a-z0-9-]{1,24}$/.test(s);
 export const canonWireAgent = v => {
@@ -364,6 +364,7 @@ export function agentsFromWire(v) {
         source: ['cli', 'desktop'].includes(cli?.source) ? cli.source : '' } } : {}),
       ...(acp ? { acp: { enabled: x.acp?.enabled === true, available: x.acp?.available === true,
         command: String(x.acp?.command || ACP_COMMANDS[a]),
+        ...(['plan', 'ask'].includes(x.acp?.analysisMode) ? { analysisMode: x.acp.analysisMode } : {}),
         ...(x.acp?.provider === GROK_ACP_PROVIDER ? { provider: GROK_ACP_PROVIDER } : {}),
         ...(typeof x.acp?.error === 'string' ? { error: x.acp.error } : {}) } } : {}),
       ...(grokPlace ? { grokAcp: { enabled: grokEnabled, available: grokAvailable, setupSupported: grokSetupSupported,
