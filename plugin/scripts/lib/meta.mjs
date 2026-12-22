@@ -23,7 +23,7 @@ export function ctxOf(args, text) {
 // 先写指挥给的理由；再问应用的分派规则，拿 kind / rule / suggested。应用没开或没回就是 lead（指挥自己判断）。
 // 只等很短的时间：派活不能因为这个慢下来。
 export const SUGGEST_TIMEOUT_MS = 1500;
-const KINDS = ['rule', 'quota', 'override', 'lead'];
+const KINDS = ['rule', 'quota', 'snooze', 'override', 'lead'];
 
 export async function whyOf(reason, text, toKey, fromKey = '') {
   const why = { kind: 'lead', reason: typeof reason === 'string' ? reason.trim() : '' };
@@ -37,8 +37,9 @@ export async function whyOf(reason, text, toKey, fromKey = '') {
   if (KINDS.includes(j.kind)) why.kind = j.kind;
   if (j.rule) why.rule = String(j.rule);
   if (j.ask === true && j.suggested === toKey) why.ask = true;
-  if (j.suggested) {
-    const s = String(j.suggested), at = s.indexOf('@');
+  const suggested = j.kind === 'snooze' ? j.snoozed : j.suggested;
+  if (suggested) {
+    const s = String(suggested), at = s.indexOf('@');
     why.suggested = at > 0 ? { agent: s.slice(0, at), loft: s.slice(at + 1) } : { agent: s, loft: '' };
   }
   return why;

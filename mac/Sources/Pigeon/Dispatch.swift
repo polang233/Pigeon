@@ -169,6 +169,8 @@ enum Dispatch {
         var confirmRemote = true
         /// 当前指挥列表（"agent@设备"）；用户直接派活时可为空
         var leads: Set<String> = []
+        /// 用户暂时停用、不接新活的 agent（线上的名字，每台设备上的都算）
+        var snoozed: Set<String> = []
         /// 兼容旧的单指挥字段
         var lead: String? {
             get { leads.first }
@@ -181,12 +183,15 @@ enum Dispatch {
         var suggested = ""
         var fb = false
         var ask = false
-        /// 给了 `to` 才有：`rule`、`quota`、`override`、`lead`
+        /// 给了 `to` 才有：`rule`、`quota`、`snooze`、`override`、`lead`
         var kind: String?
+        /// 命中的那家暂时停用中。没有备用时 suggested 是空串
+        var snoozed: String?
 
         var json: [String: Any] {
             var d: [String: Any] = ["rule": rule, "suggested": suggested, "fb": fb, "ask": ask]
             if let kind { d["kind"] = kind }
+            if let snoozed { d["snoozed"] = snoozed }
             return d
         }
     }
@@ -234,20 +239,33 @@ enum Dispatch {
             }
             return ctx.leads.contains(key) || (ctx.alive?.contains(key) ?? true)
         }
-        var result = Suggestion()
+        // 指挥自己做不是派活，不受停用影响
+        func resting(_ key: String) -> Bool {
+            key != selfKey && splitKey(key).map { ctx.snoozed.contains($0.agent) } == true
+        }
+        var result = Suggestion(), target = ""
         for rule in ctx.rules where rule.on && matches(text, rule.kw) && isAlive(rule.to) {
             result.rule = rule.id
             result.suggested = rule.to
-            if let q = ctx.quota[rule.to], q < ctx.low, !rule.fb.isEmpty, isAlive(rule.fb) {
+            target = rule.to
+            let rest = resting(rule.to), low = ctx.quota[rule.to].map { $0 < ctx.low } ?? false
+            if rest { result.snoozed = rule.to }
+            if rest || low, !rule.fb.isEmpty, isAlive(rule.fb), !resting(rule.fb) {
                 result.suggested = rule.fb
                 result.fb = true
+            } else if rest {
+                // 没有备用：到此为止，由指挥自己做或另选，不往下找别的规则
+                result.suggested = ""
+                break
             }
             result.ask = (selfKey != result.suggested) && (rule.ask || (!isLocal(result.suggested) && ctx.confirmRemote))
             break
         }
         if let to, !to.isEmpty {
             if result.rule.isEmpty { result.kind = "lead" }
-            else if to == result.suggested { result.kind = result.fb ? "quota" : "rule" }
+            else if result.snoozed != nil {
+                result.kind = to == target ? "rule" : result.suggested.isEmpty || to == result.suggested ? "snooze" : "override"
+            } else if to == result.suggested { result.kind = result.fb ? "quota" : "rule" }
             else { result.kind = "override" }
         }
         return result
@@ -366,6 +384,7 @@ enum Dispatch {
         let confirmRemote = (post["confirmRemote"] as? Bool) != false
         let rawTimeout = (post["crossTimeoutSec"] as? NSNumber)?.intValue ?? 90
         let crossTimeout = rawTimeout > 0 ? rawTimeout : 90
+        let snoozed = Snooze.active(settings)
         let lowThreshold = low ?? ((settings["quota"] as? [String: Any])?["low"] as? NSNumber)?.doubleValue ?? 20
 
         func agentName(_ a: String) -> String {
@@ -395,15 +414,20 @@ enum Dispatch {
 
         // 指挥自己也算数（自己做）
         func ok(_ key: String) -> Bool { key == me || (roster.canReceiveKey(key) && alive.contains(key)) }
+        func resting(_ key: String) -> Snooze? { key == me ? nil : splitKey(key).flatMap { snoozed[$0.agent] } }
         let active = rules(from: settings).filter { $0.on && !$0.when.isEmpty && ok($0.to) }
         if active.isEmpty { return "" }
 
         let lines = active.map { r in
             let isSelf = r.to == me
             var v = "- \(r.when) → \(isSelf ? "你自己做，不用交出去" : nameOf(r.to))"
-            if let q = quota[r.to], q < lowThreshold {
+            let spare = ok(r.fb) && resting(r.fb) == nil
+            if let rest = resting(r.to) {
+                v += "。它暂时停用中\(rest.reason.isEmpty ? "" : "（\(rest.reason)）")，"
+                v += !spare ? "先你自己做，或者另选一家" : r.fb == me ? "先你自己做" : "先交给 \(nameOf(r.fb))"
+            } else if let q = quota[r.to], q < lowThreshold {
                 let who = isSelf ? "你" : "它"
-                if ok(r.fb) {
+                if spare {
                     v += "。\(who)的额度现在只剩 \(fmtQuota(q))%，先\(r.fb == me ? "你自己做" : "交给 \(nameOf(r.fb))")"
                 } else {
                     v += "。\(who)的额度现在只剩 \(fmtQuota(q))%"
@@ -411,9 +435,14 @@ enum Dispatch {
             } else if r.fb == me {
                 v += "。它额度不够时你自己做"
             }
-            if !isSelf, r.ask || (!isLocal(r.to) && confirmRemote) { v += "。发之前要用户确认" }
+            let target = resting(r.to) != nil ? (spare ? r.fb : "") : r.to
+            if !target.isEmpty, target != me, r.ask || (!isLocal(target) && confirmRemote) { v += "。发之前要用户确认" }
             if r.mode == "must" {
-                v += isSelf ? "。照做：这类活你自己做，除非用户明确说要交出去" : "。照做：用户的话里出现这类活就交给它，除非用户明确说不要"
+                if resting(r.to) != nil {
+                    if spare { v += "。照做：停用期间按上述备用处理，用户明确指示优先" }
+                } else {
+                    v += isSelf ? "。照做：这类活你自己做，除非用户明确说要交出去" : "。照做：用户的话里出现这类活就交给它，除非用户明确说不要"
+                }
             }
             return v
         }
@@ -429,6 +458,8 @@ enum Dispatch {
         var claude = ClaudeReceiver()
         /// 插件直接改了接入清单时，下一次轮询用它判断是否需要重算。
         var roster: Roster?
+        /// 上次写提示时停用着的。到期和恢复都要重算
+        var snoozed: [String: Snooze] = [:]
         var text = ""
         var texts: [String: String] = [:]
         var low: Double?
@@ -476,6 +507,7 @@ enum Dispatch {
         })
         return Context(rules: rules, low: input.low ?? lowSetting ?? 20, quota: input.quota,
                        alive: candidates.filter { roster.canReceiveKey($0) && ($0 != "claude@local" || input.claude.canSuggest) },
-                       confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings, roster: roster)))
+                       confirmRemote: confirm != false, leads: Set(leadKeys(settings: settings, roster: roster)),
+                       snoozed: Set(Snooze.active(settings).keys))
     }
 }

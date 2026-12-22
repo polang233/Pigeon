@@ -20,7 +20,10 @@ extension Hub {
             recoverInterruptedMoveIfNeeded()
         }
         // 插件添加、移除接收方时直接改设置文件，安装检测结果可能完全没变。
-        if let roster = dispatchInput.roster, roster != Dispatch.Roster(Settings.object()) {
+        // 临时停用到点了没有人来通知，也在这里发现。
+        let settings = Settings.object()
+        if let roster = dispatchInput.roster,
+           roster != Dispatch.Roster(settings) || dispatchInput.snoozed != Snooze.active(settings) {
             syncDispatchFileIfNeeded()
             onSettings?(Settings.load())
         } else if dispatchInput.alive?.contains("claude@local") == true, !dispatchInput.claude.canSuggest {
@@ -221,6 +224,7 @@ extension Hub {
         let roster = Dispatch.Roster(settings)
         var checked = input
         checked.roster = roster
+        checked.snoozed = Snooze.active(settings)
         checked.claude = dispatchInput.claude
         if !roster.canReceive("claude") { checked.claude = ClaudeReceiver() }
         checked.alive = input.alive?.filter { key in
@@ -255,7 +259,7 @@ extension Hub {
             return respondStatus(conn, 500, Self.jsonData(["error": "写 dispatch.json 失败：\(error.localizedDescription)"]), keepAlive: keepAlive)
         }
         // 网页可能赶在下一次轮询前推送新名单，不能因此漏掉刘海的刷新。
-        if dispatchInput.roster != roster { onSettings?(Settings.load()) }
+        if dispatchInput.roster != roster || dispatchInput.snoozed != checked.snoozed { onSettings?(Settings.load()) }
         dispatchInput = checked
         respondStatus(conn, 200, data, keepAlive: keepAlive)
     }
@@ -472,6 +476,7 @@ extension Hub {
         let seeded = (d["seeded"] as? NSNumber)?.intValue ?? 0
         let roster = Dispatch.Roster(settings)
         dispatchInput.roster = roster
+        dispatchInput.snoozed = Snooze.active(settings)
         if !roster.canReceive("claude") { dispatchInput.claude = ClaudeReceiver() }
         guard !rules.isEmpty || seeded != 0 || dispatchInput.alive != nil else { return }
 

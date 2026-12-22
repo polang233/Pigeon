@@ -7,9 +7,11 @@ import { icon, brand } from '../icons.js';
 import { $, $$, part, patch } from '../dom.js';
 import { AG } from '../core/labels.js';
 import { agOf, dvOf, leadSessionFor, leadsOf, leadKeys, isYou, shortDev, nameOf } from '../core/names.js';
-import { qLeft, lowQ, alive, isSelf, targets, routeOf, promptText, asks, whenOf } from '../core/route.js';
+import { qLeft, lowQ, alive, isSelf, targets, routeOf, promptText, asks, whenOf, resting, usesFallback } from '../core/route.js';
+import { snoozeText } from '../core/snooze.js';
 import { qc, qTip } from '../core/quota.js';
 import { g } from './parts.js';
+import { snoozeBar } from './snooze.js';
 import { registerAll } from '../actions.js';
 import { toast } from './toast.js';
 
@@ -33,6 +35,8 @@ function goneWhy(k) {
 // 规则表下拉里的一项怎么写：指挥自己的标出来
 const optName = k => t(isSelf(st, k) ? 'route.option.self' : 'route.option.agent', { name: AG[agOf(k)].name, device: shortDev(st, dvOf(k)) });
 
+// 暂时停用中的小标记
+const restMark = k => { const s = resting(st, k); return s ? html`<i class="askm" data-tip="${snoozeText(s)}">${t('snooze.mark')}</i>` : ''; };
 function flowHTML() {
   const LS = leadsOf(st), dst = [...new Set(st.RULES.flatMap(r => [r.to, r.fb]).filter(k => alive(st, k)))];
   const srcBoxes = [
@@ -49,7 +53,7 @@ function flowHTML() {
       return html`<div class="box f-rule ${r.on ? '' : 'off'} ${gone ? 'gone' : ''}" data-r="${i}" ${gone ? html`data-tip="${goneWhy(r.to)}"` : ''}><span class="rn">${fmtNum(i + 1)}</span><b class="ell">${whenOf(r) || html`<span class="mut">${t('route.unwritten')}</span>`}</b>${gone ? html`<i class="askm gonem">${t('route.skip')}</i>` : r.ask && !isSelf(st, r.to) ? html`<i class="askm" data-tip="${t('route.askTip')}">${t('route.askMark')}</i>` : ''}</div>`;
     })}
       <div class="box f-rule other" data-r="-2"><span class="rn">·</span><span class="mut ell">${t('route.flow.other')}</span></div></div>
-    <div class="f-col f-dsts">${dst.map(k => html`<div class="box f-dst ${isSelf(st, k) ? 'self' : ''}" data-k="${k}" ${isSelf(st, k) ? html`data-tip="${t('route.flow.selfTip')}"` : ''}>${g(agOf(k), 'sm')}<span class="ell"><b>${AG[agOf(k)].name}</b><small>${isSelf(st, k) ? t('route.flow.self') : shortDev(st, dvOf(k), true)}</small></span>${qmini(k)}</div>`)}</div>
+    <div class="f-col f-dsts">${dst.map(k => html`<div class="box f-dst ${isSelf(st, k) ? 'self' : ''}" data-k="${k}" ${isSelf(st, k) ? html`data-tip="${t('route.flow.selfTip')}"` : ''}>${g(agOf(k), 'sm')}<span class="ell"><b>${AG[agOf(k)].name}</b><small>${isSelf(st, k) ? t('route.flow.self') : shortDev(st, dvOf(k), true)}</small></span>${restMark(k)}${qmini(k)}</div>`)}</div>
     <svg class="f-lines" aria-hidden="true"></svg>
   </div>`;
 }
@@ -59,15 +63,15 @@ function ruleRow(r, i) {
   const ks = [...new Set([...targets(st), ...leadKeys(st)])].filter(k => alive(st, k));
   const opts = (cur, none) => html`${none ? html`<option value="" ${cur ? '' : raw('selected')}>${t('route.option.noFallback')}</option>` : ''}${ks.map(k => html`<option value="${k}" ${k === cur ? raw('selected') : ''}>${optName(k)}</option>`)}${cur && !alive(st, cur) ? html`<option value="${cur}" selected>${t(st.DEV[dvOf(cur)] ? 'route.option.unavailable' : 'route.option.removed', { name: AG[agOf(cur)]?.name || agOf(cur) })}</option>` : ''}`;
   const gone = r.on && r.to && !alive(st, r.to);
-  const low = lowQ(st, r.to), live = low && alive(st, r.fb);
+  const low = lowQ(st, r.to), live = usesFallback(st, r);
   const hitsTip = r.over ? t('route.stats.hitsWithOverrides', { n: r.n, overrides: t('route.stats.count', { n: r.over }) }) : t('route.stats.hits', { n: r.n });
   return html`<div class="trow ${r.on ? '' : 'off'}" data-r="${i}">
     <button class="sw" type="button" role="switch" aria-checked="${bool(r.on)}" data-action="rule-on" data-id="${r.id}" aria-label="${t('route.enable')}"></button>
     <span class="grip" draggable="true" data-tip="${t('route.drag')}">${icon('grip')}</span>
     <span class="rwhen"><input class="cell" data-action="rule-text" data-id="${r.id}" data-f="when" data-focus="rule-when:${r.id}" value="${whenOf(r)}" placeholder="${t('route.whenPlaceholder')}" aria-label="${t('route.col.when')}" autocomplete="off"><input class="cell kw" data-action="rule-text" data-id="${r.id}" data-f="kw" data-focus="rule-kw:${r.id}" value="${r.kw}" placeholder="${t('route.keywordsPlaceholder')}" aria-label="${t('route.keywords')}" autocomplete="off"></span>
     <span class="arrowto">→</span>
-    <span class="who2">${g(agOf(r.to), 'sm')}<select class="pick" data-action="rule-field" data-id="${r.id}" data-f="to" aria-label="${t('common.assignTo')}">${opts(r.to)}</select>${low ? html`<i class="qlow" data-tip="${t('route.quota.left', { pct: qLeft(st, r.to) })}">${t('common.percent', { pct: qLeft(st, r.to) })}</i>` : ''}${gone ? html`<i class="qlow" data-tip="${goneWhy(r.to)}">${t('route.skip')}</i>` : ''}</span>
-    <span class="who2 fbc ${live ? 'live' : ''}" ${live ? html`data-tip="${t('route.quota.fallbackActive', { pct: st.LOW })}"` : ''}>${r.fb ? g(agOf(r.fb), 'sm') : ''}<select class="pick" data-action="rule-field" data-id="${r.id}" data-f="fb" aria-label="${t('route.fallback')}">${opts(r.fb, true)}</select></span>
+    <span class="who2">${g(agOf(r.to), 'sm')}<select class="pick" data-action="rule-field" data-id="${r.id}" data-f="to" aria-label="${t('common.assignTo')}">${opts(r.to)}</select>${low ? html`<i class="qlow" data-tip="${t('route.quota.left', { pct: qLeft(st, r.to) })}">${t('common.percent', { pct: qLeft(st, r.to) })}</i>` : ''}${gone ? html`<i class="qlow" data-tip="${goneWhy(r.to)}">${t('route.skip')}</i>` : ''}${restMark(r.to)}</span>
+    <span class="who2 fbc ${live ? 'live' : ''}" ${live ? html`data-tip="${resting(st, r.to) ? t('snooze.fallbackActive') : t('route.quota.fallbackActive', { pct: st.LOW })}"` : ''}>${r.fb ? g(agOf(r.fb), 'sm') : ''}<select class="pick" data-action="rule-field" data-id="${r.id}" data-f="fb" aria-label="${t('route.fallback')}">${opts(r.fb, true)}</select></span>
     <select class="pick" data-action="rule-field" data-id="${r.id}" data-f="must" aria-label="${t('route.mode')}" data-tip="${t('route.modeTip')}"><option value="0" ${r.must ? '' : raw('selected')}>${t('route.mode.suggest')}</option><option value="1" ${r.must ? raw('selected') : ''}>${t('route.mode.require')}</option></select>
     <select class="pick" data-action="rule-field" data-id="${r.id}" data-f="ask" aria-label="${t('route.ask')}"><option value="0" ${r.ask ? '' : raw('selected')}>${t('route.ask.send')}</option><option value="1" ${r.ask ? raw('selected') : ''}>${t('route.ask.always')}</option></select>
     <span class="num stat" data-tip="${hitsTip}">${t('route.stats.count', { n: r.n })}${r.over ? html`<small>${t('route.stats.overrides', { n: r.over })}</small>` : ''}</span>
@@ -93,7 +97,7 @@ function flowLines(root) {
     const i = +rb.dataset.r, r = st.RULES[i];
     for (const src of srcs) out.push(html`<path data-r="${i}" class="in ${r && !r.on ? 'off' : ''}" d="${curve(pt(src, 'r'), pt(rb, 'l'))}"/>`);
     if (!r) return;
-    const tb = $(`.f-dst[data-k="${CSS.escape(r.to)}"]`, box), fb = r.fb && $(`.f-dst[data-k="${CSS.escape(r.fb)}"]`, box), weak = lowQ(st, r.to) && fb;
+    const tb = $(`.f-dst[data-k="${CSS.escape(r.to)}"]`, box), fb = r.fb && $(`.f-dst[data-k="${CSS.escape(r.fb)}"]`, box), weak = usesFallback(st, r) && fb;
     if (tb) out.push(html`<path data-r="${i}" class="to ${weak ? 'weak' : ''} ${r.on ? '' : 'off'}" d="${curve(pt(rb, 'r'), pt(tb, 'l'))}"/>`);
     if (fb) out.push(html`<path data-r="${i}" class="fb ${weak ? 'live' : ''} ${r.on ? '' : 'off'}" d="${curve(pt(rb, 'r'), pt(fb, 'l'))}"/>`);
   });
@@ -106,7 +110,7 @@ function paintRoute(root) {
   $$('.flow2 .f-rule', root).forEach(el => { const me = +el.dataset.r === hit; el.classList.toggle('hit', me); el.classList.toggle('dim', any && !me); });
   $$('.flow2 .f-dst', root).forEach(el => { const me = !!hitTo && el.dataset.k === hitTo; el.classList.toggle('hit', any && me); el.classList.toggle('dim', any && !me); });
   $$('.flow2 path', root).forEach(el => {
-    const me = +el.dataset.r === hit, goes = me && (el.classList.contains('in') || (el.classList.contains('to') ? !hitFb : hitFb));
+    const me = +el.dataset.r === hit, goes = me && (el.classList.contains('in') || (el.classList.contains('to') ? !!hitTo && !hitFb : hitFb));
     el.classList.toggle('hit', goes); el.classList.toggle('dim', any && !goes);
   });
   $$('.t-rules .trow[data-r]', root).forEach(el => el.classList.toggle('hl', +el.dataset.r === hit));
@@ -116,28 +120,31 @@ function tryRoute(root) {
   const out = $('#try-out', root); if (!out) return;
   const v = ui.route.try.trim();
   if (!v) { patch(out, html`<span class="mut">${t('route.try.empty')}</span>`); store.setHit(-1); return; }
-  const res = routeOf(st, v), lab = { off: t('route.trace.off'), gone: t('route.trace.gone'), miss: t('route.trace.miss'), hit: t('route.trace.hit'), fb: t('route.trace.fallback') };
-  const steps = res.steps.map(x => html`<li class="s-${x.st}" ${x.st === 'gone' ? html`data-tip="${goneWhy(x.r.to)}"` : ''}><span class="rn">${fmtNum(st.RULES.indexOf(x.r) + 1)}</span><span class="ell">${whenOf(x.r) || t('route.unwritten')}</span><em>${x.st === 'hit' && isSelf(st, x.r.to) ? t('route.trace.self') : lab[x.st]}</em></li>`);
+  const res = routeOf(st, v), lab = { off: t('route.trace.off'), gone: t('route.trace.gone'), miss: t('route.trace.miss'), hit: t('route.trace.hit'), fb: t('route.trace.fallback'), rest: t('snooze.trace') };
+  const steps = res.steps.map(x => html`<li class="s-${x.st}" ${x.st === 'gone' ? html`data-tip="${goneWhy(x.r.to)}"` : ''}><span class="rn">${fmtNum(st.RULES.indexOf(x.r) + 1)}</span><span class="ell">${whenOf(x.r) || t('route.unwritten')}</span><em>${x.st === 'hit' && isSelf(st, x.r.to) ? t('route.trace.self') : x.st === 'fb' && res.rest ? t('snooze.traceFallback') : lab[x.st]}</em></li>`);
   let end;
   if (res.r) {
-    const k = res.to, self = isSelf(st, k), ask = asks(st, res.r, k);
+    const k = res.to, self = isSelf(st, k), ask = !!k && asks(st, res.r, k);
     let key, vars;
-    if (res.fb) {
+    if (res.rest) {
+      vars = { original: nameOf(st, res.r.to), detail: snoozeText(res.rest) };
+      key = !k ? 'snooze.try.none' : self ? 'snooze.try.self' : ask ? 'snooze.try.fallbackAsk' : 'snooze.try.fallback';
+    } else if (res.fb) {
       vars = { original: nameOf(st, res.r.to), pct: qLeft(st, res.r.to) };
       key = self ? 'route.try.selfFallback' : ask ? 'route.try.fallbackAsk' : 'route.try.fallback';
     } else if (res.low) {
       vars = { pct: qLeft(st, k) };
       key = self ? 'route.try.selfLow' : ask ? 'route.try.lowAsk' : 'route.try.low';
     } else key = self ? 'route.try.self' : ask ? 'route.try.assignAsk' : 'route.try.assign';
-    end = fill(t(key, vars), { name: html`<b>${nameOf(st, k)}</b>` });
+    end = fill(t(key, vars), k ? { name: html`<b>${nameOf(st, k)}</b>` } : {});
   } else end = t('route.try.noMatch');
   patch(out, html`<ol class="trace">${steps}</ol><p class="res">${end}</p>`);
   store.setHit(res.r ? st.RULES.indexOf(res.r) : -2, res.to || '', !!res.fb);
 }
 
 export function mountRoute(main) {
-  patch(main, html`<div class="head"><h1>${t('nav.route')}</h1><i class="htip" data-tip="${t('route.desc')}">${icon('help')}</i><span class="sp"></span><button class="btn" type="button" data-action="addrule">${icon('plus')}${t('route.add')}</button></div>
-    <div class="body"><div class="panel">
+  patch(main, html`<div class="head"><h1>${t('nav.route')}</h1><i class="htip" data-tip="${t('route.desc')}">${icon('help')}</i><span class="sp"></span><button class="ghost" type="button" data-action="snooze-open" data-tip="${t('snooze.tip')}">${icon('pause')}${t('snooze.openAny')}</button><button class="btn" type="button" data-action="addrule">${icon('plus')}${t('route.add')}</button></div>
+    <div class="body">${snoozeBar(st)}<div class="panel">
       ${flowHTML()}
       <div class="try"><label for="try">${t('route.try.label')}</label><input id="try" data-action="try" placeholder="${t('route.try.placeholder')}" autocomplete="off" value="${ui.route.try}"><div class="try-out" id="try-out"></div></div>
     </div>
@@ -149,7 +156,7 @@ export function mountRoute(main) {
 
   const offs = [
     // 规则的结构、额度、设备、指挥变了：除了试算的输入框都重画
-    store.on(['RULES', 'RULES2', 'SUB', 'DEV', 'S', 'lead'], () => { flow(); part(main, 'rules', rulesHTML()); part(main, 'cols', colsHTML()); tryRoute(main); }),
+    store.on(['RULES', 'RULES2', 'SUB', 'DEV', 'S', 'lead'], () => { flow(); part(main, 'snooze', snoozeBar(st)); part(main, 'rules', rulesHTML()); part(main, 'cols', colsHTML()); tryRoute(main); }),
     // 只是规则的文字改了：表格里的输入框已经是新值，不重画表格
     store.on(['ruleText'], () => { flow(); const pr = $('#prompt', main); if (pr) pr.textContent = promptText(st) || t('route.prompt.empty'); tryRoute(main); }),
     store.on(['ui.route.try'], () => tryRoute(main)),
@@ -160,7 +167,7 @@ export function mountRoute(main) {
     if (ui.route.try.trim()) return;
     const r = e.target.closest('.t-rules .trow[data-r], .flow2 .f-rule[data-r]'), n = r ? +r.dataset.r : -1;
     if (n === ui.route.hit) return;
-    const R = st.RULES[n], fb = !!R && lowQ(st, R.to) && alive(st, R.fb);
+    const R = st.RULES[n], fb = !!R && usesFallback(st, R);
     store.setHit(n, R ? (fb ? R.fb : R.to) : '', fb);
   };
   // 拖动左边的把手调整规则的先后

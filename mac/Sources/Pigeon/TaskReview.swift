@@ -19,13 +19,27 @@ extension Hub {
         return ["accepted": receipt.accepted, "updated": receipt.updated]
     }
 
+    /// 请求是否来自本机页面的同源地址。
+    static func fromPage(_ request: HTTPRequest, port: UInt16) -> Bool {
+        guard let origin = request.header("origin")?.lowercased() else { return false }
+        return allowedOrigins(port: port).contains(origin) && origin == "http://" + (request.header("host")?.lowercased() ?? "")
+    }
+
+    func canManageSnooze(_ request: HTTPRequest) -> Bool {
+        Self.fromPage(request, port: port) && request.header("x-pigeon-snooze") == snoozeUIToken
+    }
+
+    func snoozeOKAllowed(_ request: HTTPRequest) -> Bool {
+        let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]
+        return body?["snoozeOk"] as? Bool != true || canManageSnooze(request)
+    }
+
     /// 在 Hub 串行队列上处理。只接受本机页面的显式操作，插件事件和验证流程都不能代用户验收。
     static func reviewTask(_ id: String, request: HTTPRequest, port: UInt16) -> (Int, Data) {
         func fail(_ status: Int, _ key: String) -> (Int, Data) {
             (status, jsonData(["ok": false, "error": tr(key)]))
         }
-        guard let origin = request.header("origin")?.lowercased(), allowedOrigins(port: port).contains(origin),
-              origin == "http://" + (request.header("host")?.lowercased() ?? "") else {
+        guard fromPage(request, port: port) else {
             return fail(403, "tasks.review.localOnly")
         }
         guard isBand(id) || isRunID(id) else { return fail(400, "send.err.badBand") }

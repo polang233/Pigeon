@@ -492,7 +492,7 @@ export function sendResult(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return 'unknown';
   const o = r;
   if (o.uncertain === true) return 'unknown';
-  if (o.ok === false || o.state === 'refused') return ['offline', 'no_target'].includes(o.reason) ? o.reason : 'failed';
+  if (o.ok === false || o.state === 'refused') return ['offline', 'no_target', 'snoozed'].includes(o.reason) ? o.reason : 'failed';
   if (typeof o.band !== 'string' || !o.band.trim()) return 'unknown';
   if (o.state === 'asking') return 'asking';
   if (o.paused) return 'paused';

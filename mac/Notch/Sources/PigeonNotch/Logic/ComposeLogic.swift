@@ -21,6 +21,7 @@ struct ComposeState: Equatable {
     var picks: [TargetKey: ComposePick] = [:]
     /// 应用按分派规则建议的对象
     var suggestion: TargetKey?
+    var blockedSuggestion: TargetKey?
     var sending = false
     var error: String?
     /// 刚发出的那件的脚环
@@ -197,6 +198,12 @@ enum ComposeLogic {
         }
         if s.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return tr("compose.needText") }
         return nil
+    }
+
+    /// 选中的那家暂时停用中：直接能显示的一句；没停用返回 nil
+    static func snoozeNote(_ s: ComposeState, in data: ComposeData) -> String? {
+        guard let t = s.target, let a = lookup(t, in: data)?.agent, a.enabled, !a.snoozed.isEmpty else { return nil }
+        return tr("snooze.ask.title", ["names": a.agent.displayName]) + " · " + a.snoozed
     }
 
     /// 底下那一句：发到哪、跨设备还要不要确认

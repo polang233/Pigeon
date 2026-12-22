@@ -17,7 +17,7 @@ class Pigeon : Form {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     bool leaving, login, choosing;
     int navigation;
-    string home;
+    string home, snoozeUIToken;
     static string Local { get { return Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Pigeon"); } }
 
     [STAThread]
@@ -72,7 +72,10 @@ class Pigeon : Form {
     void ControlLine(string line) {
         if (leaving || line == null) return;
         int port;
-        if (line.StartsWith("ready ") && int.TryParse(line.Substring(6), out port) && port > 0 && port < 65536)
+        Guid token;
+        if (line.StartsWith("snooze-ui ") && Guid.TryParseExact(line.Substring(10), "D", out token))
+            snoozeUIToken = token.ToString("D");
+        else if (line.StartsWith("ready ") && int.TryParse(line.Substring(6), out port) && port > 0 && port < 65536)
             ready.TrySetResult("http://127.0.0.1:" + port + "/");
         else if (line.StartsWith("queue ")) {
             tray.Text = "Pigeon · 待确认 " + line.Substring(6);
@@ -162,6 +165,7 @@ class Pigeon : Form {
                 service.StandardInput.WriteLine("login");
             };
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                "if(top===self && location.href==='" + home + "') window.pigeonSnoozeToken='" + snoozeUIToken + "';" +
                 "if(top===self && location.href==='" + home + "') window.webkit={messageHandlers:{pigeonClaudeLogin:{" +
                 "postMessage(action){return new Promise(resolve=>{if(action!=='login')return resolve({ok:false});" +
                 "chrome.webview.addEventListener('message',function receive(e){if(String(e.data).startsWith('project:'))return;chrome.webview.removeEventListener('message',receive);" +

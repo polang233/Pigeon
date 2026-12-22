@@ -63,11 +63,18 @@ export function channelOrigin(v) {
 }
 // 编号不从环境变量或参数读。应用只给发送命令一个一次性的发送号，插件凭它向应用取，别的命令行拿不到。
 // 应用没回时照常派活，只是归到目录频道。
-async function fromApp(env) {
-  if (!env.PIGEON_SEND_ID) return null;
-  const r = await request('POST', '/api/send/origin', { send_id: env.PIGEON_SEND_ID }, 3000);
-  return r?.status === 200 ? channelOrigin(r.json?.origin) : null;
+// 这个号只能换一次，换到的来源频道和“这次照派”一起记在本进程里。
+let grant = null;
+function appGrant(env) {
+  if (!env.PIGEON_SEND_ID || env.PIGEON_VIA_MCP === '1') return Promise.resolve({});
+  if (grant?.id !== env.PIGEON_SEND_ID) grant = { id: env.PIGEON_SEND_ID,
+    value: request('POST', '/api/send/origin', { send_id: env.PIGEON_SEND_ID }, 3000).then(r => (r?.status === 200 ? obj(r.json) : {}), () => ({})) };
+  return grant.value;
 }
+const fromApp = async env => channelOrigin((await appGrant(env)).origin);
+// 收件方暂时停用中，但用户在 Pigeon 里点了“这次照派”。只认应用按一次性发送号给的答复，
+// 命令行参数、环境变量和 MCP 都没有对应的写法，agent 不能替用户决定。
+export const snoozeApproved = async (agent, env = process.env) => (await appGrant(env)).snooze_agent === agent;
 // 重发留在原来的频道：从原任务的记录取，原任务以后被清掉也不受影响
 function fromRetry(id) {
   const old = isRunId(id) ? readRunMeta(id) : isBandId(id) ? readJournal().notes.find(n => n.band === id) : null;
@@ -77,7 +84,7 @@ function fromRetry(id) {
 // 发件人仍是“你”，会话仍是空的。这里只加 from.origin，不影响派活权限和续聊授权
 export async function originOf(from, { retryOf = '', env = process.env } = {}) {
   if (from?.agent !== 'you') return withOrigin(from, env);
-  const o = (retryOf && fromRetry(retryOf)) || (env.PIGEON_VIA_MCP !== '1' && await fromApp(env));
+  const o = (retryOf && fromRetry(retryOf)) || await fromApp(env);
   if (!o) return from;
   const title = o.loft === LOCAL && titleOf(o.agent, o.root);
   return { ...from, origin: { ...o, ...(title ? { title: Array.from(title).slice(0, 80).join('') } : {}) } };

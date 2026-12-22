@@ -248,6 +248,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         releaseTask = nil
         guard webView == nil else { return }
         let view = WindowChrome.makeWebView(background: night)
+        view.configuration.userContentController.addUserScript(WKUserScript(
+            source: "if (location.href === '\(Hub.origin)/') window.pigeonSnoozeToken = '\(hub.snoozeUIToken)';",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
         view.navigationDelegate = self
         view.uiDelegate = self
         webView = view

@@ -31,8 +31,12 @@ const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 export async function api(path, { method = 'GET', body } = {}) {
   let r, j = null;
   const wait = until(waitOf(path));
+  const headers = {};
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (globalThis.pigeonSnoozeToken && (body?.snoozeOk === true || (path === '/api/settings' && body && Object.hasOwn(body, 'snooze'))))
+    headers['x-pigeon-snooze'] = globalThis.pigeonSnoozeToken;
   try {
-    r = await fetch(path, { method, cache: 'no-store', ...wait, ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    r = await fetch(path, { method, cache: 'no-store', ...wait, ...(body !== undefined ? { headers, body: JSON.stringify(body) } : {}) });
   } catch (e) { throw new Error(t(late(e) ? 'live.api.timeout' : 'live.api.unreachable')); }
   try { j = await r.json(); } catch (e) { if (late(e)) throw new Error(t('live.api.timeout')); /* 有的接口只回状态码 */ }
   if (!r.ok || (j && j.ok === false)) {
@@ -909,7 +913,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       ui.tasks.retries.delete(id);
       emit('ui.tasks');
     },
-    async retryTask(id) {
+    async retryTask(id, { snoozeOk = false } = {}) {
       const task = tById(st, id); if (!task) return null;
       if (!task.retryable) return no(t('live.task.retryUnavailable'));
       const retries = ui.tasks.retries;
@@ -921,7 +925,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       try {
         if (/^pg-/.test(id)) {
           let r;
-          try { r = await api(`/api/runs/${encodeURIComponent(id)}/resend`, { method: 'POST', body: {} }); }
+          try { r = await api(`/api/runs/${encodeURIComponent(id)}/resend`, { method: 'POST', body: snoozeOk ? { snoozeOk: true } : {} }); }
           catch (e) { if (!uncertainError(e)) throw e; }
           if (r?.ok === false && !r.uncertain) throw new Error(r.error || t('live.api.empty'));
           result = r?.ok === true && !r.uncertain && typeof r.id === 'string' && r.id.trim()
@@ -931,7 +935,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
           const once = isAcp(to.agent) || to.agent === 'claude';
           if (once && !takes(st, `${to.agent}@${to.dev}`)) return no(t('chan.pick.unavailable'));
           const body = once ? { retry_of: id } : { to: wireEnd(to), text: '', title: task.title, project: '', model: '', effort: '', retry_of: id };
-          result = await sendOne(body);
+          result = await sendOne(snoozeOk ? { ...body, snoozeOk: true } : body);
           if (result.result === 'failed') throw new Error(result.error);
         }
         if (result.band && result.result !== 'unknown') ui.tasks.open = result.band;
@@ -959,7 +963,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // 频道里直接派活：走 POST /api/send，本机新开对话带上频道目录，远程新开带上默认项目
     // targets 先抄一份：发的这段时间页面上的“交给”变了，也按点发出那一刻的发，结果和这份一一对应
     // stop：可选的 Promise，兑现时不再等（页面上的“停止等待”）
-    async chanSend({ targets, text, chan, stop }) {
+    async chanSend({ targets, text, chan, stop, snoozeAgents = [] }) {
       // SSE 和设备列表有 40 ms 的合并重画期。先固定用户看到的选择，再与已到达的最新状态比对。
       const connection = m => (st.CONN[m.dev] || []).find(c => c.a === m.agent);
       const allowed = m => canTake(connection(m)) && (!(isAcp(m.agent) || m.agent === 'claude') || m.dev === st.home);
@@ -1012,7 +1016,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(title && title !== text ? { title } : {}), ...(channel ? { channel } : {}), ...channelParams(st, m),
               ...(project ? { project } : {}), ...(w !== 'claude' && localCwd && m.dev === st.home ? { cwd: localCwd } : {}), ...origin, why: { reason: '你在频道里派的' } }
           : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, ...origin, why: { reason: '你在频道里派的' } };
-        return sendOne(body);
+        return sendOne(snoozeAgents.includes(m.agent) ? { ...body, snoozeOk: true } : body);
       };
       let timer;
       const late = new Promise(r => { timer = setTimeout(r, hardMs()); });

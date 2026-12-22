@@ -15,7 +15,8 @@ import { addNote, getNote, patchNote, recent, readJournal, updateJournal, keepDa
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
 import { trailTee, trailOf, runTrailOf } from './trail.mjs';
 import { sendInstruction, newInstruction, fetchInstruction, loftsInstruction, relayProgress, loftsProgress, remoteLofts, toolFacts, parseRelayReply } from './relay.mjs';
-import { originOf } from './origin.mjs';
+import { originOf, snoozeApproved } from './origin.mjs';
+import { snoozeOf, snoozeMessage } from './snooze.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
 import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
@@ -389,6 +390,21 @@ async function queueDispatch(note, post, sc, askKind, project, o) {
 
 const blockedMessage = '接入设置禁止这个发件人继续派活。';
 const disabledMessage = '收件方未添加或已停用。请在接入页检查该设备和 agent。';
+// 暂时停用中的收件方不接新活，返回给派活方看的原因；用户在应用里点了“这次照派”就放行。
+// 只在派活的入口判断：已经在跑、在等回信的不受影响
+function snoozeKey(raw, agent, s) {
+  return JSON.stringify([agent, raw.snooze[agent].at ?? null, s.until, s.reason]);
+}
+
+export async function snoozeApproval(raw, agent, from) {
+  const s = snoozeOf(raw, agent);
+  return s && from.agent === 'you' && await snoozeApproved(agent) ? snoozeKey(raw, agent, s) : '';
+}
+
+export function snoozeBlock(raw, agent, approval) {
+  const s = snoozeOf(raw, agent);
+  return s && snoozeKey(raw, agent, s) !== approval ? snoozeMessage(agent, s) : '';
+}
 export async function authorizeRun({ taskId, from, brief, cwd, title, post, raw, why }) {
   if (dispatchPermission(from, raw) === 'no') return { ok: false, error: blockedMessage };
   if (disabledAgent(raw, 'codex')) return { ok: false, error: disabledMessage };
@@ -406,10 +422,19 @@ async function receiverAllowed(note, raw) {
   return false;
 }
 
+async function refuseIfSnoozed(note, raw, approval) {
+  const error = snoozeBlock(raw, note.to.agent, approval);
+  if (!error) return null;
+  await move(note.band, { state: 'refused', reason: 'snoozed', paused: false, error });
+  return { ok: false, reason: 'snoozed', error };
+}
+
 // 外部应用可能在命令回 ACK 之前就接手。先在 stop 使用的同一把日志锁下登记交接，再调用外部命令。
 async function beginHandoff(note, handoff, track = {}) {
   const { raw } = await loadSettings();
   if (!await receiverAllowed(note, raw)) return { ok: false, reason: 'blocked', error: disabledMessage };
+  const resting = await refuseIfSnoozed(note, raw, getNote(note.band)?.track?.snoozeApproval);
+  if (resting) return resting;
   const started = await updateJournal(notes => {
     const current = notes.find(n => n.band === note.band);
     if (!current || TERMINAL.has(current.state) || current.state === 'asking' || current.paused || current.track?.handoff) return false;
@@ -464,6 +489,14 @@ async function noWatcher(band, paused = false) {
 async function launch(note, d, post, approval) {
   const band = note.band;
   if (getNote(band)?.state === 'stopped') return stoppedDispatch;
+  const resting = await refuseIfSnoozed(note, readSettingsFile().raw, d.snoozeApproval);
+  if (resting) return resting;
+  if (d.snoozeApproval) {
+    // 看护进程只从这件任务的记录取授权。
+    const saved = await patchNote(band, { track: { snoozeApproval: d.snoozeApproval } });
+    if (saved?.note.state !== 'queued') return stoppedDispatch;
+    delete d.snoozeApproval;
+  }
   if (isPaused(note.to.loft)) {
     // 看护进程不继承发件人的客户端环境。只经本次标准输入传递重验所需的入口和放行类型。
     d.pausedSender = {
@@ -546,12 +579,15 @@ export async function sendCmd(args) {
   if (dispatchPermission(from, raw) === 'no') return o.notReady(note, blockedMessage, 1, 'blocked');
   if (!res.ok) { await refuseNew(note, res.error, 'no_target', messageHead(text, 80)); return o.refused(note, res.error, 'no_target'); }
   if (disabledAgent(raw, note.to.agent, note.to.loft)) return o.notReady(note, disabledMessage, 1, 'blocked');
+  const snoozeOK = await snoozeApproval(raw, note.to.agent, from);
+  const resting = snoozeBlock(raw, note.to.agent, snoozeOK);
+  if (resting) return o.notReady(note, resting, 1, 'snoozed');
   if (overHops(count, post.maxHops)) {
     const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，为防止 agent 互相无限传话，不再发送。`;
     await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80)); return o.refused(note, err, 'max_hops');
   }
   if (to.agent === CLAUDE) return o.usage(64, tr('cli.claude.single'));
-  if (to.agent === DSH || to.agent === AGY || to.agent === 'opencode') return launchOther(o, note, { agent: to.agent, session: to.session, cwd: to.cwd || '', via: to.via || '', mode: sandboxArg(args) }, post, args, text);
+  if (to.agent === DSH || to.agent === AGY || to.agent === 'opencode') return launchOther(o, note, { agent: to.agent, session: to.session, cwd: to.cwd || '', via: to.via || '', mode: sandboxArg(args), snoozeApproval: snoozeOK }, post, args, text);
   const bin = codexBin();
   if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
 
@@ -593,7 +629,7 @@ export async function sendCmd(args) {
     ? { type: 'local', session: to.session, message }
     : { type: 'relay', instr: sendInstruction({ band, threadId: to.session, hostId: to.loft, title: note.to.title, loftName: to.loft_name, body: message, waitMin: post.waitTimeoutMin }) };
 
-  const r = await launch(note, d, post, askKind);
+  const r = await launch(note, { ...d, snoozeApproval: snoozeOK }, post, askKind);
   if (!r.ok) return o.refused(note, r.error, r.reason);
   saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
@@ -686,17 +722,20 @@ export async function newCmd(args, verification = null) {
   }
   if (dispatchPermission(from, raw) === 'no') return o.notReady(note, blockedMessage, 1, 'blocked');
   if (disabledAgent(raw, agent, loft.id)) return o.notReady(note, disabledMessage, 1, 'blocked');
+  const snoozeOK = await snoozeApproval(raw, agent, from);
+  const resting = snoozeBlock(raw, agent, snoozeOK);
+  if (resting) return o.notReady(note, resting, 1, 'snoozed');
   if (overHops(count, post.maxHops)) {
     const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，不再发送。`;
     await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80)); return o.refused(note, err, 'max_hops');
   }
-  if (agent === CLAUDE) return launchOther(o, note, { agent }, post, args, text);
+  if (agent === CLAUDE) return launchOther(o, note, { agent, snoozeApproval: snoozeOK }, post, args, text);
   if (agent !== 'codex') {
     // 目录：命令里写的 > 在 Pigeon 应用里派的用设置里的（没设就是主目录）> 当前目录（Claude Code 派的就是它的项目）
     const cwd = to.cwd;
     if (!fs.existsSync(cwd)) return o.usage(64, `项目目录不存在：${cwd}`);
     note.to.cwd = cwd;
-    return launchOther(o, note, { agent, session: '', cwd, model, effort, title, mode: sandboxArg(args) }, post, args, text);
+    return launchOther(o, note, { agent, session: '', cwd, model, effort, title, mode: sandboxArg(args), snoozeApproval: snoozeOK }, post, args, text);
   }
   const bin = codexBin();
   if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
@@ -733,7 +772,7 @@ export async function newCmd(args, verification = null) {
       return o.refused(note, error, 'blocked');
     }
   }
-  const r = await launch(note, d, post, askKind);
+  const r = await launch(note, { ...d, snoozeApproval: snoozeOK }, post, askKind);
   if (!r.ok) return o.refused(note, r.error, r.reason);
   saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
   if (r.paused) { o.say(...pausedText(band, post)); return o.done(0, { ok: true, band, state: 'queued', paused: true }); }
@@ -939,7 +978,10 @@ export async function watch(band) {
     }
     note = getNote(band);
     if (!note || TERMINAL.has(note.state)) return 0;
-    if (method === CLAUDE_METHOD) return await watchClaude(note, d, cancel.signal);
+    if (method === CLAUDE_METHOD) {
+      if (await refuseIfSnoozed(note, readSettingsFile().raw, note.track?.snoozeApproval)) return 1;
+      return await watchClaude(note, d, cancel.signal);
+    }
     if (note.verification) {
       // 不在用户项目里进行首单验证；只清理本进程创建的临时目录，绝不使用记录里的路径做清理。
       const { raw } = await loadSettings();
@@ -965,6 +1007,7 @@ export async function watch(band) {
     if (OWN_WATCH.includes(method) && method !== 'agy') {
       const settings = await loadSettings();
       if (stopping || TERMINAL.has(getNote(band)?.state) || !await receiverAllowed(note, settings.raw)) return 0;
+      if (await refuseIfSnoozed(note, settings.raw, note.track?.snoozeApproval)) return 1;
       if (method === 'mmx') return await watchMiniMax(note, d);
       if (OWN_CODEX.includes(method)) return await watchExec(note, d, settings);
     }
@@ -1632,7 +1675,7 @@ export async function readCmd(args) {
     console.log(JSON.stringify({ ok: !checkFailed, band, state: note.state, from: note.from, to: note.to, chain: note.chain, count: note.count,
       parent_id: note.parent_id, reply_to: note.reply_to, retry_of: note.retry_of, changes: note.changes,
       ...(note.verification ? { verification: note.verification } : {}),
-      body: readBody(band), answer: answer || '', error: note.error || (checkFailed ? tr('cli.check.mismatch') : ''), progress: note.progress || '',
+      body: readBody(band), answer: answer || '', reason: note.reason, error: note.error || (checkFailed ? tr('cli.check.mismatch') : ''), progress: note.progress || '',
       session: note.to.session || '', agent: note.to.agent || 'codex', title: note.to.title || '', loft: note.to.loft || LOCAL }));
     return checkFailed ? 1 : 0;
   }

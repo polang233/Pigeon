@@ -10,8 +10,8 @@ public struct NotchActions: Sendable {
     public var setPaused: @MainActor @Sendable (_ on: Bool) -> Void
     /// 快速派活发出。返回脚环，或者一句能直接显示的错。对应 `POST /api/send`
     public var send: @MainActor @Sendable (_ request: SendRequest) async -> SendOutcome
-    /// 打字时问应用：按分派规则建议交给谁。没有建议返回 nil。对应 `POST /api/dispatch/suggest`
-    public var suggest: @MainActor @Sendable (_ text: String) async -> TargetKey?
+    /// 打字时问应用：建议交给谁，或者哪家停用且没有备用。对应 `POST /api/dispatch/suggest`
+    public var suggest: @MainActor @Sendable (_ text: String) async -> (target: TargetKey?, blocked: TargetKey?)
     /// “以后直接转”：关掉协作规矩里“转派前问我”那一条，再放行这一件
     public var autoRelay: @MainActor @Sendable (_ queueID: String) -> Void
     /// 回信标成已读
@@ -26,7 +26,7 @@ public struct NotchActions: Sendable {
         jump: @escaping @MainActor @Sendable (Endpoint) -> Void = { _ in },
         setPaused: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         send: @escaping @MainActor @Sendable (SendRequest) async -> SendOutcome = { _ in .failed(tr("notch.notWired")) },
-        suggest: @escaping @MainActor @Sendable (String) async -> TargetKey? = { _ in nil },
+        suggest: @escaping @MainActor @Sendable (String) async -> (target: TargetKey?, blocked: TargetKey?) = { _ in (nil, nil) },
         autoRelay: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         markReplyRead: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         forward: @escaping @MainActor @Sendable (String) -> Void = { _ in },

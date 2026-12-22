@@ -395,6 +395,29 @@ import Testing
     }
 
     /// `PATCH /api/settings` 只改给的那几处：逐层合并，null 删掉，别的原样留着
+    @Test func snoozeRequiresDesktopPage() async throws {
+        let hub = try await startHub()
+        defer {
+            hub.stop()
+            try? FileManager.default.removeItem(at: Paths.settingsFile)
+        }
+        let client = Client(port: hub.port)
+        let origin = ["Origin": "http://127.0.0.1:\(hub.port)"]
+        var page = origin
+        page["X-Pigeon-Snooze"] = hub.snoozeUIToken
+        let body = jsonBytes(["snooze": ["codex": ["until": 0]]])
+        #expect(try await client.request("PATCH", "/api/settings", body: body, headers: origin).0 == 403)
+        #expect(try await client.request("PATCH", "/api/settings", body: body, headers: page).0 == 200)
+        #expect(Snooze.active(Settings.object())["codex"] != nil)
+        #expect(try await client.request("PUT", "/api/settings", body: jsonBytes([:]), headers: origin).0 == 403)
+        let send = jsonBytes(["snoozeOk": true])
+        #expect(try await client.request("POST", "/api/send", body: send, headers: origin).0 == 403)
+        #expect(try await client.request("POST", "/api/send", body: send, headers: page).0 == 400)
+        let resume = jsonBytes(["snooze": ["codex": NSNull()]])
+        #expect(try await client.request("PATCH", "/api/settings", body: resume, headers: page).0 == 200)
+        #expect(Snooze.active(Settings.object())["codex"] == nil)
+    }
+
     @Test func patchSettingsMerges() async throws {
         let hub = try await startHub()
         defer { hub.stop() }
@@ -547,7 +570,7 @@ import Testing
                           ok.merging(["session": String(repeating: "x", count: 129)]) { $1 }]
         for o in bad { #expect(try await send(o) == 400, "\(o)") }
         #expect(try await c.get("/api/send/origin").0 == 405)
-        #expect(hub.queue.sync { hub.pendingOrigins.isEmpty })
+        #expect(hub.queue.sync { hub.pendingGrants.isEmpty })
     }
 
     @Test(.enabled(if: TestEnv.hasNode)) func noteFullDoesNotVerifyForParent() async throws {

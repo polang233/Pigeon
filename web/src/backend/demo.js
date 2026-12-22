@@ -6,7 +6,8 @@ import { briefTitle } from '../core/md.js';
 import { destination } from '../core/destination.js';
 import { singleTurn, channelParams, channelName } from '../core/channels.js';
 import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById, leadSession, leadsOf, isLead, askOn, isPaused, online, endOf, removalImpact, validLead, validLeads, cleanName, customModelsOf, isCut, cutNote } from '../core/names.js';
-import { targets, takes, routeOf } from '../core/route.js';
+import { targets, takes, routeOf, kindOf } from '../core/route.js';
+import { snoozeId, snoozeOf } from '../core/snooze.js';
 import { kindsIn, maskSecrets } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
 import { IMAGE_ID, IMAGE_WORDS, intentOf } from '../core/assistant.js';
@@ -123,27 +124,41 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   const end = s => ({ dev: s.dev, agent: s.agent, session: s.id === 'you' ? '' : s.id });
 
   /* ---------- 任务怎么发出去 ---------- */
+  const approvals = new WeakMap();
+  const snoozeRecord = a => JSON.stringify(st.SRV?.snooze?.[snoozeId(a)]);
   // 送出去：对方开始干活
   function send(t) {
     const to = by(st, t.to);
+    if (to && snoozeOf(st, to.agent, clock()) && approvals.get(t) !== snoozeRecord(to.agent)) {
+      refuse(t, 'snoozed');
+      return false;
+    }
+    approvals.delete(t);
     t.state = 'flying'; delete t.paused; t.dur = '0:01';
     if (to) { to.state = 'run'; to.activity = 'thinking'; setText(to, 'note', 'demo.session.received'); delete to.error; }
+    return true;
   }
   // 没发出：reason 见 labels.js 的 REASON。在等确认的那个对话回到空闲
   function refuse(t, reason) {
     if (!t) return;
+    approvals.delete(t);
     t.state = 'refused'; t.reason = reason; delete t.paused;
     const to = by(st, t.to);
     if (to && to.state === 'wait') { to.state = 'idle'; setText(to, 'note', 'state.idle'); delete to.activity; }
   }
   // 一件新任务按规矩走：对方不在了、连不上就没发出；跨设备且规矩要问就排进等你的一队（asking）；暂停中先排着（queued + paused）；否则送出。
   // ask 为假表示已经问过了（放行转派、拆活时）。返回走到了哪一步
-  function launch(t, { ask = true, fresh = false } = {}) {
+  function launch(t, { ask = true, fresh = false, snoozeOk = false } = {}) {
     const to = by(st, t.to), from = by(st, t.from);
     if (!to || !st.DEV[to.dev]) { refuse(t, 'no_target'); return 'no_target'; }
     if (to.agent === 'claude' && from.dev !== st.home) { refuse(t, 'no_target'); return 'no_target'; }
     if (singleTurn(st, to) && (to.dev !== st.home || !takes(st, keyOf(to)) || !fresh)) {
       refuse(t, 'no_target'); return 'no_target';
+    }
+    // 暂时停用中的不收新活，除非用户点了“这次照派”
+    if (snoozeOf(st, to.agent, clock())) {
+      if (!snoozeOk) { refuse(t, 'snoozed'); return 'snoozed'; }
+      approvals.set(t, snoozeRecord(to.agent));
     }
     if (!online(st, to.dev)) { refuse(t, 'offline'); return 'offline'; }
     if (ask && from.dev !== to.dev && askOn(st, 'cross')) {
@@ -156,8 +171,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       return 'asking';
     }
     if (isPaused(st, to.dev)) { t.state = 'queued'; t.paused = true; if (fresh) setText(to, 'note', 'demo.session.queuedWhilePaused'); return 'paused'; }
-    send(t);
-    return 'flying';
+    return send(t) ? 'flying' : 'snoozed';
   }
   // 给 agent@设备 找一个能接活的对话（不是指挥、不是子对话），没有就新开一个；fresh 为真时一定新开
   function sessionFor(k, title, model, fresh = false) {
@@ -182,9 +196,11 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
   }
   // 你派的活为什么给它：和规则的建议对照着打标签
   function whyFor(text, k) {
-    const res = routeOf(st, text);
+    const res = routeOf(st, text, 'you');
     if (!res.r) return lazy({ kind: 'lead', reason: tk('demo.why.assignedByYou') });
-    if (res.to === k) return res.fb ? { kind: 'quota', rule: res.r.id, suggested: endOf(res.r.to) } : { kind: 'rule', rule: res.r.id };
+    const kind = kindOf(res, k);
+    if (kind === 'quota' || kind === 'snooze') return { kind, rule: res.r.id, suggested: endOf(res.r.to) };
+    if (kind === 'rule') return { kind, rule: res.r.id };
     return lazy({ kind: 'override', rule: res.r.id, suggested: endOf(res.to), reason: tk('demo.why.chosenByYou') });
   }
 
@@ -202,13 +218,13 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         return { msg: name ? t('demo.queue.offline', { name }) : t('demo.queue.targetOffline') };
       }
       const masked = q.secrets?.length && (st.settings.secrets === 'mask' || opt.mask);
-      if (x.t) send(x.t);
+      if (x.t && !send(x.t)) return { msg: t('snooze.refused') };
       return { msg: t(masked ? 'demo.queue.releasedMasked' : 'demo.queue.released', { name: st.DEV[d].name }), fly: [x.from.agent, agOf(x.to)] };
     }
     if (q.kind === 'relay') {
       if (!ok) return { msg: t('demo.queue.relayBlocked', { name: AG[x.from.agent].name }) };
       const r = addTask(x.from, x.to, x.text, { kind: 'rule', rule: q.rule });
-      return { msg: t(r === 'offline' ? 'demo.queue.offline' : 'demo.queue.relayed', { name: nameOf(st, x.to) }) };
+      return { msg: t(r === 'snoozed' ? 'snooze.refused' : r === 'offline' ? 'demo.queue.offline' : 'demo.queue.relayed', { name: nameOf(st, x.to) }) };
     }
     if (!ok) return { msg: t('demo.queue.splitBlocked') };
     x.parts.forEach(([k, v]) => addTask(x.from, k, v, lazy({ kind: 'lead', reason: tk('demo.why.splitApproved') })));
@@ -220,7 +236,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     for (const q of [...st.Q]) if (q.paused && !qDevs(q).some(d => isPaused(st, d))) {
       st.Q.splice(st.Q.indexOf(q), 1);
       perform(q, true, q.opt || {});
-      if (tById(st, q.band)?.reason === 'no_target') emit('Q', 'T', 'S');
+      const task = tById(st, q.band);
+      if (task?.state === 'refused') emit('Q', 'T', 'S');
       else n++;
     }
     for (const t of st.T) if (t.paused && t.state === 'queued' && !st.Q.some(q => q.band === t.id) && !isPaused(st, by(st, t.to)?.dev)) {
@@ -228,7 +245,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       if (singleTurn(st, to) && !takes(st, keyOf(to))) {
         refuse(t, 'no_target'); emit('T', 'S'); continue;
       }
-      send(t); n++;
+      if (send(t)) n++;
+      else emit('T', 'S');
     }
     if (n) { m.clampQueue(); emit('Q', 'T', 'S'); }
     return n;
@@ -731,7 +749,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 
     /* ---------- 任务 ---------- */
     // 没回音、没人理、连不上的重发：新任务带 retry_of，照样按规矩走。返回走到了哪一步
-    retryTask(id) {
+    retryTask(id, { snoozeOk = false } = {}) {
       const o = tById(st, id); if (!o) return null;
       let to = by(st, o.to);
       if (to?.agent === 'claude' && (to.dev !== st.home || !takes(st, keyOf(to)) || by(st, o.from)?.dev !== st.home)) return { result: 'no_target' };
@@ -744,7 +762,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       if (to && to.state === 'error') { to.state = 'idle'; delete to.error; setText(to, 'note', 'state.idle'); }
       const t = newTask(by(st, o.from) || by(st, 'you'), to || { id: o.to }, o.title, { kind: o.kind, body: o.body, why: o.why, ctx: o.ctx, retry_of: o.id });
       if (to?.agent === 'claude' && o.channel) t.channel = o.channel;
-      const r = launch(t, { fresh });
+      const r = launch(t, { fresh, snoozeOk });
       ui.tasks.open = t.id;
       if (r === 'asking') { ui.hud.q = st.Q.length - 1; }
       emit('T', 'S', 'Q', 'ui.tasks');
@@ -765,7 +783,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     /* ---------- 刘海上派活、等你的一队 ---------- */
     // 发出：生成一件任务（发件人是你），按规矩走：跨设备且要问就排进等你的一队，暂停中先排着，否则送出。
     // 返回 { empty } 或 { result, task, fresh }，提示由调用的一方说
-    send() {
+    send({ snoozeOk = false } = {}) {
       const v = ui.hud.draft.trim(), k = m.target();
       if (!v) return { empty: true };
       if (agOf(k) === 'claude' && (dvOf(k) !== st.home || !takes(st, k))) return { result: 'no_target' };
@@ -773,7 +791,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       const p = m.pickOf(k), msgTo = ui.hud.mode === 'msg' && by(st, ui.hud.session);
       const [to, fresh] = msgTo && !singleTurn(st, msgTo) && keyOf(msgTo) === k ? [msgTo, false] : sessionFor(k, v, p);
       const t = newTask(by(st, 'you'), to, v, { why: whyFor(v, k), ctx: { tokens: Math.max(200, v.length * 40), window: 200000, files: [] } });
-      const result = launch(t, { fresh });
+      const result = launch(t, { fresh, snoozeOk });
       ui.hud.draft = ''; ui.hud.suggest = '';
       if (result === 'asking') { ui.hud.q = st.Q.length - 1; m.hud('confirm'); } else m.hud('idle');
       emit('T', 'S', 'Q', 'draft');
@@ -781,7 +799,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     // 频道里发出去：targets 是 @ 了谁（没 @ 时页面已经换成指挥），每个各派一件，发件人是你。
     // 0.3a 正文就是你写的这句；以后（0.3b）会附上频道背景：成员名单和最近几条的摘要
-    chanSend({ targets, text, chan }) {
+    chanSend({ targets, text, chan, snoozeAgents = [] }) {
       const v = text.trim();
       if (!v || !targets.length) return { empty: true };
       const results = targets.map(x => {
@@ -800,7 +818,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         if (chan?.conv) t.conv = chan.conv;
         if (to.agent === 'claude') t.channel = channelName(chan, st.home);
         else if (textOnly && at) t.toCwd = at.path;
-        return { result: launch(t, { fresh }), task: t, fresh };
+        return { result: launch(t, { fresh, snoozeOk: snoozeAgents.includes(to.agent) }), task: t, fresh };
       });
       emit('T', 'S', 'Q');
       return { results };

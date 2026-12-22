@@ -421,7 +421,7 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
     const self = isLeadOf(raw, who) ? `${who.agent}@local` : '';
     const blocked = permission(raw, who) === 'no';
     const hits = prompt ? matchingRules(raw, dfile, prompt, self).map(h => ({
-      id: h.r.id, when: h.r.when, to: h.r.to, mode: h.r.mode || 'suggest',
+      id: h.r.id, when: h.r.when, to: h.none ? '' : h.r.to, ...(h.rest && { snoozed: h.rest.key }), mode: h.r.mode || 'suggest',
       hint: blocked ? '当前接入禁止外派。' : hitLine(h, { raw, text: prompt, mcp: true }),
     })) : [];
     if (prompt && !full) return { hits };

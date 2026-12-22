@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { isEntryScript, settingsFiles, readJson, ensureDataDir, leadsFromSettings, writeJsonAtomic, withLock, pigeonDir, runsDir, codexBin, port } from '../plugin/scripts/lib/common.mjs';
-import { matchingRules } from '../plugin/scripts/lib/hint.mjs';
+import { leadKeysOf, matchingRules } from '../plugin/scripts/lib/hint.mjs';
 import { advice } from './advice.mjs';
 import { checker, version } from './release.mjs';
 import { boundSession, resumeEnabled } from '../plugin/scripts/lib/acp-resume.mjs';
@@ -24,6 +24,7 @@ import { channelOrigin } from '../plugin/scripts/lib/origin.mjs';
 import { hasOrder, isBandId, readRunMeta } from '../plugin/scripts/lib/proc.mjs';
 import { storageSnapshot } from '../plugin/scripts/lib/storage.mjs';
 import { magpie, magpiePort } from './magpie.mjs';
+import { t } from '../plugin/scripts/lib/i18n.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 冷启动在读取设置之前就能跳过本机不支持的接口。
@@ -66,6 +67,8 @@ async function save(patch) {
 function run(args, input = '', sendId = '') {
   const env = { ...process.env, PIGEON_CHANGE_BY: 'app' };
   for (const k of Object.keys(env)) if (k.startsWith('PIGEON_FROM_')) delete env[k];
+  delete env.PIGEON_SEND_ID;
+  delete env.PIGEON_VIA_MCP;
   env.PIGEON_FROM_AGENT = 'you';
   if (sendId) env.PIGEON_SEND_ID = sendId;
   return new Promise((resolve, reject) => {
@@ -201,10 +204,11 @@ function runs() {
 }
 
 export async function start(number = port(), notify = () => {}) {
+  const snoozeUIToken = randomUUID();
   let dispatch = {};
   const checkRelease = checker();
   let consulting = false;
-  const streams = new Set(), queue = new Map(), pending = new Map(), origins = new Map();
+  const streams = new Set(), queue = new Map(), pending = new Map(), grants = new Map();
   const items = () => Array.from(queue.values(), q => q.item);
   const event = data => 'data: ' + JSON.stringify({ ts: Date.now(), ...data }) + '\n\n';
   function broadcast(data) {
@@ -275,11 +279,15 @@ export async function start(number = port(), notify = () => {}) {
       }
       case 'POST /api/dispatch/suggest': {
         const raw = settings();
-        const hit = matchingRules(raw, dispatch, data.text, data.from || '')[0];
-        const suggested = hit?.r.to || '';
-        const kind = !hit ? 'lead' : suggested !== data.to ? 'override' : hit.fallback ? 'quota' : 'rule';
-        const cross = suggested && suggested !== data.from && !suggested.endsWith('@local') && raw.post?.confirmRemote !== false;
-        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: suggested !== data.from && !!(hit?.r.ask || cross), ...(data.to ? { kind } : {}) };
+        const leads = leadKeysOf(raw);
+        const self = data.from ? (leads.includes(data.from) ? data.from : '') : leads.length === 1 ? leads[0] : '';
+        const hit = matchingRules(raw, dispatch, data.text, self)[0];
+        const suggested = hit?.none ? '' : hit?.r.to || '';
+        const target = hit?.rest?.key;
+        const kind = !hit ? 'lead' : hit.rest ? (data.to === target ? 'rule' : hit.none || data.to === suggested ? 'snooze' : 'override')
+          : suggested !== data.to ? 'override' : hit.fallback ? 'quota' : 'rule';
+        const cross = suggested && suggested !== self && !suggested.endsWith('@local') && raw.post?.confirmRemote !== false;
+        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: !!suggested && suggested !== self && !!(hit.r.ask || cross), ...(target ? { snoozed: target } : {}), ...(data.to ? { kind } : {}) };
       }
       case 'POST /api/assistant/advice': {
         if (!data.length) fail(400);
@@ -335,17 +343,19 @@ export async function start(number = port(), notify = () => {}) {
       case 'GET /api/changes': return run(['changes', 'list']);
       case 'POST /api/send': {
         const args = sendArgs(data), id = randomUUID(), origin = data.retry_of ? null : sendOrigin(data.origin);
-        if (origin) origins.set(id, origin);
+        // 收件方暂时停用中、用户点了“这次照派”。和频道所属的对话一起，只交给这一次发送的命令
+        const agent = data.snoozeOk === true && (data.retry_of ? getNote(data.retry_of)?.to?.agent : data.to.agent);
+        if (origin || agent) grants.set(id, { ...(origin ? { origin } : {}), ...(agent ? { snooze_agent: agent } : {}) });
         const waiting = new Promise(resolve => pending.set(id, resolve));
         try { return await Promise.race([waiting, run(args, data.retry_of ? '' : data.text, id)]); }
-        finally { pending.delete(id); origins.delete(id); }
+        finally { pending.delete(id); grants.delete(id); }
       }
       // 发送命令凭一次性的发送号来取，取过就没有了
       case 'POST /api/send/origin': {
-        const origin = origins.get(data.send_id);
-        if (!origin) fail(404);
-        origins.delete(data.send_id);
-        return { origin };
+        const grant = grants.get(data.send_id);
+        if (!grant) fail(404);
+        grants.delete(data.send_id);
+        return grant;
       }
     }
     if (method === 'POST' && (match = url.match(/^\/api\/queue\/(q-[a-f0-9-]+)$/))) {
@@ -400,7 +410,12 @@ export async function start(number = port(), notify = () => {}) {
       return { ...result, brief: result.body, last: result.answer };
     }
     if (method === 'POST' && (match = url.match(/^\/api\/runs\/(pg-[a-z0-9]{6,24})\/(stop|resend)$/))) {
-      if (match[2] === 'resend') return run(['resend', match[1], '--background']);
+      if (match[2] === 'resend') {
+        const id = data.snoozeOk === true ? randomUUID() : '';
+        // 真正干活的是命令放到后台的那个进程，回来得比它晚，所以留一分钟等它来取
+        if (id) { grants.set(id, { snooze_agent: 'codex' }); setTimeout(() => grants.delete(id), 60_000).unref(); }
+        return run(['resend', match[1], '--background'], '', ...(id ? [id] : []));
+      }
       for (const q of queue.values()) if (q.item.band === match[1]) q.finish('block');
       return run(['stop', match[1]]);
     }
@@ -439,6 +454,10 @@ export async function start(number = port(), notify = () => {}) {
             !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) fail(400);
       }
       const data = req.method === 'GET' ? null : await body(req, consult);
+      const snoozeEdit = req.method === 'PATCH' && url === '/api/settings' && Object.hasOwn(data, 'snooze');
+      const snoozeSend = req.method === 'POST' && (url === '/api/send' || /^\/api\/runs\/[^/]+\/resend$/.test(url)) && data.snoozeOk === true;
+      if ((snoozeEdit || snoozeSend) && (origin !== 'http://' + host || req.headers['x-pigeon-snooze'] !== snoozeUIToken))
+        fail(403, t('cli.snooze.localOnly'));
       const result = await route(req.method, url, data, res);
       if (result !== undefined) {
         const json = JSON.stringify(result);
@@ -459,11 +478,12 @@ export async function start(number = port(), notify = () => {}) {
     server.close();
     server.closeAllConnections();
   }
-  return { server, close };
+  return { server, close, snoozeUIToken };
 }
 
 if (isEntryScript(import.meta.url)) {
   const host = await start(port(), line => console.log(line));
+  if (process.argv.includes('--host')) console.log('snooze-ui ' + host.snoozeUIToken);
   console.log('ready ' + host.server.address().port);
   if (process.argv.includes('--host')) {
     const control = createInterface({ input: process.stdin });

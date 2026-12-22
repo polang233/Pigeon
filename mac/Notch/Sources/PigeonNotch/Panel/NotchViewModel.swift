@@ -277,6 +277,7 @@ final class NotchViewModel {
         compose.sentBand = nil
         compose.draft = v
         compose.error = nil
+        compose.blockedSuggestion = nil
         suggestTask?.cancel()
         let text = v.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { ComposeLogic.applySuggestion(&compose, nil, in: model.compose); return }
@@ -284,9 +285,10 @@ final class NotchViewModel {
         suggestTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            let k: TargetKey? = isDemo ? Self.demoSuggest(text) : await actions.suggest(text)
+            let result = isDemo ? (target: Self.demoSuggest(text), blocked: nil) : await actions.suggest(text)
             guard let self, !Task.isCancelled, self.compose.draft.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-            ComposeLogic.applySuggestion(&self.compose, k, in: self.model.compose)
+            self.compose.blockedSuggestion = result.blocked
+            ComposeLogic.applySuggestion(&self.compose, result.target, in: self.model.compose)
         }
     }
 
@@ -309,17 +311,22 @@ final class NotchViewModel {
         }
     }
 
-    func send() {
-        guard !compose.sending, let req = ComposeLogic.request(compose, in: model.compose) else {
+    /// `snoozeOK`：对方暂时停用中，用户点的是“这次照派”。回车不算点过
+    func send(snoozeOK: Bool = false) {
+        guard !compose.sending, var req = ComposeLogic.request(compose, in: model.compose) else {
             compose.error = ComposeLogic.blockReason(compose, in: model.compose)
             return
+        }
+        if ComposeLogic.snoozeNote(compose, in: model.compose) != nil {
+            guard snoozeOK else { compose.error = tr("snooze.ask.note"); return }
+            req.snoozeOK = true
         }
         let cross = ComposeLogic.isCross(compose, in: model.compose)
         suggestTask?.cancel()
         compose.sending = true
         compose.error = nil
         let isDemo = demo, actions = realActions
-        Task { [weak self] in
+        Task { [weak self, req] in
             let out: SendOutcome
             if isDemo {
                 self?.demoLog("send \(req.to) session=\(req.session) model=\(req.model) effort=\(req.effort?.rawValue ?? "-") text=\(req.text)")
@@ -338,6 +345,7 @@ final class NotchViewModel {
                 state.sentBand = band
                 state.draft = ""
                 state.suggestion = nil
+                state.blockedSuggestion = nil
                 if state.remoteProject?.automatic == false { state.remoteProject = nil }
             }
             if isDemo { self.demoCompose = state } else { self.realCompose = state }

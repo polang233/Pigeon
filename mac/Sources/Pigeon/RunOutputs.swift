@@ -96,7 +96,9 @@ extension Hub {
         case "stop":
             performStop(id: id, completion: respond)
         case "resend":
-            performRunResend(id: id, completion: respond)
+            guard snoozeOKAllowed(req) else { return fail(403, tr("snooze.localOnly")) }
+            let body = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
+            performRunResend(id: id, snoozeOK: body?["snoozeOk"] as? Bool == true, completion: respond)
         case "full":
             respond(200, Self.runFullBody(id, meta: meta))
         case "file":

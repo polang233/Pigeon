@@ -200,6 +200,27 @@ test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与�
     const { from } = await done(band);
     assert.deepEqual(from, { loft: 'local', agent: 'you', session: '', title: '', origin: chan });
   }
+  const page = { origin: addr, 'x-pigeon-snooze': host.snoozeUIToken };
+  const pause = { snooze: { copilot: { until: 0, reason: '暂离' } } };
+  assert.equal((await request('/api/settings', pause, 'PATCH', { origin: addr })).status, 403);
+  await api('/api/settings', pause, 'PATCH', page);
+  await api('/api/settings', { dispatch: { rules: [{ id: 'pause-rule', kw: '停用测试', to: 'copilot@local', ask: true }] } }, 'PATCH');
+  await api('/api/dispatch', { text: '', alive: ['copilot@local'] }, 'PUT');
+  assert.deepEqual(await api('/api/dispatch/suggest', { text: '停用测试', from: 'copilot@local' }), {
+    rule: 'pause-rule', suggested: '', fb: false, ask: false, snoozed: 'copilot@local',
+  });
+  const body = { text: '停用测试', cwd: tmp, to: { loft: 'local', agent: 'copilot' } };
+  const refused = await api('/api/send', body);
+  assert.equal(refused.reason, 'snoozed');
+  assert.match(refused.error, /暂离/);
+  assert.equal((await request('/api/send', { ...body, snoozeOk: true }, 'POST', { origin: addr })).status, 403);
+  assert.equal((await request('/api/runs/pg-snooze01/resend', { snoozeOk: true }, 'POST')).status, 403);
+  const approved = await api('/api/send', { retry_of: refused.band, snoozeOk: true }, 'POST', page);
+  assert.equal((await done(approved.band)).state, 'home');
+  assert.equal((await api('/api/send', body)).reason, 'snoozed');
+  await api('/api/settings', { snooze: { copilot: null } }, 'PATCH', page);
+  assert.equal((await api('/api/dispatch/suggest', { text: '停用测试' })).suggested, 'copilot@local');
+  await api('/api/settings', { dispatch: { rules: [] } }, 'PATCH');
   assert.ok((await action('remove')).ok);
 });
 

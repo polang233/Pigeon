@@ -4,6 +4,7 @@ import { claudeCodeEnabled } from './claude.mjs';
 import { acpEnabled, isAcp } from './acp-agents.mjs';
 import { familyOf } from './catalog.mjs';
 import { receiverId, viaAgyCli } from './handoff.mjs';
+import { snoozeOf, snoozeDetail, snoozeName } from './snooze.mjs';
 
 export const kwList = kw => String(kw || '').split('"').flatMap((x, i, parts) =>
   i % 2 && i < parts.length - 1 ? [x] : x.split(/[\s,，、;；]+/)).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -38,13 +39,17 @@ export function ruleHits(rules, text, { raw = {}, self = '', alive = null, quota
     if (a === 'minimax' && !raw.agents?.minimax?.added) return false;
     return Array.isArray(alive) ? alive.includes(key) : !isAcp(a) && a !== 'minimax';
   }
+  // 暂时停用中的不接新活；指挥自己做不是派活，不算
+  const resting = key => (key && key !== self && snoozeOf(raw, split(key)[0])) || null;
   const hits = [];
   for (const [i, rule] of (Array.isArray(rules) ? rules : []).entries()) {
     if (!rule || rule.on === false || !hitsRule(rule, text) || !available(rule.to)) continue;
     const left = quota?.[rule.to];
-    const fallback = Number.isFinite(left) && left < (low ?? raw.quota?.low ?? 20) && available(rule.fb);
-    const to = fallback ? rule.fb : rule.to;
-    if (includeSelf || to !== self) hits.push({ r: fallback ? { ...rule, to } : rule, i, fallback, self: to === self });
+    const rest = resting(rule.to), weak = !!rest || (Number.isFinite(left) && left < (low ?? raw.quota?.low ?? 20));
+    const fallback = weak && available(rule.fb) && !resting(rule.fb);
+    // 停用中又没有备用：照样算命中，由指挥自己做或另选，不往下找别的规则
+    const to = fallback ? rule.fb : rule.to, none = !!rest && !fallback;
+    if (includeSelf || to !== self) hits.push({ r: fallback ? { ...rule, to } : rule, i, fallback, self: to === self, ...(rest ? { rest: { key: rule.to, ...rest }, none } : {}) });
   }
   return hits;
 }
@@ -63,7 +68,7 @@ export function matchingRules(raw, cache, text, self) {
     if (seen.has(h.r.to)) continue;
     seen.add(h.r.to);
     picked.push(h);
-    if (picked.length === 2 || (h.self && h.r.mode === 'must')) break;
+    if (h.none || picked.length === 2 || (h.self && h.r.mode === 'must')) break;
   }
   return picked;
 }
@@ -86,12 +91,14 @@ export function howTo(key, { mcp = false, image = false, raw = {} } = {}) {
 const IMAGE = /(画|生成|做|出|来|设计|绘制).{0,12}(图|插画|插图|配图|头图|海报|图标|头像|背景|贴图|素材|logo|壁纸|封面)|(插画|插图|配图|头图|像素图|像素画|贴图|抠图|去背景|透明背景)|\b(image|illustration|icon|sprite|logo|wallpaper|banner)s?\b/i;
 export const wantsImage = text => IMAGE.test(String(text || ''));
 
-export function hitLine({ r, i, fallback, self }, { raw = {}, text = '', mcp = false } = {}) {
+export function hitLine({ r, i, fallback, self, rest, none }, { raw = {}, text = '', mcp = false } = {}) {
   const label = String(r.when || r.kw).replace(/\s+/g, ' ').slice(0, 60);
+  const paused = rest && `${snoozeName(split(rest.key)[0])} 暂时停用中，${snoozeDetail(rest)}`;
+  if (none) return `Pigeon 规则 ${i + 1}「${label}」：${paused}。没有可用的备用，你自己做或另选一家，不要派给它。`;
   const who = self ? '自己做' : '交给' + targetName(r.to, raw.devices?.names);
   const action = r.mode === 'must' ? `请${who}，用户明确指示优先` : `建议${who}，由你判断`;
   const ask = !self && (r.ask || (!r.to.endsWith('@local') && raw.post?.confirmRemote !== false));
-  return `Pigeon 规则 ${i + 1}「${label}」${fallback ? '（额度低，改派）' : ''}：${action}。`
+  return `Pigeon 规则 ${i + 1}「${label}」${fallback ? (rest ? `（${paused}，改派）` : '（额度低，改派）') : ''}：${action}。`
     + (ask ? '先等用户确认。' : '')
     + (self ? '' : howTo(r.to, { mcp, raw, image: r.id === 'seed-image' || r.id === 'pigeon-image' || wantsImage(text) }));
 }

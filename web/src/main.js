@@ -27,6 +27,7 @@ import { mountTooltip } from './views/tooltip.js';
 import { mountNav, NAV } from './views/nav.js';
 import { initSettings, mountSettings } from './views/settings.js';
 import { mountHud } from './views/hud.js';
+import { initSnooze } from './views/snooze.js';
 import { initStage, mountStage } from './views/stage.js';
 import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
@@ -173,7 +174,7 @@ onKey(e => {
 
 /* ---------- 各页 ---------- */
 const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, settings: mountSettings };
-[initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
+[initSnooze, initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
 mountTooltip();
 mountNav(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的

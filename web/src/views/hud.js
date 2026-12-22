@@ -2,7 +2,7 @@
 // 等你的一队，光带上飞的信鸽。设置里关掉刘海后，同一个面板从菜单栏的鸽子图标展开。
 // 等你的一队照 docs/DESIGN.md 的“重构前定下的事”：键盘只在面板展开、且鼠标在面板上或焦点在面板里时算数；
 // 回车放行选中的那条，焦点在某个按钮上时回车就是按那个按钮；跨设备的倒计时到点就不发；暂停中放行的先排着。
-import { whenOf, takes } from '../core/route.js';
+import { whenOf, takes, routeOf } from '../core/route.js';
 import { html, raw, bool, fill } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon, Brand } from '../icons.js';
@@ -13,6 +13,8 @@ import { g, devIc, thinkPick, secretBody, secretNote } from './parts.js';
 import { secretsIn } from '../core/secrets.js';
 import { registerAll, onKey } from '../actions.js';
 import { toast } from './toast.js';
+import { askSnoozed, anySnoozed } from './snooze.js';
+import { snoozeOf, snoozeText } from '../core/snooze.js';
 import { DEVICES, geometry, earPlan, centerWidth, ringPlan, barsVisible, notchInfo, barList } from '../core/notch.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { doQ as doQueue, setFly } from './shared.js';
@@ -58,11 +60,15 @@ function cgridHTML() {
 }
 // 规则建议给谁（和选中的不一样时给一个“选它”）
 function csugHTML() {
-  const k = ui.hud.suggest, target = store.target();
-  if (!k) return html`<p class="csug" data-part="csug" hidden></p>`;
-  const name = nameOf(st, k);
-  return k === target ? html`<p class="csug" data-part="csug">${t('hud.compose.ruleSelected', { name })}</p>`
-    : html`<p class="csug" data-part="csug">${fill(t('hud.compose.ruleSuggestion'), { name, button: html`<button class="hbtn link" type="button" data-action="target" data-k="${k}">${t('hud.compose.pickSuggested')}</button>` })}</p>`;
+  const target = store.target(), rest = snoozeOf(st, agOf(target));
+  const res = routeOf(st, ui.hud.draft, 'you');
+  const k = takes(st, res.to) ? res.to : '';
+  const warning = res.rest && !res.to ? t('snooze.try.none', { original: nameOf(st, res.r.to), detail: snoozeText(res.rest) })
+    : rest ? t('snooze.on', { detail: snoozeText(rest) }) : '';
+  const name = k && nameOf(st, k);
+  const suggestion = !k ? '' : k === target ? t('hud.compose.ruleSelected', { name })
+    : fill(t('hud.compose.ruleSuggestion'), { name, button: html`<button class="hbtn link" type="button" data-action="target" data-k="${k}">${t('hud.compose.pickSuggested')}</button>` });
+  return html`<div data-part="csug">${warning ? html`<p class="csug warn">${warning}</p>` : ''}${suggestion ? html`<p class="csug">${suggestion}</p>` : ''}</div>`;
 }
 function cfootHTML() {
   const target = store.target(), d = dvOf(target), away = d !== st.home, msg = ui.hud.mode === 'msg' && by(st, ui.hud.session);
@@ -211,7 +217,7 @@ const decide = (ok, auto = false) => ({ d, e }) => {
   doQueue(store, d.qid, ok, { mask: !!d.mask, raw: !!d.raw, auto });
 };
 // 快速派活发出后怎么说
-const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline'), no_target: tk('tasks.retry.noTarget') });
+const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline'), no_target: tk('tasks.retry.noTarget'), snoozed: tk('snooze.refused') });
 
 export function mountHud(s) {
   store = s; st = s.state; ui = st.ui;
@@ -219,7 +225,7 @@ export function mountHud(s) {
   store.on(['ui.hud', 'SRV', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets', 'lang'], drawBody);
   store.on(['S', 'Q', 'T', 'paused', 'ui.hud', 'ui.set.dev', 'settings.light', 'settings.lightWhen', 'settings.ears', 'settings.shape', 'settings.bars', 'lang'], drawEars);
   // 打字时：规则自动换了对象就重画对象那几块；建议那一行跟着字走
-  store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });
+  store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'csug', csugHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });
   store.on(['draft'], () => { if (ui.hud.state === 'compose') part(hudEl(), 'csug', csugHTML()); });
   drawEars(); drawBody();
 
@@ -249,10 +255,16 @@ export function mountHud(s) {
     'pick-model': ({ d }) => { store.pickModel(d.m); store.hud('compose'); },
     'pick-think': ({ d }) => { store.pickThink(d.t); store.hud('compose'); },
     draft: [({ value }) => store.setDraft(value), 'input'],
-    send: () => {
+    send: async () => {
       const k = store.target();
       if (!takes(st, k)) return toast(t('chan.pick.unavailable'));
-      const p = store.pickOf(k), model = p.t ? t('common.modelThinking', { model: p.m, effort: TH[p.t][0] }) : p.m || SHORT[agOf(k)], r = store.send();
+      const snoozeOk = anySnoozed(st, [agOf(k)]);
+      const draft = ui.hud.draft;
+      if (snoozeOk && draft.trim()) {
+        const saved = JSON.stringify(st.SRV?.snooze);
+        if (!await askSnoozed(st, [agOf(k)]) || store.target() !== k || ui.hud.draft !== draft || JSON.stringify(st.SRV?.snooze) !== saved) return;
+      }
+      const p = store.pickOf(k), model = p.t ? t('common.modelThinking', { model: p.m, effort: TH[p.t][0] }) : p.m || SHORT[agOf(k)], r = store.send({ snoozeOk });
       if (r.empty) return toast(t('compose.needText'));
       if (r.result === 'flying') return toast(r.fresh ? t('hud.sent.fresh', { model, title: r.task.title.slice(0, 18) }) : t('hud.sent.existing', { title: by(st, r.task.to).title }));
       toast(r.result === 'asking' ? t('hud.sent.asking', { model }) : SENT[r.result]);

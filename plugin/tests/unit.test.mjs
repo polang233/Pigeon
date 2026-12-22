@@ -10,6 +10,12 @@ import { parseRelayReply, relayProgress, loftsProgress, remoteLofts, sendInstruc
 import { canMove, readJournal, addNote, patchNote, getNote, prune, recent, updateJournal, pruneArtifacts, KEEP_MS } from '../scripts/lib/journal.mjs';
 import { chainFor, overHops, makeNote, eventOf, footer, deadlineOf, OPEN_MAX_MIN } from '../scripts/lib/post.mjs';
 import { fixture, T } from './helpers.mjs';
+import { activeSnooze } from '../scripts/lib/snooze.mjs';
+
+test('停用共用用例', () => {
+  const { cases, now } = JSON.parse(fs.readFileSync(new URL('../../tests/fixtures/snooze-cases.json', import.meta.url)));
+  for (const { name, entry, expect } of cases) assert.deepEqual(activeSnooze(entry, now), expect, name);
+});
 
 const BAND = 'b-0123456789';
 const events = name => parseLines(fixture(name));
