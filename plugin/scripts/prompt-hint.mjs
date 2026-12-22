@@ -3,8 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { matchingRules, hitLine, leadKeysOf, wantsImage, stayLocal } from './lib/hint.mjs';
+import { smartDispatch, smartHint, wantsHelper } from './lib/smart-dispatch.mjs';
 import { handoff } from './lib/handoff.mjs';
 import { canonId } from './lib/catalog.mjs';
+import { snoozeOf, snoozeDetail } from './lib/snooze.mjs';
 import { pigeonDir, readJson, readSettingsFile, dispatchPermission, disabledAgent } from './lib/common.mjs';
 
 const raw = readSettingsFile().raw || {};
@@ -22,18 +24,24 @@ function hint(prompt) {
   // 明确的传话请求优先，正文里的关键词不应把消息改派给另一家。
   const post = /(发|送|传|捎|带)(个|一?[条句张段])?(话|消息|纸条|信)|(告诉|转告|通知|问问|问一下).{0,24}(codex|那边|另一台|远程|那台|对话)|(让|叫|请|给).{0,6}(另一台|那台|远程)(电脑|机器|设备|windows|mac)/i.test(prompt);
   if (post) return 'Pigeon：确需传话时用 pigeon:pigeon-post。';
+  const rest = snoozeOf(raw, 'codex');
+  const namedCodex = /(让|交给|请|用|问|叫|找)\s*codex|\b(ask|use|to)\s+codex\b/i.test(prompt);
+  const resting = rest && `Pigeon：Codex 暂时停用中（${snoozeDetail(rest)}）。请用户决定是否在 Pigeon 里点「这次照派」、恢复使用或另选一家。`;
+  if (namedCodex && resting) return resting;
   if (long) return /^(?:请|请你|麻烦|帮我|请帮我)?(?:让|交给|请|用|问|叫|找)\s*codex/i.test(prompt)
-    ? 'Pigeon：按用户要求交给 Codex，用 pigeon:codex-delegation。' : '';
+    ? resting ? resting : 'Pigeon：按用户要求交给 Codex，用 pigeon:codex-delegation。' : '';
   const rules = raw.dispatch?.rules;
   if (leads && Array.isArray(rules) && rules.length) {
     const hits = matchingRules(raw, dispatch(), prompt, self);
     if (hits.length) return hits.filter(h => !h.self || h.r.mode === 'must' || h.fallback)
       .map(h => hitLine(h, { raw, text: prompt })).join('\n');
   }
+  // 普通的话不附推荐，免得每轮都占上下文。只有要找别人做又没说是谁时，给一行首选
+  if (!namedCodex && wantsHelper(prompt)) return smartHint(smartDispatch(raw, dispatch(), prompt, self), true);
   if (disabledAgent(raw, 'codex')) return '';
-  if (!raw.dispatch?.seeded && !rules?.length && raw.codex?.preferForImages !== false && wantsImage(prompt))
+  if (!resting && !raw.dispatch?.seeded && !rules?.length && raw.codex?.preferForImages !== false && wantsImage(prompt))
     return 'Pigeon：如需生图或改图，优先用 pigeon:codex-delegation。用户指定 SVG、CSS 等除外。';
-  if (/(让|交给|请|用|问|叫|找)\s*codex|\b(ask|use|to)\s+codex\b/i.test(prompt)) return 'Pigeon：交给 Codex 的新任务用 pigeon:codex-delegation，续聊用 pigeon:pigeon-post。';
+  if (namedCodex) return 'Pigeon：交给 Codex 的新任务用 pigeon:codex-delegation，续聊用 pigeon:pigeon-post。';
   return '';
 }
 

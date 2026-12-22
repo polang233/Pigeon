@@ -735,7 +735,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | 请求 | 说明 |
 |---|---|
 | `POST /api/send` | 请求体见下。应用用自带的 `pigeon.mjs` 去发，发件人是 `you`。回 `{ "ok": true, "band": "b-…" }` 或 `{ "ok": false, "error": "…" }`；不支持的对象回 `501`。重发时请求体只要带 `retry_of`（原来那条的编号），应用跑 `pigeon resend <编号> --json`，原文和参数都从数据目录里的派活原文读；没有原文回 `400`。pigeon run 的活走 `POST /api/runs/<编号>/resend`。`origin` 可选，见下 |
-| `POST /api/send/origin` | 供应用启动的发送命令使用。请求体 `{ "send_id": "…" }`，值取自 `PIGEON_SEND_ID`，回 `{ "origin": { loft, agent, session, root } }`。每个号只能取一次，没带 `origin`、取过、命令已结束或编造的号回 `404`，活照常派，按目录归类 |
+| `POST /api/send/origin` | 供应用启动的发送命令使用。请求体 `{ "send_id": "…" }`，值取自 `PIGEON_SEND_ID`。回本次可用的 `origin` 和 `snooze_agent`，两者均可省略。每个号只能取一次。没有凭据、取过、命令已结束或编造的号回 `404` |
 | `POST /api/open` | 请求体 `{ "loft": "…", "agent": "…", "session": "…" }`，跳回那个对话所在的应用。回 `{ "ok": true }` 或 `{ "ok": false, "error": "…" }` |
 
 ```json
@@ -809,18 +809,30 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 ### 分派规则的建议
 
-规则怎么判只有两处实现：网页（`web/src/core/route.js`，带逐条的过程，给试算用）和应用（给插件和原生刘海用）。两边跑同一份用例 `tests/fixtures/dispatch-cases.json`。
+规则由网页试算、Mac 服务和 Windows／插件规则匹配共同执行。共用用例见 `tests/fixtures/dispatch-cases.json`。
 
 | 请求 | 说明 |
 |---|---|
 | `PUT /api/dispatch` | 网页在规则、额度、设备、指挥变了时发：`{ "text": "写给默认指挥的提示原文", "texts": { "claude@local": "…", "codex@local": "…" }, "low": 20, "quota": { "codex@local": 16 }, "alive": ["codex@local", "…"] }`。应用记在内存里，并写到数据目录的 `dispatch.json`（加 `updated`、`leads`、`lead`） |
-| `POST /api/dispatch/suggest` | 请求体 `{ "text": "任务文字", "to": "codex@local" }`（`to` 可以不给）。回 `{ "rule": "r3", "suggested": "codex@local", "fb": false, "ask": true, "kind": "rule" }`；没有规则命中时 `rule`、`suggested` 是空串。给了 `to` 才有 `kind`：`rule`、`quota`、`override`、`lead` |
+| `POST /api/dispatch/suggest` | 请求体 `{ "text": "任务文字", "to": "codex@local" }`（`to` 可以不给）。回 `{ "rule": "r3", "suggested": "codex@local", "fb": false, "ask": true, "kind": "rule" }`。没有规则命中时 `rule`、`suggested` 是空串。给了 `to` 才有 `kind`：`rule`、`quota`、`snooze`、`override`、`lead`。试算的智能建议单独放在 `smart` |
 
 - 判法：从上到下，跳过关着的、没命中的、交给的那家不在 `alive` 里的；命中的那条如果 `quota[to] < low` 并且 `fb` 在 `alive` 里，就改派给 `fb`（`fb: true`）。规则读设置里的 `dispatch.rules`；还没收到过 `PUT /api/dispatch` 时 `alive` 当作不限、`quota` 当作没有。
 - `ask`：规则写了问，或者 `suggested` 不在本机并且 `post.confirmRemote` 没关。
 - `prompt-hint.mjs` 只给 Claude Code 插件指挥提示匹配的分派规则，结合可用性和额度缓存，按顺序最多给出两个不同目标。没有命中时不追加规则。
 - `pigeon_rules({prompt})` 按本轮文字查询，`full: true` 或不传 `prompt` 取完整规则。`pigeon_agents({agent})` 可传 `deliverable`（`concept`、`image`、`review`、`code`）获取交接建议，只返回发起方，不拼入任务正文。
 - 插件发消息时调 `/api/dispatch/suggest` 拿 `kind` 填 `why.kind`；应用没开就填 `lead`。
+
+### 智能分派建议
+
+- `settings.dispatch.smart: false` 关闭，默认开启。任一启用规则匹配关键词时沿用规则流程，即使该规则的对象暂不可用。明确要求自己做时不提供智能建议。
+- 只读本机接入状态、临时停用、已缓存额度和本机最近 14 天的同类实际结果。已回信、失败、无回音分别计入。用户验收加权，撤销恢复为普通回信。少于三条样本时标明依据不足。已知额度为零的对象不参与推荐，未知额度按中性处理。
+- Mac、Windows、命令行提示和 `pigeon_rules({prompt})` 共用本地判断。`smart` 包含 `types` 和最多两个 `choices`，每项有 `agent`、`quota`、`stats`、`limited` 和 `reason`。空 `choices` 表示没有确认能接的对象。建议不填 `suggested` 或 `ask`，不创建或放行任务。
+
+### 临时停用收件方
+
+- `settings.snooze[agent]` 存 `{ at, until, reason }`，时间为毫秒。`until: 0` 表示手动恢复，`until <= now` 的有期限记录自动失效。一个派活方的规则对所有设备上的同名 agent 生效。接入、发件权限和已启动的任务仍按原有机制处理。
+- 首条命中规则的收件方停用时改用可接活的备用。没有备用时返回该规则和 `snoozed`，`suggested` 为空。停用改派对应 `kind: "snooze"`。
+- 新派或待启动的任务仍会核对停用状态。拒绝时普通派活返回 `reason: "snoozed"` 和说明。编辑停用设置和 `snoozeOk: true` 需要本机桌面页面凭据，原生刘海可直接授权当前任务。命令行只接受应用交给该次发送的收件方授权。
 
 ### magpie
 

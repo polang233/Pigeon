@@ -185,3 +185,23 @@ svg.px:not(.wires), #ch-people svg.px {
 .hud .tgrid:has([data-k^="claude@"][aria-pressed="true"]) > :is(.lb:has(+ .mpick), .mpick, .mpick ~ *) {
   display: none;
 }
+
+/* 暂时不用某个 agent：弹窗、停用中的标签、分派规则页顶上那一行 */
+.dlg { width: min(420px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 16px; background: var(--win); color: var(--text); box-shadow: 0 30px 80px rgba(0, 0, 0, .35), 0 0 0 1px var(--line); }
+.dlg::backdrop { background: rgba(8, 10, 16, .36); }
+.dlg-in { display: grid; gap: 12px; padding: 18px; }
+.dlg h2 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); }
+.dlg p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.dlg p.mut { font-size: 12.5px; }
+.dlg-who { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dlg-row { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: center; gap: 10px; font-size: 12.5px; color: var(--mut); }
+:root[lang="en"] .dlg-row { grid-template-columns: 6em minmax(0, 1fr); }
+.dlg-row .seg { justify-self: start; flex-wrap: wrap; }
+.dlg-row .field2 { font: inherit; font-size: 13px; padding: 7px 10px; border-radius: 8px; }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.snooze-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.snooze-bar:not(:empty) { margin-bottom: 12px; }
+.snooze-one { display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line2); border-radius: 10px; background: var(--card); }
+.chip2.pz { max-width: 100%; min-width: 0; }
+.chip2.pz > span { overflow: hidden; text-overflow: ellipsis; }
+.head .ghost[data-action="snooze-open"] svg, .si-menu [data-action^="snooze-"] svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }

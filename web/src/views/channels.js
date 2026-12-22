@@ -23,6 +23,7 @@ import { registerAll, guard } from '../actions.js';
 import { forwardDialog, quotedDraft } from './forward.js';
 import { destination, pathKey, recipientIssue, sameSession } from '../core/destination.js';
 import { recipientId, recipientsHTML, editRecipient } from './channel-composer.js';
+import { askSnoozed, anySnoozed } from './snooze.js';
 import { toast, after } from './toast.js';
 import { ASSISTANT } from '../core/assistant.js';
 import { mountAssistant } from './assistant.js';
@@ -762,8 +763,8 @@ const toName = x => {
   if (!x.fresh) return t('notch.queue.fromIn', { name, title: x.sub });
   return x.dev !== st.home ? t('chan.send.targetRemote', { name, dev: devShort(x.dev) }) : t('chan.send.targetLocal', { name });
 };
-const WHY_NOT = lazy({ offline: tk('chan.send.offline'), no_target: tk('reason.no_target'), unknown: tk('common.sendUnknown') });
-function send() {
+const WHY_NOT = lazy({ offline: tk('chan.send.offline'), no_target: tk('reason.no_target'), snoozed: tk('snooze.refused'), unknown: tk('common.sendUnknown') });
+async function send(approved) {
   const c = current(), ta = $('#chan-input', root);
   if (!c || !ta || busy(c.id) || composing) return;
   const text = ta.value.trim(), cid = c.id;
@@ -809,6 +810,15 @@ function send() {
     $('#co-agent-0', root)?.focus();
     return;
   }
+  // 点名派给暂时停用中的：先问用户这一次照不照派。问的时候草稿、收件人可能变了，答应后从头再核对一遍
+  const paused = [...new Set(targets.filter(m => takeable(m) && (!m.lead || m.picked)).map(m => m.agent))]
+    .filter(a => anySnoozed(st, [a]));
+  const signature = JSON.stringify([cid, text, wireTargets, paused, st.SRV?.snooze]);
+  if (approved && approved !== signature) return;
+  if (paused.length && !approved) {
+    if (await askSnoozed(st, paused)) return send(signature);
+    return;
+  }
   // 每个对象各算各的：发出了的从“交给”里去掉；有没发出的、不知道发没发出的，字留着，“交给”里只剩它们
   const got = r => {
     if (!r || r.empty) return;
@@ -818,7 +828,7 @@ function send() {
     const sent = ok.length ? t(asking ? 'chan.send.confirmCross' : 'chan.send.sent', { names: ok.map(toName).join(t('common.listSep')), n: asking }) : '';
     const why = x => {
       const e = rs[targets.indexOf(x)] || {};
-      return t('common.labelTip', { label: toName(x), tip: WHY_NOT[e.result] || e.error || t('task.refused') });
+      return t('common.labelTip', { label: toName(x), tip: (e.result === 'snoozed' && e.error) || WHY_NOT[e.result] || e.error || t('task.refused') });
     };
     const sep = t('chan.send.reasonSeparator');
     const msg = [
@@ -835,7 +845,7 @@ function send() {
   lock(cid, () => stopIt());
   const unlock = () => lock(cid, null);
   let res;
-  try { res = after(store.chanSend({ targets: wireTargets, text, chan: c, stop }), got); } finally { if (!res?.then) unlock(); }
+  try { res = after(store.chanSend({ targets: wireTargets, text, chan: c, stop, snoozeAgents: paused }), got); } finally { if (!res?.then) unlock(); }
   if (res?.then) res.then(unlock, unlock);
 }
 

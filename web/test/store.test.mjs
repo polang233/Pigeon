@@ -201,6 +201,33 @@ test('快速派活：发件人是你；跨设备且要问就进队（asking）�
   assert.equal(s.send().empty, true);
 });
 
+test('演示停用只拦尚未启动的新活，可照派一次、到期或手动恢复', () => {
+  const s = fresh();
+  const send = (snoozeOk = false) => {
+    s.setTarget('codex@win');
+    s.setDraft('测试派活');
+    return s.send({ snoozeOk });
+  };
+  s.toggleRule2('cross');
+  const running = send().task;
+  assert.equal(running.state, 'flying');
+  s.togglePause();
+  const queued = send().task;
+  s.snooze('codex', 'hour', '临时原因');
+  s.togglePause();
+  assert.equal(queued.reason, 'snoozed');
+  assert.equal(running.state, 'flying');
+  assert.equal(send().result, 'snoozed');
+  assert.equal(send(true).result, 'flying');
+  assert.equal(send().result, 'snoozed');
+  s.tick(3600);
+  assert.equal(send().result, 'flying');
+  s.snooze('codex', 'manual');
+  assert.equal(send().result, 'snoozed');
+  s.snooze('codex', '');
+  assert.equal(send().result, 'flying');
+});
+
 test('派活时按规则建议对象；手动选过就不自动换；对照建议打标签', () => {
   const s = fresh(), st = s.state;
   s.compose();

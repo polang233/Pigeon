@@ -4,10 +4,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { suggest } from '../src/core/route.js';
 import { kindsIn, maskSecrets } from '../src/core/secrets.js';
+import { activeSnooze } from '../src/core/snooze.js';
 import { rulesFromWire, keyFromWire, keyToWire, mapLive, toWire } from '../src/backend/adapt.js';
 
 const load = f => JSON.parse(readFileSync(new URL(`../../tests/fixtures/${f}`, import.meta.url), 'utf8'));
 const D = load('dispatch-cases.json'), SEC = load('secrets-cases.json'), LEADS = load('leads-cases.json');
+
+test('停用共用用例', () => {
+  const { cases, now } = load('snooze-cases.json');
+  for (const { name, entry, expect } of cases) assert.deepEqual(activeSnooze(entry, now), expect, name);
+});
 
 // 用例里的 alive、quota、confirmRemote、lead/leads → 界面的状态：alive 里的每一家都开着、能接收；没写 lead/leads 就是用户自己当指挥
 function stateOf(c) {
@@ -22,7 +28,7 @@ function stateOf(c) {
     RULES2: [{ id: 'cross', on: c.confirmRemote }],
     leads: leadsList,
     lead: leadsList.length ? { kind: 'agent', ...leadsList[0] } : { kind: 'you' },
-    settings: {},
+    settings: {}, SRV: { snooze: c.snooze || {} },
   };
 }
 
@@ -32,7 +38,7 @@ for (const c of D.cases) {
     const got = suggest(stateOf(c), c.text, c.to ? keyFromWire(c.to) : undefined, from);
     const want = { ...c.expect };
     if (!c.to) delete want.kind;
-    assert.deepEqual({ ...got, suggested: keyToWire(got.suggested) }, want);
+    assert.deepEqual({ ...got, suggested: keyToWire(got.suggested), ...(got.snoozed ? { snoozed: keyToWire(got.snoozed) } : {}) }, want);
   });
 }
 

@@ -111,6 +111,11 @@ struct ComposeView: View {
                 .padding(.top, 10).padding(.bottom, 8)
                 .accessibilityLabel(tr("compose.text.aria"))
             suggestion.disabled(s.sending)
+            let snoozed = ComposeLogic.snoozeNote(s, in: data)
+            if let snoozed, s.sentBand == nil, s.blockedSuggestion != s.target {
+                Label(snoozed, systemImage: "pause.circle").font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
+            }
             if let e = s.error ?? (s.target.flatMap { ComposeLogic.lookup($0, in: data) } == nil ? tr("compose.pickTarget") : nil) {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(Theme.red)
                     .padding(.bottom, 6)
@@ -119,7 +124,7 @@ struct ComposeView: View {
             }
             HudFooter(vm: vm, pause: false) {
                 Button(tr("common.cancel")) { vm.collapse() }.buttonStyle(.hud())
-                Button { vm.send() } label: { Label(s.sending ? tr("compose.sending") : tr("compose.send"), systemImage: "paperplane.fill") }
+                Button { vm.send(snoozeOK: snoozed != nil) } label: { Label(s.sending ? tr("compose.sending") : snoozed != nil ? tr("snooze.ask.once") : tr("compose.send"), systemImage: "paperplane.fill") }
                     .buttonStyle(.hud(.go))
                     .disabled(s.sending || ComposeLogic.blockReason(s, in: data) != nil)
                     // 发到哪、要不要先确认，放在悬停提示里
@@ -183,6 +188,31 @@ struct ComposeView: View {
 
     @ViewBuilder private var suggestion: some View {
         let data = vm.model.compose
+        if data.smartEnabled, let choices = vm.compose.smartChoices {
+            if choices.isEmpty {
+                Text(tr("smart.none")).font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+            } else {
+                ForEach(Array(choices.enumerated()), id: \.element.target) { index, choice in
+                    let title = tr(index == 0 ? "smart.first" : "smart.backup") + " · " + choice.target.agent.displayName
+                    VStack(alignment: .leading, spacing: 2) {
+                        if choice.target != vm.compose.target,
+                           ComposeLogic.isSelectable(choice.target, in: data),
+                           ComposeLogic.lookup(choice.target, in: data)?.agent.snoozed.isEmpty == true {
+                            Button(title) { ComposeLogic.selectTarget(&vm.compose, choice.target, in: data) }.buttonStyle(.hud(.link))
+                        } else {
+                            Text(title).font(.system(size: 11.5, weight: .semibold))
+                        }
+                        Text(choice.reason).font(.system(size: 11.5)).foregroundStyle(Theme.soft)
+                    }
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 5)
+                }
+            }
+        }
+        if let key = vm.compose.blockedSuggestion, let agent = ComposeLogic.lookup(key, in: data)?.agent, !agent.snoozed.isEmpty {
+            Label(tr("snooze.try.none", ["original": agent.agent.displayName, "detail": agent.snoozed]), systemImage: "pause.circle")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 6)
+        }
         if let k = vm.compose.suggestion, let found = ComposeLogic.lookup(k, in: data) {
             let name = found.agent.agent.displayName + (found.device.isLocal ? "" : " @ \(found.device.name)")
             if k != vm.compose.target {

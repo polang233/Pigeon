@@ -898,6 +898,10 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 .try { align-items: flex-start; }
 .try label { line-height: 32px; }
 .try-out { flex: 1 1 100%; color: var(--mut); }
+.smart-switch { display: flex; align-items: center; gap: 7px; min-height: 32px; color: var(--text); }
+.smart-result { display: grid; grid-template-columns: minmax(7em, max-content) 1fr; gap: 6px 12px; margin: 8px 0 0; }
+.smart-result dt { font-weight: 600; color: var(--text); }
+.smart-result dd { margin: 0; }
 .trace { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
 .trace li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; padding: 2px 8px 2px 4px; max-width: 280px; min-width: 0; }
 .trace li .ell { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }

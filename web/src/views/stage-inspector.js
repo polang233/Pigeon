@@ -11,6 +11,7 @@ import { stageFlow, matchesScope, pending, needsApproval } from '../core/stage-f
 import { mdPreview } from '../core/md.js';
 import { graphHTML, trackPitch, runParty } from './timeline.js';
 import { g, devIc, stTag } from './parts.js';
+import { snoozeTag, snoozeBtn } from './snooze.js';
 
 const name = s => AG[s.agent]?.name || s.agent;
 const line = value => mdPreview(value || '');
@@ -221,13 +222,14 @@ function profile(st, pages, { a, d, session }, sessions, current) {
     <div><h2 tabindex="-1">${session ? session.title : agent}</h2>
       <div class="si-meta">
         ${session ? html`<button type="button" class="si-agent" data-action="select" data-t="agent" data-a="${a}" data-dev="${d}" data-tip="${t('stage.inspector.overview', { name: agent })}">${icon('returnTo')}${agent}</button>` : ''}
-        ${deviceHTML(st, d, pages)}${lead ? t('stage.leader') : ''}${session ? '' : stTag(state)}
+        ${deviceHTML(st, d, pages)}${lead ? t('stage.leader') : ''}${session ? '' : stTag(state)}${snoozeTag(st, a)}
         ${policy ? html`<span data-tip="${t('agents.prefs.sendTip')}">${t(`flow.outbound.${policy}`)}</span>` : ''}
       </div>
     </div>
     ${session ? '' : html`<details class="si-options"><summary aria-label="${t('flow.more')}">${icon('more')}</summary>
       <div class="si-menu">
       ${takes(st, a, target) ? html`<button class="ghost sm" type="button" data-action="new" data-a="${a}" data-dev="${target}">${icon('plus')}${t('stage.insp.newSession')}</button>` : ''}
+      ${snoozeBtn(st, a)}
       <button class="ghost sm" type="button" data-action="nav" data-v="conn">${icon('conn')}${t('stage.insp.connection')}</button>
       ${d ? leadButton(st, a, d) : ''}
       </div></details>`}</div>${session ? sessionInfo(st, session) : ''}`;

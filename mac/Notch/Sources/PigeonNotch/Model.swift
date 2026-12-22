@@ -331,18 +331,21 @@ public struct ComposeAgent: Sendable, Hashable, Codable {
     public var enabled: Bool
     /// 不能选时的原因，悬停看（比如“还没接上”）
     public var disabledReason: String
+    /// 用户暂时停用了它：到什么时候、为什么。空串是没停用。还能选，发出前要用户点“这次照派”
+    public var snoozed: String
     public var models: [ModelOption]
     /// 它在接入里配的默认模型和思考强度
     public var defaultModel: String
     public var defaultEffort: Effort?
     public var sessions: [SessionRef]
 
-    public init(agent: AgentKind, viaACP: Bool = false, enabled: Bool = true, disabledReason: String = "", models: [ModelOption] = [],
+    public init(agent: AgentKind, viaACP: Bool = false, enabled: Bool = true, disabledReason: String = "", snoozed: String = "", models: [ModelOption] = [],
                 defaultModel: String = "", defaultEffort: Effort? = nil, sessions: [SessionRef] = []) {
         self.agent = agent
         self.viaACP = viaACP
         self.enabled = enabled
         self.disabledReason = disabledReason
+        self.snoozed = snoozed
         self.models = models
         self.defaultModel = defaultModel
         self.defaultEffort = defaultEffort
@@ -421,12 +424,15 @@ public struct ComposeData: Sendable, Hashable, Codable {
     public var defaultTarget: TargetKey?
     /// 跨设备发送要不要再确认一次（契约 post.confirmRemote），只影响底下那句说明
     public var crossNeedsConfirm: Bool
+    public var smartEnabled: Bool
 
-    public init(devices: [ComposeDevice] = [], projects: [ProjectRef] = [], defaultTarget: TargetKey? = nil, crossNeedsConfirm: Bool = true) {
+    public init(devices: [ComposeDevice] = [], projects: [ProjectRef] = [], defaultTarget: TargetKey? = nil, crossNeedsConfirm: Bool = true,
+                smartEnabled: Bool = true) {
         self.devices = devices
         self.projects = projects
         self.defaultTarget = defaultTarget
         self.crossNeedsConfirm = crossNeedsConfirm
+        self.smartEnabled = smartEnabled
     }
 }
 
@@ -442,8 +448,10 @@ public struct SendRequest: Sendable, Hashable, Codable {
     /// 本机新开对话时选的工作目录（空串用默认）
     public var cwd: String
     public var remoteProject: RemoteProjectPick?
+    /// 对方暂时停用中，用户点了“这次照派”
+    public var snoozeOK: Bool
 
-    public init(to: TargetKey, session: String, text: String, model: String, effort: Effort?, cwd: String = "", remoteProject: RemoteProjectPick? = nil) {
+    public init(to: TargetKey, session: String, text: String, model: String, effort: Effort?, cwd: String = "", remoteProject: RemoteProjectPick? = nil, snoozeOK: Bool = false) {
         self.to = to
         self.session = session
         self.text = text
@@ -451,6 +459,7 @@ public struct SendRequest: Sendable, Hashable, Codable {
         self.effort = effort
         self.cwd = cwd
         self.remoteProject = remoteProject
+        self.snoozeOK = snoozeOK
     }
 }
 

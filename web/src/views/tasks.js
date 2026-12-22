@@ -14,6 +14,7 @@ import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
 import { mdToHtml, looksMd, mdPreview } from '../core/md.js';
+import { askSnoozed, anySnoozed } from './snooze.js';
 import { changeOverlap } from './channel-details.js';
 import { outputsHTML } from './outputs.js';
 
@@ -26,7 +27,7 @@ export function canRetry(task) {
   if (!task || (st.mode === 'live' && !task.retryable)) return false;
   const to = by(st, task.to);
   if (to?.agent === 'claude' && (to.dev !== st.home || cross(st, task) || !takes(st, keyOf(to)))) return false;
-  return ['lost', 'stopped', 'failed'].includes(task.state) || (task.state === 'refused' && ['timeout', 'offline'].includes(task.reason));
+  return ['lost', 'stopped', 'failed'].includes(task.state) || (task.state === 'refused' && ['timeout', 'offline', 'snoozed'].includes(task.reason));
 }
 // 频道和全部任务共享同一份重发状态；核对只解锁，不会触发请求。
 export function retryBtn(task, cls = 'btn') {
@@ -35,7 +36,7 @@ export function retryBtn(task, cls = 'btn') {
   if (pending === 'unknown') return html`<span class="co-uncertain" role="status">${t('chan.order.unknown')}
     <button class="${cls}" type="button" data-action="confirm-retry" data-id="${task.id}" data-tip="${t('chan.order.checkFirst')}">${t('chan.order.checked')}</button></span>`;
   if (pending) return html`<button class="${cls}" type="button" disabled>${t('compose.sending')}</button>`;
-  return html`<button class="${cls}" type="button" data-action="retry-task" data-id="${task.id}">${t('common.resend')}</button>`;
+  return html`<button class="${cls}" type="button" data-action="retry-task" data-id="${task.id}">${t(task.reason === 'snoozed' ? 'snooze.ask.once' : 'common.resend')}</button>`;
 }
 // 能停下的：排队、进行中、已送达
 export const canStop = t => STOPPABLE.includes(t.state);
@@ -61,6 +62,7 @@ export function whyChip(task) {
   const r = w.rule && ruleById(st, w.rule), sug = w.suggested && keyOfEnd(w.suggested), you = task.from === 'you';
   if (w.kind === 'override') return html`<i class="why over" data-tip="${t('tasks.why.overrideTip', { suggested: nameOf(st, sug), who: t(you ? 'tasks.who.you' : 'tasks.who.lead') })}">${t(you ? 'tasks.why.overrideYou' : 'tasks.why.overrideLead')}</i>`;
   if (w.kind === 'quota') return html`<i class="why fb" data-tip="${t('tasks.why.quotaTip', { suggested: nameOf(st, sug) })}">${t('tasks.why.quotaLabel')}</i>`;
+  if (w.kind === 'snooze') return html`<i class="why fb" data-tip="${t('snooze.why.tip', { suggested: nameOf(st, sug) })}">${t('snooze.why.label')}</i>`;
   if (w.kind === 'rule' && r) {
     const index = st.RULES.indexOf(r) + 1;
     return html`<i class="why" data-tip="${t('tasks.why.ruleTip', { index, rule: whenOf(r) })}">${t('tasks.why.ruleLabel', { index })}</i>`;
@@ -83,9 +85,10 @@ export function whyHTML(task) {
     p = q?.left != null
       ? t(r ? 'tasks.why.quotaLeftRule' : 'tasks.why.quotaLeft', { ...vars, window: q.win, pct: q.left })
       : t(r ? 'tasks.why.quotaRule' : 'tasks.why.quota', vars);
-  } else if (w.kind === 'rule') p = t(r ? 'tasks.why.matchedRule' : 'tasks.why.matched', { rule: whenOf(r), to: nameOf(st, to) });
+  } else if (w.kind === 'snooze') p = t('snooze.why.full', { suggested: nameOf(st, sug), to: nameOf(st, to) });
+  else if (w.kind === 'rule') p = t(r ? 'tasks.why.matchedRule' : 'tasks.why.matched', { rule: whenOf(r), to: nameOf(st, to) });
   else p = t('tasks.why.noMatch', { who });
-  if (w.reason && w.kind !== 'quota' && w.kind !== 'rule') p = t('tasks.why.withReason', { detail: p, reason: APP_REASON[w.reason] ? t(APP_REASON[w.reason]) : w.reason });
+  if (w.reason && !['quota', 'snooze', 'rule'].includes(w.kind)) p = t('tasks.why.withReason', { detail: p, reason: APP_REASON[w.reason] ? t(APP_REASON[w.reason]) : w.reason });
   const act = r ? html`<button class="ghost" type="button" data-action="see-rule" data-id="${task.id}">${t('tasks.why.seeRule')}</button>`
     : w.kind === 'lead' ? html`<button class="ghost" type="button" data-action="rule-from" data-id="${task.id}">${t('tasks.why.addRule')}</button>` : '';
   return html`<h4>${t('tasks.why.title')}</h4><p class="why-p">${p}</p>${act ? html`<div class="acts">${act}</div>` : ''}`;
@@ -256,7 +259,7 @@ export function initTasks(s) {
   store = s; st = s.state; ui = st.ui;
   const RETRIED = lazy({
     asking: tk('tasks.retry.asking'), flying: tk('tasks.retry.done'), paused: tk('tasks.retry.paused'),
-    offline: tk('tasks.retry.offline'), no_target: tk('tasks.retry.noTarget'), sent: tk('tasks.retry.sent'), unknown: tk('tasks.retry.unknown'),
+    offline: tk('tasks.retry.offline'), no_target: tk('tasks.retry.noTarget'), snoozed: tk('snooze.refused'), sent: tk('tasks.retry.sent'), unknown: tk('tasks.retry.unknown'),
   });
   registerAll({
     // 点开一件任务：在看“全部”就展开它，在看某个频道就翻到它所在的频道、滚过去
@@ -273,7 +276,14 @@ export function initTasks(s) {
       if (text) copyResult(`${d.id}\n${text}`, 'tasks.review.copied');
     },
     'confirm-retry': ({ d }) => store.confirmRetry?.(d.id),
-    'retry-task': ({ d }) => canRetry(tById(st, d.id)) && after(store.retryTask(d.id), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); }),
+    // 重发给还停用着的：先问一句。没停用的不带照派标记，照常走
+    'retry-task': async ({ d }) => {
+      const task = tById(st, d.id), to = task && by(st, task.to);
+      if (!canRetry(task)) return;
+      const snoozeOk = !!to && anySnoozed(st, [to.agent]);
+      if (snoozeOk && !await askSnoozed(st, [to.agent])) return;
+      after(store.retryTask(d.id, { snoozeOk }), r => { if (!r) return; if (r.result === 'asking') store.hud('confirm'); toast(RETRIED[r.result] || RETRIED.flying); });
+    },
     // 停下：第一下只是“确认停止”，几秒内再点一下才真停
     'stop-task': guard(({ d }) => {
       clearTimeout(armTimer);

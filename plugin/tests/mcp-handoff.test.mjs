@@ -86,7 +86,10 @@ test('交接：两端按需查规则，MCP 命中只给工具参数，不带其�
   assert.equal(short.hits.length, 1);
   assert.match(short.hits[0].hint, /pigeon_new agent=dsh.*sandbox=read-only/);
   assert.doesNotMatch(JSON.stringify(short), /pigeon:|模拟私有内容|宣传文案|--agent/);
-  assert.deepEqual(JSON.parse(await tool('pigeon_rules', { prompt: '无关' })), { hits: [] });
+  const none = JSON.parse(await tool('pigeon_rules', { prompt: '无关' }));
+  assert.deepEqual(none.hits, []);
+  // 没有规则命中才给推荐，只含对象和理由
+  assert.ok((none.smart?.choices || []).every(c => Object.keys(c).sort().join() === 'agent,limited,reason'));
   const full = JSON.parse(await tool('pigeon_rules', { prompt, full: true }));
   assert.deepEqual(full.hits, short.hits);
   assert.equal(full.promptText, texts['codex@local']);

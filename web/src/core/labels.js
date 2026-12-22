@@ -52,7 +52,7 @@ export const STOPPABLE = ['queued', 'flying', 'delivered'];
 // 还在路上的（连线上有鸽子在走）
 export const LIVE = ['queued', 'flying', 'delivered'];
 // 没发出的原因（契约里的 reason）
-export const REASON = lazy({ blocked: tk('reason.blocked'), timeout: tk('reason.timeout'), no_target: tk('reason.no_target'), max_hops: tk('reason.max_hops'), offline: tk('reason.offline') });
+export const REASON = lazy({ blocked: tk('reason.blocked'), timeout: tk('reason.timeout'), no_target: tk('reason.no_target'), max_hops: tk('reason.max_hops'), offline: tk('reason.offline'), snoozed: tk('reason.snoozed') });
 // 刘海里等你的三类事
 // Claude Code 接活的三档，见 destination.js 的 accessOf
 export const ACCESS = lazy({ read: tk('chan.access.read'), edit: tk('chan.access.edit'), text: tk('chan.access.text') });

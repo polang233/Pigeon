@@ -22,6 +22,7 @@ import { registerAll, guard } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
 import { srv } from './settings.js';
+import { snoozeTag, snoozeBtn } from './snooze.js';
 import { outputsKeep, KEEP_CHOICES } from '../core/outputs.js';
 import { famOf, addSheetHTML, recommended, matchesAgent, scanHTML, loginHTML, placesHTML, cardActionsHTML, removeAskHTML, prefsHTML, hasPrefs, changesHTML, initAgents, closeAdd, grokStatus, acpScope } from './agents.js';
 
@@ -478,7 +479,7 @@ function agentCardHTML(a) {
     <header>
       <button type="button" class="acard-main" data-action="ag-card-toggle" data-a="${a}" aria-expanded="${bool(expanded)}">
         <span class="g lg">${brand(a)}</span>
-        <span class="acard-id"><h3>${AG[a].name}</h3>${isLeadAny ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${na ? html`<span class="chip2 na">${t('conn.notWired')}</span>` : off ? html`<span class="chip2 offc" data-tip="${t('conn.card.allOffTip')}">${t('conn.card.allOff')}</span>` : ''}<span class="ag-stat ${needsSetup || (home && problem) ? 'warn' : 'mut'}">${statText}</span></span>
+        <span class="acard-id"><h3>${AG[a].name}</h3>${isLeadAny ? html`<span class="chip2 lead" data-tip="${t('conn.dev.leadTip')}">${t('stage.leader')}</span>` : ''}${na ? html`<span class="chip2 na">${t('conn.notWired')}</span>` : off ? html`<span class="chip2 offc" data-tip="${t('conn.card.allOffTip')}">${t('conn.card.allOff')}</span>` : ''}${snoozeTag(st, a)}<span class="ag-stat ${needsSetup || (home && problem) ? 'warn' : 'mut'}">${statText}</span></span>
       </button>
       ${prim && !prim[1].na ? sw(prim[1].on, 'conn-on', t('conn.dev.switchAria', { dev: st.DEV[prim[0]].name, name: AG[a].name }), { dev: prim[0], a }) : ''}
       <button type="button" class="ghost icon chev" data-action="ag-card-toggle" data-a="${a}" aria-expanded="${bool(expanded)}" aria-label="${t(expanded ? 'conn.card.collapse' : 'conn.card.expand', { name: AG[a].name })}">${icon(expanded ? 'up' : 'down')}</button>
@@ -486,7 +487,7 @@ function agentCardHTML(a) {
     ${expanded ? html`<div class="acard-body">
       <div class="acard-acts">
         ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="${['codex', 'dsh', 'antigravity'].includes(a) ? t('conn.card.settingsTipRun') : t('conn.card.settingsTip')}">${icon('gear')}<span>${t('set.title')}</span></button>` : ''}
-        ${cardActionsHTML(famOf(a))}
+        ${snoozeBtn(st, a)}${cardActionsHTML(famOf(a))}
       </div>
       ${f?.receiverError ? html`<p class="warn">${f.receiverError}</p>` : ''}
       ${removeAskHTML(famOf(a))}

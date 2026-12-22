@@ -7,6 +7,7 @@ import { shortDev } from '../core/names.js';
 import { accessOf, destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
 import { channelOrder, mentionsOf, targetsOf, recipientId } from '../core/channels.js';
 import { g } from './parts.js';
+import { snoozeTag } from './snooze.js';
 
 export { recipientId };
 
@@ -141,6 +142,7 @@ export function recipientsHTML(st, c, picks, locked) {
         </select>
         ${explicit ? html`<button type="button" class="px" data-action="chan-unpick" data-i="${i}" aria-label="${t('chan.pick.remove', { name: m.label })}" ${disabled(locked)}>${icon('x')}</button>` : ''}
       </span>
+      ${m ? snoozeTag(st, m.agent) : ''}
       ${available || m?.acpResume ? destinationHTML(st, c, m, i, locked, used) : ''}
       ${available && !m.uncertain ? accessHTML(st, c, m, i, locked) : ''}
       ${m?.uncertain ? html`<span class="co-uncertain" role="status">${t('chan.order.unknown')}

@@ -14,7 +14,7 @@ import {
 // asking 只能走到 queued、flying、refused、stopped；没结束的都能停，停了就不再动。
 export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped'];
 // 没发出的原因
-export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline'];
+export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline', 'snoozed'];
 export const TERMINAL = new Set(['home', 'refused', 'lost', 'stopped']);
 const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3, stopped: 3 };
 export const KEEP_MS = 7 * 24 * 3600 * 1000;

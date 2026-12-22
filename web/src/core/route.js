@@ -2,6 +2,7 @@
 // 规则是给指挥看的建议：从上到下找第一条命中的；交给的那家额度低于 st.LOW 时，按“额度不够时”那一栏改派。
 // 交给的正好是指挥自己：这条的意思是“指挥自己做”，不派出去，也不问用户（提示里写成“你自己做”）。
 import { agOf, dvOf, isYou, askOn, nameOf, promptName, canTake, leadKeys, isLeadKey } from './names.js';
+import { snoozeOf } from './snooze.js';
 import { t } from '../i18n.js';
 
 // 预置的七条规则（backend/adapt.js 的 seedRules 写进设置的）在设置里存的是简体原文，按需生成的规则文本也使用原文。
@@ -48,7 +49,15 @@ export const alive = (st, k, forLead = '') => {
   return isLeadKey(st, k) && !!st.DEV[dvOf(k)];
 };
 
-// 一句任务走一遍规则，记下每一条是怎么判的：off 关着、miss 没命中、gone 交给的不在了、hit 命中、fb 命中但额度不够改派
+// 暂时停用中，新活不能给它。交给指挥自己的不算：自己做不是派活
+export const resting = (st, k, forLead = '') => (!!k && !isSelf(st, k, forLead) && snoozeOf(st, agOf(k))) || null;
+// 备用能不能顶上：还在、没停用
+const spare = (st, r, forLead) => alive(st, r.fb, forLead) && !resting(st, r.fb, forLead);
+// 这条规则现在走不走备用：停用中或额度不够，并且备用顶得上
+export const usesFallback = (st, r, forLead = '') => (!!resting(st, r.to, forLead) || lowQ(st, r.to)) && spare(st, r, forLead);
+
+// 一句任务走一遍规则，记下每一条是怎么判的：off 关着、miss 没命中、gone 交给的不在了、hit 命中、fb 命中但额度不够或暂时停用而改派、
+// rest 命中但暂时停用又没有备用（到此为止，不往下找：由指挥自己做或另选，to 是空的）
 export function routeOf(st, text, forLead = '') {
   const steps = [];
   for (const r of st.RULES) {
@@ -56,7 +65,9 @@ export function routeOf(st, text, forLead = '') {
     const re = kwRe(r);
     if (!re || !re.test(text)) { steps.push({ r, st: 'miss' }); continue; }
     if (!alive(st, r.to, forLead)) { steps.push({ r, st: 'gone' }); continue; }
-    if (lowQ(st, r.to) && alive(st, r.fb, forLead)) { steps.push({ r, st: 'fb' }); return { r, to: r.fb, fb: true, steps }; }
+    const rest = resting(st, r.to, forLead);
+    if (usesFallback(st, r, forLead)) { steps.push({ r, st: 'fb' }); return { r, to: r.fb, fb: true, rest, steps }; }
+    if (rest) { steps.push({ r, st: 'rest' }); return { r, to: '', rest, steps }; }
     steps.push({ r, st: 'hit' });
     return { r, to: r.to, low: lowQ(st, r.to), steps };
   }
@@ -67,12 +78,18 @@ export function routeOf(st, text, forLead = '') {
 // 只在“发的人就是这个指挥自己、交给自己做”时才不问；目标恰好是另一个指挥时不能丢掉 ask
 export const asks = (st, r, k, forLead = '') => !isSelf(st, k, forLead) && (!!r.ask || (dvOf(k) !== st.home && askOn(st, 'cross')));
 
-// 契约里 POST /api/dispatch/suggest 的回答：{ rule, suggested, fb, ask }，给了 to 才有 kind（rule、quota、override、lead）。
+// 契约里 POST /api/dispatch/suggest 的回答：{ rule, suggested, fb, ask }，给了 to 才有 kind（rule、quota、snooze、override、lead）。
+// 命中的那家暂时停用中时带 snoozed；没有备用时 suggested 是空串。
 // 应用那边跑同一份用例 tests/fixtures/dispatch-cases.json
+// 停用中的那家没有备用、交给了别家，也算因为停用而改派；用户点了“这次照派”、还是交给它，算照规则
+export const kindOf = (res, to) => !res.r ? 'lead'
+  : res.rest ? (to === res.r.to ? 'rule' : !res.to || to === res.to ? 'snooze' : 'override')
+  : res.to === to ? (res.fb ? 'quota' : 'rule') : 'override';
 export function suggest(st, text, to, from = '') {
   const res = routeOf(st, text, from);
-  const out = res.r ? { rule: res.r.id, suggested: res.to, fb: !!res.fb, ask: asks(st, res.r, res.to, from) } : { rule: '', suggested: '', fb: false, ask: false };
-  if (to) out.kind = !res.r ? 'lead' : res.to === to ? (res.fb ? 'quota' : 'rule') : 'override';
+  const out = res.r ? { rule: res.r.id, suggested: res.to, fb: !!res.fb, ask: !!res.to && asks(st, res.r, res.to, from) } : { rule: '', suggested: '', fb: false, ask: false };
+  if (res.rest) out.snoozed = res.r.to;
+  if (to) out.kind = kindOf(res, to);
   return out;
 }
 
@@ -89,10 +106,14 @@ export function promptText(st, forLead = '') {
   const lines = st.RULES.filter(r => r.on && r.when && ok(r.to)).map(r => {
     const self = selfOf(r.to);
     let v = `- ${r.when} → ${self ? '你自己做，不用交出去' : promptName(st, r.to)}`;
-    if (lowQ(st, r.to)) v += ok(r.fb) ? `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%，先${selfOf(r.fb) ? '你自己做' : `交给 ${who(r.fb)}`}` : `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%`;
+    const rest = resting(st, r.to, me), fbOK = ok(r.fb) && !resting(st, r.fb, me);
+    if (rest) v += `。它暂时停用中${rest.reason ? `（${rest.reason}）` : ''}，${fbOK ? `先${selfOf(r.fb) ? '你自己做' : `交给 ${who(r.fb)}`}` : '先你自己做，或者另选一家'}`;
+    else if (lowQ(st, r.to)) v += fbOK ? `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%，先${selfOf(r.fb) ? '你自己做' : `交给 ${who(r.fb)}`}` : `。${self ? '你' : '它'}的额度现在只剩 ${qLeft(st, r.to)}%`;
     else if (selfOf(r.fb)) v += '。它额度不够时你自己做';
-    if (asks(st, r, r.to, me)) v += '。发之前要用户确认';
-    if (r.must) v += self ? '。照做：这类活你自己做，除非用户明确说要交出去' : '。照做：用户的话里出现这类活就交给它，除非用户明确说不要';
+    const target = rest ? (fbOK ? r.fb : '') : r.to;
+    if (target && asks(st, r, target, me)) v += '。发之前要用户确认';
+    if (r.must && target) v += rest ? '。照做：停用期间按上述备用处理，用户明确指示优先'
+      : self ? '。照做：这类活你自己做，除非用户明确说要交出去' : '。照做：用户的话里出现这类活就交给它，除非用户明确说不要';
     return v;
   });
   if (!lines.length) return '';

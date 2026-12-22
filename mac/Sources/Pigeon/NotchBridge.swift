@@ -138,7 +138,7 @@ final class NotchBridge {
             jump: { [weak self] target in self?.jump(target) },
             setPaused: { [weak self] on in self?.hub.setPaused(loft: nil, on: on) },
             send: { [weak self] request in await self?.send(request) ?? .failed(tr("app.quitting")) },
-            suggest: { [weak self] text in await self?.suggest(text) },
+            suggest: { [weak self] text in await self?.suggest(text) ?? ComposeAdvice() },
             autoRelay: { [weak self] id in self?.hub.autoRelay(id: id) },
             markReplyRead: { [weak self] band in
                 self?.readBands.insert(band)
@@ -180,15 +180,22 @@ final class NotchBridge {
         return .failed(Self.text(reply["error"]) ?? tr("notch.notSent"))
     }
 
-    private func suggest(_ text: String) async -> TargetKey? {
+    private func suggest(_ text: String) async -> ComposeAdvice {
         let hub = self.hub
         let payload = Self.data(["text": text, "from": "you"])
         let out: Data = await withCheckedContinuation { c in hub.suggest(payload) { c.resume(returning: $0) } }
         let reply = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] ?? [:]
-        guard let key = TargetKey(reply["suggested"] as? String ?? ""),
+        let smart = (reply["smart"] as? [String: Any])?["choices"] as? [[String: Any]]
+        let choices = smart?.compactMap { row -> ComposeAdvice.Choice? in
+            guard let name = row["agent"] as? String, let agent = AgentKind(rawValue: name), let reason = row["reason"] as? String else { return nil }
+            return .init(target: TargetKey(agent: agent, device: "local"), reason: reason)
+        }
+        let suggested = reply["suggested"] as? String ?? ""
+        let blocked = suggested.isEmpty ? TargetKey(reply["snoozed"] as? String ?? "") : nil
+        guard let key = TargetKey(suggested),
               key.agent != .claude, Hub.receivers.contains(key.agent.rawValue),
-              Dispatch.Roster(settings).canReceiveKey(key.description) else { return nil }
-        return key
+              Dispatch.Roster(settings).canReceiveKey(key.description) else { return ComposeAdvice(blocked: blocked, smart: choices) }
+        return ComposeAdvice(target: key)
     }
 
     struct SendFailure: Error {
@@ -207,6 +214,7 @@ final class NotchBridge {
             "text": request.text, "model": request.model, "effort": request.effort?.rawValue ?? "",
             "why": ["reason": "你在 Pigeon 里自己派的"],
         ]
+        if request.snoozeOK { body["snoozeOk"] = true }
         if to.device == "local" {
             if request.session.isEmpty, !request.cwd.isEmpty { body["cwd"] = request.cwd }
         } else {
@@ -250,6 +258,7 @@ final class NotchBridge {
                       agents: Agents?, codexModels: [Settings.CodexModel], readBands: Set<String>) -> NotchModel {
         let devices = settings["devices"] as? [String: Any] ?? [:]
         let roster = Dispatch.Roster(settings)
+        let snoozed = Snooze.active(settings)
         let hidden = Set(devices["hidden"] as? [String] ?? [])
         let off = devices["off"] as? [String: [String]] ?? [:]
         let defaults = devices["models"] as? [String: [String: Any]] ?? [:]
@@ -399,6 +408,12 @@ final class NotchBridge {
                                              remoteProjects: remoteProjects(loft)))
             }
         }
+        // 用户说了暂时不用的，每台设备上都标出来，还能选，发之前要用户点“这次照派”
+        for i in compose.indices {
+            for j in compose[i].agents.indices {
+                compose[i].agents[j].snoozed = snoozed[compose[i].agents[j].agent.rawValue]?.detail() ?? ""
+            }
+        }
         // 两台机器可能用了相同的显示名。让对象按钮和项目菜单都能区分它们。
         let names = Dictionary(grouping: compose, by: \.name)
         for i in compose.indices where !compose[i].isLocal && (names[compose[i].name]?.count ?? 0) > 1 {
@@ -438,7 +453,9 @@ final class NotchBridge {
         return NotchModel(
             paused: ((settings["paused"] as? [String: Any])?["all"] as? Bool) ?? false,
             lead: lead, agents: local, sessions: sessions, queue: items, prompts: prompts, notes: notes, replies: replies,
-            compose: ComposeData(devices: compose, projects: localProjects, defaultTarget: defaultTarget, crossNeedsConfirm: (post["confirmRemote"] as? Bool) ?? true),
+            compose: ComposeData(devices: compose, projects: localProjects, defaultTarget: defaultTarget,
+                                 crossNeedsConfirm: (post["confirmRemote"] as? Bool) ?? true,
+                                 smartEnabled: (settings["dispatch"] as? [String: Any])?["smart"] as? Bool != false),
             settings: NotchSettings(secrets: SecretsMode(rawValue: (settings["secrets"] as? [String: Any])?["mode"] as? String ?? "") ?? .warn,
                                     crossTimeoutSec: timeout > 0 ? timeout : 90))
     }

@@ -39,6 +39,31 @@ async function setup(t, settings = {}, liveSettings = false) {
   return { ...e, app, cli, note, saveSettings, remote, bin };
 }
 
+test('暂停期间新设收件方停用，继续时拒绝启动；过期后可以重新派', async t => {
+  const initial = { ...connected, paused };
+  const e = await setup(t, initial);
+  const queued = await e.cli('new', '--cwd', e.root, '第一件');
+  assert.equal(queued.paused, true);
+  e.saveSettings({ ...connected, snooze: { codex: { until: 0, reason: '离开' } } });
+  await until(() => e.note(queued.band)?.state === 'refused');
+  assert.equal(e.note(queued.band).reason, 'snoozed');
+  assert.equal((await e.cli('read', queued.band)).reason, 'snoozed');
+  assert.match(e.note(queued.band).error, /离开/);
+  assert.equal(e.calls().length, 0);
+  const blocked = await e.cli('send', '--to', T.local, '--snooze-ok=true', '第二件');
+  assert.equal(blocked.reason, 'snoozed');
+  assert.equal(e.calls().length, 0);
+  const run = await e.cli('run', '--cwd', e.root, '第三件');
+  assert.equal(run.status, 'failed');
+  assert.equal(run.reason, 'snoozed');
+  assert.match(run.summary, /离开/);
+  assert.equal(e.calls().length, 0);
+  e.saveSettings({ ...connected, snooze: { codex: { until: Date.now() - 1 } } });
+  const retry = await e.cli('resend', queued.band);
+  assert.equal(retry.ok, true, retry.error);
+  await until(() => e.note(retry.band)?.state === 'home');
+});
+
 test('暂停续派：按 Hub 最新接入权限拒绝启动 Codex，仍有权限的任务正常送出', async t => {
   const initial = { ...connected, paused };
   const e = await setup(t, initial, true);

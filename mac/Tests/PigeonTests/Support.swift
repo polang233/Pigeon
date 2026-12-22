@@ -107,10 +107,11 @@ struct Client: Sendable {
         session = URLSession(configuration: cfg)
     }
 
-    func request(_ method: String, _ path: String, body: Data? = nil) async throws -> (Int, Data) {
+    func request(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) async throws -> (Int, Data) {
         var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
         r.httpMethod = method
         if let body { r.httpBody = body; r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        for (key, value) in headers { r.setValue(value, forHTTPHeaderField: key) }
         let (data, resp) = try await session.data(for: r)
         return ((resp as! HTTPURLResponse).statusCode, data)
     }

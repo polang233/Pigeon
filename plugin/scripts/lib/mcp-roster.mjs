@@ -7,6 +7,7 @@ import { AGY_CLI_MODES } from './agents.mjs';
 import { claudeCodeEnabled, claudeCodeError, claudeCodeStatus } from './claude.mjs';
 import { mmxBin } from './minimax.mjs';
 import { mmxLogin } from './login.mjs';
+import { snoozeOf, snoozeDetail } from './snooze.mjs';
 import { handoff, receiverId, viaAgyCli } from './handoff.mjs';
 
 // 与 connect.list 的本机指挥一致。配置型入口核对当前文件；手工入口才看握手。
@@ -99,11 +100,12 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
 
     const isLead = leads.some(l => l.agent === id && leadMatches(l, family, entry, handshake, status));
     const { available, enabled, error, evidence } = await receiver(raw, id, type, detail);
-    const canTakeWork = enabled && available !== false;
+    const resting = enabled ? snoozeOf(raw, id) : null;
+    const canTakeWork = enabled && available !== false && !resting;
     const resume = type === 'codex-app' || type === 'cli';
     const mode = resume ? '可续聊' : type === 'acp' ? 'ACP 单轮' : type === 'claude-code' ? '文本或项目目录' : '单次文本';
-    const how = error || ('agent=' + receiverId(id) + '，' + mode + (available === null ? '待核对' : ''));
-    const row = { id, name: family?.name || String(entry.name || id), canTakeWork, how, available, isLead, isYou: id === caller };
+    const how = error || (resting && '用户暂时停用中，' + snoozeDetail(resting) + '，勿派给它') || ('agent=' + receiverId(id) + '，' + mode + (available === null ? '待核对' : ''));
+    const row = { id, name: family?.name || String(entry.name || id), canTakeWork, how, available, isLead, isYou: id === caller, ...(resting && { snoozed: resting }) };
     agents.push(row);
     if (!detail) continue;
 

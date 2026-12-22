@@ -37,6 +37,7 @@
 import { SETTINGS0, isAcp } from './core/labels.js';
 import { by, keyOf, agOf, levelsOf, midLevel, leadsOf, isYou, validLead, validLeads } from './core/names.js';
 import { routeOf, takes } from './core/route.js';
+import { snoozeId, untilOf, cleanReason } from './core/snooze.js';
 import { pinRecipient } from './core/destination.js';
 import { channelsOf, targetsOf, taskChan, seqNow, recipientId } from './core/channels.js';
 import { landingView } from './core/setup.js';
@@ -319,7 +320,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     // 打字：记下来；按规则算出建议的对象，没手动选过对象（也不是发给某个对话）时直接换过去。建议是指挥自己做、它又接不了活时不换
     setDraft(v) {
       ui.hud.draft = v;
-      const res = v.trim() ? routeOf(st, v) : { r: null }, k = res.r && takes(st, res.to) ? res.to : '';
+      const res = v.trim() ? routeOf(st, v, 'you') : { r: null }, k = res.r && takes(st, res.to) ? res.to : '';
       ui.hud.suggest = k;
       if (k && ui.hud.auto && ui.hud.mode === 'new' && k !== ui.hud.target) { ui.hud.target = k; emit('hudTarget'); }
       emit('draft');
@@ -341,5 +342,10 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   // 后端：拿到状态、发话题、时钟、起 id、默认选中和上面这些界面方法，返回“真的去做”的那些方法
   const be = backend({ state, ui, emit, on, clock, newId, defaultSel, m: methods });
   Object.assign(methods, be);
+  // 暂时不用某个 agent：duration 是 hour / today / manual，空串是恢复。只改 snooze 这一项，接入配置不动
+  methods.snooze = (a, duration, reason = '') => {
+    const now = clock();
+    return be.setServer(['snooze', snoozeId(a)], duration ? { at: now, until: untilOf(duration, now), reason: cleanReason(reason) } : null);
+  };
   return { state, on, emit, set, flush, touched, clock, ...methods };
 }
