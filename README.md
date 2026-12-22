@@ -68,7 +68,7 @@ Claude Code 插件只在命中规则时给指挥简短提示。MCP 指挥可以�
 
 | | 当指挥、往外派活 | 接活 |
 |---|---|---|
-| Claude Code | 装插件 | 单独启用本机 CLI，单轮文本 |
+| Claude Code | 装插件 | 单独启用本机 CLI，可只发文字，也可带项目目录（默认只读，改文件每次放行） |
 | Codex（应用和命令行） | 添加，接 Pigeon MCP | 本机，以及 Codex 里连好的别的电脑 |
 | DeepSeek Harness | 不用设置：Pigeon 起它时自带 Pigeon MCP | 本机，可以只读跑 |
 | Antigravity | 添加，接 Pigeon MCP | 本机 |

@@ -68,7 +68,7 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 
 | | Leads and assigns work | Receives work |
 |---|---|---|
-| Claude Code | Via the plugin | Opt in to single-turn text via the local CLI |
+| Claude Code | Via the plugin | Opt in via the local CLI: text only, or with a project folder (read-only by default, edits need your approval each time) |
 | Codex (app and CLI) | add it, uses Pigeon MCP | this Mac, and other computers connected in Codex |
 | DeepSeek Harness | nothing to set up: Pigeon attaches Pigeon MCP when it starts it | this Mac, optionally read-only |
 | Antigravity | add it, uses Pigeon MCP | this Mac |

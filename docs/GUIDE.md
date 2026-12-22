@@ -26,7 +26,7 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 细节见 [CONTRACT.md](CONTRACT.md) 的"第一版真的能做的"。
 
 - 指挥：本机的 Claude Code，也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）；可以同时选好几个，一个都不选时由你在 Pigeon 里直接派。
-- Codex 可在本机和远程接活。DeepSeek Harness 和 Antigravity 支持本机派单。Claude Code CLI 和 MiniMax CLI 只收单次文字。Cursor、Grok Build、Gemini CLI、Copilot CLI、OpenCode、Cline CLI、Qwen Code 和 Kilo Code CLI 通过 ACP 在本机接收任务。
+- Codex 可在本机和远程接活。DeepSeek Harness 和 Antigravity 支持本机派单。Claude Code CLI 可收文字或带项目目录的活，MiniMax CLI 只收单次文字。Cursor、Grok Build、Gemini CLI、Copilot CLI、OpenCode、Cline CLI、Qwen Code 和 Kilo Code CLI 通过 ACP 在本机接收任务。
 - 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
 - 添加设备可选“Codex 应用内”（经中继站重读远程电脑）或 SSH（[派给对方已启用的 agent](#跨电脑ssh-派活)）；经 magpie 添加设备仍是示例。
 - 客户端可通过 MCP 往外派活。Copilot CLI 和 VS Code 分别配置，前者使用 `~/.copilot/mcp-config.json` 或 `COPILOT_HOME` 指定的目录，后者使用 VS Code 的 `mcp.json`。OpenCode 目前只接活。
