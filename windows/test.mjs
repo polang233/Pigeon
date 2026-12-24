@@ -530,7 +530,17 @@ test('Claude Code 接项目目录：默认只读、可改留变更、可续聊�
   // 安装包验收时 PATH 里没有 git，和 changes.mjs 一样按固定位置找
   execFileSync(win ? path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git/cmd/git.exe') : '/usr/bin/git', ['init', '-q', proj]);
   fs.writeFileSync(path.join(tmp, 'scenario'), 'ok');
-  if (win) fs.writeFileSync(path.join(bin, 'claude.cmd'), `@"${process.execPath}" "${fixture}" %*\r\n`);
+  // Windows 上只认 claude.exe，.cmd 不算。用系统自带的编译器做一个替身，把参数和标准输入输出原样交给模拟程序
+  if (win) {
+    const source = path.join(tmp, 'claude.cs');
+    fs.writeFileSync(source, `using System.Diagnostics; using System.Linq;
+class Claude { static int Main(string[] args) {
+  var info = new ProcessStartInfo(@"${process.execPath}", string.Join(" ", new[] { @"${fixture}" }.Concat(args).Select(a => "\\"" + a + "\\""))) { UseShellExecute = false };
+  using (var p = Process.Start(info)) { p.WaitForExit(); return p.ExitCode; }
+} }`);
+    execFileSync(path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
+      ['/nologo', '/codepage:65001', '/r:System.Core.dll', '/out:' + path.join(bin, 'claude.exe'), source]);
+  }
   else fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
   const add = await api('/api/agents/add', { agent: 'claude', places: ['cli'] });
   assert.ok(add.ok, add.error);
