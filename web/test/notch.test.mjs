@@ -1,7 +1,8 @@
 // 刘海收起时的外形、两侧、灯效（core/notch.js）。数和规矩要跟原生那份对得上（mac/Notch 的 LogicTests、ShapeTests）
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEVICES, NOTCH0, notchLook, geometry, pipColumns, badgeOf, earPlan, isQuiet, centerWidth, barsVisible, ringPlan, ringGradient, notchInfo, sceneInfo, URGENT, barList, barsDefault, barColor, sortAgents, litAgents, barSegs } from '../src/core/notch.js';
+import { readFileSync } from 'node:fs';
+import { DEVICES, NOTCH0, notchLook, geometry, pipColumns, badgeOf, earPlan, isQuiet, centerWidth, barsVisible, ringPlan, ringGradient, notchInfo, sceneInfo, overviewRows, URGENT, barList, barsDefault, barColor, sortAgents, litAgents, barSegs } from '../src/core/notch.js';
 import { barsFromWire, barsToWire } from '../src/backend/adapt.js';
 import { mapLive } from '../src/backend/adapt.js';
 import { AG } from '../src/core/labels.js';
@@ -174,4 +175,13 @@ test('横条：设置文件里 DeepSeek 叫 deepseek；写回去时和默认一�
   assert.deepEqual(barsToWire([{ a: 'dsh', on: false }, { a: 'claude', c: '#FF0000' }]), [
     { a: 'deepseek', on: false }, { a: 'claude', on: true, c: '#ff0000' }, { a: 'codex', on: true }, { a: 'cursor', on: true }, { a: 'antigravity', on: true },
   ]);
+});
+
+test('悬停总览：谁发起、派给了谁（和原生刘海共用 tests/fixtures/overview-cases.json）', () => {
+  const { cases } = JSON.parse(readFileSync(new URL('../../tests/fixtures/overview-cases.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length >= 10);
+  for (const c of cases) assert.deepEqual(overviewRows({ S: c.sessions.map(s => ({ agent: 'codex', dev: 'mac', ...s })), T: c.tasks }).map(r => [r.s.id, r.depth, r.by?.id || '', r.sent, r.last, r.rails.map(x => x.depth)]), c.rows, c.name);
+  // 网页里标成“回信”的记录没有 reply_to 也不算
+  const S = ['a', 'b'].map(id => ({ id, agent: 'codex', dev: 'mac', state: 'run' }));
+  assert.deepEqual(overviewRows({ S, T: [{ id: '1', from: 'a', to: 'b', kind: '回信', state: 'home' }] }).map(r => r.depth), [0, 0]);
 });

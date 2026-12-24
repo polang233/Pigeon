@@ -1,0 +1,9 @@
+[
+ {"id":"post","name":"小邮局","tag":"为本片原创","desc":"低音拨弦、尼龙吉他、马林巴，打字机和邮戳当鼓，换行铃点重音。每个重音都对着画面。","lic":"代码现场合成，没有采样，不用署名。"},
+ {"id":"show","name":"The Show Must Be Go","tag":"Kevin MacLeod","desc":"三十年代小剧场味道，低音、单弦琴、单簧管、小号。","lic":"CC BY 4.0，可商用，要署名。","url":"https://incompetech.com/music/royalty-free/"},
+ {"id":"poofy","name":"Poofy Reel","tag":"Kevin MacLeod","desc":"放克小品，走走停停，贝斯、吉他、电钢琴。整首放完，没有剪接。","lic":"CC BY 4.0，可商用，要署名。","url":"https://incompetech.com/music/royalty-free/"},
+ {"id":"hack","name":"Hackbeat","tag":"Kevin MacLeod","desc":"松弛的贝斯、吉他和鼓，没有主旋律，最像铺底。","lic":"CC BY 4.0，可商用，要署名。","url":"https://incompetech.com/music/royalty-free/"},
+ {"id":"goblin","name":"Goblin Tinker Soldier Spy","tag":"Kevin MacLeod","desc":"大号、口风琴、马林巴，像一群小工匠在忙。","lic":"CC BY 4.0，可商用，要署名。","url":"https://incompetech.com/music/royalty-free/"},
+ {"id":"spoons","name":"March of the Spoons","tag":"Kevin MacLeod","desc":"低音单簧管加弦乐拨奏，慢一点，滑稽感最强。","lic":"CC BY 4.0，可商用，要署名。","url":"https://incompetech.com/music/royalty-free/"},
+ {"id":"quirky","name":"Quirky Jazz","tag":"Spring Spring","desc":"芯片音色的摇摆爵士，和片里的像素鸽子同一种味道。","lic":"CC0，可商用，不用署名。","url":"https://opengameart.org/content/quirky-jazz"}
+]

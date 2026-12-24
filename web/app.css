@@ -193,6 +193,13 @@ h1, h2, h3, p { margin: 0; }
 .hud .row { display: grid; grid-template-columns: 22px 1fr auto; gap: 9px; align-items: center; padding: 6px 8px; border-radius: 9px; }
 .hud .row:hover { background: rgba(255,255,255,.07); }
 .hud .row b { font-weight: 550; } .hud .row small { color: #9b9da6; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 派来的对话：缩进一格，左边一条发起方颜色的线从上一行拐进来；同一层还有下一个就继续往下 */
+.hud .row small em { font-style: normal; color: #d5d7dd; }
+.hud .row.kid { position: relative; margin-left: calc(var(--d) * 26px); }
+.hud .row.kid::before, .hud .row.kid:not(.last)::after { --line: color-mix(in srgb, var(--by) 75%, #000); content: ""; position: absolute; left: -9px; border-left: 2px solid var(--line); }
+.hud .row.kid::before { top: -7px; width: 13px; height: calc(50% + 8px); border-bottom: 2px solid var(--line); border-bottom-left-radius: 8px; }
+.hud .row.kid:not(.last)::after { top: 40%; bottom: 0; }
+.hud .row .rail { position: absolute; top: 0; bottom: 0; left: calc((var(--r) - var(--d)) * 26px - 9px); border-left: 2px solid color-mix(in srgb, var(--by) 75%, #000); }
 .hud .tag { font-size: 11px; color: #c9cbd2; white-space: nowrap; }
 .hud .quote { background: #15161a; border-radius: 10px; padding: 9px 11px; margin: 8px 0 10px; color: #dcdde2; font-size: 12.5px; max-height: 92px; overflow: hidden; }
 .hud .route { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12.5px; }

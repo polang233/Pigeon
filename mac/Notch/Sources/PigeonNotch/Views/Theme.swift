@@ -28,6 +28,11 @@ enum Theme {
     static let maskedBg = Color(hex: 0x5fcb8b, opacity: 0.18)
 
     static func identity(_ a: AgentKind) -> Color { Color(hex: a.identityHex) }
+    /// 总览里连线用的身份色，压暗到四分之三；不用透明度，两行的线接上时不会有深浅
+    static func link(_ a: AgentKind) -> Color {
+        let h = a.identityHex, part = { (shift: UInt32) in UInt32(Double((h >> shift) & 0xff) * 0.75) << shift }
+        return Color(hex: part(16) | part(8) | part(0))
+    }
 
     static func state(_ s: RunState) -> Color {
         switch s {

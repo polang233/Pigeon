@@ -1,0 +1,5 @@
+out/
+# 没采用的横幅草稿、能重新生成的候选配乐
+social/ideas/
+music/post/*.wav
+music/listen/

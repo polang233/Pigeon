@@ -15,7 +15,7 @@ import { registerAll, onKey } from '../actions.js';
 import { toast } from './toast.js';
 import { askSnoozed, anySnoozed } from './snooze.js';
 import { snoozeOf, snoozeText } from '../core/snooze.js';
-import { DEVICES, geometry, earPlan, centerWidth, ringPlan, barsVisible, notchInfo, barList } from '../core/notch.js';
+import { DEVICES, geometry, earPlan, centerWidth, ringPlan, barsVisible, notchInfo, barList, overviewRows } from '../core/notch.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { doQ as doQueue, setFly } from './shared.js';
 
@@ -32,8 +32,14 @@ const openBtn = v => html`<button class="hbtn" type="button" data-action="nav" d
 const assignBtn = () => html`<button class="hbtn go" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button>`;
 
 function overviewHTML() {
-  const live = st.S.filter(s => s.state !== 'idle' && !s.parent);
-  return html`${st.Q.length ? html`<button class="qbanner" type="button" data-action="hud" data-state="confirm"><span>${t('notch.over.waiting', { n: st.Q.length })}</span><span>›</span></button>` : ''}<h3><span>${t('notch.over.live')}</span><span>${fmtNum(live.length)}</span></h3>${live.slice(0, 6).map(s => html`<div class="row">${g(s.agent, 'sm', s.state)}<div style="min-width:0"><b>${s.title}</b><small>${AG[s.agent].name}${s.dev === st.home ? '' : ' @ ' + st.DEV[s.dev].name} · ${s.state === 'error' ? s.error : s.note}</small></div><span class="tag" style="color:${ST[s.state][1]}">${ST[s.state][0]}</span></div>`)}${live.length > 6 ? html`<button class="hbtn link" type="button" data-action="nav" data-v="stage">${t('notch.over.more', { n: live.length - 6 })}</button>` : ''}
+  const live = overviewRows(st);
+  // 发起的写明派出几件；派来的缩进，用发起方的颜色连一条线；发起方不在这一列里时写明是谁派的
+  const row = ({ s, depth, by: src, sent, last, rails }) => {
+    const note = s.state === 'error' ? s.error : s.note;
+    const link = [sent ? t('notch.over.sent', { n: sent }) : '', src && !depth ? t('notch.over.from', { name: AG[src.agent].name }) : ''].filter(Boolean).join(' · ');
+    return html`<div class="row${depth ? ' kid' : ''}${last ? ' last' : ''}" ${depth ? html`data-tip="${t('notch.over.fromIn', { name: AG[src.agent].name, title: src.title })}" ` : ''}style="--d:${depth}${depth ? `;--by:var(--${src.agent})` : ''}">${rails.map(r => html`<i class="rail" style="--r:${r.depth};--by:var(--${r.a})"></i>`)}${g(s.agent, 'sm', s.state)}<div style="min-width:0"><b>${s.title}</b><small>${AG[s.agent].name}${s.dev === st.home ? '' : ' @ ' + st.DEV[s.dev].name}${link ? html` · <em>${link}</em>` : ''}${note ? ` · ${note}` : ''}</small></div><span class="tag" style="color:${ST[s.state][1]}">${ST[s.state][0]}</span></div>`;
+  };
+  return html`${st.Q.length ? html`<button class="qbanner" type="button" data-action="hud" data-state="confirm"><span>${t('notch.over.waiting', { n: st.Q.length })}</span><span>›</span></button>` : ''}<h3><span>${t('notch.over.live')}</span><span>${fmtNum(live.length)}</span></h3>${live.slice(0, 6).map(row)}${live.length > 6 ? html`<button class="hbtn link" type="button" data-action="nav" data-v="stage">${t('notch.over.more', { n: live.length - 6 })}</button>` : ''}
     ${foot(html`${openBtn('stage')} ${assignBtn()}`)}`;
 }
 

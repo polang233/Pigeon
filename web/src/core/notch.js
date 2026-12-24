@@ -143,3 +143,34 @@ export function sceneInfo(scene) {
   const agents = ['claude', 'codex', 'dsh', 'antigravity'].map((a, i) => ({ a, state: st[i] || 'idle' }));
   return { agents, paused: false, waiting: scene === 'wait' ? 2 : 0, replies: 0, flying: scene === 'busy' ? 1 : 0, running: agents.filter(x => x.state === 'run').map(x => x.a) };
 }
+
+/* ---------- 悬停总览：谁发起、派给了谁 ---------- */
+// 正在进行的对话按派活关系排：发起的在前，它派出去的紧跟在下面，派了又派的再缩一层（最多两层）。
+// 关系取最近一件真的送出去的活，回信和没放行的不算。返回 { s, depth, by, sent, last, rails }：
+// by 是派活的那个对话（发起方已经不在进行中时 depth 是 0，by 还在），sent 是它派出、正在进行的有几个，last 是同一层的最后一个，
+// rails 是要从这一行旁边穿过去的上层连线（上一层后面还有别的对话）。
+const NOT_SENT = ['asking', 'refused'];
+export function overviewRows(st) {
+  const live = st.S.filter(s => s.state !== 'idle' && !s.parent), at = new Map(live.map(s => [s.id, s]));
+  // 回信：种类写着回信的，或者送回给对方的；接着派、转派给别家时也带 reply_to，仍算派活
+  const answers = x => { const y = x.reply_to && st.T.find(o => o.id === x.reply_to); return (x.kind === '回信' && !x.why) || (!!y && y.from === x.to && y.to === x.from); };
+  const from = new Map(); // 接活的对话 → 派活的对话
+  // 从最早派的那件连起，互相派过活时先派的算发起，后来绕回去的不连
+  const links = live.map(s => [s, st.T.findIndex(x => x.to === s.id && x.from !== s.id && !NOT_SENT.includes(x.state) && !answers(x))]).filter(([, i]) => i >= 0).sort((a, b) => b[1] - a[1]);
+  for (const [s, i] of links) {
+    let src = st.S.find(x => x.id === st.T[i].from);
+    if (src?.parent) src = st.S.find(x => x.id === src.parent) || src; // 子代理派的算到它的主对话头上
+    if (!src) continue;
+    let up = src.id; while (up && up !== s.id) up = from.get(up)?.id;
+    if (!up) from.set(s.id, src);
+  }
+  const kidsOf = id => live.filter(s => from.get(s.id)?.id === id), rows = [];
+  const put = (s, depth, last, rails) => {
+    const ks = kidsOf(s.id);
+    rows.push({ s, depth: Math.min(depth, 2), by: from.get(s.id) || null, sent: ks.length, last, rails });
+    const on = depth && depth < 2 && !last ? [...rails, { depth, a: from.get(s.id).agent }] : rails;
+    ks.forEach((k, i) => put(k, depth + 1, i === ks.length - 1, on));
+  };
+  for (const s of live) if (!at.has(from.get(s.id)?.id)) put(s, 0, true, []);
+  return rows;
+}

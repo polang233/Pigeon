@@ -122,6 +122,25 @@ public struct SessionInfo: Sendable, Hashable, Identifiable, Codable {
     }
 }
 
+/// 一件派出去的活：谁派的、派给了哪个对话。总览靠它看出对话之间的关系，做完的也留着。
+public struct Handoff: Sendable, Hashable, Codable {
+    public var band: String
+    public var from: Endpoint
+    public var to: Endpoint
+    /// 真的送出去了（等放行、被拦下的是 false）
+    public var sent: Bool
+    /// 接在哪一件后面
+    public var replyTo: String
+
+    public init(band: String, from: Endpoint, to: Endpoint, sent: Bool = true, replyTo: String = "") {
+        self.band = band
+        self.from = from
+        self.to = to
+        self.sent = sent
+        self.replyTo = replyTo
+    }
+}
+
 // MARK: - 等你处理的一队
 
 /// 三类：跨设备发送（红标）、接活的 agent 往下转派、指挥拆活。
@@ -509,6 +528,8 @@ public struct NotchModel: Sendable, Hashable, Codable {
     public var agents: [LocalAgent]
     /// 对话，总览里列不是空闲的顶层对话
     public var sessions: [SessionInfo]
+    /// 最近派出去的活，从新到旧
+    public var handoffs: [Handoff]
     public var queue: [QueueItem]
     public var prompts: [WaitingPrompt]
     public var notes: [NoteInFlight]
@@ -518,13 +539,14 @@ public struct NotchModel: Sendable, Hashable, Codable {
     public var settings: NotchSettings
 
     public init(paused: Bool = false, lead: Lead = .you, agents: [LocalAgent] = [],
-                sessions: [SessionInfo] = [], queue: [QueueItem] = [], prompts: [WaitingPrompt] = [],
+                sessions: [SessionInfo] = [], handoffs: [Handoff] = [], queue: [QueueItem] = [], prompts: [WaitingPrompt] = [],
                 notes: [NoteInFlight] = [], replies: [Reply] = [], compose: ComposeData = ComposeData(),
                 settings: NotchSettings = NotchSettings()) {
         self.paused = paused
         self.lead = lead
         self.agents = agents
         self.sessions = sessions
+        self.handoffs = handoffs
         self.queue = queue
         self.prompts = prompts
         self.notes = notes
@@ -542,4 +564,6 @@ public struct NotchModel: Sendable, Hashable, Codable {
     public var runningAgents: [AgentKind] { agents.filter { $0.state == .run }.map(\.agent) }
     /// 总览里列的：不是空闲、不是子对话
     public var liveSessions: [SessionInfo] { sessions.filter { $0.parent.isEmpty && $0.state != .idle && $0.state != .off } }
+    /// 总览的每一行：发起的在前，派出去的挂在下面
+    public var overviewRows: [OverviewRow] { OverviewTree.rows(sessions: sessions, live: liveSessions, handoffs: handoffs) }
 }

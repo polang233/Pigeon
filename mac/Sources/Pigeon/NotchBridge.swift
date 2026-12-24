@@ -299,6 +299,18 @@ final class NotchBridge {
             }
         }
 
+        // 谁派给了谁：总览把派出去的对话挂在发起的下面
+        let handoffs = snapshot.handoffs.compactMap { n -> Handoff? in
+            guard !n.to.session.isEmpty else { return nil }
+            var from = n.from
+            if from.agent != "you", !from.origin.isEmpty {
+                from.session = from.origin
+                if !from.originTitle.isEmpty { from.title = from.originTitle }
+            }
+            return Handoff(band: n.band, from: endpoint(from), to: endpoint(n.to),
+                           sent: !["asking", "refused"].contains(n.state), replyTo: n.links.replyTo)
+        }
+
         // ACP 只接新任务，单独列进派活面板。Cursor 应用在不在、开没开都不能代替 cursor-agent。
         let acp = ACPAgent.allCases.compactMap { item -> ComposeAgent? in
             let id = item.rawValue
@@ -452,7 +464,7 @@ final class NotchBridge {
 
         return NotchModel(
             paused: ((settings["paused"] as? [String: Any])?["all"] as? Bool) ?? false,
-            lead: lead, agents: local, sessions: sessions, queue: items, prompts: prompts, notes: notes, replies: replies,
+            lead: lead, agents: local, sessions: sessions, handoffs: handoffs, queue: items, prompts: prompts, notes: notes, replies: replies,
             compose: ComposeData(devices: compose, projects: localProjects, defaultTarget: defaultTarget,
                                  crossNeedsConfirm: (post["confirmRemote"] as? Bool) ?? true,
                                  smartEnabled: (settings["dispatch"] as? [String: Any])?["smart"] as? Bool != false),
