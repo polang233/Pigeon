@@ -281,7 +281,8 @@ enum Paths {
         if name.range(of: #"^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$"#, options: .regularExpression) != nil { return true }
         if name.range(of: #"^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$"#, options: .regularExpression) != nil { return true }
         if isDefault {
-            if name == "pigeon-mcp" || name == "codex-hook.sh" || name == dshPatchFile || name == movingMarkerFile { return true }
+            if entryScripts.contains(name) || name == "pigeon-remote" || name == "pigeon-remote.cmd"
+                || name == dshPatchFile || name == movingMarkerFile { return true }
             if name.hasPrefix(".pigeon-moving.json.") { return true }
             if name.range(of: #"^\.pigeon-moving-[a-z0-9]+\.log$"#, options: .regularExpression) != nil { return true }
         }

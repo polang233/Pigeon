@@ -898,6 +898,10 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 .try { align-items: flex-start; }
 .try label { line-height: 32px; }
 .try-out { flex: 1 1 100%; color: var(--mut); }
+.smart-switch { display: flex; align-items: center; gap: 7px; min-height: 32px; color: var(--text); }
+.smart-result { display: grid; grid-template-columns: minmax(7em, max-content) 1fr; gap: 6px 12px; margin: 8px 0 0; }
+.smart-result dt { font-weight: 600; color: var(--text); }
+.smart-result dd { margin: 0; }
 .trace { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
 .trace li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 7px; padding: 2px 8px 2px 4px; max-width: 280px; min-width: 0; }
 .trace li .ell { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
@@ -1252,6 +1256,11 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 .chface > .g.you svg { width: 13px; height: 13px; }
 .chface { width: 26px; height: 26px; } .chface > .g.bare { width: 26px; height: 26px; }
 .chi { padding: 5px 8px; }
+.chi .chn { display: grid; grid-template-columns: minmax(0, 1fr); }
+.chi .chn small { font-size: 10.5px; font-weight: 400; color: var(--faint); }
+.chgroup + .chgroup { margin-top: 8px; }
+.chgroup h3 { margin: 0; padding: 4px 8px 3px; font-size: 11px; font-weight: 600; color: var(--faint); }
+.chlist-h [data-action="chan-group"][aria-pressed="true"] { color: var(--text); background: var(--sel); }
 .chidle { margin-top: 6px; }
 .chidle summary { list-style: none; cursor: pointer; font-size: 11.5px; color: var(--faint); padding: 6px 8px; border-radius: 7px; }
 .chidle summary::-webkit-details-marker { display: none; }
@@ -1447,6 +1456,8 @@ main:has(> .chan) { container-type: inline-size; overflow: hidden; }
 /* 拖窄到只剩头像（.slim）：和上面窗口窄时一样，名字收起，悬停看 */
 .chan.slim :is(.chlist-h b, .chi .chn, .chi .num, .chidle .lbl) { display: none; }
 .chan.slim .chlist { padding: 0 6px 10px; }
+.chan.slim .chgroup h3 { display: none; }
+.chan.slim .chgroup + .chgroup { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 .chan.slim .chi { justify-content: center; position: relative; padding: 5px 4px; }
 .chan.slim .chi :is(.flag, .chun) { position: absolute; top: 0; right: 0; }
 .chan.slim .chi .chrun { position: absolute; bottom: 4px; right: 4px; }
@@ -2190,3 +2201,11 @@ button.brand:hover .mk { color:var(--accent); }
   :root[data-chrome="native"] .side-top { height:78px; padding-top:42px; }
   :root[data-chrome="native"] .brand { display:inline-flex; }
 }
+
+.ssh-endpoint { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
+.ssh-endpoint label { display:grid; gap:4px; min-width:0; }
+.ssh-endpoint label:first-child { flex:1 1 220px; }
+.ssh-endpoint input[type="number"] { width:85px; }
+.ssh-endpoint :is(.field2, .pick) { height:36px; }
+.ssh-err { margin:10px 0 0; color:var(--wait); overflow-wrap:anywhere; }
+.ssh-agents .agchip { cursor:default; }

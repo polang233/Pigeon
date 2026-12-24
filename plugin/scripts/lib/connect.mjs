@@ -42,9 +42,9 @@ const localFamily = f => {
   }) };
 };
 
-// 旧备份可能在哪些文件旁边：所有写文件的位置，加上 Codex 的 hooks.json
+// 旧备份可能在哪些历史配置文件旁边，加上 Codex 的 hooks.json。
 setLegacyFiles(() => [
-  ...CATALOG.flatMap(f => f.places.filter(p => p.file).map(p => expand(p.file))),
+  ...CATALOG.flatMap(f => f.places.filter(p => p.file && !p.privateConfig).map(p => expand(p.file))),
   path.join(codexHomeDir(), 'hooks.json'),
 ]);
 
@@ -176,6 +176,12 @@ function findIn(place, text) {
 function executable(file) {
   try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
 }
+// Kilo 把 stdio 的程序与参数放在同一个数组里。
+function stdioEntry(v, place) {
+  if (!place.commandArray || v?.type !== 'local' || !Array.isArray(v.command)) return v;
+  const [command, ...args] = v.command;
+  return { ...v, type: 'stdio', command, args };
+}
 // Windows 的 node.exe 可被其他服务共用，删除或更新前也要核对脚本路径。
 const ourEntry = v => v?.command === wrapperPath() && (!windows || (Array.isArray(v.args) && v.args[0] === mcpArgs()[0]));
 const entryDisabled = v => (v?.enabled !== undefined && v.enabled !== true) || (v?.disabled !== undefined && v.disabled !== false);
@@ -229,7 +235,7 @@ export function placeStatus(f, place) {
     if (cli) checkCopilotFile(file);
     const text = readText(file);
     const r = findIn(place, text);
-    const v = r.value || {};
+    const v = stdioEntry(r.value, place) || {};
     const args = Array.isArray(v.args) ? v.args.slice(mcpArgs().length) : [];
     const ours = r.present && ourEntry(v);
     const ci = args.indexOf('--client'), pi = args.indexOf('--place');
@@ -253,7 +259,8 @@ export function placeStatus(f, place) {
 function editFor(place, text, value) {
   // 计划预览和实际落盘各检查一次。只接管指向当前 Pigeon 入口的配置，不能覆盖同名的自定义服务。
   const current = findIn(place, text);
-  if (current.present && !ourEntry(current.value)) throw new Error(t('cli.agents.err.foreign'));
+  if (current.present && !ourEntry(stdioEntry(current.value, place))) throw new Error(t('cli.agents.err.foreign'));
+  if (place.commandArray && entryDisabled(current.value)) throw new Error(t('cli.agents.err.foreign'));
   if (place.id === 'cli-mcp') {
     // 不重写用户明确停用的入口。预览后停用也会让确认失效，移除和还原不受此检查限制。
     if (entryDisabled(current.value)) throw new Error(copilotDisabled());
@@ -295,6 +302,7 @@ function planSelection(id0, { places, name }) {
   }
   const id = canonId(id0), f = familyOf(id);
   if (!f) return { ok: false, error: t('cli.agents.err.unknown', { id: id0 }) };
+  if (id === 'cline' && !places?.length && acpStatus(null, id).available) places = ['cli-config'];
   if (id === 'copilot' && !places?.length) {
     const preferred = vscodeAlias(id0) ? 'config' : f.places.find(copilotInstalled)?.id;
     if (!preferred) return { ok: false, error: catText('cli.agents.err.copilotPlace',
@@ -322,9 +330,11 @@ function renderPlan(selection, places, read = configPreview, wrapper = wrapperPa
       if (p.id === 'cli-mcp') checkCopilotFile(file);
       const { text: before, revision } = read(file);
       const { present } = findIn(p, before);
-      const r = editFor(p, before, entryValue(f, p, wrapper));
+      const value = entryValue(f, p, wrapper);
+      const r = editFor(p, before, value);
       revisions.push([p.id, revision, sha(r.text)]);
-      return { place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, before, after: r.text, exists: before != null,
+      const visible = p.privateConfig ? { before: null, after: jsonAdd(null, p.container, serverName, value).text } : { before, after: r.text };
+      return { place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, ...visible, exists: before != null,
         already: present, same: before === r.text, restart: placeRestart(f, p) };
     } catch (e) {
       return { place: p.id, label: placeLabel(f, p), file: tilde(file), kind: p.kind, error: e.message || String(e) };
@@ -478,7 +488,7 @@ export async function remove(id0, { places, keepAdded = false, by = 'cli', dropS
           value: entryValue(f, p, wrapperPath()), why: t('cli.changes.why.remove', { name: f.name, label: placeLabel(f, p) }),
         }, (text, { real }) => {
           const current = findIn(p, text);
-          if (!current.present || !ourEntry(current.value)) return text;
+          if (!current.present || !ourEntry(stdioEntry(current.value, p))) return text;
           const cf = createdFlags(real, p.id);
           const flags = p.kind === 'json' ? { dropEmptyContainer: cf.dropEmptyContainer, dropEmptyFile: cf.dropEmptyFile } : { dropEmptyFile: cf.dropEmptyFile };
           const t = (p.kind === 'json' ? jsonRemove(text, p.container, serverName, flags) : tomlRemove(text, p.table, flags)).text;
@@ -579,6 +589,7 @@ export async function list({ doMigrate = true } = {}) {
       for (const p of f.places) if (p.file) status[p.id].detected = copilotInstalled(p);
     }
     const d = detect(f, mmx, claudeCode.available, status.plugin), acp = acpStatus(raw, f.id);
+    if (f.id === 'cline') status['cli-config'].detected = acp.available;
     if (f.id === 'claude' && A.claude?.added) {
       for (const id of ['plugin', 'desktop'])
         status[id].leadEnabled = claudeSenderAvailable(A.claude.added, id, status[id]);
@@ -624,7 +635,7 @@ export async function list({ doMigrate = true } = {}) {
   return { wrapper: wrapperPath(), wrapperOk: executable(wrapperPath()), lead, leads, agents: fams, custom, other: { ...OTHER, name: catText('agents.other.name', OTHER.name), snippets: snippets(t('cli.agents.otherId')) }, unknownSeen: seen._unknown || null };
 }
 
-// 只有用户主动点自测才启动命令行。探测时不进当前项目、不创建会话，也不触发模型请求。
+// 只有用户主动点自测才启动命令行。探测时不进当前项目，也不触发模型请求。
 async function testAcp(id, timeoutMs, place) {
   const { raw } = await loadSettings();
   if (!acpEnabled(raw, id)) return { ok: false, error: t('cli.acp.disabled') };
@@ -642,7 +653,7 @@ async function testAcp(id, timeoutMs, place) {
     const info = await probeAcp({ ...profile, cwd, timeoutMs, env: receiverEnv(id) });
     return { ok: true, ...info, singleTurn: true };
   } catch (e) {
-    return { ok: false, error: e.message };
+    return { ok: false, error: e.message, ...(profile.analysisMode && e.code === 'auth' ? { login: 'loggedOut' } : {}) };
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 }
 

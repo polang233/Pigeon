@@ -14,7 +14,7 @@ import {
 // asking 只能走到 queued、flying、refused、stopped；没结束的都能停，停了就不再动。
 export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped'];
 // 没发出的原因
-export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline'];
+export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline', 'snoozed'];
 export const TERMINAL = new Set(['home', 'refused', 'lost', 'stopped']);
 const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3, stopped: 3 };
 export const KEEP_MS = 7 * 24 * 3600 * 1000;
@@ -24,10 +24,11 @@ export const keepMs = () => keepDays() * 24 * 3600 * 1000;
 export const STATE_ZH = { asking: '等你确认', queued: '排队', flying: '进行中', delivered: '已送达', home: '已回信', refused: '没发出', lost: '没回音', stopped: '已停止' };
 
 // 状态只能往前走；唯一的例外是“没回音”后来又等到了回信，可以改成“已回信”。
-export function canMove(from, to) {
+export function canMove(from, to, note) {
   if (!STATES.includes(to)) return false;
   if (from === to) return false;
   if (from === 'lost' && to === 'home') return true;
+  if (from === 'lost' && note?.via === 'ssh' && ['refused', 'stopped'].includes(to)) return true;
   if (TERMINAL.has(from)) return false;
   if (from === 'asking') return to === 'queued' || to === 'flying' || to === 'refused' || to === 'stopped';
   return RANK[to] > RANK[from];
@@ -187,7 +188,14 @@ export async function updateJournal(mutate, file = null) {
   return out;
 }
 
-export const addNote = (note, file) => updateJournal(notes => { notes.push(note); return note; }, file);
+// 从别的电脑收下的活先占了编号（remote-serve.mjs），真正开始时换成完整的一条。期间已经停下或作废的不再改
+export const addNote = (note, file) => updateJournal(notes => {
+  const at = note.track?.inbound ? notes.findIndex(n => n.band === note.band) : -1;
+  if (at < 0) { notes.push(note); return note; }
+  if (TERMINAL.has(notes[at].state)) return structuredClone(notes[at]);
+  notes[at] = { ...note, created: notes[at].created };
+  return note;
+}, file);
 export const getNote = (band, file) => readJournal(file).notes.find(n => n.band === band) || null;
 
 // 改一条消息。patch 里有 state 时按 canMove 判断；不允许的状态变化整条丢弃，返回 null。
@@ -198,7 +206,7 @@ export function patchNote(band, patch, file) {
     if (!n) return null;
     let moved = false;
     if (patch.state && patch.state !== n.state) {
-      if (!canMove(n.state, patch.state)) return null;
+      if (!canMove(n.state, patch.state, n)) return null;
       moved = true;
     }
     const { to, track, ...rest } = patch;

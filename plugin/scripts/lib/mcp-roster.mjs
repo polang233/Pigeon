@@ -7,6 +7,7 @@ import { AGY_CLI_MODES } from './agents.mjs';
 import { claudeCodeEnabled, claudeCodeError, claudeCodeStatus } from './claude.mjs';
 import { mmxBin } from './minimax.mjs';
 import { mmxLogin } from './login.mjs';
+import { snoozeOf, snoozeDetail } from './snooze.mjs';
 import { handoff, receiverId, viaAgyCli } from './handoff.mjs';
 
 // 与 connect.list 的本机指挥一致。配置型入口核对当前文件；手工入口才看握手。
@@ -49,7 +50,7 @@ async function receiver(raw, id, type, detail) {
   if (type === 'acp') {
     // acpStatus 只核对选择的安装入口，不能在查清单时启动 ACP、验证账户或切换提供方。
     const acp = acpStatus(raw, id);
-    const error = !acp.enabled ? '未启用 ACP 接活' : !acp.available ? 'ACP 入口不可用' : '';
+    const error = !acp.enabled ? '未启用 ACP 接活' : !acp.available ? acp.error || 'ACP 入口不可用' : '';
     return { enabled: acp.enabled, available: acp.enabled && acp.available, error,
       evidence: { acp, receiverAvailable: acp.available, login: 'unknown' } };
   }
@@ -99,19 +100,22 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
 
     const isLead = leads.some(l => l.agent === id && leadMatches(l, family, entry, handshake, status));
     const { available, enabled, error, evidence } = await receiver(raw, id, type, detail);
-    const canTakeWork = enabled && available !== false;
+    const resting = enabled ? snoozeOf(raw, id) : null;
+    const canTakeWork = enabled && available !== false && !resting;
     const resume = type === 'codex-app' || type === 'cli';
-    const mode = resume ? '可续聊' : type === 'acp' ? 'ACP 单轮' : '单次文本';
-    const how = error || ('agent=' + receiverId(id) + '，' + mode + (available === null ? '待核对' : ''));
-    const row = { id, name: family?.name || String(entry.name || id), canTakeWork, how, available, isLead, isYou: id === caller };
+    const analysisMode = evidence?.acp?.analysisMode;
+    const mode = resume ? '可续聊' : type === 'acp' ? analysisMode ? `ACP 单轮分析（${analysisMode}）` : 'ACP 单轮'
+      : type === 'claude-code' ? '文本或项目目录' : '单次文本';
+    const how = error || (resting && '用户暂时停用中，' + snoozeDetail(resting) + '，勿派给它') || ('agent=' + receiverId(id) + '，' + mode + (available === null ? '待核对' : ''));
+    const row = { id, name: family?.name || String(entry.name || id), canTakeWork, how, available, isLead, isYou: id === caller, ...(resting && { snoozed: resting }) };
     agents.push(row);
     if (!detail) continue;
 
     // supports 只描述协议能力。新开看本机所选入口，续聊还要看原对话，远端要另查目标设备。
-    row.supports = { local: resume ? ['new', 'send'] : type === 'none' ? [] : ['new'], remote: id === 'codex' ? ['new', 'send'] : [] };
+    row.supports = { local: resume || type === 'claude-code' ? ['new', 'send'] : type === 'none' ? [] : ['new'], remote: id === 'codex' ? ['new', 'send'] : [] };
     if (id === 'codex') {
       row.remote = { available: evidence?.receiverAvailable === false ? false : null, confirmRemote: raw.post?.confirmRemote !== false,
-        how: '查 pigeon_lofts。需本机 Codex 应用和中继站，新开给 loft、project，续聊用 to=对话@设备。' };
+        how: 'Codex 中继需要本机 Codex 应用和中继站，新开给 loft、project，续聊用 to=对话@设备。SSH 设备用 pigeon_agents(loft) 查。' };
     }
     if (family && (evidence || type === 'none')) {
       row.detected = detected ?? (detect(family).found || !!evidence?.acp?.available || (id === 'cursor' && grokCliDiagnostic() === 'unified'));
@@ -120,12 +124,17 @@ export async function mcpRoster(raw, caller, dispatch, { agent, deliverable }) {
     if (enabled && id === 'opencode' && raw.agents?.opencode?.resume === true) {
       row.resume = '只可对已交回且 to.acpResume=true 的本机任务用 pigeon_send，to 填原 Pigeon 编号。限同一发件会话和原目录。';
     }
+    if (enabled && id === 'claude') {
+      row.resume = '只可对带过目录、已交回且 to.acpResume=true 的本机任务用 pigeon_send，to 填原 Pigeon 编号。权限逐轮决定，默认只读。';
+      row.localNewPermissions = '无目录纯文字；带 cwd 默认 read-only，workspace-write 改文件每次由用户确认，不能运行命令';
+    }
     if (enabled && resume) row.localNewPermissions = localPermissions(id, raw, evidence.via);
+    if (enabled && analysisMode) row.localNewPermissions = `分析模式 ${analysisMode}，拒绝额外 ACP 权限请求`;
     if (enabled) row.handoff = handoff(id, raw, deliverable);
   }
   if (detail && !agents.length) return missing;
   const paused = raw.paused?.all === true || raw.paused?.lofts?.local === true;
   return { agents, dispatch, ...(paused && { localPaused: true }),
     note: detail ? 'available 看本机入口，登录看 login。isLead 按本机接入，dispatch 按当前连接，规则仍可要求确认。'
-      : 'available 看本机入口，null 待确认。单次文本仅列启用状态，传 agent 核对。跨设备仅 Codex，查 pigeon_lofts。' };
+      : 'available 看本机入口，null 待确认。单次文本仅列启用状态。SSH 设备用 pigeon_lofts 查编号，传 loft 列对方能接活的 agent。' };
 }

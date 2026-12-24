@@ -63,6 +63,18 @@ import Testing
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("tests/fixtures/dispatch-cases.json")
 
+    @Test func snoozeFixtures() throws {
+        let url = Self.fixtureURL.deletingLastPathComponent().appendingPathComponent("snooze-cases.json")
+        let root = json(try Data(contentsOf: url))
+        let now = Date(timeIntervalSince1970: try #require(root["now"] as? Double) / 1000)
+        for row in try #require(root["cases"] as? [[String: Any]]) {
+            let got = Snooze(row["entry"], now: now)
+            let expected = row["expect"] as? [String: Any]
+            #expect(got?.until == expected?["until"] as? Double, "\(row["name"] ?? "")")
+            #expect(got?.reason == expected?["reason"] as? String, "\(row["name"] ?? "")")
+        }
+    }
+
     @Test func fixtureCases() throws {
         let root = json(try Data(contentsOf: Self.fixtureURL))
         let low = (root["low"] as? NSNumber)?.doubleValue ?? 20
@@ -82,6 +94,7 @@ import Testing
             } else {
                 ctx.leads = []
             }
+            ctx.snoozed = Set(Snooze.active(["snooze": c["snooze"] ?? [:]]).keys)
             let got = Dispatch.suggest(text: c["text"] as? String ?? "", to: c["to"] as? String, from: c["from"] as? String, ctx)
             let exp = c["expect"] as? [String: Any] ?? [:]
             #expect(got.rule == exp["rule"] as? String, "\(name): rule")
@@ -89,6 +102,7 @@ import Testing
             #expect(got.fb == exp["fb"] as? Bool, "\(name): fb")
             #expect(got.ask == exp["ask"] as? Bool, "\(name): ask")
             if let kind = exp["kind"] as? String { #expect(got.kind == kind, "\(name): kind") }
+            #expect(got.snoozed == exp["snoozed"] as? String, "\(name): snoozed")
         }
     }
 

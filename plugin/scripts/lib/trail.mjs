@@ -237,6 +237,7 @@ const noTrailYet = note => note.state === 'asking' ? '还没放行，没开始'
   : ENDED[note.state] ? '没有记下过程（可能是记录过程以前派的）' : '刚开始，还没有输出';
 export function trailOf(note) {
   const t = note.track || {}, m = t.method || '', end = ENDED[note.state] || '';
+  if (note.via === 'relay' || note.via === 'ssh') return { source: note.via, steps: [], total: 0, note: '另一台电脑上的活，这里只看得到进度' };
   if (note.to?.agent === 'claude') return { source: 'claude-code', steps: [], total: 0, note: tr('cli.claude.trail') };
   if (m === 'acp') return { source: 'acp', steps: [], total: 0, note: tr('cli.acp.trail') };
   if (note.to?.agent === 'minimax') return { source: 'mmx', steps: [], total: 0, note: 'MiniMax 单次文本任务只返回最终回答。' };
@@ -246,7 +247,6 @@ export function trailOf(note) {
     return { source: m, ...tail(settle(m === 'dsh' ? dshSteps(ev) : agyCliSteps(ev), end)) };
   }
   if (m === 'agy') return { source: m, steps: [], total: 0, note: '经 Antigravity 应用派的活，过程在 Antigravity 里看' };
-  if (note.via === 'relay') return { source: 'relay', steps: [], total: 0, note: '另一台电脑上的活，这里只看得到进度' };
   if (!note.to || !note.to.session) return { source: 'codex', steps: [], total: 0, note: noTrailYet(note) };
   const file = t.rollout || (getThread(note.to.session) || {}).rollout || findRollout(note.to.session);
   const r = file ? readFrom(file, t.offset || 0) : null;

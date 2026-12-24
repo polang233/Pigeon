@@ -11,8 +11,8 @@ import { settingsWriter } from './settings.js';
 import { magpieEnabled } from '../core/quota.js';
 import { secretsIn } from '../core/secrets.js';
 import { isCut, cutNote, by, tById, isPaused, validLead, validLeads, canLead, canTake, leadsOf, leadKeys, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
-import { destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
-import { LOOSE, channelsOf, mentionsOf, channelParams, channelName } from '../core/channels.js';
+import { accessOf, canResumeTask, destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
+import { LOOSE, channelsOf, mentionsOf, channelParams, channelName, originOfChan } from '../core/channels.js';
 import { APP, isAcp } from '../core/labels.js';
 import { promptText, promptTexts, targets, takes } from '../core/route.js';
 import { createDemo } from './demo.js';
@@ -24,15 +24,19 @@ import { lazy, t, tk } from '../i18n.js';
 // SSE（/events）不走这里
 const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/, /^\/api\/storage\/move$/];
 const SLOW = [/^\/api\/(notes|trail|runs)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
-export const waitOf = path => path === '/api/assistant/advice' ? 90000 : (LONG.some(x => x.test(path)) ? 0 : SLOW.some(x => x.test(path)) ? 70000 : 10000);
+export const waitOf = path => path === '/api/assistant/advice' ? 90000 : (LONG.some(x => x.test(path)) ? 0 : path === '/api/remote/device' || SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 // 回 JSON；状态码不是 2xx、或者回的是 { ok: false } 就当失败，错误文字用接口给的 error，回的原文放在错误的 body 里
 export async function api(path, { method = 'GET', body } = {}) {
   let r, j = null;
   const wait = until(waitOf(path));
+  const headers = {};
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (globalThis.pigeonSnoozeToken && (body?.snoozeOk === true || (path === '/api/settings' && body && Object.hasOwn(body, 'snooze'))))
+    headers['x-pigeon-snooze'] = globalThis.pigeonSnoozeToken;
   try {
-    r = await fetch(path, { method, cache: 'no-store', ...wait, ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    r = await fetch(path, { method, cache: 'no-store', ...wait, ...(body !== undefined ? { headers, body: JSON.stringify(body) } : {}) });
   } catch (e) { throw new Error(t(late(e) ? 'live.api.timeout' : 'live.api.unreachable')); }
   try { j = await r.json(); } catch (e) { if (late(e)) throw new Error(t('live.api.timeout')); /* 有的接口只回状态码 */ }
   if (!r.ok || (j && j.ok === false)) {
@@ -428,6 +432,16 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   // 整批一个时限，不是每个各等一遍。到点还没回的记成 unknown：不当发出了，也不当没发出
   const hardMs = () => sendWait ?? Math.max(320000, ((Number(st.settings.crossTimeoutSec) || 90) + 30) * 1000);
 
+  const sshDevice = body => api('/api/remote/device', { method: 'POST', body });
+  async function refreshSSH() {
+    const before = gen.lofts;
+    const [lofts] = await Promise.all([get('/api/lofts'), refetchSettings()]);
+    if (gen.lofts === before && Array.isArray(lofts?.lofts)) {
+      raw.lofts = lofts; gen.lofts++;
+    }
+    rebuild();
+  }
+
   const resolving = new Set();
   const be = {
     // data/magpie.js 统一发起、取消三个只读请求，模型沿用 mapLive 的分组与上下文映射。
@@ -468,6 +482,9 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     assistantTrial() {
       return api('/api/dispatch/suggest',{ method:'POST', body:{text:'生图',from:'claude@local'} });
     },
+    async smartSuggest(text) {
+      return (await api('/api/dispatch/suggest', { method: 'POST', body: { text } }))?.smart ?? null;
+    },
     /* ---------- 接入 agent：添加、移除、试一下（都经应用调插件的 pigeon agents，见 CONTRACT「接入 agent」） ---------- */
     reloadAgents,
     planAgent(body) { return api('/api/agents/plan', { method: 'POST', body }); },
@@ -492,6 +509,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     },
     togglePauseDev(d) {
       const on1 = !st.paused.dev[d];
+      if (st.DEV[d]?.link === 'ssh') return patch(s => { at(s, ['paused', 'lofts'])[d] = on1; }).then(() => ({ paused: on1, sent: 0 }));
       at(raw.settings, ['paused', 'lofts'])[d] = on1; gen.settings++; rebuild();
       return api('/api/pause', { method: 'POST', body: { loft: d, on: on1 } }).then(() => ({ paused: on1, sent: 0 }), e => { refetchSettings(); throw e; });
     },
@@ -643,7 +661,17 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     },
     // 重新读一次远程电脑：POST /api/lofts/refresh（经中继对话，要花 token）
     refreshRemote() { return api('/api/lofts/refresh', { method: 'POST', body: {} }).then(() => t('live.device.remoteRefreshed')); },
-    reconnect() { return be.refreshRemote(); },
+    reconnect(d) { return st.DEV[d]?.link === 'ssh' ? be.checkSSH(d) : be.refreshRemote(); },
+    async checkSSH(d) {
+      try {
+        await sshDevice({ action: 'check', target: d });
+        return t('conn.ssh.connected');
+      } finally { await refreshSSH(); }
+    },
+    async setSSHReceive(accept) {
+      await sshDevice({ action: 'receive', accept });
+      await refetchSettings();
+    },
     toggleConn(d, a) {
       const c = (st.CONN[d] || []).find(x => x.a === a); if (!c || c.na) return no(t('live.conn.unavailable'));
       const w = toWire(a), turnOn = !c.on;
@@ -747,6 +775,11 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     // 移除设备：只是不在界面上显示（devices.hidden），不影响那台电脑；在添加设备里能恢复
     removeDevice(d) {
       const D = st.DEV[d]; if (!D || removalImpact(st, d).isLead) return null;
+      if (D.link === 'ssh') return sshDevice({ action: 'remove', target: d }).then(async () => {
+        await refreshSSH();
+        ui.conn.rm = ''; emit('ui.conn.rm');
+        return D.name;
+      });
       ui.conn.rm = ''; emit('ui.conn.rm');
       return patch(s => { const dv = at(s, ['devices']); dv.hidden = [...new Set([...(Array.isArray(dv.hidden) ? dv.hidden : []), d])]; }).then(() => D.name);
     },
@@ -754,7 +787,17 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       const x = (st.HIDDEN || []).find(h => h.id === d);
       return patch(s => { const dv = at(s, ['devices']); dv.hidden = (Array.isArray(dv.hidden) ? dv.hidden : []).filter(v => v !== d); }).then(() => x?.name || d);
     },
-    addDevice() { return no(t('live.device.addViaCodex')); },
+    async addDevice() {
+      const sh = ui.conn.sheet;
+      if (sh?.link !== 'ssh') return no(t('live.device.addViaCodex'));
+      const r = await sshDevice({ action: 'add', host: sh.host.trim(), port: sh.port, os: sh.os, name: sh.alias.trim() });
+      await refreshSSH();
+      ui.conn.fresh = r.device.id;
+      m.toggleConnDev(r.device.id, true);
+      if (ui.conn.sheet === sh) m.closeSheet();
+      if (r.error) notify(r.error);
+      return r.device.name;
+    },
 
     /* ---------- 分派规则（dispatch.rules、quota.low）和协作的规矩（post.*）：马上改界面，后台存 ---------- */
     toggleRule(id) { demo.toggleRule(id); bg(patch(rulesFn())); },
@@ -909,7 +952,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       ui.tasks.retries.delete(id);
       emit('ui.tasks');
     },
-    async retryTask(id) {
+    async retryTask(id, { snoozeOk = false } = {}) {
       const task = tById(st, id); if (!task) return null;
       if (!task.retryable) return no(t('live.task.retryUnavailable'));
       const retries = ui.tasks.retries;
@@ -921,7 +964,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       try {
         if (/^pg-/.test(id)) {
           let r;
-          try { r = await api(`/api/runs/${encodeURIComponent(id)}/resend`, { method: 'POST', body: {} }); }
+          try { r = await api(`/api/runs/${encodeURIComponent(id)}/resend`, { method: 'POST', body: snoozeOk ? { snoozeOk: true } : {} }); }
           catch (e) { if (!uncertainError(e)) throw e; }
           if (r?.ok === false && !r.uncertain) throw new Error(r.error || t('live.api.empty'));
           result = r?.ok === true && !r.uncertain && typeof r.id === 'string' && r.id.trim()
@@ -931,7 +974,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
           const once = isAcp(to.agent) || to.agent === 'claude';
           if (once && !takes(st, `${to.agent}@${to.dev}`)) return no(t('chan.pick.unavailable'));
           const body = once ? { retry_of: id } : { to: wireEnd(to), text: '', title: task.title, project: '', model: '', effort: '', retry_of: id };
-          result = await sendOne(body);
+          result = await sendOne(snoozeOk ? { ...body, snoozeOk: true } : body);
           if (result.result === 'failed') throw new Error(result.error);
         }
         if (result.band && result.result !== 'unknown') ui.tasks.open = result.band;
@@ -950,21 +993,49 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       return api(`/api/${run ? 'runs' : 'notes'}/${encodeURIComponent(id)}/stop`, { method: 'POST', body: {} }).then(r => {
         if (!r || r.ok === false) throw new Error(r?.error || t('live.api.empty'));
         if (run) { const cur = runs.get(id); if (cur && cur.status === 'running') runs.set(id, { ...cur, status: 'stopped', summary: String(r.summary || cur.summary || ''), ended: Date.now(), updated: Date.now() }); }
-        else { const cur = notes.get(id); if (cur) notes.set(id, mergeNote(cur, { band: id, state: 'stopped', error: String(r.detail || ''), updated: Date.now() }, Date.now())); }
+        const detail = r.outcome === 'remote_unknown' ? t('tasks.ssh.stopUnknown') : String(r.detail || r.summary || '');
+        if (!run) {
+          const cur = notes.get(id);
+          if (cur) notes.set(id, mergeNote(cur, { band: id, state: task.via === 'ssh' ? r.state : 'stopped', error: detail, updated: Date.now() }, Date.now()));
+          if (task.via === 'ssh') refreshResults('notes');
+        }
         rebuild();
-        return { ok: true, detail: String(r.detail || r.summary || '') };
+        return { ok: true, detail };
       });
+    },
+    async recoverTask(id) {
+      const task = tById(st, id), note = notes.get(id);
+      if (task?.via !== 'ssh' || task.state !== 'lost' || !note) return null;
+      st.FULL ??= {};
+      const stored = st.FULL[id] || {};
+      if (stored.busy) return null;
+      st.FULL[id] = { ...stored, busy: true, err: '' }; emit('FULL');
+      try {
+        const r = await sshDevice({ action: 'fetch', band: id });
+        const current = notes.get(id);
+        if (!current || r?.band !== id) throw new Error(t('live.api.empty'));
+        const now = Date.now();
+        const updated = mergeNote(current, { ...r, answer_preview: r.answer, updated: now }, now);
+        notes.set(id, updated);
+        st.FULL[id] = { body: String(r.body || stored.body || ''), answer: String(r.answer || stored.answer || ''), state: updated.state, err: '' };
+        rebuild();
+        return updated.state;
+      } finally {
+        if (st.FULL[id]) st.FULL[id].busy = false;
+        emit('FULL');
+      }
     },
     send() { return no(t('live.notch.composeTask')); },
     // 频道里直接派活：走 POST /api/send，本机新开对话带上频道目录，远程新开带上默认项目
     // targets 先抄一份：发的这段时间页面上的“交给”变了，也按点发出那一刻的发，结果和这份一一对应
     // stop：可选的 Promise，兑现时不再等（页面上的“停止等待”）
-    async chanSend({ targets, text, chan, stop }) {
+    async chanSend({ targets, text, chan, stop, snoozeAgents = [] }) {
       // SSE 和设备列表有 40 ms 的合并重画期。先固定用户看到的选择，再与已到达的最新状态比对。
       const connection = m => (st.CONN[m.dev] || []).find(c => c.a === m.agent);
-      const allowed = m => canTake(connection(m)) && (!(isAcp(m.agent) || m.agent === 'claude') || m.dev === st.home);
+      const ssh = m => st.DEV[m.dev]?.link === 'ssh';
+      const allowed = m => canTake(connection(m)) && (ssh(m) || !(isAcp(m.agent) || m.agent === 'claude') || m.dev === st.home);
       const list = (targets || []).map(m => {
-        const once = m.agent === 'claude' || (connection(m)?.singleTurn && !m.acpResume && m.agent !== 'opencode');
+        const once = !ssh(m) && !m.acpResume && (m.agent === 'claude' || (connection(m)?.singleTurn && m.agent !== 'opencode'));
         return pinRecipient(st, chan, once && !m.endpoint ? { ...m, fresh:true, session:'' } : m);
       });
       const takeable = list.filter(allowed);
@@ -977,15 +1048,17 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       if (!takeable.length) return no(t('chan.send.mentionFirst'));
       // 必须在第一次 POST 之前核对整批路径；一旦开始投递，网络故障才按收件人单独处理。
       const latest = chan?.id ? channelsOf(st, ui.chan.extra).find(x => x.id === chan.id) : chan;
+      // 对话频道里派的活带上频道的对话，新开、接着说都留在这个频道。目录频道不带
+      const own = originOfChan(st, latest), origin = own && { origin:{ ...own, agent:toWire(own.agent) } };
       const plans = new Map();
-      const continuing = m => m.agent==='opencode' && !m.fresh && !!m.session && m.acpResume===true &&
-        m.dev===st.home && st.SRV?.agents?.opencode?.resume===true && sameSession(st,m)?.acpResume===true;
+      const continuing = m => ['opencode','claude'].includes(m.agent) && !m.fresh && !!m.session && m.acpResume===true &&
+        m.dev===st.home && canResumeTask(st, sameSession(st,m));
       for (const m of takeable) {
-        const c = connection(m), resume=continuing(m), onlyNew = m.agent === 'claude' || c.singleTurn && !resume;
-        if (m.agent==='opencode' && m.session && !resume) {
+        const c = connection(m), resume=continuing(m), onlyNew = c.singleTurn && !resume;
+        if ((m.agent==='opencode' || m.acpResume) && m.session && !resume) {
           return {results:list.map(()=>({result:'no_target',error:t('chan.destination.session')}))};
         }
-        const recipient = onlyNew && !m.endpoint ? { ...m, fresh:true, session:'' } : m;
+        const recipient = onlyNew && !m.endpoint && !ssh(m) ? { ...m, fresh:true, session:'' } : m;
         const pinned = pinRecipient(st, chan, recipient);
         const issue = !latest && chan?.id ? 'chan.destination.changed' : recipientIssue(st, latest, pinned);
         const route = destination(st, latest, pinned)?.selected;
@@ -993,24 +1066,29 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
           const error = t(issue || 'chan.destination.session');
           return { results:list.map(() => ({ result:'no_target', error })) };
         }
-        plans.set(m, { route, session:pinned.endpoint || sameSession(st, pinned)?.wireSession || pinned.session });
+        plans.set(m, { pinned, route, session:pinned.endpoint || sameSession(st, pinned)?.wireSession || pinned.session });
       }
       // 一起发，每个各记各的结果（和 list 一一对应）：一个没发出、出了错都不影响别的，页面只留下没发出的那几个。
       // 整批到点、或者页面点了“停止等待”（stop 兑现）时，还没回的都记成 unknown
       const one = async m => {
         if (!takeable.includes(m)) return { result: 'skip' };
         const c = connection(m);
-        const w = toWire(m.agent), isNew = w === 'claude' || (c.singleTurn && !continuing(m)) || m.fresh || !m.session;
+        const w = toWire(m.agent), isNew = (c.singleTurn && !continuing(m)) || m.fresh || !m.session;
         const { route, session } = plans.get(m);
         const project = route?.project, localCwd = route?.path;
         // 跨设备的自动标题由插件在检查完整正文后生成，避免截断敏感串后漏掉打码。
         const title = m.dev === st.home ? briefTitle(text) : '';
-        const channel = w === 'claude' && channelName(chan, st.home);
+        const channel = w === 'claude' && !ssh(m) && channelName(chan, st.home);
+        // 只读也写明。可改只来自这次在收件人旁边的选择，不从设置或上一次沿用
+        const access = w === 'claude' && accessOf(st, chan, plans.get(m).pinned);
+        const sandbox = access && access !== 'text' ? { sandbox: access === 'edit' ? 'workspace-write' : 'read-only' } : {};
         const body = isNew
           ? { to: { loft: m.dev, agent: w, session: '' }, text, ...(title && title !== text ? { title } : {}), ...(channel ? { channel } : {}), ...channelParams(st, m),
-              ...(project ? { project } : {}), ...(w !== 'claude' && localCwd && m.dev === st.home ? { cwd: localCwd } : {}), why: { reason: '你在频道里派的' } }
-          : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, why: { reason: '你在频道里派的' } };
-        return sendOne(body);
+              ...(project ? { project } : {}), ...(localCwd && m.dev === st.home ? { cwd: localCwd } : {}), ...sandbox, ...origin, why: { reason: '你在频道里派的' } }
+          : { to: { loft: m.dev, agent: w, session, ...(continuing(m) && st.SETUP?.capabilities?.opencodeResume ? { acpResume: true } : {}) }, text, ...sandbox, ...origin, why: { reason: '你在频道里派的' } };
+        const result = await sendOne(snoozeAgents.includes(m.agent) ? { ...body, snoozeOk: true } : body);
+        if (ssh(m) && result.band) ctx.m.keepTaskFolder(result.band, chan);
+        return result;
       };
       let timer;
       const late = new Promise(r => { timer = setTimeout(r, hardMs()); });

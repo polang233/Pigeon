@@ -9,19 +9,29 @@ export const windows = process.platform === 'win32';
 export const roaming = () => process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming');
 export const mcpArgs = () => windows ? [fileURLToPath(new URL('../mcp.mjs', import.meta.url))] : [];
 const runner = fileURLToPath(new URL('../../../Pigeon.Job.exe', import.meta.url));
-const packages = new Map([['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai']]);
+const packages = new Map([['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai'],
+  ['cline', 'cline'], ['qwen', '@qwen-code/qwen-code'], ['kilo', '@kilocode/cli']]);
+const nodeWrappers = { cline: 'bin/cline', kilo: 'bin/kilo' };
 const isFile = file => { try { return fs.statSync(file).isFile(); } catch { return false; } };
 
-function directories() {
+function directories(name) {
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local');
   return process.env.PIGEON_BIN_DIRS?.split(';') ?? [
     path.join(os.homedir(), '.local/bin'), path.join(roaming(), 'npm'),
     path.join(local, 'Microsoft/WinGet/Links'), path.join(os.homedir(), '.opencode/bin'),
     path.join(process.env.ProgramFiles || 'C:/Program Files', 'nodejs'),
+    ...(name === 'qwen' ? [qwenInstall(local).bin] : []),
+    ...(name === 'kilo' ? [path.join(os.homedir(), '.kilo/bin'), path.join(os.homedir(), 'scoop/shims')] : []),
   ];
 }
 
-export function findCommand(name, args = [], dirs = directories()) {
+function qwenInstall(local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local')) {
+  const absolute = (key, fallback) => path.isAbsolute(process.env[key] || '') ? process.env[key] : fallback;
+  const root = absolute('QWEN_INSTALL_ROOT', path.join(local, 'qwen-code'));
+  return { bin: absolute('QWEN_INSTALL_BIN_DIR', path.join(root, 'bin')), lib: absolute('QWEN_INSTALL_LIB_DIR', path.join(root, 'qwen-code')) };
+}
+
+export function findCommand(name, args = [], dirs = directories(name)) {
   if (!/^[a-z][\w-]*$/i.test(name)) return null;
   for (const dir of dirs) {
     if (!path.isAbsolute(dir) || dir.startsWith('\\\\') || path.resolve(dir) === process.cwd()) continue;
@@ -43,17 +53,26 @@ export function findCommand(name, args = [], dirs = directories()) {
         }
       }
     }
+    // 官方独立版的 .cmd 只用来定位。直接启动同一套随包发布的 Node 和入口脚本。
+    if (name === 'qwen' && isFile(path.join(dir, 'qwen.cmd'))) {
+      const { bin, lib } = qwenInstall();
+      const node = path.join(lib, 'node/node.exe');
+      const script = path.join(lib, 'lib/cli-entry.js');
+      if (path.resolve(dir) === path.resolve(bin) && isFile(node) && isFile(script)) return { command: node, args: [script, ...args] };
+    }
     const pkg = packages.get(name);
-    if (!pkg || !['.cmd', '.ps1'].some(ext => isFile(path.join(dir, name + ext)))) continue;
+    if (!pkg || !['.cmd', '.ps1'].some(ext => isFile(path.join(dir, name + ext)) ||
+        (name === 'kilo' && isFile(path.join(dir, 'kilocode' + ext))))) continue;
     try {
       const root = fs.realpathSync(path.join(dir, 'node_modules', pkg));
       const info = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-      const script = typeof info.bin === 'string' ? info.bin : info.bin?.[name];
+      const script = typeof info.bin === 'string' ? info.bin : info.bin?.[name] || (name === 'kilo' && info.bin?.kilocode);
       if (info.name !== pkg || !script) continue;
       const file = fs.realpathSync(path.resolve(root, script));
       if (!file.startsWith(root + path.sep) || !isFile(file)) continue;
       if (/\.exe$/i.test(file)) return { command: file, args };
-      if (/\.[cm]?js$/i.test(file)) return { command: process.execPath, args: [file, ...args] };
+      if (/\.[cm]?js$/i.test(file) || (Object.hasOwn(nodeWrappers, name) && script === nodeWrappers[name] && file === path.join(root, script)))
+        return { command: process.execPath, args: [file, ...args] };
     } catch {}
   }
   return null;

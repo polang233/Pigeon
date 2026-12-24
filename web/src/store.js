@@ -37,6 +37,7 @@
 import { SETTINGS0, isAcp } from './core/labels.js';
 import { by, keyOf, agOf, levelsOf, midLevel, leadsOf, isYou, validLead, validLeads } from './core/names.js';
 import { routeOf, takes } from './core/route.js';
+import { snoozeId, untilOf, cleanReason } from './core/snooze.js';
 import { pinRecipient } from './core/destination.js';
 import { channelsOf, targetsOf, taskChan, seqNow, recipientId } from './core/channels.js';
 import { landingView } from './core/setup.js';
@@ -62,7 +63,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       tasks: { open: data.DEMO.openTask, filter: 'all', retries: new Map() },
       // 频道：id 选中的频道（空串是还没选，'all' 是全部任务），focus 要滚到并亮一下的那件任务，
       // picks 每个频道输入框里 @ 了谁，mode task 派活 / note 留言，drafts 每个频道输入框里的字，seen 每个频道看过几封回信，extra 手动拉进来的对话，people 右栏开没开
-      chan: { id: '', focus: '', focusKind: '', picks: {}, draftTargets: {}, requirePick: {}, unchecked: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true },
+      chan: { id: '', focus: '', focusKind: '', picks: {}, draftTargets: {}, requirePick: {}, unchecked: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true, taskFolders: { ...saved.taskFolders } },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
       // setupFold：还差几步时检查清单默认展开，用户点了收起（只记这一次打开）；checking：正在重新检查
       conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false, setupFold: false, checking: false, checkLead: '', checkAgent: '',
@@ -200,7 +201,11 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     askRemove(d) { ui.conn.rm = d; emit('ui.conn.rm'); },
     cancelRemove() { ui.conn.rm = ''; emit('ui.conn.rm'); },
     // 添加设备的面板
-    openSheet() { ui.conn.sheet = { step: 1, link: 'codex', only: true, apps: ['claude', 'cursor'], name: '', host: '', alias: '', mp: '' }; emit('ui.conn.sheet'); },
+    openSheet() {
+      const link = st.SETUP?.capabilities?.remote === false ? 'ssh' : 'codex';
+      ui.conn.sheet = { step: 1, link, only: link === 'codex', apps: ['claude', 'cursor'], name: '', host: '', port: '', os: 'unix', alias: '', mp: '' };
+      emit('ui.conn.sheet');
+    },
     closeSheet() { ui.conn.sheet = null; emit('ui.conn.sheet'); },
     sheetSet(patch) { Object.assign(ui.conn.sheet, patch); emit('ui.conn.sheet'); },
     sheetToggleApp(a) { const sh = ui.conn.sheet; sh.apps = sh.apps.includes(a) ? sh.apps.filter(x => x !== a) : [...sh.apps, a]; emit('ui.conn.sheet'); },
@@ -216,6 +221,14 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     openTask(id) { ui.tasks.open = id; emit('ui.tasks'); },
     /* ---------- 频道 ---------- */
     setChan(id) { if (ui.chan.id !== id) { ui.chan.id = id; ui.chan.focus = ''; ui.chan.focusKind = ''; } emit('ui.chan'); },
+    keepTaskFolder(id, ch) {
+      if (!id || !ch || ch.conv || !ch.id?.startsWith('p:')) return;
+      const folders = ui.chan.taskFolders;
+      folders[id] = ch.key ? ch.name : '';
+      const keys = Object.keys(folders);
+      for (const k of keys.slice(0, Math.max(0, keys.length - 250))) delete folders[k];
+      emit('ui.chan.taskFolders', 'T');
+    },
     // 从别处点开一件任务：没在看“全部”就翻到它所在的频道，滚过去亮一下
     chanFocus(taskId, kind = '') {
       const t = st.T.find(x => x.id === taskId); if (!t) return;
@@ -319,7 +332,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
     // 打字：记下来；按规则算出建议的对象，没手动选过对象（也不是发给某个对话）时直接换过去。建议是指挥自己做、它又接不了活时不换
     setDraft(v) {
       ui.hud.draft = v;
-      const res = v.trim() ? routeOf(st, v) : { r: null }, k = res.r && takes(st, res.to) ? res.to : '';
+      const res = v.trim() ? routeOf(st, v, 'you') : { r: null }, k = res.r && takes(st, res.to) ? res.to : '';
       ui.hud.suggest = k;
       if (k && ui.hud.auto && ui.hud.mode === 'new' && k !== ui.hud.target) { ui.hud.target = k; emit('hudTarget'); }
       emit('draft');
@@ -341,5 +354,10 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   // 后端：拿到状态、发话题、时钟、起 id、默认选中和上面这些界面方法，返回“真的去做”的那些方法
   const be = backend({ state, ui, emit, on, clock, newId, defaultSel, m: methods });
   Object.assign(methods, be);
+  // 暂时不用某个 agent：duration 是 hour / today / manual，空串是恢复。只改 snooze 这一项，接入配置不动
+  methods.snooze = (a, duration, reason = '') => {
+    const now = clock();
+    return be.setServer(['snooze', snoozeId(a)], duration ? { at: now, until: untilOf(duration, now), reason: cleanReason(reason) } : null);
+  };
   return { state, on, emit, set, flush, touched, clock, ...methods };
 }

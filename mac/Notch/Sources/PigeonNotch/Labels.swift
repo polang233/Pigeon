@@ -12,6 +12,9 @@ extension AgentKind {
         case .gemini: "Gemini CLI"
         case .copilot: "GitHub Copilot"
         case .opencode: "OpenCode"
+        case .cline: "Cline CLI"
+        case .qwen: "Qwen Code"
+        case .kilo: "Kilo Code CLI"
         case .deepseek: "DeepSeek Harness"
         case .antigravity: "Antigravity"
         case .minimax: "MiniMax"
@@ -29,6 +32,9 @@ extension AgentKind {
         case .gemini: "Gemini"
         case .copilot: "Copilot"
         case .opencode: "OpenCode"
+        case .cline: "Cline"
+        case .qwen: "Qwen"
+        case .kilo: "Kilo"
         case .deepseek: "DSH"
         case .antigravity: "AGY"
         case .minimax, .unknown: displayName
@@ -45,6 +51,9 @@ extension AgentKind {
         case .gemini: 0x4f8df5
         case .copilot: 0xa371f7
         case .opencode: 0x928bd7
+        case .cline: 0xe6b34a
+        case .qwen: 0x7856d8
+        case .kilo: 0xa5b438
         case .deepseek: 0x6f8bff
         case .antigravity: 0x8ab4f8
         case .minimax: 0xec5265
@@ -98,6 +107,7 @@ extension QueueKind {
         case .cross: tr("queue.kind.cross")
         case .relay: tr("queue.kind.relay")
         case .split: tr("queue.kind.split")
+        case .edit: tr("queue.kind.edit")
         }
     }
 }

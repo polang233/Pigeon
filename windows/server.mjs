@@ -7,8 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { isEntryScript, settingsFiles, readJson, ensureDataDir, leadsFromSettings, writeJsonAtomic, withLock, pigeonDir, runsDir, codexBin, port } from '../plugin/scripts/lib/common.mjs';
-import { matchingRules } from '../plugin/scripts/lib/hint.mjs';
+import { isEntryScript, isPeer, settingsFiles, readJson, ensureDataDir, leadsFromSettings, writeJsonAtomic, withLock, pigeonDir, runsDir, codexBin, port } from '../plugin/scripts/lib/common.mjs';
+import { leadKeysOf, matchingRules } from '../plugin/scripts/lib/hint.mjs';
 import { advice } from './advice.mjs';
 import { checker, version } from './release.mjs';
 import { boundSession, resumeEnabled } from '../plugin/scripts/lib/acp-resume.mjs';
@@ -16,13 +16,18 @@ import { acpRoute, isAcp } from '../plugin/scripts/lib/acp-agents.mjs';
 import { detect, list, plan, add, remove, probe } from '../plugin/scripts/lib/connect.mjs';
 import { CATALOG } from '../plugin/scripts/lib/catalog.mjs';
 import { loginFromHost } from '../plugin/scripts/lib/claude.mjs';
+import { claudeBinding } from '../plugin/scripts/lib/claude-resume.mjs';
 import { readRun } from '../plugin/scripts/lib/run-read.mjs';
 import { maskSecrets } from '../plugin/scripts/lib/secrets.mjs';
 import { pickLang } from '../plugin/scripts/lib/i18n.mjs';
 import { getNote, recent, patchNote } from '../plugin/scripts/lib/journal.mjs';
+import { channelOrigin } from '../plugin/scripts/lib/origin.mjs';
 import { hasOrder, isBandId, readRunMeta } from '../plugin/scripts/lib/proc.mjs';
 import { storageSnapshot } from '../plugin/scripts/lib/storage.mjs';
 import { magpie, magpiePort } from './magpie.mjs';
+import { t } from '../plugin/scripts/lib/i18n.mjs';
+import { smartCache, smartDispatch } from '../plugin/scripts/lib/smart-dispatch.mjs';
+import { PROTOCOL } from '../plugin/scripts/lib/remote.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // 冷启动在读取设置之前就能跳过本机不支持的接口。
@@ -65,11 +70,13 @@ async function save(patch) {
 function run(args, input = '', sendId = '') {
   const env = { ...process.env, PIGEON_CHANGE_BY: 'app' };
   for (const k of Object.keys(env)) if (k.startsWith('PIGEON_FROM_')) delete env[k];
+  delete env.PIGEON_SEND_ID;
+  delete env.PIGEON_VIA_MCP;
   env.PIGEON_FROM_AGENT = 'you';
   if (sendId) env.PIGEON_SEND_ID = sendId;
   return new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [cli, ...args, '--json'], {
-      env, windowsHide: true, cwd: os.homedir(), timeout: sendId ? 300000 : 60000, maxBuffer: 8 << 20,
+      env, windowsHide: true, cwd: os.homedir(), timeout: args[0] === '_remote-run' ? 630000 : sendId ? 300000 : 60000, maxBuffer: 8 << 20,
     }, (err, out) => {
       try { resolve(JSON.parse(out.trim().split('\n').at(-1))); }
       catch { reject(Object.assign(Error(err?.killed ? '命令超时，结果未知' : '命令没有返回结果'), { status: 502 })); }
@@ -120,6 +127,13 @@ function projectDir(value) {
   fail(400, '项目文件夹不存在或无法读取');
 }
 
+// 对话频道派的活带上频道所属的对话，只供归类。交给插件前先核对格式，见 plugin/scripts/lib/origin.mjs
+function sendOrigin(value) {
+  if (value == null) return null;
+  const origin = object(value) && Object.keys(value).every(k => ['loft', 'agent', 'session', 'root'].includes(k)) && channelOrigin(value);
+  if (!origin) fail(400, '频道的对话编号格式不对');
+  return origin;
+}
 function sendArgs(data) {
   if (data.retry_of) {
     if (!isBandId(data.retry_of)) fail(400);
@@ -128,9 +142,17 @@ function sendArgs(data) {
   const { to, text } = data;
   if (data.from !== undefined || data.project !== undefined) fail(400);
   if (!object(to) || typeof text !== 'string' || !text.trim() || to.loft !== 'local' ||
-      !['codex', 'deepseek', 'antigravity', 'minimax', 'claude', 'copilot', 'gemini', 'opencode', 'cursor'].includes(to.agent)) fail(501, '此版本只支持本机单轮收件');
+      !(isAcp(to.agent) || ['codex', 'deepseek', 'antigravity', 'minimax', 'claude'].includes(to.agent))) fail(501, '此版本只支持本机单轮收件');
   if (to.session != null && typeof to.session !== 'string') fail(400);
   if ((isAcp(to.agent) || to.agent === 'claude') && (data.model || data.effort)) fail(400);
+  // Claude Code 的只读、可改两档，要带目录。可改由用户在收件人旁边选，默认只读
+  const sandbox = data.sandbox == null ? [] : ['--sandbox=' + data.sandbox];
+  if (sandbox.length && (to.agent !== 'claude' || !['read-only', 'workspace-write'].includes(data.sandbox) || (!to.session && data.cwd == null))) fail(400);
+  if (to.session && to.agent === 'claude') {
+    if (to.acpResume !== true || !isBandId(to.session) || data.cwd !== undefined || data.channel !== undefined) fail(400);
+    if (!claudeBinding(to.session, { agent: 'you', loft: 'local' })) fail(409, '原任务不允许续聊，请检查接入和项目目录');
+    return ['send', '--agent=claude', '--to=' + to.session, ...sandbox, '--stdin'];
+  }
   if (to.session) {
     if (to.agent !== 'opencode' || to.acpResume !== true || !isBandId(to.session) || data.cwd !== undefined || data.channel !== undefined) fail(400);
     const raw = settings(), original = getNote(to.session);
@@ -143,18 +165,17 @@ function sendArgs(data) {
   }
   if (to.acpResume != null) fail(400);
   const args = ['new', '--loft=local', '--stdin', '--agent=' + to.agent];
-  if (data.cwd != null) {
-    if (to.agent === 'claude') fail(400);
-    args.push('--cwd=' + projectDir(data.cwd));
-  }
+  if (data.cwd != null) args.push('--cwd=' + projectDir(data.cwd), ...sandbox);
   for (const key of ['title', 'channel', 'model', 'effort']) if (typeof data[key] === 'string' && data[key]) args.push('--' + key + '=' + data[key]);
   return args;
 }
 function lofts() {
   const value = readJson(path.join(pigeonDir(), 'lofts.json'), {});
-  const here = value?.lofts?.find(l => l.id === 'local');
+  const saved = Array.isArray(value?.lofts) ? value.lofts : [];
+  const here = saved.find(l => l?.id === 'local');
+  const peers = saved.filter(l => isPeer(l?.id));
   return { version: 1, platform: 'windows', capabilities, updated: value?.updated || 0, lofts: [{ sessions: [], projects: [], ...here,
-    id: 'local', name: os.hostname(), online: true, os: 'win' }] };
+    id: 'local', name: os.hostname(), online: true, os: 'win' }, ...peers] };
 }
 function detected() {
   return Object.fromEntries(CATALOG.map(f => {
@@ -193,10 +214,11 @@ function runs() {
 }
 
 export async function start(number = port(), notify = () => {}) {
+  const snoozeUIToken = randomUUID();
   let dispatch = {};
   const checkRelease = checker();
   let consulting = false;
-  const streams = new Set(), queue = new Map(), pending = new Map();
+  const streams = new Set(), queue = new Map(), pending = new Map(), grants = new Map();
   const items = () => Array.from(queue.values(), q => q.item);
   const event = data => 'data: ' + JSON.stringify({ ts: Date.now(), ...data }) + '\n\n';
   function broadcast(data) {
@@ -207,7 +229,7 @@ export async function start(number = port(), notify = () => {}) {
   const changed = () => broadcast({ type: 'queue', items: items() });
   function ask(data, res) {
     const { send_id, ...request } = data;
-    if (!['cross', 'split', 'relay'].includes(data.kind) || typeof data.text !== 'string' ||
+    if (!['cross', 'split', 'relay', 'edit'].includes(data.kind) || typeof data.text !== 'string' ||
         !Number.isSafeInteger(data.chars) || data.chars < 0 || queue.size >= 64) return { action: 'block' };
     if (data.band && items().some(q => q.band === data.band)) return { action: 'block' };
     const created = Date.now(), id = 'q-' + randomUUID();
@@ -247,6 +269,15 @@ export async function start(number = port(), notify = () => {}) {
         return { setting, system: pickLang('system', languages), lang: pickLang(setting, languages) };
       }
       case 'GET /api/version': return version;
+      case 'GET /api/remote/ready': return run(['_remote-ready']);
+      case 'POST /api/remote/device': return run(['_device'], JSON.stringify(data));
+      case 'POST /api/remote/run': {
+        if (data.v !== PROTOCOL || !isBandId(data.band) || !isPeer(data.receiver)) fail(400);
+        // 应用持有这个进程；SSH 会话结束时，已交给应用的任务照常运行。
+        void run(['_remote-run'], JSON.stringify(data)).catch(() => {});
+        res.statusCode = 202;
+        return { ok: true };
+      }
       case 'POST /api/version/check':
         if (Object.keys(data).length) fail(400);
         return checkRelease();
@@ -267,11 +298,16 @@ export async function start(number = port(), notify = () => {}) {
       }
       case 'POST /api/dispatch/suggest': {
         const raw = settings();
-        const hit = matchingRules(raw, dispatch, data.text, data.from || '')[0];
-        const suggested = hit?.r.to || '';
-        const kind = !hit ? 'lead' : suggested !== data.to ? 'override' : hit.fallback ? 'quota' : 'rule';
-        const cross = suggested && suggested !== data.from && !suggested.endsWith('@local') && raw.post?.confirmRemote !== false;
-        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: suggested !== data.from && !!(hit?.r.ask || cross), ...(data.to ? { kind } : {}) };
+        const leads = leadKeysOf(raw);
+        const self = data.from ? (leads.includes(data.from) ? data.from : '') : leads.length === 1 ? leads[0] : '';
+        const hit = matchingRules(raw, dispatch, data.text, self)[0];
+        const suggested = hit?.none ? '' : hit?.r.to || '';
+        const target = hit?.rest?.key;
+        const kind = !hit ? 'lead' : hit.rest ? (data.to === target ? 'rule' : hit.none || data.to === suggested ? 'snooze' : 'override')
+          : suggested !== data.to ? 'override' : hit.fallback ? 'quota' : 'rule';
+        const cross = suggested && suggested !== self && !suggested.endsWith('@local') && raw.post?.confirmRemote !== false;
+        const smart = !hit && !data.to && smartDispatch(raw, smartCache(), data.text, data.from || self);
+        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: !!suggested && suggested !== self && !!(hit.r.ask || cross), ...(target ? { snoozed: target } : {}), ...(data.to ? { kind } : {}), ...(smart && { smart }) };
       }
       case 'POST /api/assistant/advice': {
         if (!data.length) fail(400);
@@ -326,10 +362,21 @@ export async function start(number = port(), notify = () => {}) {
         codex: { found: !!codexBin() }, checked: Object.entries(settings().agents || {}).flatMap(([lead, a]) => a?.lastVerified ? [{ lead, ...a.lastVerified }] : []), magpiePort: magpiePort() };
       case 'GET /api/changes': return run(['changes', 'list']);
       case 'POST /api/send': {
-        const args = sendArgs(data), id = randomUUID();
+        const peer = isPeer(data.to?.loft) && !data.retry_of;
+        const args = peer ? ['_remote-send'] : sendArgs(data), id = randomUUID(), origin = data.retry_of ? null : sendOrigin(data.origin);
+        // “这次照派”和频道所属的对话只授予这一次本机发送命令。
+        const agent = data.snoozeOk === true && (data.retry_of ? getNote(data.retry_of)?.to?.agent : data.to?.agent);
+        if (origin || agent) grants.set(id, { ...(origin ? { origin } : {}), ...(agent ? { snooze_agent: agent } : {}) });
         const waiting = new Promise(resolve => pending.set(id, resolve));
-        try { return await Promise.race([waiting, run(args, data.retry_of ? '' : data.text, id)]); }
-        finally { pending.delete(id); }
+        try { return await Promise.race([waiting, run(args, peer ? JSON.stringify(data) : data.retry_of ? '' : data.text, id)]); }
+        finally { pending.delete(id); grants.delete(id); }
+      }
+      // 发送命令凭一次性的发送号来取，取过就没有了
+      case 'POST /api/send/origin': {
+        const grant = grants.get(data.send_id);
+        if (!grant) fail(404);
+        grants.delete(data.send_id);
+        return grant;
       }
     }
     if (method === 'POST' && (match = url.match(/^\/api\/queue\/(q-[a-f0-9-]+)$/))) {
@@ -342,8 +389,9 @@ export async function start(number = port(), notify = () => {}) {
     }
     if (method === 'GET' && (match = url.match(/^\/api\/notes\/(b-[a-f0-9]{10})$/))) return run(['read', match[1], '--passive']);
     if (method === 'POST' && (match = url.match(/^\/api\/notes\/(b-[a-f0-9]{10})\/stop$/))) {
+      const result = await run(['stop', match[1]]);
       for (const q of queue.values()) if (q.item.band === match[1]) q.finish('block');
-      return run(['stop', match[1]]);
+      return result;
     }
     if (method === 'POST' && (match = url.match(/^\/api\/tasks\/(b-[a-f0-9]{10})\/review$/))) {
       if (typeof data.accepted !== 'boolean') fail(400);
@@ -384,7 +432,12 @@ export async function start(number = port(), notify = () => {}) {
       return { ...result, brief: result.body, last: result.answer };
     }
     if (method === 'POST' && (match = url.match(/^\/api\/runs\/(pg-[a-z0-9]{6,24})\/(stop|resend)$/))) {
-      if (match[2] === 'resend') return run(['resend', match[1], '--background']);
+      if (match[2] === 'resend') {
+        const id = data.snoozeOk === true ? randomUUID() : '';
+        // 真正干活的是命令放到后台的那个进程，回来得比它晚，所以留一分钟等它来取
+        if (id) { grants.set(id, { snooze_agent: 'codex' }); setTimeout(() => grants.delete(id), 60_000).unref(); }
+        return run(['resend', match[1], '--background'], '', ...(id ? [id] : []));
+      }
       for (const q of queue.values()) if (q.item.band === match[1]) q.finish('block');
       return run(['stop', match[1]]);
     }
@@ -423,6 +476,10 @@ export async function start(number = port(), notify = () => {}) {
             !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) fail(400);
       }
       const data = req.method === 'GET' ? null : await body(req, consult);
+      const snoozeEdit = req.method === 'PATCH' && url === '/api/settings' && Object.hasOwn(data, 'snooze');
+      const snoozeSend = req.method === 'POST' && (url === '/api/send' || /^\/api\/runs\/[^/]+\/resend$/.test(url)) && data.snoozeOk === true;
+      if ((snoozeEdit || snoozeSend) && (origin !== 'http://' + host || req.headers['x-pigeon-snooze'] !== snoozeUIToken))
+        fail(403, t('cli.snooze.localOnly'));
       const result = await route(req.method, url, data, res);
       if (result !== undefined) {
         const json = JSON.stringify(result);
@@ -443,11 +500,12 @@ export async function start(number = port(), notify = () => {}) {
     server.close();
     server.closeAllConnections();
   }
-  return { server, close };
+  return { server, close, snoozeUIToken };
 }
 
 if (isEntryScript(import.meta.url)) {
   const host = await start(port(), line => console.log(line));
+  if (process.argv.includes('--host')) console.log('snooze-ui ' + host.snoozeUIToken);
   console.log('ready ' + host.server.address().port);
   if (process.argv.includes('--host')) {
     const control = createInterface({ input: process.stdin });

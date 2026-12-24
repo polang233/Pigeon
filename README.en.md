@@ -42,13 +42,30 @@ Keep working in Claude Code or Codex. The overview shows assignments, replies an
 
 > The table shows 8 filtered transactions, but the CSV contains all 42. Use Pigeon to have Codex fix the export and its tests. Ask Codex to get two reviews in parallel, with Antigravity checking filter edge cases and DeepSeek checking CSV escaping. Summarize the results here.
 
-When Claude usage is limited, you can keep it focused on planning and review. Codex can also create illustrations if its image tool is enabled. Send the purpose, dimensions and style. Each tool uses its own permissions and quota.
+**Every agent stays in its own app.** You don't need to plug Claude into another client. Keep talking to it in Claude Code. When it needs help, it assigns work through Pigeon and the result returns to the same conversation. Other tools keep their own sign-in, quota and permissions.
+
+**Let the expensive model plan and cheaper ones do the work.** Stronger models often cost more and have tighter limits. Use one to break down the task, set the criteria and check the result, then hand coding or research to a cheaper model. Savings depend on the task and each tool's usage.
+
+**Get a second perspective.** A model from another vendor can catch things the first one missed. Codex can also create illustrations if its image tool is enabled.
 
 **Share the context the task needs.** Your lead can send a goal, relevant inputs, scope and acceptance criteria. Recipients do not need the entire conversation. Pigeon disables reading other agents’ conversations by default. A recipient with project access can still read files in its working directory.
 
 After [installing](#install), choose a lead and a recipient in **Connections**. Use **Verify the first task** to check delivery and retrieval. Verification sends a real task and may use quota. [Setup and troubleshooting in Chinese](docs/GUIDE.md#验证第一单)
 
-> Screenshots use the Classic theme and sample data. The model picker reflects what your clients offer. Remote tasks currently go to Codex over its own remote connection.
+> Screenshots use the Classic theme and sample data. The model picker reflects what your clients offer.
+
+## When it doesn't work well
+
+**If the lead misunderstands you, everyone after it does too.** Recipients usually see only the task the lead wrote, not your original words.
+
+A real example: I wanted a sticker set of “奶蛙” (“milk frog”), a popular Chinese meme that parodies the yellow cartoon dragon Nailong. Claude didn't know the meme, designed a milky-white frog of its own and sent that to ChatGPT to draw. ChatGPT does know the character and can draw it, so asking it directly would have worked.
+
+For memes, specific characters or niche terms:
+
+- Ask the lead to pass on your exact words, ideally with a reference image.
+- Have the recipient explain its understanding before it starts.
+- Ask the lead to show you the task before sending it. By default, a lead can assign local work without asking each time, so say so in the chat.
+- If one agent can do the whole job, go straight to that agent.
 
 ## Routing rules: which work goes where
 
@@ -68,19 +85,20 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 
 | | Leads and assigns work | Receives work |
 |---|---|---|
-| Claude Code | Via the plugin | Opt in to single-turn text via the local CLI |
+| Claude Code | Via the plugin | Opt in via the local CLI: text only, or with a project folder (read-only by default, edits need your approval each time) |
 | Codex (app and CLI) | add it, uses Pigeon MCP | this Mac, and other computers connected in Codex |
 | DeepSeek Harness | nothing to set up: Pigeon attaches Pigeon MCP when it starts it | this Mac, optionally read-only |
 | Antigravity | add it, uses Pigeon MCP | this Mac |
 | Cursor / Grok Build, Gemini CLI | Pigeon MCP | One local turn with ACP enabled |
 | GitHub Copilot | Separate MCP entries for VS Code and Copilot CLI | One local turn through the CLI with ACP enabled |
 | OpenCode | No | Local ACP, with optional session resumption |
+| Cline CLI, Qwen Code, Kilo Code CLI | Pigeon MCP, configured separately for each | Single-turn local analysis once ACP is enabled |
 | MiniMax CLI | No | One text request on this Mac, without project tools or follow-up |
 | Pigeon (you assign) | from the notch or a channel | — |
 
-[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. OpenCode can resume eligible local sessions when explicitly enabled. Other ACP clients start a fresh session for each task. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
+[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. OpenCode can resume eligible local sessions when explicitly enabled. Other ACP clients start a fresh session for each task. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. Cline CLI, Qwen Code and Kilo Code CLI have only been tested with stand-in programs, not real accounts. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
 
-Messages to another computer travel over Codex's own remote connection, so the other machine only needs to be connected in Codex. It doesn't need Pigeon, and you don't set up SSH. The cost: you create a relay session in Codex on this Mac, and forwarding messages uses model quota. Setup is covered in the [guide](docs/GUIDE.md#跨电脑设置中继站) (Chinese).
+To start a task on another computer, choose SSH in [Connections → Add device](docs/GUIDE.md#跨电脑ssh-派活), then select the recipient in your channel. Existing remote Codex conversations still work through the [Codex relay](docs/GUIDE.md#跨电脑设置中继站).
 
 ## Ask Pigeon
 

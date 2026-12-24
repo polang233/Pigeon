@@ -413,7 +413,7 @@ struct Watch {
     /// 没发出的原因（接口里的 reason）怎么说；不认识的返回 nil
     static func refusedText(_ reason: String) -> String? {
         switch reason {
-        case "blocked", "timeout", "no_target", "max_hops", "offline": tr("reason.\(reason)")
+        case "blocked", "timeout", "no_target", "max_hops", "offline", "snoozed": tr("reason.\(reason)")
         default: nil
         }
     }

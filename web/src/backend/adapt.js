@@ -9,13 +9,25 @@ import { AG, ST, ACT, TH, agentName, registerAgent, isAcp, ACP_COMMANDS } from '
 import { mdPreview, briefTitle } from '../core/md.js';
 import { maskSecrets } from '../core/secrets.js';
 import { taskRows } from '../core/timeline.js';
-import { canResumeOpenCode } from '../core/destination.js';
+import { canResumeTask } from '../core/destination.js';
 import { cleanName, canReceiveAgent, GROK_ACP_PLACE, GROK_ACP_PROVIDER, isAcpPlace } from '../core/names.js';
 import { whenZh, durZh } from '../core/time.js';
 import { notchLook, barList, barsDefault } from '../core/notch.js';
 
 export const HOME = 'local';
-const LEAD_KNOWN = new Set(['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'gemini', 'windsurf', 'copilot', 'cline']);
+const peerId = id => /^pc-[0-9a-f]{16}$/.test(id);
+export function sshConnections(agents = [], off = []) {
+  const rows = new Map();
+  for (const agent of agents) {
+    const a = fromWire(agent?.id);
+    if (!a || a === 'you' || !Object.hasOwn(AG, a)) continue;
+    const ready = agent.ready === true;
+    rows.set(a, { a, how: ['ssh'], on: ready && !off.includes(agent.id), inn: ready ? 'yes' : 'nope',
+      out: 'nope', singleTurn: true, model: '', think: '' });
+  }
+  return [...rows.values()];
+}
+const LEAD_KNOWN = new Set(['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'gemini', 'windsurf', 'copilot', 'cline', 'qwen', 'kilo']);
 const LEAD_ALIAS = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude', vscode: 'copilot' };
 const isCustomLeadAgent = s => /^x-[a-z0-9-]{1,24}$/.test(s);
 export const canonWireAgent = v => {
@@ -77,6 +89,9 @@ export function taskResult(prev, p) {
   } else if (prev?.review) fields.review = prev.review;
   if (['ok', 'partial', 'unavailable'].includes(changes?.state) && Array.isArray(changes.files)) fields.changes = changes;
   else if (prev?.changes) fields.changes = prev.changes;
+  // Claude Code 这次能对项目做什么。派出时定下，之后不变
+  const access = prev?.access || p?.access;
+  if (['read', 'edit'].includes(access)) fields.access = access;
   return fields;
 }
 const taskLinks = p => ({
@@ -84,6 +99,7 @@ const taskLinks = p => ({
   ...(p?.from?.agent === 'you' && p?.to?.agent === 'claude' && p.from.channel ? { channel: String(p.from.channel) } : {}),
   ...(p?.from?.cwd ? { fromCwd: String(p.from.cwd) } : {}),
   ...(p?.to?.cwd ? { toCwd: String(p.to.cwd) } : {}),
+  ...(p?.from?.origin?.project ? { project: String(p.from.origin.project) } : {}),
 });
 // 保留预览中的行界和 Markdown，详情、复制和单行预览分别消费。
 function head(src, limit) {
@@ -107,7 +123,7 @@ function noteTitle(n, q) {
   const { from, band, id } = n || q;
   const route = `${agentName(fromWire(from?.agent))} → ${agentName(fromWire(to?.agent))}`;
   const folder = folderTitle(to?.cwd) || folderTitle(from?.cwd);
-  return [route, folder, band || id].filter(Boolean).join(' · ');
+  return [route, folder, n?.via === 'ssh' || peerId(to?.loft) ? '' : band || id].filter(Boolean).join(' · ');
 }
 const sameAddress = (a, b) => ['loft', 'agent', 'session', 'cwd'].every(k => !a?.[k] || !b?.[k] || a[k] === b[k]);
 const endpoint = (o, old = {}) => {
@@ -116,8 +132,11 @@ const endpoint = (o, old = {}) => {
     if (v[k] == null || v[k] === '' || (k === 'title' && !String(v[k]).trim())) continue;
     out[k] = String(v[k]);
   }
+  // 发起的对话（插件 lib/origin.mjs）。只用于归类和显示
+  const origin = Object.entries(obj(v.origin)).filter(([k, x]) => ['loft', 'agent', 'session', 'root', 'title', 'project'].includes(k) && typeof x === 'string' && x);
+  if (origin.length) out.origin = Object.fromEntries(origin);
   if (v.explicit_title === true) out.explicit_title = true;
-  if (Object.hasOwn(v, 'acpResume')) out.acpResume = v.acpResume === true && out.agent === 'opencode';
+  if (Object.hasOwn(v, 'acpResume')) out.acpResume = v.acpResume === true && ['opencode', 'claude'].includes(out.agent);
   else if (old.acpResume && !sameAddress(old, out)) delete out.acpResume;
   out.loft = out.loft || HOME; out.agent = out.agent || ''; out.session = out.session || ''; out.title = out.title || '';
   return out;
@@ -125,14 +144,16 @@ const endpoint = (o, old = {}) => {
 // 状态只往前走。到终态后，只有 lost 能补成 home。
 // 页面看到的是隔一阵的样子，可能跳过中间几步（比如断线时 asking 一路走到了 delivered），所以只比先后，不要求一步一步走
 const RANK = { asking: 0, queued: 1, flying: 2, delivered: 3, home: 4, refused: 4, lost: 4, stopped: 4, failed: 4 };
-export const canMove = (a, b) => a === b || (TERMINAL.has(a) ? a === 'lost' && b === 'home' : RANK[b] > RANK[a]);
+export const canMove = (a, b, via) => a === b || (TERMINAL.has(a)
+  ? a === 'lost' && (b === 'home' || (via === 'ssh' && ['stopped', 'refused'].includes(b))) : RANK[b] > RANK[a]);
 // 合并纸条时，状态回退或时间更旧的消息只补固定字段，
 // 除非它让状态往前走了：那只拿它的状态（和暂停），对话、回信预览、进度这些留着手上新的，错误和原因只补空的；
 // 从 lost 补成 home 的例外：错误和原因清掉，回信预览拿它的（手上那份是没回音时的，没有回信）
 export function mergeNote(prev, p, ts = Date.now()) {
   const at1 = Number(p.updated || p.ts) || ts, s = NOTE_STATES.includes(p.state) ? p.state : null;
   // 快照可能比 SSE 旧，但带回了事件缺少的固定关系。只补缺项，不回退进度。
-  if (prev && (at1 < prev.updated || (s && !canMove(prev.state, s)))) {
+  const via = prev?.via || p.via;
+  if (prev && (at1 < prev.updated || (s && !canMove(prev.state, s, via)))) {
     const missing = taskResult(prev, p);
     if (p.kind === 'new' && prev.kind !== 'new') missing.kind = 'new';
     if (!prev.preview && p.preview) missing.preview = head(p.preview, 80);
@@ -147,7 +168,7 @@ export function mergeNote(prev, p, ts = Date.now()) {
     }
     if (Object.keys(missing).length) prev = { ...prev, ...missing };
   }
-  if (prev && s && !canMove(prev.state, s)) return prev;
+  if (prev && s && !canMove(prev.state, s, via)) return prev;
   if (prev && at1 < (Number(prev.updated) || 0)) {
     if (!s || s === prev.state) return prev;
     const n = { ...prev, state: s };
@@ -343,6 +364,7 @@ export function agentsFromWire(v) {
         source: ['cli', 'desktop'].includes(cli?.source) ? cli.source : '' } } : {}),
       ...(acp ? { acp: { enabled: x.acp?.enabled === true, available: x.acp?.available === true,
         command: String(x.acp?.command || ACP_COMMANDS[a]),
+        ...(['plan', 'ask'].includes(x.acp?.analysisMode) ? { analysisMode: x.acp.analysisMode } : {}),
         ...(x.acp?.provider === GROK_ACP_PROVIDER ? { provider: GROK_ACP_PROVIDER } : {}),
         ...(typeof x.acp?.error === 'string' ? { error: x.acp.error } : {}) } } : {}),
       ...(grokPlace ? { grokAcp: { enabled: grokEnabled, available: grokAvailable, setupSupported: grokSetupSupported,
@@ -488,7 +510,7 @@ export function sendResult(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return 'unknown';
   const o = r;
   if (o.uncertain === true) return 'unknown';
-  if (o.ok === false || o.state === 'refused') return ['offline', 'no_target'].includes(o.reason) ? o.reason : 'failed';
+  if (o.ok === false || o.state === 'refused') return ['offline', 'no_target', 'snoozed'].includes(o.reason) ? o.reason : 'failed';
   if (typeof o.band !== 'string' || !o.band.trim()) return 'unknown';
   if (o.state === 'asking') return 'asking';
   if (o.paused) return 'paused';
@@ -500,17 +522,22 @@ export function sendResult(r) {
 export function mapLive(raw, now = Date.now()) {
   const S0 = obj(raw.settings), dv = obj(S0.devices), names = obj(dv.names), hidden = new Set(Array.isArray(dv.hidden) ? dv.hidden : []), off = obj(dv.off), models = obj(dv.models);
   const lofts = (Array.isArray(raw.lofts?.lofts) ? raw.lofts.lofts : []).filter(l => l && l.id);
+  const peers = new Map((Array.isArray(S0.remote?.devices) ? S0.remote.devices : []).filter(d => typeof d?.id === 'string' && peerId(d.id)).map(d => [d.id, d]));
   if (!lofts.some(l => l.id === HOME)) lofts.unshift({ id: HOME, name: '这台 Mac', online: true, sessions: [] });
 
   const DEV = {}, CONN = {}, S = [], HIDDEN = [], NAMES = {}, AGS = liveAgents(raw);
   const addDev = (id, name, l) => {
     // 本机没改过名时，插件写的默认名“这台 Mac”按界面语言显示
     const def = id === HOME && (!name || name === '这台 Mac') ? t('device.thisMac') : name || id, nm = cleanName(names[id]);
-    DEV[id] = { name: nm || def, def, host: id === HOME && name === '这台 Mac' ? def : name || id, os: osOf(l || { id }), link: id === HOME ? 'local' : 'codex', online: (l ? l.online : true) !== false };
+    const ssh = peerId(id), peer = peers.get(id);
+    DEV[id] = { name: nm || def, def, host: peer?.host || (id === HOME && name === '这台 Mac' ? def : name || id), os: osOf(l || { id }),
+      ...(ssh ? { configured: !!peer, checked: l?.checked || 0 } : {}),
+      link: id === HOME ? 'local' : ssh ? 'ssh' : 'codex', online: ssh ? l?.online === true : (l?.online !== false) };
     if (id !== HOME && Array.isArray(l?.projects)) DEV[id].projects = l.projects.filter(p => p?.id)
       .map(p => ({ id:String(p.id), name:String(p.name || ''), path:String(p.path || '') }));
     if (nm && nm !== def) NAMES[id] = nm;
-    CONN[id] = id === HOME ? localConn(raw, off[HOME], models, AGS) : remoteConn(id, off[id], models);
+    CONN[id] = id === HOME ? localConn(raw, off[HOME], models, AGS)
+      : ssh ? sshConnections(peer && Array.isArray(l?.agents) ? l.agents : [], Array.isArray(off[id]) ? off[id] : []) : remoteConn(id, off[id], models);
   };
   // 设备之间、不同工具之间可能复用会话编号。只给撞号的那份分配界面编号。
   const ids = new Set();
@@ -525,10 +552,12 @@ export function mapLive(raw, now = Date.now()) {
   };
   const find = (dev, sid, agent) => S.find(s => s.dev === dev && (!agent || agent === s.agent) && (s.wireSession || s.id) === sid);
   for (const l of lofts) {
+    if (peerId(l.id) && !peers.has(l.id)) continue;
     if (l.id !== HOME && hidden.has(l.id)) { HIDDEN.push({ id: l.id, name: cleanName(names[l.id]) || l.name || l.id }); continue; }
-    addDev(l.id, l.name, l);
+    addDev(l.id, peers.get(l.id)?.name || l.name, l);
     for (const s of l.sessions || []) if (s && s.id) identify(sessionOf(s, l.id));
   }
+  for (const [id, peer] of peers) if (!DEV[id] && !hidden.has(id)) addDev(id, peer.name, { id, os:peer.os === 'win' ? 'win' : 'mac' });
   for (const s of S) if (s.parent) {
     const parent = find(s.dev, s.parent, s.agent);
     if (parent) s.parent = parent.id;
@@ -556,20 +585,39 @@ export function mapLive(raw, now = Date.now()) {
     return identify({ id, agent: a, dev, title: label, state, model: '', think: '', note: t(e.session ? 'live.session.unlisted.tip' : 'live.session.new.tip'), stub: true, ...(!e.session ? { noResume:true } : {}), ...(e.cwd ? { cwd: e.cwd } : {}) });
   }
 
+  // 发件的对话。会话号可能只记在 origin 里；子代理挂到它的顶层对话下，标题属于顶层对话。
+  // 从 origin 认出的对话不拿这件活的目录当自己的目录，两者可以不同。
+  function sender(e, tag, opt) {
+    const o = obj(e.origin), session = e.session || o.session || '', root = o.root || session;
+    if (!root || fromWire(e.agent) === 'you') return party(e, tag, opt);
+    const top = party({ ...e, session: root, title: o.title || (root === session ? e.title : ''), cwd: root === e.session ? e.cwd : '' }, tag, opt);
+    if (!session || root === session || !top) return top;
+    const id = party({ ...e, session, cwd: e.session ? e.cwd : '' }, tag, opt), s = S.find(x => x.id === id);
+    if (s && s.id !== top && !s.parent) s.parent = top;
+    return id;
+  }
+
+  // 你在对话频道里派的活：发件人仍是你，origin 记着是哪条对话的频道
+  const chanOf = (e, tag) => {
+    const o = obj(e?.origin), session = o.root || o.session;
+    const id = e?.agent === 'you' && session && o.agent && party({ loft: o.loft, agent: o.agent, session, title: o.title }, `${tag}:chan`);
+    return id && id !== 'you' ? { conv: id } : {};
+  };
+
   const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter(n => n && n.band)
     .sort((a, b) => b.created - a.created || String(b.band).localeCompare(String(a.band)));
   // 每轮保留独立任务。根任务还在快照中时，以它的授权时间和目录为准。
   const byBand = new Map(notes.map(n => [n.band, n]));
-  const resumeNote = n => n.state === 'home' && !n.verification && n.to?.agent === 'opencode' &&
+  const resumeNote = n => n.state === 'home' && !n.verification && ['opencode', 'claude'].includes(n.to?.agent) &&
     (n.to.loft || HOME) === HOME && n.to.acpResume === true && n.to.session && n.to.cwd;
   const context = { mode:'live', home:HOME, SRV:S0, CONN, AGS };
-  const queue = (Array.isArray(raw.queue) ? raw.queue : []).filter(q => q && q.id && ['cross', 'relay', 'split'].includes(q.kind));
+  const queue = (Array.isArray(raw.queue) ? raw.queue : []).filter(q => q && q.id && ['cross', 'relay', 'split', 'edit'].includes(q.kind));
   const qByBand = new Map(queue.filter(q => q.band).map(q => [q.band, q]));
   const T = [];
   const live = s => ['queued', 'flying', 'delivered', 'asking'].includes(s);
   for (const n of notes) {
     const q = qByBand.get(n.band), title = noteTitle(n, q);
-    const from = party(endpoint(n.from), `${n.band}:from`), to = party(endpoint(n.to), n.band);
+    const from = sender(endpoint(n.from), `${n.band}:from`), to = party(endpoint(n.to), n.band);
     if (!from || !to) continue;
     let state = NOTE_STATES.includes(n.state) ? n.state : 'queued';
     const stale = live(state) && state !== 'asking' && now - (Number(n.updated) || 0) > STALE;
@@ -580,7 +628,7 @@ export function mapLive(raw, now = Date.now()) {
       const s = S.find(x => x.id === to), root = byBand.get(n.to.session) || n;
       if (s?.stub && s.cwd === n.to.cwd && resumeNote(root) && root.to.session === n.to.session && root.to.cwd === n.to.cwd) {
         const proof = { acpResume:true, acpCreated:root.created };
-        if (canResumeOpenCode(context, { ...s, ...proof })) {
+        if (canResumeTask(context, { ...s, ...proof })) {
           Object.assign(s, proof);
           if (!s.title || n === root) s.title = title;
         }
@@ -592,9 +640,10 @@ export function mapLive(raw, now = Date.now()) {
       ...(state === 'refused' && n.reason ? { reason: n.reason } : {}),
       ...(w && !n.verification ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
       ...(c && Number(c.tokens) >= 0 ? { ctx: { tokens: Number(c.tokens) || 0, window: Number(c.window) || 0, files: Array.isArray(c.files) ? c.files.map(String) : [] } } : {}),
-      ...taskLinks(n), ...taskResult(null, n), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
+      ...taskLinks(n), ...chanOf(n.from, n.band), ...taskResult(null, n), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
       ...(n.answer_preview ? { reply: n.answer_preview } : {}), ...(n.retryable ? { retryable: true } : {}), ...(n.error ? { error: maskSecrets(n.error) } : {}),
       ...(stale ? { stale: true } : {}), ...(q?.text ? { body: String(q.text) } : {}), via: n.via || '',
+      ...(peerId(n.from?.loft) ? { fromDevice: n.from.loft_name || DEV[n.from.loft]?.name || t('device.other') } : {}),
       ...(n.progress && live(state) ? { doing: n.progress } : {}),
       // 新开对话时指定的模型和思考强度（发给已有对话的没有，用那个对话自己的）
       ...(n.model ? { model: String(n.model), think: effortOk(n.effort) } : {}),
@@ -602,11 +651,12 @@ export function mapLive(raw, now = Date.now()) {
   }
   // 队列里有、纸条还没到的：先按队列里的样子记一件“等你确认”
   const seen = new Set(T.map(t => t.id));
-  for (const q of queue) if ((q.kind === 'cross' || (q.kind === 'relay' && q.band)) && !seen.has(q.band || q.id)) {
-    const from = party(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
+  for (const q of queue) if ((q.kind === 'cross' || (['relay', 'edit'].includes(q.kind) && q.band)) && !seen.has(q.band || q.id)) {
+    const from = sender(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
-    T.push({ id: q.band || q.id, ...taskLinks(q), time: whenZh(created, now), created, from, to, kind: '发消息', title: noteTitle(null, q), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: '' });
+    T.push({ id: q.band || q.id, ...taskLinks(q), ...chanOf(q.from, q.band || q.id), time: whenZh(created, now), created, from, to, kind: '发消息', title: noteTitle(null, q), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: peerId(q.to?.loft) ? 'ssh' : '',
+      ...(peerId(q.from?.loft) ? { fromDevice: q.from.loft_name || t('device.other') } : {}) });
   }
   // 新 run 认发件端点。旧记录仍按本机会话找，找不到时沿用 Claude 占位。
   for (const r of Array.isArray(raw.runs) ? raw.runs : []) {
@@ -616,7 +666,7 @@ export function mapLive(raw, now = Date.now()) {
       : r.status === 'failed' ? 'error' : r.status === 'done' ? 'done' : 'idle';
     const title = mdPreview(maskSecrets(r.title || ''), 40) || t('notify.codexTask');
     const error = r.status === 'failed' ? maskSecrets(r.summary || '').trim() || t('session.err.unfinished') : '';
-    const from = r.from?.agent ? party(endpoint(r.from), `${r.id}:from`)
+    const from = r.from?.agent ? sender(endpoint(r.from), `${r.id}:from`)
       : (r.session && find(HOME, r.session)?.id) || party({ loft: HOME, agent: 'claude' }, 'run-lead', { title: t('live.run.leadSession') });
     const thread = r.from?.agent || (r.thread && find(HOME, r.thread, 'codex')) ? r.thread : '';
     const to = party({ loft: HOME, agent: 'codex', session: thread, cwd: r.imageCheck ? '' : r.cwd }, `run:${r.id}`, { title, state: sstate });
@@ -635,7 +685,7 @@ export function mapLive(raw, now = Date.now()) {
     }
     T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
       state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : r.status === 'stopped' ? 'stopped' : 'failed', ...(r.summary ? { reply: error || r.summary } : {}), ...(error ? { error } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
-      ...taskLinks(r), ...taskResult(null, r), ...(r.cwd && !r.imageCheck ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
+      ...taskLinks(r), ...chanOf(r.from, r.id), ...taskResult(null, r), ...(r.cwd && !r.imageCheck ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
       ...(r.imageCheck === true ? { imageCheck:true } : {}),
       ...(r.status === 'running' && r.detail ? { doing: r.detail } : {}),
       out: { ...(r.copyIncomplete || r.copy_errors?.length ? { incomplete:true } : {}), files: r.files || [], outputs: r.outputs || [], copied: r.copied || [], raw: r.raw || [], dir: r.out_dir || '' } });
@@ -649,12 +699,14 @@ export function mapLive(raw, now = Date.now()) {
 
   const Q = [];
   for (const q of queue) {
-    const from = party(endpoint(q.from), `${q.band || q.id}:from`);
+    const from = sender(endpoint(q.from), `${q.band || q.id}:from`);
     const parts = Array.isArray(q.parts) ? q.parts.map(p => ({ to: endFromWire(p.to), preview: String(p.preview || '') })) : undefined;
     if (!from || (q.kind !== 'split' && !party(queueTarget(q), q.band || q.id))) continue;
     Q.push({ id: String(q.id), kind: q.kind, ...(q.band ? { band: q.band } : {}), from: { ...endFromWire(q.from), session: from === 'you' ? '' : from }, ...(q.to ? { to: endFromWire(q.to) } : {}), ...(parts ? { parts } : {}),
+      ...(/^pc-[0-9a-f]{16}$/.test(q.from?.loft) ? { fromDevice: String(q.from.loft_name || q.from.loft) } : {}),
       preview: String(q.preview || ''), ...(q.rule ? { rule: String(q.rule) } : {}), created: Number(q.created) || now, ...(q.deadline ? { deadline: Number(q.deadline) } : {}),
       ...(Array.isArray(q.secrets) && q.secrets.length ? { secrets: q.secrets.map(String) } : {}), ...(q.text ? { text: String(q.text) } : {}),
+      ...(q.kind === 'edit' && q.project ? { project: String(q.project) } : {}),
       ...(q.chars ? { chars: Number(q.chars) } : {}), ...(Array.isArray(q.files) ? { files: q.files.map(String) } : {}), ...(q.paused ? { paused: true } : {}) });
   }
 

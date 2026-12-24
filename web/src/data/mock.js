@@ -163,7 +163,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   ];
 
   // 频道里你写的留言（只记在频道里，不送给任何 agent），按频道 id 分。seq 决定排在哪两件任务之间：任务从旧到新是 1、2、3……
-  const NOTES = { 'p:pigeon': [{ id: 'n-1', seq: T.length - T.findIndex(t => t.id === 't-2c9f') + 0.5, time: '10:33', text: t('sample.note.n1.text') }] };
+  const NOTES = { 'c:mac/claude/s1': [{ id: 'n-1', seq: T.length - T.findIndex(t => t.id === 't-2c9f') + 0.5, time: '10:33', text: t('sample.note.n1.text') }] };
 
   // 同一个 Codex 账号下能找到的其他电脑
   const FOUND = [{ name: 'LIN-MBP16', os: 'mac' }, { name: 'home-ubuntu', os: 'linux' }, { name: 'CHEN-Y9000P2023', os: 'win', added: true }];
@@ -181,8 +181,9 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   // 演示用：任务页先展开哪件、刘海“回信到了”演示哪件、刘海派活默认发给谁、新任务记的时间；
   // 设置里“演示”那行的“来一件转派 / 来一件拆活”用的两件事（经过协作规矩：开着就进等你的一队，关了直接做）
   const DEMO = {
-    openTask: 't-3a07', reply: 't-5c11', target: 'codex@win', clock: '10:43',
+    openTask: 't-3a07', reply: 't-5c11', target: 'codex@win', clock: '10:43', at: now,
     relay: { from: { dev: 'mac', agent: 'cursor', session: 's4' }, to: { dev: 'mac', agent: 'codex', session: '' }, preview: t('sample.demo.preview'), rule: 'r2' },
+    edit: { from: { dev: 'mac', agent: 'codex', session: 's2' }, to: { dev: 'mac', agent: 'claude', session: '' }, preview: t('sample.demo.preview5'), project: '/Users/demo/Code/pigeon' },
     split: { from: { dev: 'mac', agent: 'claude', session: 's1' }, parts: [{ to: { dev: 'mac', agent: 'codex', session: '' }, preview: t('sample.demo.preview2') }, { to: { dev: 'mac', agent: 'cursor', session: '' }, preview: t('sample.demo.preview3') }, { to: { dev: 'mac', agent: 'dsh', session: '' }, preview: t('sample.demo.preview4') }] },
   };
 
@@ -215,6 +216,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   };
 
   const all = { mode: 'demo', home, DEV, CONN, lead, SUB, DEF_MODEL, MODELS, S, T, RULES, LOW: 20, RULES2, Q, NOTES, FOUND, MP_FOUND, MAGPIE, PLAN, DEMO, RELAY, CUSTOMM, USAGE, HOOKS, MCP, CODEXM, SETUP };
+  if (workspace && !fresh && example === 'conversation') return conversationExample(all);
   if (workspace && !fresh && example) return exportExample(all);
   if (workspace && !fresh) {
     // 宽窄窗口下预览两位指挥和仅接收文本的客户端，不改变原来的演示与全新安装。
@@ -241,6 +243,51 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
     all.settings = { palette: 'classic', theme: 'light', lang: 'zh-Hans' };
   }
   return fresh ? freshOf(all) : all;
+}
+
+// 对话频道示例（?workspace=1&example=conversation）。第一条对话照真实的一次交接编排：先后派出 5 件活，用了 4 个工作目录，
+// 其中一件是给已有对话接着发的，另有它的子对话派出的一件，和你在这个频道里直接新开的一件。这些都归进同一个频道。
+// 旁边有同项目的另一条对话、没有会话号的旧记录，和你在目录频道里派的活，用来对照。
+function conversationExample(all) {
+  const home = all.home, atlas = '/Users/demo/Code/atlas', work = atlas + '/.local/video';
+  const session = (id, agent, title, cwd, more = {}) => {
+    const { model, think } = all.CONN[home].find(c => c.a === agent);
+    return { id, agent, dev: home, title, cwd, state: 'done', model, think, note: '', ...more };
+  };
+  const S = [
+    // 对话自己的目录可以和它派活的目录不同
+    session('launch', 'codex', t('sample.conv.atlas.title'), '/Users/demo/Code', { state: 'run', activity: 'delegating' }),
+    session('launch-sub', 'codex', t('sample.conv.atlas.sub'), '', { parent: 'launch' }),
+    session('film', 'claude', t('sample.conv.atlas.film'), ''),
+    session('review', 'antigravity', t('sample.conv.atlas.review'), work + '/toolbox-v2/review'),
+    session('outro', 'claude', t('sample.conv.atlas.outro'), '', { state: 'run', activity: 'typing', note: t('sample.conv.atlas.outroNote') }),
+    session('copy', 'antigravity', t('sample.conv.atlas.copy'), atlas + '/.local/launch/materials'),
+    session('frames', 'dsh', t('sample.conv.atlas.frames'), atlas + '/.local/recordings'),
+    session('check', 'antigravity', t('sample.conv.atlas.check'), work + '/toolbox-v2'),
+    session('fix', 'claude', t('sample.conv.fix.title'), atlas, { state: 'idle' }),
+    session('fix-code', 'codex', t('sample.conv.fix.code'), atlas),
+    session('fix-review', 'dsh', t('sample.conv.fix.review'), atlas),
+    session('codex@mac#old:from', 'codex', t('sample.conv.old.title'), '/Users/demo/Code/billing/review', { stub: true, noResume: true }),
+    session('old-review', 'dsh', t('sample.conv.old.title'), '/Users/demo/Code/billing/review'),
+    session('links', 'dsh', t('sample.conv.you.title'), '/Users/demo/Code/site'),
+  ];
+  const job = (id, time, from, to, title, toCwd, more = {}) => ({ id, time, from, to, title, kind: '新开对话', state: 'home', dur: '1:20', ...(toCwd ? { toCwd, fromCwd: toCwd } : {}), ...more });
+  const mine = { project: atlas };
+  const T = [
+    job('check', '10:43', 'you', 'check', t('sample.conv.atlas.check'), work + '/toolbox-v2', { conv: 'launch', reply: t('sample.conv.atlas.checkReply') }),
+    job('outro', '10:41', 'launch', 'outro', t('sample.conv.atlas.outro'), work + '/toolbox-v2', { ...mine, state: 'flying', dur: '4:42', doing: t('sample.conv.atlas.outroNote') }),
+    job('copy-2', '10:36', 'launch', 'copy', t('sample.conv.atlas.copy2'), atlas + '/.local/launch/materials', { ...mine, kind: '发消息', reply: t('sample.conv.atlas.copyReply') }),
+    job('copy-1', '10:34', 'launch', 'copy', t('sample.conv.atlas.copy'), atlas + '/.local/launch/materials', mine),
+    job('review', '10:30', 'launch', 'review', t('sample.conv.atlas.review'), work + '/toolbox-v2/review', { ...mine, reply: t('sample.conv.atlas.reviewReply') }),
+    job('fix-review', '10:28', 'fix-code', 'fix-review', t('sample.conv.fix.review'), atlas, { ...mine, parent_id: 'fix-code', chain: 'fix-code', reply: t('sample.conv.fix.reviewReply') }),
+    job('fix-code', '10:25', 'fix', 'fix-code', t('sample.conv.fix.code'), atlas, { ...mine, chain: 'fix-code', reply: t('sample.conv.fix.codeReply') }),
+    job('film', '10:20', 'launch', 'film', t('sample.conv.atlas.film'), work + '/toolbox', { ...mine, reply: t('sample.conv.atlas.filmReply') }),
+    job('frames', '10:12', 'launch-sub', 'frames', t('sample.conv.atlas.frames'), atlas + '/.local/recordings', { ...mine, reply: t('sample.conv.atlas.framesReply') }),
+    job('links', '10:05', 'you', 'links', t('sample.conv.you.title'), '/Users/demo/Code/site'),
+    job('old', '09:40', 'codex@mac#old:from', 'old-review', t('sample.conv.old.title'), '/Users/demo/Code/billing/review'),
+  ];
+  return { ...all, DEV: { [home]: all.DEV[home] }, CONN: { [home]: all.CONN[home].filter(c => S.some(s => s.agent === c.a)) }, S, T, Q: [], NOTES: {},
+    settings: { palette: 'classic', theme: 'light', lang: 'zh-Hans', stageLayout: 'top', stageIcon: 80 } };
 }
 
 // 频道示例：同一笔修复分两路复查，汇总后再补一项回归测试。其他项目只在频道列表出现。
@@ -277,7 +324,7 @@ function exportExample(all) {
   // 复用两个独立项目已有的任务，每个项目的收件对话都在上面的 S 中。
   for (const item of all.T) {
     if (item.id === 't-c0d5') T.push({ ...item, from: 'you' });
-    if (item.id === 't-5c11') T.push({ ...item, from: 'export-claude' });
+    if (item.id === 't-5c11') T.push({ ...item, from: 'you' });
   }
   const mac = all.CONN.mac.filter(c => S.some(s => s.agent === c.a));
   return { ...all, DEV: { mac: all.DEV.mac }, CONN: { mac }, S, T, Q: [], NOTES: {},

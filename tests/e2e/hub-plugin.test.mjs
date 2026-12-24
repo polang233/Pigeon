@@ -49,6 +49,35 @@ async function start({ mode = 'reply', settings = {}, prepare } = {}) {
     stop: async () => { child.kill(); await new Promise(r => child.once('exit', r)); e.cleanup(); } };
 }
 
+test('在对话频道里派活：新开、接着说、重发、暂停后继续都在同一个频道，没有多出频道', { skip }, async () => {
+  const a = await start();
+  try {
+    const { mapLive } = await import('../../web/src/backend/adapt.js'), { channelsOf } = await import('../../web/src/core/channels.js');
+    const id = '01900000-0000-7000-8000-00000000abcd', origin = { loft: 'local', agent: 'codex', session: id, root: id }, dir = path.join(a.e.root, 'site');
+    fs.mkdirSync(dir);
+    const to = { loft: 'local', agent: 'codex', session: '' }, ok = r => { assert.equal(r.json?.ok, true, r.text); return r.json.band; };
+    const settled = band => until(async () => { const n = await a.note(band); return ['home', 'lost', 'refused'].includes(n?.state) && n; }, 30000);
+    const made = ok(await a.call('POST', '/api/send', { to, text: '画一个图标', cwd: dir, origin }));
+    const first = await settled(made);
+    assert.deepEqual([first.from.agent, first.from.session, first.from.origin], ['you', '', origin]);
+    const more = ok(await a.call('POST', '/api/send', { to: { ...to, session: T.local }, text: '再改一下', origin }));
+    const again = ok(await a.call('POST', '/api/send', { retry_of: made }));
+    assert.equal((await a.call('POST', '/api/pause', { on: true })).status, 200);
+    const held = ok(await a.call('POST', '/api/send', { to, text: '等会儿再做', cwd: dir, origin }));
+    assert.equal((await a.note(held)).paused, true);
+    await a.call('POST', '/api/pause', { on: false });
+    assert.equal((await settled(held)).state, 'home');
+    const notes = (await a.notes()).filter(n => [made, more, again, held].includes(n.band));
+    assert.equal(notes.length, 4);
+    for (const n of notes) assert.deepEqual([n.from.agent, n.from.session, n.from.origin], ['you', '', origin], n.band);
+    const list = channelsOf(mapLive({ notes })).filter(c => c.tasks.length);
+    assert.deepEqual(list.map(c => [c.id, c.tasks.length]), [[`c:local/codex/${id}`, 4]]);
+    // 对照：目录频道里派的活照旧按目录
+    const plain = ok(await a.call('POST', '/api/send', { to, text: '目录里的活', cwd: dir }));
+    assert.equal((await a.note(plain)).from.origin, undefined);
+  } finally { await a.stop(); }
+});
+
 test('应用派活：本机新开对话、给已有对话发消息，发件人是你，能重发', { skip }, async () => {
   const a = await start();
   try {

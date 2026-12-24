@@ -87,7 +87,11 @@ for await (const raw of createInterface({ input: process.stdin, crlfDelay: Infin
   else if (!method && mode === 'probePermission') result(id, { protocolVersion: 1 });
   else if (method === 'session/new') {
     if (mode === 'auth') error(id, -32000);
-    else result(id, { sessionId: mode === 'session' ? '\n' : sessionId });
+    else result(id, { sessionId: mode === 'session' ? '\n' : sessionId,
+      ...(args.includes('--approval-mode') ? { modes: { currentModeId: 'plan' } } : {}) });
+  } else if (method === 'session/set_mode') {
+    if (mode === 'modeUnavailable') error(id, -32601);
+    else result(id, {});
   } else if (method === 'session/prompt') {
     promptId = id;
     if (mode === 'stream') await stream(id);
@@ -101,6 +105,7 @@ for await (const raw of createInterface({ input: process.stdin, crlfDelay: Infin
       result(id, { stopReason: 'end_turn' });
     }
     else if (mode === 'ask') ask(id);
+    else if (mode === 'authPrompt') error(id, -32000);
     else if (mode === 'failed') error(id, -32603);
     else if (mode === 'cancelRpc') error(id, -32800);
     else if (mode === 'badText') send(chunk(42));

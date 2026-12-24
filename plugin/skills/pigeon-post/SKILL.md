@@ -85,10 +85,10 @@ node "PG" new --agent dsh --cwd /path/to/repo --sandbox read-only --title "复�
 node "PG" new --agent antigravity --model gemini-4-neon --effort high --title "听提示音" "听一下 /Users/me/Code/app/assets/ding.wav，说说有没有爆音、音色怎么样。"
 ```
 
-- Claude Code 收件要单独启用命令行且登录成功。只用本机单轮文本，不能读文件或操作已有窗口。给它必要原文，不传工作目录、模型、思考强度或沙箱。
+- Claude Code 收件要单独启用命令行且登录成功，仅限本机，不能操作已有窗口，不传模型和思考强度。不写 `--cwd` 时只收文字，给它必要原文。写了 `--cwd` 就能读这个目录，默认只读。只有用户要它改文件时才加 `--sandbox workspace-write`，Pigeon 会每次请用户放行。两档都不能运行命令，测试由你来跑。带目录的任务交回后，同一条对话可以 `send --to <任务编号>` 接着说。
 - DSH 用它自己配的模型，`--model`、`--effort` 指定不了。`--cwd` 是它干活的目录；只看不改的复审加 `--sandbox read-only`。
 - Antigravity 用 `--model <模型> --effort <思考强度>` 选，比如 `gemini-4-neon`、`high`；`node "PG" models` 列出它能用的。不写就用它自己的默认（一般是 Gemini 4 Neon High）。装了它的命令行 `agy` 时在 `--cwd` 目录里后台跑，不用开应用；要批准的操作会被跳过，回信末尾会写，必要时告诉用户。经 Antigravity 应用跑时（没装 `agy` 或用户选了应用），它的对话不绑目录，文件要写完整路径，读工作区外的文件会停下来等用户在 Antigravity 里批准（任务上会写“在等你批准”），这时告诉用户去 Antigravity 里点，不要重发。
-- 只有 DSH、Antigravity 和 Codex 支持给已有的对话接着说，照样 `send --to <对话 id 或标题>`；`lofts` 里列出了它们最近的对话。
+- 只有 DSH、Antigravity、Codex 和带过目录的 Claude Code 任务支持接着说，照样 `send --to <对话 id 或标题>`；`lofts` 里列出了它们最近的对话。
 - **接着某件活说，`--to` 直接写它的任务编号**（`send --to b-3f9a02c1d7 "…"`），Pigeon 会找到那件活所在的对话，不用先去翻对话 id。`new` 时给的 `--title` 也能当 `--to` 用。
 
 - **派活时一定要写 `--reason "<一句理由>"`**：为什么交给它而不是自己做、或者交给别人。Pigeon 会把它记在消息上，用户在任务页看得到；Pigeon 也会据此对照用户定的分派规则，给消息标“照规则”“改派”还是“指挥判断”，不会替你拦下。提示里如果有“分派规则”，先照着选对象；不照做也行，但理由里要写清楚为什么。

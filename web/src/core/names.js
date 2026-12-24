@@ -143,6 +143,7 @@ export const promptName = (st, k) => {
   return `${a === 'you' ? AG_ZH.you : AG[a]?.name || a}（${device}）`;
 };
 export const online = (st, d) => !!st.DEV[d] && st.DEV[d].online !== false;
+export const taskError = task => task.via === 'ssh' && task.state === 'lost' ? t('tasks.ssh.noReply') : task.error;
 
 // 回到它自己的应用里看这个对话。本机的在它自己的应用里打开，别的电脑上的经本机 Codex 的远程打开
 export const jumpLabel = (st, s) => s.cli ? t('names.jump.terminal')
@@ -177,7 +178,7 @@ export function qInfo(st, q) {
     const t = q.band && tById(st, q.band);
     return { from, to: keyOfEnd(q.to), text: t ? (t.body || t.title) : q.preview, title: t ? t.title : q.preview, t };
   }
-  if (q.kind === 'relay') return { from, to: keyOfEnd(q.to), text: q.text || q.preview, title: q.preview };
+  if (q.kind === 'relay' || q.kind === 'edit') return { from, to: keyOfEnd(q.to), text: q.text || q.preview, title: q.preview, t: q.band && tById(st, q.band) };
   return { from, parts: q.parts.map(p => [keyOfEnd(p.to), p.preview]), title: t('names.splitTitle', { title: from.title, n: q.parts.length }) };
 }
 // 这件事要送到的几台设备

@@ -61,7 +61,9 @@ test('Codex 从终端直接给反重力派活，仍按指挥和转派许可处�
   assert.equal(n.to.agent, 'antigravity');
   assert.equal(n.to.cwd, e.root);
   const read = JSON.parse((await pigeon(['read', band, '--json'], e.env)).stdout);
-  assert.deepEqual(read.from, info.from);
+  const { origin, ...readFrom } = read.from;
+  assert.deepEqual(readFrom, info.from);
+  assert.ok(!origin?.session, '终端里已有会话号，不重复记');
   assert.equal(e.app.asks.length, 1);
   assert.equal(e.app.asks[0].from.agent, 'codex');
   assert.equal(e.app.suggests[0].from, 'codex@local');

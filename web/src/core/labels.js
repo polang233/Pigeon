@@ -5,8 +5,9 @@ import { tk, lazy, t, has } from '../i18n.js';
 
 // 能接进来的 agent，按这个顺序排（刘海的光带也是这个顺序）
 export const AGENTS = ['claude', 'codex', 'cursor', 'dsh', 'antigravity'];
-// ACP 只接这四家的本机命令。命令仅用于显示和演示，不随派活请求发送。
-export const ACP_COMMANDS = { cursor: 'cursor-agent acp', gemini: 'gemini --acp', copilot: 'copilot --acp --stdio', opencode: 'opencode acp' };
+// 命令仅用于显示和演示，不随派活请求发送。
+export const ACP_COMMANDS = { cursor: 'cursor-agent acp', gemini: 'gemini --acp', copilot: 'copilot --acp --stdio',
+  opencode: 'opencode acp', cline: 'cline --acp', qwen: 'qwen --acp --approval-mode plan', kilo: 'kilo acp' };
 export const isAcp = a => Object.hasOwn(ACP_COMMANDS, a);
 // 名字和身份色。you 是你自己：指挥可以是你，你在 Pigeon 里派的活发件人也是你
 export const AG = lazy({
@@ -52,9 +53,12 @@ export const STOPPABLE = ['queued', 'flying', 'delivered'];
 // 还在路上的（连线上有鸽子在走）
 export const LIVE = ['queued', 'flying', 'delivered'];
 // 没发出的原因（契约里的 reason）
-export const REASON = lazy({ blocked: tk('reason.blocked'), timeout: tk('reason.timeout'), no_target: tk('reason.no_target'), max_hops: tk('reason.max_hops'), offline: tk('reason.offline') });
+export const REASON = lazy({ blocked: tk('reason.blocked'), timeout: tk('reason.timeout'), no_target: tk('reason.no_target'), max_hops: tk('reason.max_hops'), offline: tk('reason.offline'), snoozed: tk('reason.snoozed') });
 // 刘海里等你的三类事
-export const QK = lazy({ cross: tk('queue.kind.cross'), relay: tk('queue.kind.relay'), split: tk('queue.kind.split') });
+// Claude Code 接活的三档，见 destination.js 的 accessOf
+export const ACCESS = lazy({ read: tk('chan.access.read'), edit: tk('chan.access.edit'), text: tk('chan.access.text') });
+export const ACCESS_TIP = lazy({ read: tk('chan.access.tip.read'), edit: tk('chan.access.tip.edit'), text: tk('chan.access.tip.text') });
+export const QK = lazy({ cross: tk('queue.kind.cross'), relay: tk('queue.kind.relay'), split: tk('queue.kind.split'), edit: tk('queue.kind.edit') });
 
 // 接入页：一个 agent 能不能发、能不能收。对用户说能力，不说研发进度。图标颜色：yes 绿、part 黄、nope 灰
 export const CAP = lazy({

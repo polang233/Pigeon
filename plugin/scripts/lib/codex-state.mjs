@@ -76,6 +76,14 @@ export function getThread(id) {
   return r.rows[0] ? shapeThread(r.rows[0]) : null;
 }
 
+// 子代理的顶层对话。老版本没有这张表，查不到就返回空串
+export function rootThread(id) {
+  const r = query(`WITH RECURSIVE up(id, n) AS (SELECT ${q(id)}, 0 UNION ALL
+    SELECT e.parent_thread_id, n + 1 FROM thread_spawn_edges e JOIN up ON e.child_thread_id = up.id WHERE n < 20)
+    SELECT id FROM up ORDER BY n DESC LIMIT 1`);
+  return r.rows[0]?.id || '';
+}
+
 // 按 id 前缀或标题找。返回所有候选
 export function searchThreads(term) {
   const t = String(term || '').trim();

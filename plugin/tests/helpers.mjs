@@ -150,7 +150,8 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
 // ask：POST /api/ask 怎么回——'release' | 'release_masked' | 'block' | 'timeout'，'drop' 是直接掐断连接，'garbage' 是回看不懂的东西，
 //      不给就回 404（老的假应用没有这个接口）；也可以是 (body) => 动作。delayMs 是回之前挂多久。
 // suggest：POST /api/dispatch/suggest 的回复（对象），不给就回 404
-export function fakeApp({ settings = null, ask = null, askDelayMs = 0, suggest = null } = {}) {
+// origins：{ 发送号: 频道的对话 }，应用自己派活时插件凭发送号来取，取一次就没有了
+export function fakeApp({ settings = null, ask = null, askDelayMs = 0, suggest = null, origins = {} } = {}) {
   const events = [], asks = [], suggests = [];
   let current = settings;
   const server = http.createServer((req, res) => {
@@ -168,6 +169,12 @@ export function fakeApp({ settings = null, ask = null, askDelayMs = 0, suggest =
         if (a === 'drop') return req.socket.destroy();
         res.writeHead(200, { 'content-type': 'application/json' });
         return res.end(JSON.stringify(a === 'garbage' ? { nope: 1 } : { action: a }));
+      }
+      if (req.method === 'POST' && req.url === '/api/send/origin') {
+        const id = JSON.parse(body).send_id, origin = Object.hasOwn(origins, id) ? origins[id] : null;
+        delete origins[id];
+        res.writeHead(origin ? 200 : 404, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify(origin ? { origin } : { ok: false }));
       }
       if (req.method === 'POST' && req.url === '/api/dispatch/suggest' && suggest) {
         suggests.push(JSON.parse(body));
@@ -193,7 +200,7 @@ export function fakeApp({ settings = null, ask = null, askDelayMs = 0, suggest =
     });
   });
   return new Promise(r => server.listen(0, '127.0.0.1', () => r({
-    port: server.address().port, events, asks, suggests, settings: () => current,
+    port: server.address().port, events, asks, suggests, origins, settings: () => current,
     close: () => new Promise(x => server.close(x)),
   })));
 }

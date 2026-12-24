@@ -10,6 +10,7 @@ final class Hub: @unchecked Sendable {
 
     let queue = DispatchQueue(label: "dev.polang.pigeon.server")
     let webRoot: URL
+    let snoozeUIToken = UUID().uuidString
     /// 实际监听的端口。默认是 `Hub.port`，测试时可以换成别的。
     let port: UInt16
 
@@ -46,6 +47,8 @@ final class Hub: @unchecked Sendable {
     /// 应用自己派出去、命令还没跑完的活：send_id → 回话的闭包。跨设备的那件一排进等你的一队就先回话。
     /// 重发用的原文由插件存在数据目录里（派活原文），应用不在内存里留
     var pendingSends: [String: @Sendable (Int, Data) -> Void] = [:]
+    /// 从应用派的活：send_id → 频道所属的对话、用户点了“这次照派”。发送命令来取一次就删掉，见 takeSendGrant
+    var pendingGrants: [String: SendGrant] = [:]
     var refreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshWaiters: [@Sendable (Int, Data) -> Void] = []
     var localRefreshing = false
@@ -266,6 +269,18 @@ final class Hub: @unchecked Sendable {
         case ("POST", "/ev/codex"):
             let task = req.header("x-pigeon-task") ?? ""
             handleHook(req, conn: conn, keepAlive: keepAlive, codexTask: task)
+        case ("GET", "/api/remote/ready"):
+            performRemoteCommand("_remote-ready", input: nil) { [weak self] status, data in
+                self?.respondStatus(conn, status, data, keepAlive: keepAlive)
+            }
+        case ("POST", "/api/remote/device"):
+            performRemoteCommand("_device", input: req.body) { [weak self] status, data in
+                self?.respondStatus(conn, status, data, keepAlive: keepAlive)
+            }
+        case ("POST", "/api/remote/run"):
+            performRemoteCommand("_remote-run", input: req.body) { [weak self] status, data in
+                self?.respondStatus(conn, status, data, keepAlive: keepAlive)
+            }
         case (_, "/ev"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/events"):
@@ -314,7 +329,10 @@ final class Hub: @unchecked Sendable {
         case ("POST", _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
             let band = String(path.dropFirst("/api/notes/".count).dropLast("/stop".count))
             guard Self.isBand(band) else { return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("send.err.badBand")]), keepAlive: keepAlive) }
-            performStop(id: band) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+            performStop(id: band) { [weak self] status, body in
+                if status == 200 { self?.asks.block(band: band) }
+                self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+            }
         case (_, _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", _) where path.hasPrefix("/api/notes/"):
@@ -425,16 +443,21 @@ final class Hub: @unchecked Sendable {
         case (_, "/api/pause"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("POST", "/api/send"):
+            guard snoozeOKAllowed(req) else { return respondStatus(conn, 403, Self.jsonData(["ok": false, "error": tr("snooze.localOnly")]), keepAlive: keepAlive) }
             performSend(req.body) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
+        case ("POST", "/api/send/origin"):
+            let (status, body) = takeSendGrant(req.body)
+            respondStatus(conn, status, body, keepAlive: keepAlive)
         case ("POST", "/api/open"):
             performOpen(req.body) { [weak self] status, body in self?.respondStatus(conn, status, body, keepAlive: keepAlive) }
-        case (_, "/api/send"), (_, "/api/open"):
+        case (_, "/api/send"), (_, "/api/send/origin"), (_, "/api/open"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("PUT", "/api/dispatch"):
             handleDispatchPut(req, conn: conn, keepAlive: keepAlive)
         case ("POST", "/api/dispatch/suggest"):
-            let (status, body) = suggestNow(req.body)
-            respondStatus(conn, status, body, keepAlive: keepAlive)
+            performSuggest(req.body) { [weak self] status, body in
+                self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+            }
         case (_, "/api/dispatch"), (_, "/api/dispatch/suggest"):
             methodNotAllowed(conn, keepAlive: keepAlive)
         case ("POST", AntigravityQuota.path):
@@ -550,6 +573,10 @@ final class Hub: @unchecked Sendable {
         let cur = Settings.object()
         let parsedNext = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
         if let obj = parsedNext {
+            if !NSDictionary(dictionary: ["snooze": cur["snooze"] ?? NSNull()])
+                .isEqual(to: ["snooze": obj["snooze"] ?? NSNull()]), !canManageSnooze(req) {
+                return respondStatus(conn, 403, Self.jsonData(["ok": false, "error": tr("snooze.localOnly")]), keepAlive: keepAlive)
+            }
             if let err = checkDataDirMoveGuard(current: cur, next: obj, req: req) {
                 return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "move_in_progress", "error": err]), keepAlive: keepAlive)
             }
@@ -581,6 +608,9 @@ final class Hub: @unchecked Sendable {
         guard let patch = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any] else {
             conn.respond(status: 400, body: Data("设置必须是一个 JSON 对象".utf8), contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
             return
+        }
+        if patch["snooze"] != nil, !canManageSnooze(req) {
+            return respondStatus(conn, 403, Self.jsonData(["ok": false, "error": tr("snooze.localOnly")]), keepAlive: keepAlive)
         }
         let cur = Settings.object()
         var preview = cur
@@ -630,8 +660,10 @@ final class Hub: @unchecked Sendable {
         let bodies = Paths.dataDir.appendingPathComponent("bodies")
         for i in notes.indices {
             notes[i]["review"] = taskReview(notes[i]["band"] as? String ?? "", in: bodies)
-            if var track = notes[i]["track"] as? [String: Any], track.removeValue(forKey: "acpBinding") != nil {
-                notes[i]["track"] = track
+            if var track = notes[i]["track"] as? [String: Any] {
+                let removedAcp = track.removeValue(forKey: "acpBinding") != nil
+                let removedClaude = track.removeValue(forKey: "claudeSession") != nil
+                if removedAcp || removedClaude { notes[i]["track"] = track }
             }
         }
         for i in notes.indices where hasOrder(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }

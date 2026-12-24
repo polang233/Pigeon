@@ -12,12 +12,12 @@ const acpPlace = (optional = true) => ({ id: 'acp', label: '通过 ACP 接活', 
 
 export const CATALOG = [
   { id: 'claude', name: 'Claude Code', short: 'Claude', color: '#d97757', letter: 'C', receive: 'claude-code',
-    blurb: 'Claude Code 插件和 Claude 桌面应用的 MCP 可往外派活。另可启用 Claude Code 命令行，在本机接收单轮文本。',
+    blurb: 'Claude Code 插件和 Claude 桌面应用的 MCP 可往外派活。另可启用 Claude Code 命令行，在本机接活，能只读或修改你指定的项目目录。',
     places: [
       { id: 'plugin', label: 'Claude Code 插件（桌面版与 CLI）', kind: 'manual', surface: 'cli', how: '通过 Pigeon 插件派活。指挥只在命中分派规则时收到简短提示。' },
       { id: 'desktop', label: 'Claude 桌面应用（聊天）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Claude/claude_desktop_config.json', restart: '退出 Claude 桌面应用再打开' },
       { id: 'cli', label: '通过 Claude Code 命令行接活', kind: 'manual', surface: 'cli', optional: true,
-        how: '使用 Claude Code 自己的登录状态，每次在本机空目录处理一条文本。禁用工具，不续聊，不修改客户端配置。' },
+        how: '使用 Claude Code 自己的登录状态。不带目录时只处理文字，带目录时默认只读，可改要你选择。不能运行命令，不修改客户端配置。' },
     ] },
   { id: 'codex', name: 'Codex', short: 'Codex', color: '#3fc7a4', letter: 'X', receive: 'codex-app',
     blurb: 'OpenAI 的编程 agent。Pigeon 能给它的对话发消息、新开对话；接上 MCP 后它也能往外派活。',
@@ -49,9 +49,19 @@ export const CATALOG = [
     ] },
   { id: 'opencode', name: 'OpenCode', short: 'OpenCode', color: '#928bd7', letter: 'O', receive: 'acp',
     blurb: '通过 OpenCode 命令行在本机接收 ACP 任务，使用它自己的模型和登录状态。', places: [acpPlace(false)] },
-  { id: 'cline', name: 'Cline', short: 'Cline', color: '#e6b34a', letter: 'Cl', receive: 'none',
-    blurb: 'VS Code 里的 Cline 插件。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
-    places: [{ id: 'config', label: 'Cline（VS Code 插件）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json', restart: '在 Cline 的 MCP 面板里重新连一下' }] },
+  { id: 'cline', name: 'Cline', short: 'Cline', color: '#e6b34a', letter: 'Cl', receive: 'acp',
+    blurb: 'Cline CLI 和 VS Code 插件可分别接入 MCP。CLI 可单独启用 ACP，在本机分析任务。',
+    places: [
+      { id: 'config', label: 'Cline（VS Code 插件）', kind: 'json', surface: 'desktop', file: '~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json', restart: '在 Cline 的 MCP 面板里重新连一下' },
+      { id: 'cli-config', label: 'Cline CLI · MCP 派活', kind: 'json', surface: 'cli', optional: true, file: '~/.cline/data/settings/cline_mcp_settings.json', restart: '重新打开 Cline CLI' },
+      acpPlace(),
+    ] },
+  { id: 'qwen', name: 'Qwen Code', short: 'Qwen', color: '#7856d8', letter: 'Q', receive: 'acp',
+    blurb: 'Qwen Code 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    places: [{ id: 'config', label: 'Qwen Code · MCP 派活', kind: 'json', surface: 'cli', file: '~/.qwen/settings.json', restart: '重新打开 Qwen Code' }, acpPlace()] },
+  { id: 'kilo', name: 'Kilo Code CLI', short: 'Kilo', color: '#a5b438', letter: 'K', receive: 'acp',
+    blurb: 'Kilo Code CLI 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    places: [{ id: 'config', label: 'Kilo Code CLI · MCP 派活', kind: 'json', surface: 'cli', file: '~/.config/kilo/kilo.jsonc', restart: '重新打开 Kilo Code CLI' }, acpPlace()] },
   { id: 'minimax', name: 'MiniMax', short: 'MiniMax', color: '#ec5265', letter: 'M', receive: 'text',
     blurb: '仅限本机。mmx text chat 会把这次的文本交给 MiniMax，不能续聊、读写文件或使用工具。', places: [] },
 ];
@@ -81,10 +91,12 @@ const indentOf = t => (/\n(\t+)"/.test(t) ? '\t' : '  ');
 export function demoAfter(f, p, before) {
   const args = ['--client', f.id, '--place', p.id];
   if (p.kind === 'toml') return `${before ? before + (before.endsWith('\n') ? '\n' : '\n\n') : ''}[mcp_servers.pigeon]\ncommand = "${WRAPPER}"\nargs = [${args.map(a => JSON.stringify(a)).join(', ')}]\n`;
-  const editor = f.id === 'copilot' && p.id === 'config';
-  const key = editor ? 'servers' : 'mcpServers', u = before ? indentOf(before) : '  ';
+  const editor = f.id === 'copilot' && p.id === 'config', kilo = f.id === 'kilo';
+  const key = editor ? 'servers' : kilo ? 'mcp' : 'mcpServers', u = before ? indentOf(before) : '  ';
   const extra = editor ? '"type": "stdio"' : p.id === 'cli-mcp' ? '"tools": ["*"]' : '';
-  const entry = (pad) => `${pad}"pigeon": {\n${pad}${u}${extra ? `${extra},\n${pad}${u}` : ''}"command": "${WRAPPER}",\n${pad}${u}"args": [${args.map(a => JSON.stringify(a)).join(', ')}]\n${pad}}`;
+  const entry = pad => kilo
+    ? `${pad}"pigeon": { "type": "local", "command": ${JSON.stringify([WRAPPER, ...args])}, "enabled": true }`
+    : `${pad}"pigeon": {\n${pad}${u}${extra ? `${extra},\n${pad}${u}` : ''}"command": "${WRAPPER}",\n${pad}${u}"args": [${args.map(a => JSON.stringify(a)).join(', ')}]\n${pad}}`;
   if (!before || !before.trim()) return `{\n${u}"${key}": {\n${entry(u + u)}\n${u}}\n}\n`;
   const empty = new RegExp(`("${key}":\\s*)\\{\\}`), open = new RegExp(`("${key}":\\s*\\{)`);
   if (empty.test(before)) return before.replace(empty, (_, a) => `${a}{\n${entry(u + u)}\n${u}}`);
@@ -111,18 +123,20 @@ export function demoAgents(now = Date.now(), { fresh = false, grok = false } = {
   return {
     wrapper: WRAPPER,
     agents: CATALOG.map(f => ({
-      ...f, detected: f.id === 'cursor' && grok || (fresh ? ['claude', 'codex'] : ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini', 'opencode', 'minimax']).includes(f.id),
+      ...f, detected: f.id === 'cursor' && grok || (fresh ? ['claude', 'codex'] : ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini', 'opencode', 'cline', 'qwen', 'kilo', 'minimax']).includes(f.id),
       ...(f.id === 'claude' ? { claudeCode: { enabled: false, available: true, login: 'unknown', source: 'cli' } } : {}),
       // 示例里有 VS Code、没装 Copilot CLI。找得到编辑器不能说明能接活。
       ...(f.receive === 'acp' ? { acp: { enabled: !!added[f.id]?.includes('acp'),
-        available: !fresh && f.id !== 'copilot' && !(f.id === 'cursor' && grok), command: ACP_COMMANDS[f.id] } } : {}),
+        available: !fresh && f.id !== 'copilot' && !(f.id === 'cursor' && grok), command: ACP_COMMANDS[f.id],
+        ...(['cline', 'qwen', 'kilo'].includes(f.id) ? { analysisMode: f.id === 'kilo' ? 'ask' : 'plan' } : {}) } } : {}),
       ...(f.receive === 'text' && !fresh ? { login: 'ok' } : {}),
       added: added[f.id] ? { at: now - (fresh ? 0.1 : 72) * H, places: added[f.id], by: 'migrated' } : null,
       prefs: { send: !fresh && f.id === 'cursor' ? 'yes' : 'ask', read: !fresh && f.id === 'codex' ? 'masked' : 'off' },
       seen: seen[f.id] || null,
       status: Object.fromEntries(f.places.map(p => [p.id, p.id === GROK_ACP_PLACE ? { kind: 'manual', detected: grok, available: grok }
         : p.kind === 'manual' ? { kind: 'manual' } : { kind: p.kind, file: p.file,
-          ...(f.id === 'copilot' ? { detected: !fresh && p.id === 'config' } : {}), present: (added[f.id] || []).includes(p.id) }])),
+          ...(f.id === 'copilot' ? { detected: !fresh && p.id === 'config' } : {}),
+          ...(f.id === 'cline' && p.id === 'cli-config' ? { detected: !fresh } : {}), present: (added[f.id] || []).includes(p.id) }])),
     })),
     custom: [],
     other: { id: 'other', get name() { return catText('agents.other.name', '别的支持 MCP 的客户端'); } },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -166,6 +166,40 @@ test('Copilot CLI 停用只影响自己的 MCP 自测，保留 VS Code 和第三
 });
 
 const fixture = path.join(repo, 'plugin/tests/fixtures/fake-acp.mjs');
+test('新 ACP 家族的 npm 入口与 Windows 服务路由', async () => {
+  for (const [agent, pkg, entry, args] of [
+    ['cline', 'cline', 'bin/cline', ['--acp']],
+    ['qwen', '@qwen-code/qwen-code', 'dist/index.js', ['--acp', '--approval-mode', 'plan']],
+    ['kilo', '@kilocode/cli', 'bin/kilo', ['acp']],
+  ]) {
+    const root = path.join(bin, 'node_modules', pkg), script = path.join(root, entry);
+    const shim = path.join(bin, agent + '.cmd'), log = path.join(tmp, agent + '.log');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: pkg, bin: { [agent]: entry } }));
+    fs.writeFileSync(script, 'process.env.FAKE_ACP_LOG = ' + JSON.stringify(log) +
+      ';process.argv.splice(2, 0, "ask");import(' + JSON.stringify(pathToFileURL(fixture).href) + ');');
+    fs.writeFileSync(shim, '@exit /b 77');
+    const found = findCommand(agent, args, [bin]);
+    assert.deepEqual(found, { command: process.execPath, args: [fs.realpathSync(script), ...args] });
+    if (!win) fs.writeFileSync(path.join(bin, agent), '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 });
+
+    const action = verb => api('/api/agents/' + verb, { agent, places: ['acp'] });
+    assert.ok((await action('add')).ok);
+    try {
+      const probe = await action('test');
+      assert.equal(probe.sessionReady, true, probe.error);
+      const reply = await api('/api/send', { text: 'Windows 服务分析', cwd: tmp, to: { loft: 'local', agent } });
+      assert.ok(reply.ok, reply.error);
+      const note = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === reply.band &&
+        ['home', 'lost', 'refused'].includes(n.state)));
+      assert.equal(note.state, 'home', note.error);
+      assert.equal((await api('/api/notes/' + note.band)).answer, '未授权');
+    } finally {
+      await action('remove');
+    }
+  }
+});
+
 test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与权限拒绝', async t => {
   const action = name => api('/api/agents/' + name, { agent: 'copilot', places: ['acp'] });
   assert.equal((await action('test')).ok, false);
@@ -189,6 +223,49 @@ test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与�
   const detail = await api('/api/notes/' + row.band);
   assert.equal(detail.body, text);
   assert.equal(detail.answer, '未授权');
+  // 对话频道里新开的活和它的重发，都带着频道的对话
+  const chan = { loft: 'local', agent: 'codex', session: '01900000-0000-7000-8000-00000000abcd', root: '01900000-0000-7000-8000-00000000dcba' };
+  const done = band => eventually(async () => (await api('/api/notes')).notes.find(n => n.band === band && ['home', 'lost', 'refused'].includes(n.state)));
+  const fresh = await api('/api/send', { text: '新开', cwd: tmp, to: { loft: 'local', agent: 'copilot' }, origin: chan });
+  assert.ok(fresh.ok, fresh.error);
+  const again = await api('/api/send', { retry_of: (await done(fresh.band)).band });
+  assert.ok(again.ok, again.error);
+  for (const band of [fresh.band, again.band]) {
+    const { from } = await done(band);
+    assert.deepEqual(from, { loft: 'local', agent: 'you', session: '', title: '', origin: chan });
+  }
+  const page = { origin: addr, 'x-pigeon-snooze': host.snoozeUIToken };
+  const pause = { snooze: { copilot: { until: 0, reason: '暂离' } } };
+  assert.equal((await request('/api/settings', pause, 'PATCH', { origin: addr })).status, 403);
+  await api('/api/settings', pause, 'PATCH', page);
+  await api('/api/settings', { dispatch: { rules: [{ id: 'pause-rule', kw: '停用测试', to: 'copilot@local', ask: true }] } }, 'PATCH');
+  await api('/api/dispatch', { text: '', alive: ['copilot@local'] }, 'PUT');
+  assert.deepEqual(await api('/api/dispatch/suggest', { text: '停用测试', from: 'copilot@local' }), {
+    rule: 'pause-rule', suggested: '', fb: false, ask: false, snoozed: 'copilot@local',
+  });
+  const body = { text: '停用测试', cwd: tmp, to: { loft: 'local', agent: 'copilot' } };
+  const refused = await api('/api/send', body);
+  assert.equal(refused.reason, 'snoozed');
+  assert.match(refused.error, /暂离/);
+  assert.equal((await request('/api/send', { ...body, snoozeOk: true }, 'POST', { origin: addr })).status, 403);
+  assert.equal((await request('/api/runs/pg-snooze01/resend', { snoozeOk: true }, 'POST')).status, 403);
+  const approved = await api('/api/send', { retry_of: refused.band, snoozeOk: true }, 'POST', page);
+  assert.equal((await done(approved.band)).state, 'home');
+  assert.equal((await api('/api/send', body)).reason, 'snoozed');
+  await api('/api/settings', { snooze: { copilot: null } }, 'PATCH', page);
+  assert.equal((await api('/api/dispatch/suggest', { text: '停用测试' })).suggested, 'copilot@local');
+  await api('/api/settings', { dispatch: { rules: [] } }, 'PATCH');
+  const writing = { text: '润色一封欢迎邮件', from: 'you' };
+  const smart = (await api('/api/dispatch/suggest', writing)).smart;
+  assert.equal(smart.choices[0].agent, 'copilot');
+  assert.equal(smart.choices[0].limited, true);
+  assert.deepEqual((await api('/api/dispatch/suggest', { text: '修改 src/main.ts' })).smart.choices, []);
+  await api('/api/settings', pause, 'PATCH', page);
+  assert.deepEqual((await api('/api/dispatch/suggest', writing)).smart.choices, []);
+  await api('/api/settings', { snooze: { copilot: null } }, 'PATCH', page);
+  await api('/api/settings', { dispatch: { smart: false } }, 'PATCH');
+  assert.equal((await api('/api/dispatch/suggest', writing)).smart, undefined);
+  await api('/api/settings', { dispatch: { smart: null } }, 'PATCH');
   assert.ok((await action('remove')).ok);
 });
 
@@ -408,6 +485,15 @@ test('OpenCode 仅允许同一发起人明确续聊本机根任务，加载失�
   assert.equal(root.to.session, first.band);
   assert.ok(!JSON.stringify(root).includes('ses_原始编号'));
   const follow = { to:{ ...to, session:first.band, acpResume:true }, text:'继续' };
+  // 对话频道里派的活：新开和接着说都记在频道的对话下，发件人仍是用户，不影响续聊核对
+  const chan = { loft:'local', agent:'codex', session:'01900000-0000-7000-8000-00000000abcd', root:'01900000-0000-7000-8000-00000000abcd' };
+  assert.equal(root.from.origin, undefined, '目录频道的不带');
+  for (const origin of ['x', [chan.session], {}, { ...chan, agent:'you' }, { ...chan, session:'../x' }, { ...chan, session:chan.session + '\n' },
+    { ...chan, root:'--x' }, { ...chan, loft:'a\u0000' }, { ...chan, title:'冒充' }]) {
+    assert.equal((await request('/api/send', { to, text:'格式不对', cwd:tmp, origin })).status, 400, JSON.stringify(origin));
+  }
+  assert.equal((await request('/api/send', { to, text:'冒充', cwd:tmp, from:{ origin:chan } })).status, 400);
+  assert.equal((await request('/api/send/origin', { send_id:'made-up' })).status, 404);
   for (const recipient of [{ session:'ses_原始编号' }, {session:first.band+'@local'}, {session:''},
     { acpResume:false }, { agent:'gemini' }, { loft:'other' }]) {
     assert.ok((await request('/api/send', { ...follow, to:{...follow.to,...recipient} })).status >= 400);
@@ -417,11 +503,12 @@ test('OpenCode 仅允许同一发起人明确续聊本机根任务，加载失�
   assert.equal((await read(first.band)).to.acpResume, false);
   assert.equal((await request('/api/send', follow)).status, 409);
   await patchNote(first.band, { from:{agent:'you',loft:'local'} });
-  const next = await api('/api/send', follow);
+  const next = await api('/api/send', { ...follow, origin:chan });
   assert.ok(next.ok, next.error);
   const result = await read(next.band);
   assert.equal(result.state, 'home', result.error);
   assert.equal(result.to.session, first.band);
+  assert.deepEqual(result.from, { loft:'local', agent:'you', session:'', title:'', origin:chan });
   assert.equal((await request('/api/send', { ...follow, to:{...follow.to,session:next.band} })).status, 409);
   fs.writeFileSync(mode, 'missing');
   const failed = await api('/api/send', follow);
@@ -433,4 +520,83 @@ test('OpenCode 仅允许同一发起人明确续聊本机根任务，加载失�
   assert.equal(methods.filter(m => m === 'session/new').length, 1);
   assert.equal(methods.filter(m => m === 'session/load').length, 2);
   assert.equal(methods.filter(m => m === 'session/prompt').length, 2);
+});
+
+test('Claude Code 接项目目录：默认只读、可改留变更、可续聊、可停止、edit 确认入队', async () => {
+  const fixture = path.join(repo, 'plugin/tests/fixtures/fake-claude.mjs');
+  const proj = path.join(tmp, 'proj-claude');
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(proj, 'a.txt'), '旧');
+  // 安装包验收时 PATH 里没有 git，和 changes.mjs 一样按固定位置找
+  execFileSync(win ? path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git/cmd/git.exe') : '/usr/bin/git', ['init', '-q', proj]);
+  fs.writeFileSync(path.join(tmp, 'scenario'), 'ok');
+  // Windows 上只认 claude.exe，.cmd 不算。用系统自带的编译器做一个替身，把参数和标准输入输出原样交给模拟程序
+  if (win) {
+    const source = path.join(tmp, 'claude.cs');
+    fs.writeFileSync(source, `using System.Diagnostics; using System.Linq;
+class Claude { static int Main(string[] args) {
+  var info = new ProcessStartInfo(@"${process.execPath}", string.Join(" ", new[] { @"${fixture}" }.Concat(args).Select(a => "\\"" + a + "\\""))) { UseShellExecute = false };
+  using (var p = Process.Start(info)) { p.WaitForExit(); return p.ExitCode; }
+} }`);
+    execFileSync(path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
+      ['/nologo', '/codepage:65001', '/r:System.Core.dll', '/out:' + path.join(bin, 'claude.exe'), source]);
+  }
+  else fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
+  const add = await api('/api/agents/add', { agent: 'claude', places: ['cli'] });
+  assert.ok(add.ok, add.error);
+  const to = { agent: 'claude', loft: 'local', session: '' };
+  const readNote = band => eventually(async () => (await api('/api/notes')).notes
+    .find(n => n.band === band && ['home', 'refused', 'lost', 'stopped'].includes(n.state)));
+  const releaseEdit = async band => {
+    const q = await eventually(async () => (await api('/api/queue')).items.find(x => x.band === band));
+    assert.equal(q.kind, 'edit');
+    assert.equal(q.project, fs.realpathSync(proj));
+    assert.equal((await api('/api/queue/' + q.id, { action: 'release' })).action, 'release');
+  };
+  // 不带目录保持纯文字
+  const plain = await api('/api/send', { to, text: '纯文字' });
+  const plainNote = await readNote(plain.band);
+  assert.deepEqual([plainNote.state, plainNote.access, plainNote.to.acpResume], ['home', undefined, undefined]);
+  assert.equal((await request('/api/send', { to, text: '越权', sandbox: 'workspace-write' })).status, 400);
+  assert.equal((await request('/api/send', { to, text: '越权', cwd: proj, sandbox: 'danger-full-access' })).status, 400);
+  // 带目录默认只读
+  const ro = await api('/api/send', { to, text: '只看项目', cwd: proj });
+  const roNote = await readNote(ro.band);
+  assert.deepEqual([roNote.state, roNote.access, roNote.to.acpResume, roNote.track], ['home', 'read', true, undefined]);
+  assert.deepEqual(roNote.changes?.files, []);
+  // 带目录可改，保留文件变更，并可按编号续聊（默认回到只读）
+  const rw = await api('/api/send', { to, text: '改文件', cwd: proj, sandbox: 'workspace-write' });
+  assert.equal(rw.state, 'asking');
+  assert.ok(!fs.existsSync(path.join(proj, 'made.txt')));
+  await releaseEdit(rw.band);
+  const rwNote = await readNote(rw.band);
+  assert.deepEqual([rwNote.state, rwNote.access], ['home', 'edit']);
+  assert.deepEqual(rwNote.changes?.files.map(f => f.path), ['made.txt']);
+  const full = await api('/api/notes/' + rw.band);
+  assert.equal(full.access, 'edit');
+  assert.equal(full.answer, '收到 🕊️');
+  const follow = await api('/api/send', { to: { ...to, session: ro.band, acpResume: true }, text: '接着看' });
+  const followNote = await readNote(follow.band);
+  assert.deepEqual([followNote.state, followNote.access, followNote.to.session], ['home', 'read', ro.band]);
+  assert.equal((await request('/api/send', { to: { ...to, session: plain.band, acpResume: true }, text: '不能续' })).status, 409);
+  // 手动停止保留已有改动
+  fs.rmSync(path.join(proj, 'made.txt'), { force: true });
+  fs.writeFileSync(path.join(tmp, 'scenario'), 'hang');
+  const hanging = await api('/api/send', { to, text: '改到一半', cwd: proj, sandbox: 'workspace-write' });
+  assert.equal(hanging.state, 'asking');
+  await releaseEdit(hanging.band);
+  await eventually(async () => fs.existsSync(path.join(proj, 'made.txt')));
+  const stopped = await api('/api/notes/' + hanging.band + '/stop', {});
+  assert.equal(stopped.ok, true);
+  const stopNote = await readNote(hanging.band);
+  assert.equal(stopNote.state, 'stopped');
+  const withChanges = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === hanging.band)?.changes);
+  assert.deepEqual(withChanges.files.map(f => f.path), ['made.txt']);
+  // edit 确认入队带目录并可放行
+  const asking = request('/api/ask', { kind: 'edit', band: 'b-eeeeeeeeee', from: { agent: 'codex', loft: 'local' },
+    to: { agent: 'claude', loft: 'local', session: '' }, preview: '改文件', text: '改文件', chars: 3, project: proj });
+  const q = await eventually(async () => (await api('/api/queue')).items.find(x => x.kind === 'edit'));
+  assert.equal(q.project, proj);
+  assert.equal((await api('/api/queue/' + q.id, { action: 'release' })).action, 'release');
+  assert.equal((await (await asking).json()).action, 'release');
 });

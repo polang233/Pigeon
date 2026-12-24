@@ -27,6 +27,7 @@ import { mountTooltip } from './views/tooltip.js';
 import { mountNav, NAV } from './views/nav.js';
 import { initSettings, mountSettings } from './views/settings.js';
 import { mountHud } from './views/hud.js';
+import { initSnooze } from './views/snooze.js';
 import { initStage, mountStage } from './views/stage.js';
 import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
@@ -54,9 +55,9 @@ if (chrome) {
 const fresh = !live && new URLSearchParams(location.search).get('fresh') === '1';
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
 const workspace = !live && !fresh && new URLSearchParams(location.search).get('workspace') === '1';
-const example = workspace && new URLSearchParams(location.search).get('example') === 'export';
+const example = workspace && ['export', 'conversation'].find(x => x === new URLSearchParams(location.search).get('example'));
 const demoLang = workspace && new URLSearchParams(location.search).get('lang');
-const P = example ? 'pigeon-export' : workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
+const P = example ? `pigeon-${example}` : workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
 const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp`, stageWidth: `${P}-stage-width` };
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };
@@ -95,6 +96,7 @@ const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open)
 // 演示截图可指定语言，不写入真实应用的偏好。
 if (['zh-Hans','zh-Hant','en'].includes(demoLang)) saved.settings = { ...saved.settings, lang:demoLang };
 saved.stageWidth = load(KEY.stageWidth);
+if (live) saved.taskFolders = load(`${P}-task-folders`);
 const store = createStore(data, saved, backend ? { backend } : {});
 const st = store.state;
 if (workspace && !example) {
@@ -152,6 +154,7 @@ store.on(['ui.open'], () => save(KEY.open, st.ui.open));
 store.on(['ui.conn.open'], () => save(KEY.connOpen, st.ui.conn.open));
 store.on(['ui.stage.insp'], () => save(KEY.stageInsp, st.ui.stage.insp));
 store.on(['ui.stage.width'], () => save(KEY.stageWidth, st.ui.stage.width));
+if (live) store.on(['ui.chan.taskFolders'], () => save(`${P}-task-folders`, st.ui.chan.taskFolders));
 // 跟随系统时，系统明暗变了也要重画指挥台（场景、连线颜色）
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (st.settings.theme === 'system') store.emit('settings.theme'); });
 
@@ -173,7 +176,7 @@ onKey(e => {
 
 /* ---------- 各页 ---------- */
 const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, settings: mountSettings };
-[initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
+[initSnooze, initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
 mountTooltip();
 mountNav(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的

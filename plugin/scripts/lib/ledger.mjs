@@ -15,9 +15,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { pigeonDir, readMovingMarker, waitIfStorageMovingSync, ensureDataDir, getSelfMoveBypass, withLockSync } from './common.mjs';
 import { jsonAdd, jsonRemove, jsonFind, jsonSetString, tomlAdd, tomlRemove, tomlFind, tomlSetString, jsonUpdateHookCommands } from './cfgedit.mjs';
-import { tilde } from './catalog.mjs';
+import { familyOf, tilde } from './catalog.mjs';
 import { t } from './i18n.mjs';
 
 // 默认目录迁走的那一下（storage.mjs 的 migrateExternalConfigPaths）：全局搬家标记是迁移自己的，不能等它；
@@ -327,6 +328,19 @@ export function showChange(id) {
   const e = loadEntry(id);
   if (!e) return null;
   const txt = b => (b == null ? null : b.toString('utf8'));
+  const place = familyOf(e.agent)?.places.find(p => p.id === e.place);
+  if (place?.privateConfig) {
+    const excerpt = text => {
+      try {
+        const { value } = jsonFind(text, e.container, e.name);
+        if (e.value?.command && isDeepStrictEqual(value?.command, e.value.command))
+          return jsonAdd(null, e.container, e.name, e.value).text;
+      } catch {}
+      return null;
+    };
+    return { ...e, now: nowOf(e), beforeText: excerpt(txt(blob(id, 'before'))),
+      afterText: excerpt(txt(blob(id, 'after'))), currentText: excerpt(txt(readBuf(e.real))) };
+  }
   return { ...e, now: nowOf(e), beforeText: txt(blob(id, 'before')), afterText: txt(blob(id, 'after')), currentText: txt(readBuf(e.real)) };
 }
 
@@ -339,7 +353,7 @@ function surgical(e, text) {
     if (e.effect === 'add') {
       const current = jsonFind(text, e.container, e.name);
       if (!current.present) return undefined;
-      return current.value?.command === e.value?.command ? jsonRemove(text, e.container, e.name).text : null;
+      return isDeepStrictEqual(current.value?.command, e.value?.command) ? jsonRemove(text, e.container, e.name).text : null;
     }
     if (e.effect === 'remove') return jsonAdd(text, e.container, e.name, e.value).text;
     if (edit) {

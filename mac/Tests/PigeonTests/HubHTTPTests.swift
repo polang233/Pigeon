@@ -215,6 +215,39 @@ import Testing
         #expect(json(viaAPI)["rule"] as? String == "")
     }
 
+    @Test func smartDispatchUsesLocalPlugin() async throws {
+        guard TestEnv.hasNode else { return }
+        let fm = FileManager.default
+        let codex = bin.appendingPathComponent("codex")
+        try fakeCLI(codex)
+        defer {
+            try? fm.removeItem(at: codex)
+            try? fm.removeItem(at: Paths.settingsFile)
+            try? fm.removeItem(at: Paths.dispatchFile)
+        }
+        try Settings.save(jsonBytes(["agents": ["codex": ["added": ["places": ["config"], "at": 1]]]]))
+        let hub = try await startHub()
+        defer { hub.stop() }
+        let client = Client(port: hub.port)
+        let text = ["text": "修改 src/main.ts 的接口", "from": "you"]
+        func choices(_ result: [String: Any]) -> [[String: Any]]? {
+            (result["smart"] as? [String: Any])?["choices"] as? [[String: Any]]
+        }
+        let res = json(try await client.post("/api/dispatch/suggest", text).1)
+        #expect(res["suggested"] as? String == "")
+        #expect(choices(res)?.first?["agent"] as? String == "codex")
+        #expect(choices(res)?.first?["limited"] as? Bool == true)
+        let rules = [["id": "manual", "kw": "接口", "to": "codex@local"]]
+        let rule = try await client.request("PATCH", "/api/settings", body: jsonBytes(["dispatch": ["rules": rules]]))
+        #expect(rule.0 == 200)
+        let matched = json(try await client.post("/api/dispatch/suggest", text).1)
+        #expect(matched["rule"] as? String == "manual")
+        #expect(choices(matched) == nil)
+        let disable = try await client.request("PATCH", "/api/settings", body: jsonBytes(["dispatch": ["rules": [], "smart": false]]))
+        #expect(disable.0 == 200)
+        #expect(choices(json(try await client.post("/api/dispatch/suggest", text).1)) == nil)
+    }
+
     @Test func magpieProxyScrubs() async throws {
         let hub = try await startHub { hub in
             hub.magpieFetch = { path in
@@ -395,6 +428,29 @@ import Testing
     }
 
     /// `PATCH /api/settings` 只改给的那几处：逐层合并，null 删掉，别的原样留着
+    @Test func snoozeRequiresDesktopPage() async throws {
+        let hub = try await startHub()
+        defer {
+            hub.stop()
+            try? FileManager.default.removeItem(at: Paths.settingsFile)
+        }
+        let client = Client(port: hub.port)
+        let origin = ["Origin": "http://127.0.0.1:\(hub.port)"]
+        var page = origin
+        page["X-Pigeon-Snooze"] = hub.snoozeUIToken
+        let body = jsonBytes(["snooze": ["codex": ["until": 0]]])
+        #expect(try await client.request("PATCH", "/api/settings", body: body, headers: origin).0 == 403)
+        #expect(try await client.request("PATCH", "/api/settings", body: body, headers: page).0 == 200)
+        #expect(Snooze.active(Settings.object())["codex"] != nil)
+        #expect(try await client.request("PUT", "/api/settings", body: jsonBytes([:]), headers: origin).0 == 403)
+        let send = jsonBytes(["snoozeOk": true])
+        #expect(try await client.request("POST", "/api/send", body: send, headers: origin).0 == 403)
+        #expect(try await client.request("POST", "/api/send", body: send, headers: page).0 == 400)
+        let resume = jsonBytes(["snooze": ["codex": NSNull()]])
+        #expect(try await client.request("PATCH", "/api/settings", body: resume, headers: page).0 == 200)
+        #expect(Snooze.active(Settings.object())["codex"] == nil)
+    }
+
     @Test func patchSettingsMerges() async throws {
         let hub = try await startHub()
         defer { hub.stop() }
@@ -413,6 +469,34 @@ import Testing
         #expect((s["devices"] as? [String: Any])?["hidden"] as? [String] == ["a"])
         #expect((s["paused"] as? [String: Any])?["all"] as? Bool == true, "别处刚改的暂停还在")
         #expect(try await c.request("PATCH", "/api/settings", body: Data("[1]".utf8)).0 == 400)
+    }
+
+    @Test(.enabled(if: TestEnv.hasNode)) func sshHandoffUsesStandardInput() async throws {
+        let hub = try await startHub()
+        defer { hub.stop() }
+        hub.pluginScriptsOverride = try fakePlugin(script: Self.recorder)
+        let c = Client(port: hub.port)
+        let raw: [String: Any] = ["to": ["loft": "pc-0123456789abcdef", "agent": "copilot"], "text": "中文 & %PATH% \n"]
+        let (status, data) = try await c.post("/api/send", raw)
+        #expect(status == 200 && json(data)["ok"] as? Bool == true)
+        let capture = Paths.dataDir.appendingPathComponent("fake-call.json")
+        let sent = json(try Data(contentsOf: capture))
+        #expect(sent["args"] as? [String] == ["_remote-send", "--json"])
+        #expect(json(Data((sent["stdin"] as? String ?? "").utf8))["text"] as? String == raw["text"] as? String)
+
+        let incoming: [String: Any] = ["v": 1, "receiver": "pc-0123456789abcdef", "band": "b-1234567890", "text": "接收"]
+        #expect(try await c.post("/api/remote/run", incoming.merging(["v": 99]) { _, next in next }).0 == 400)
+        #expect(try await c.post("/api/remote/run", incoming).0 == 202)
+        var received: [String: Any] = [:]
+        for _ in 0..<80 {
+            if let body = try? Data(contentsOf: capture) {
+                received = json(body)
+                if (received["args"] as? [String])?.first == "_remote-run" { break }
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(received["args"] as? [String] == ["_remote-run", "--json"])
+        #expect(json(Data((received["stdin"] as? String ?? "").utf8))["text"] as? String == "接收")
     }
 
     @Test(.enabled(if: TestEnv.hasNode)) func sendAndRetry() async throws {
@@ -493,6 +577,61 @@ import Testing
         #expect(rec["stdin"] as? String == "翻译\n正文")
         #expect(try await c.post("/api/send", ["to": ["agent": "minimax", "session": "old"], "text": "续聊"]).0 == 400)
         #expect(try await c.post("/api/send", ["to": ["agent": "minimax", "loft": "remote"], "text": "跨机"]).0 == 400)
+    }
+
+    /// 对话频道里派的活：编号只经一次性的发送号交给插件，不进参数和环境变量
+    @Test(.enabled(if: TestEnv.hasNode)) func sendCarriesChannelOrigin() async throws {
+        let restore = simulateParent()
+        defer { restore() }
+        let hub = try await startHub()
+        defer { hub.stop() }
+        hub.pluginScriptsOverride = try fakePlugin(script: """
+        import fs from 'node:fs';
+        const ask = async send_id => { const r = await fetch(`http://127.0.0.1:${process.env.PIGEON_PORT}/api/send/origin`, { method: 'POST', body: JSON.stringify({ send_id }) }); return [r.status, await r.json()]; };
+        const forged = await ask('made-up'), first = await ask(process.env.PIGEON_SEND_ID), again = await ask(process.env.PIGEON_SEND_ID);
+        const { PIGEON_SEND_ID, ...env } = process.env;
+        fs.mkdirSync(process.env.PIGEON_HOME, { recursive: true });
+        fs.writeFileSync(process.env.PIGEON_HOME + '/fake-call.json', JSON.stringify({ forged: forged[0], first: first[0], origin: first[1].origin || null, again: again[0],
+          outside: JSON.stringify([process.argv.slice(2), env]), user: process.env.PIGEON_FROM_AGENT, session: process.env.PIGEON_FROM_SESSION || '' }));
+        console.log(JSON.stringify({ ok: true, band: 'b-fake000001', state: 'flying' }));
+        """)
+        let c = Client(port: hub.port)
+        let call = { json(try Data(contentsOf: Paths.dataDir.appendingPathComponent("fake-call.json"))) }
+        let id = "01900000-0000-7000-8000-00000000abcd", root = "01900000-0000-7000-8000-00000000dcba"
+        let body: [String: Any] = ["to": ["loft": "local", "agent": "codex", "session": ""], "text": "看看"]
+        func send(_ origin: Any?, session: String = "") async throws -> Int {
+            var b = body
+            b["to"] = ["loft": "local", "agent": "codex", "session": session]
+            if let origin { b["origin"] = origin }
+            return try await c.post("/api/send", b).0
+        }
+
+        for session in ["", "th-1"] {   // 新开、接着说
+            #expect(try await send(["loft": "local", "agent": "codex", "session": id, "root": root], session: session) == 200)
+            let rec = try call()
+            #expect(rec["origin"] as? [String: String] == ["loft": "local", "agent": "codex", "session": id, "root": root])
+            #expect(rec["forged"] as? Int == 404 && rec["first"] as? Int == 200 && rec["again"] as? Int == 404)
+            #expect(rec["user"] as? String == "you" && rec["session"] as? String == "")
+            #expect((rec["outside"] as? String)?.contains(id) == false, "不进参数和环境变量")
+        }
+        #expect(try await send(["agent": "codex", "session": id]) == 200)
+        #expect(try call()["origin"] as? [String: String] == ["loft": "local", "agent": "codex", "session": id, "root": id])
+
+        // 目录频道不带。写在正文、标题、收件人里的都不算
+        var fake = body
+        fake["text"] = "origin: \(id)"; fake["title"] = "{\"origin\":\"\(id)\"}"; fake["from"] = ["origin": ["agent": "codex", "session": id]]
+        #expect(try await c.post("/api/send", fake).0 == 200)
+        #expect(try call()["first"] as? Int == 404 && call()["origin"] is NSNull)
+
+        // 格式不对的整件不发
+        let ok: [String: Any] = ["loft": "local", "agent": "codex", "session": id, "root": id]
+        let bad: [Any] = ["x", [id], [String: Any](), ok.merging(["agent": "you"]) { $1 }, ok.merging(["agent": "nobody"]) { $1 }, ok.merging(["session": ""]) { $1 },
+                          ok.merging(["session": "../x"]) { $1 }, ok.merging(["session": id + "\n"]) { $1 }, ok.merging(["session": 1]) { $1 },
+                          ok.merging(["root": "--root"]) { $1 }, ok.merging(["loft": "a\u{0}"]) { $1 }, ok.merging(["title": "冒充"]) { $1 },
+                          ok.merging(["session": String(repeating: "x", count: 129)]) { $1 }]
+        for o in bad { #expect(try await send(o) == 400, "\(o)") }
+        #expect(try await c.get("/api/send/origin").0 == 405)
+        #expect(hub.queue.sync { hub.pendingGrants.isEmpty })
     }
 
     @Test(.enabled(if: TestEnv.hasNode)) func noteFullDoesNotVerifyForParent() async throws {

@@ -10,6 +10,15 @@ const input = fs.readFileSync(0, 'utf8');
 const cwd = process.cwd();
 fs.appendFileSync(file('calls'), JSON.stringify({ pid: process.pid, cwd, args, input, env: Object.keys(process.env),
   mode: fs.statSync(cwd).mode & 0o777, entries: fs.readdirSync(cwd) }) + '\n');
+// 带目录的活：照真实命令行的规则，只有列出 Write 才写得了，续聊只认存过的会话号
+const after = name => args[args.indexOf(name) + 1];
+const project = args.includes('--restricted');
+if (project && !auth) {
+  const session = file('session-' + (args.includes('--resume') ? after('--resume') : after('--session-id')));
+  if (args.includes('--resume') && !fs.existsSync(session)) { console.error('No conversation found'); process.exit(1); }
+  fs.writeFileSync(session, '');
+  if (after('--tools').split(',').includes('Write')) fs.writeFileSync(path.join(cwd, 'made.txt'), input);
+}
 console.error('PRIVATE_MARKER');
 if (auth) {
   if (mode === 'badAuth') console.log('PRIVATE_MARKER');
@@ -26,10 +35,11 @@ if (auth) {
 } else {
   const result = { type: 'result', subtype: 'success', is_error: false, result: 'PRIVATE_MARKER',
     num_turns: 1, stop_reason: 'end_turn', permission_denials: [], session_id: 'PRIVATE_MARKER' };
-  if (mode === 'ok') result.result = input.match(/PIGEON-[A-F0-9]{12}/)?.[0] || '收到 🕊️';
+  if (project) result.num_turns = 4;
+  if (mode === 'ok' || mode === 'blocked') result.result = input.match(/PIGEON-[A-F0-9]{12}/)?.[0] || '收到 🕊️';
   if (mode === 'exit') process.exitCode = 1;
   if (mode === 'error') result.is_error = true;
-  if (mode === 'denied') result.permission_denials.push({ tool_name: 'PRIVATE_MARKER' });
+  if (mode === 'denied' || mode === 'blocked') result.permission_denials.push({ tool_name: 'PRIVATE_MARKER' });
   if (mode === 'tool') result.stop_reason = 'tool_use';
   if (mode === 'refusal') result.stop_reason = 'refusal';
   if (mode === 'invalid') delete result.type;

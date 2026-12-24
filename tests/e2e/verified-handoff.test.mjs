@@ -26,7 +26,7 @@ const fs = require('node:fs');
 const { createInterface } = require('node:readline');
 // 验证任务应在本轮临时目录中另建空目录，不能直接使用指挥的工作目录。
 if (process.argv.length !== 3 || process.argv[2] !== 'acp') process.exit(1);
-if (!process.cwd().startsWith(process.env.TMPDIR + '/pigeon-check-') || fs.readdirSync('.').length) process.exit(1);
+if (!process.cwd().startsWith(fs.realpathSync(process.env.TMPDIR) + '/pigeon-check-') || fs.readdirSync('.').length) process.exit(1);
 setTimeout(() => process.exit(1), 10000).unref();
 const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
 const sessionId = 'offline';
@@ -350,8 +350,13 @@ test('Claude Code 只启用命令行接收，登录前拒收，登录后完成 M
       assert.equal(result.state,'home');
       assert.deepEqual(JSON.parse(read(calls)),{empty:true,token:true});
       // 频道名仅存放在本机发件端点。接收方只能看到原文，不能获得频道名或目录。
-      const msg=await api('/api/send','POST',{to:{loft:'local',agent:'claude'},channel:'Private-Channel',
-        text:'只读评审\n按 Markdown 格式给结论，不需要工具。',title:'只读评审',cwd:'/Private-Channel'});
+      const review={to:{loft:'local',agent:'claude'},channel:'Private-Channel',
+        text:'只读评审\n按 Markdown 格式给结论，不需要工具。',title:'只读评审'};
+      // 写了不存在的目录就不派，也不退回纯文字
+      const missing=await api('/api/send','POST',{...review,cwd:'/Private-Channel'});
+      assert.equal(missing.ok,false);
+      assert.match(missing.error,/目录/);
+      const msg=await api('/api/send','POST',review);
       assert.ok(msg.band);
       const ack=await tool('pigeon_wait',{band:msg.band,timeout_min:1});
       assert.equal(ack.state,'home');

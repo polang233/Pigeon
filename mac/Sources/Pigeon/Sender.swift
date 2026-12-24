@@ -121,6 +121,41 @@ enum Runner {
     }
 }
 
+/// 对话频道所属的对话。只用于把活归进同一个频道，不是发件身份，也不参与派活权限和续聊授权。
+struct SendOrigin: Equatable, Sendable {
+    let loft: String, agent: String, session: String, root: String
+
+    private static let sessionID = try! NSRegularExpression(pattern: #"\A[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}\z"#)
+    private static func valid(_ id: String) -> Bool {
+        sessionID.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)) != nil
+    }
+
+    /// 只认请求体里单独的 `origin` 对象。多出来的字段、不认识的 agent、格式不对的编号都不收。
+    init?(_ value: Any?) {
+        guard let o = value as? [String: Any], Set(o.keys).isSubset(of: ["loft", "agent", "session", "root"]),
+              let agent = o["agent"] as? String, Hub.receivers.contains(agent),
+              let session = o["session"] as? String, Self.valid(session) else { return nil }
+        let loft = o["loft"] ?? "local", root = o["root"] ?? session
+        guard let loft = loft as? String, !loft.isEmpty, loft.utf16.count <= 200,
+              loft.rangeOfCharacter(from: .controlCharacters) == nil,
+              let root = root as? String, Self.valid(root) else { return nil }
+        self.loft = loft; self.agent = agent; self.session = session; self.root = root
+    }
+    var json: [String: Any] { ["loft": loft, "agent": agent, "session": session, "root": root] }
+}
+
+/// 应用替这一次发送记下的：频道所属的对话、用户有没有点“这次照派”。发送命令凭一次性的发送号来取。
+struct SendGrant: Sendable {
+    var origin: SendOrigin?
+    var snoozeAgent: String?
+    var json: [String: Any] {
+        var d: [String: Any] = [:]
+        if let origin { d["origin"] = origin.json }
+        if let snoozeAgent { d["snooze_agent"] = snoozeAgent }
+        return d
+    }
+}
+
 /// 应用自己派活：用自带的 `pigeon.mjs` 去发，发件人是你。
 extension Hub {
     static let sendTimeout: TimeInterval = 300
@@ -171,6 +206,36 @@ extension Hub {
         (status, Self.jsonData(["ok": false, "error": message]))
     }
 
+    private static func isSSHPeer(_ id: String) -> Bool {
+        id.range(of: #"\Apc-[0-9a-f]{16}\z"#, options: .regularExpression) != nil
+    }
+
+    func performRemoteCommand(_ command: String, input: Data?,
+                              completion: @escaping @Sendable (Int, Data) -> Void) {
+        let inbound = command == "_remote-run"
+        if inbound {
+            guard let input, input.count <= 2 * 1024 * 1024, let req = bodyObject(input),
+                  req["v"] as? Int == 1, let band = req["band"] as? String, Self.isBand(band),
+                  let receiver = req["receiver"] as? String, Self.isSSHPeer(receiver) else {
+                return completion(400, Self.jsonData(["ok": false]))
+            }
+        }
+        guard let node = Detector.which("node"), let scripts = scriptsDir() else {
+            return completion(503, Self.jsonData(["ok": false]))
+        }
+        let env = sendEnvironment(nodePath: node), queue = self.queue
+        let args = [scripts.appendingPathComponent("pigeon.mjs").path, command, "--json"]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Runner.run(executable: node, arguments: args, stdin: input, environment: env,
+                               cwd: Paths.home, timeout: inbound ? 86415 : 60)
+            if !inbound {
+                let (status, data) = Self.interpretRelay(r)
+                queue.async { completion(status, data) }
+            }
+        }
+        if inbound { completion(202, Self.jsonData(["ok": true])) }
+    }
+
     /// 插件存下的派活原文（`pigeon resend` 用）：消息在 `bodies/<编号>.order.json`，run 在 `runs/<编号>.order.json`
     static func orderURL(_ id: String) -> URL? {
         let range = NSRange(id.startIndex..., in: id)
@@ -190,13 +255,16 @@ extension Hub {
     func performSend(_ body: Data, completion: @escaping @Sendable (Int, Data) -> Void) {
         guard let req = bodyObject(body) else { return completion(400, fail(400, "请求体必须是 JSON 对象").1) }
         let retryOf = req["retry_of"] as? String ?? ""
+        let snoozeOK = req["snoozeOk"] as? Bool == true
         if !retryOf.isEmpty {
             // 重发：原文从插件存下的派活原文里读（pigeon resend），界面不再传，应用也不在内存里留
             guard Self.orderURL(retryOf) != nil, !retryOf.hasPrefix("pg-") else { return completion(400, fail(400, tr("send.err.badBand")).1) }
             guard Self.hasOrder(retryOf) else { return completion(400, fail(400, tr("send.err.noOriginal")).1) }
             guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
             guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
-            return launchSend(node: node, arguments: [scripts.appendingPathComponent("pigeon.mjs").path, "resend", retryOf, "--json"], stdin: nil, completion: completion)
+            let note = snoozeOK ? Self.readJournal().first { $0["band"] as? String == retryOf } : nil
+            let agent = (note?["to"] as? [String: Any])?["agent"] as? String
+            return launchSend(node: node, arguments: [scripts.appendingPathComponent("pigeon.mjs").path, "resend", retryOf, "--json"], stdin: nil, grant: SendGrant(snoozeAgent: agent), completion: completion)
         }
         let to = req["to"] as? [String: Any] ?? [:]
         let agent = to["agent"] as? String ?? ""
@@ -207,6 +275,18 @@ extension Hub {
         guard !agent.isEmpty else { return completion(400, fail(400, "没有写发给哪个 agent").1) }
         guard Self.receivers.contains(agent) else {
             return completion(501, fail(501, tr("compose.notConnected", ["name": Self.agentLabel(agent)])).1)
+        }
+        var origin: SendOrigin?
+        if let given = req["origin"], !(given is NSNull) {
+            guard let parsed = SendOrigin(given) else { return completion(400, fail(400, "频道的对话编号格式不对").1) }
+            origin = parsed
+        }
+        if Self.isSSHPeer(loft) {
+            guard session.isEmpty else { return completion(400, fail(400, tr("cli.remote.single")).1) }
+            guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
+            guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
+            return launchSend(node: node, arguments: [scripts.appendingPathComponent("pigeon.mjs").path, "_remote-send", "--json"],
+                              stdin: body, grant: SendGrant(origin: origin, snoozeAgent: snoozeOK ? agent : nil), completion: completion)
         }
         guard agent == "codex" || loft == "local" else {
             return completion(400, fail(400, tr("send.err.localOnly", ["name": Self.agentLabel(agent)])).1)
@@ -221,8 +301,9 @@ extension Hub {
         }
         if agent == "claude" || ACPAgent(rawValue: agent) != nil {
             let receiver = (Settings.object()["agents"] as? [String: Any])?[agent] as? [String: Any]
-            let continuation = agent == "opencode" && loft == "local" && Self.isBand(session)
-                && receiver?["resume"] as? Bool == true
+            // Claude Code 带过目录、已交回的任务也能按编号续聊，插件会再核对目录和归属
+            let resumable = agent == "claude" || agent == "opencode" && receiver?["resume"] as? Bool == true
+            let continuation = resumable && loft == "local" && Self.isBand(session)
             let options = [continuation ? nil : to["session"], req["model"], req["effort"]]
             guard options.allSatisfy({ $0 == nil || $0 is NSNull || $0 as? String == "" }),
                   to["loft"] == nil || to["loft"] is NSNull || to["loft"] is String else {
@@ -243,6 +324,15 @@ extension Hub {
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNodeSend")).1) }
         guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScriptsBundled")).1) }
 
+        var sandbox: String?
+        if let given = req["sandbox"], !(given is NSNull) {
+            guard agent == "claude", let value = given as? String, ["read-only", "workspace-write"].contains(value),
+                  !session.isEmpty || !(req["cwd"] as? String ?? "").isEmpty else {
+                return completion(400, fail(400, tr("send.err.claudeAccess")).1)
+            }
+            sandbox = value
+        }
+
         var args = [scripts.appendingPathComponent("pigeon.mjs").path]
         if session.isEmpty {
             var title = (req["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -252,11 +342,10 @@ extension Hub {
             // 远端自动标题交给插件从完整正文生成，先检查敏感信息，后截断。
             if !title.isEmpty { args += ["--title=\(title)"] }
             if agent != "codex" { args += ["--agent=\(agent)"] }
-            // 频道可能自带目录，Claude Code 只收正文，空临时目录由插件创建。
-            if agent != "claude" {
-                if let p = req["project"] as? String, !p.isEmpty { args += ["--project=\(p)"] }
-                if loft == "local", let cwd = req["cwd"] as? String, !cwd.isEmpty { args += ["--cwd=\(cwd)"] }
-            } else if let channel = req["channel"] as? String, !channel.isEmpty,
+            // Claude Code 不带目录时只收正文，空临时目录由插件创建。带目录默认只读，可改由用户在收件人旁边选。
+            if agent != "claude", let p = req["project"] as? String, !p.isEmpty { args += ["--project=\(p)"] }
+            if loft == "local", let cwd = req["cwd"] as? String, !cwd.isEmpty { args += ["--cwd=\(cwd)"] }
+            if agent == "claude", let channel = req["channel"] as? String, !channel.isEmpty,
                       channel != ".", channel != "..", channel.utf16.count <= 255,
                       channel.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\").union(.controlCharacters)) == nil {
                 // 仅供 Pigeon 在发件人一侧归档，不能拿来设置收件人的运行目录。
@@ -265,24 +354,26 @@ extension Hub {
             if let m = req["model"] as? String, !m.isEmpty { args += ["--model=\(m)"] }
             if let e = req["effort"] as? String, !e.isEmpty { args += ["--effort=\(e)"] }
         } else {
-            // OpenCode 仅使用已交回的 Pigeon 编号。插件再次核对原项目、程序与会话归属。
-            if agent == "opencode" {
-                args += ["send", "--agent=opencode", "--to=\(session)"]
+            // OpenCode 和 Claude Code 仅使用已交回的 Pigeon 编号。插件再次核对原项目、程序与会话归属。
+            if agent == "opencode" || agent == "claude" {
+                args += ["send", "--agent=\(agent)", "--to=\(session)"]
             } else {
                 args += ["send", "--to=\(session)@\(loft)"]
             }
         }
+        if let sandbox { args += ["--sandbox=\(sandbox)"] }
         if let reason = (req["why"] as? [String: Any])?["reason"] as? String, !reason.isEmpty { args += ["--reason=\(reason)"] }
         args += ["--stdin", "--json"]
-        launchSend(node: node, arguments: args, stdin: Data(text.utf8), completion: completion)
+        launchSend(node: node, arguments: args, stdin: Data(text.utf8), grant: SendGrant(origin: origin, snoozeAgent: snoozeOK ? agent : nil), completion: completion)
     }
 
     /// 跑发送的命令（send、new、resend）。原文由插件存到派活原文里，重发时从那里读，应用不再自己留
-    private func launchSend(node: String, arguments: [String], stdin: Data?, completion: @escaping @Sendable (Int, Data) -> Void) {
+    private func launchSend(node: String, arguments: [String], stdin: Data?, grant: SendGrant, completion: @escaping @Sendable (Int, Data) -> Void) {
         // 子进程去问 /api/ask 时带回这个号，见 sendAsked
         let sendID = UUID().uuidString
         let env = sendEnvironment(nodePath: node).merging(["PIGEON_SEND_ID": sendID]) { _, new in new }
         pendingSends[sendID] = completion
+        if grant.origin != nil || grant.snoozeAgent != nil { pendingGrants[sendID] = grant }
         let queue = self.queue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let r = Runner.run(executable: node, arguments: arguments, stdin: stdin, environment: env,
@@ -290,6 +381,7 @@ extension Hub {
             let (status, out) = Self.interpretSend(r)
             queue.async { [weak self] in
                 guard let self else { return }
+                self.pendingGrants[sendID] = nil
                 // 两次刷新之间退出登录或移除了命令，插件的最终检查优先。
                 if arguments.contains("--agent=claude"), let reply = self.bodyObject(out),
                    reply["reason"] as? String == "offline" {
@@ -299,6 +391,15 @@ extension Hub {
                 if let pending = self.pendingSends.removeValue(forKey: sendID) { pending(status, out) }
             }
         }
+    }
+
+    /// `POST /api/send/origin`：发送命令凭一次性的发送号取频道所属的对话和“这次照派”。取过、过期、编造的号都回 404。
+    /// 编号不走环境变量和命令行参数，别的命令行没有发送号，写不进来。在 queue 上调用。
+    func takeSendGrant(_ body: Data) -> (Int, Data) {
+        guard let id = bodyObject(body)?["send_id"] as? String, let grant = pendingGrants.removeValue(forKey: id) else {
+            return (404, Self.jsonData(["ok": false]))
+        }
+        return (200, Self.jsonData(grant.json))
     }
 
     /// 应用自己派的活走到了“等你确认”：先回界面，不用等你点完。在 queue 上调用。
@@ -445,15 +546,24 @@ extension Hub {
 
     /// `POST /api/runs/<编号>/resend`：照存下的派活原文在后台再派一次（`pigeon resend <编号> --background --json`），
     /// 马上回 `{ ok, id: 新编号, retry_of }`，活照常在后台做、照常上报。没有原文 400
-    func performRunResend(id: String, completion: @escaping @Sendable (Int, Data) -> Void) {
+    func performRunResend(id: String, snoozeOK: Bool = false, completion: @escaping @Sendable (Int, Data) -> Void) {
         guard Self.isRunID(id) else { return completion(400, fail(400, tr("send.err.badBand")).1) }
         guard Self.hasOrder(id) else { return completion(400, fail(400, tr("send.err.noOriginal")).1) }
         guard let node = Detector.which("node") else { return completion(500, fail(500, tr("send.err.noNode")).1) }
         guard let scripts = scriptsDir() else { return completion(500, fail(500, tr("send.err.noScripts")).1) }
-        let env = sendEnvironment(nodePath: node), queue = self.queue
+        var env = sendEnvironment(nodePath: node)
+        let queue = self.queue
+        if snoozeOK {
+            // 真正干活的是命令放到后台的那个进程，回来得比它晚，所以留一分钟等它来取
+            let sendID = UUID().uuidString
+            env["PIGEON_SEND_ID"] = sendID
+            pendingGrants[sendID] = SendGrant(snoozeAgent: "codex")
+            queue.asyncAfter(deadline: .now() + 60) { [weak self] in self?.pendingGrants[sendID] = nil }
+        }
+        let childEnv = env
         let full = [scripts.appendingPathComponent("pigeon.mjs").path, "resend", id, "--background", "--json"]
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: env, cwd: Paths.home, timeout: 30)
+            let r = Runner.run(executable: node, arguments: full, stdin: nil, environment: childEnv, cwd: Paths.home, timeout: 30)
             let (status, out) = Self.interpretRelay(r)
             queue.async { completion(status, out) }
         }

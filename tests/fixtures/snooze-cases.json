@@ -1,0 +1,19 @@
+{
+  "说明": "临时停用的一条记录现在还算不算数。网页（web/src/core/snooze.js）、插件和 Windows（plugin/scripts/lib/snooze.mjs）、Mac（Snooze.swift）跑同一份。expect 为 null 就是没有停用",
+  "now": 1790000000000,
+  "cases": [
+    { "name": "没有记录", "entry": null, "expect": null },
+    { "name": "还没到点", "entry": { "at": 1789999000000, "until": 1790000000001, "reason": "降智" }, "expect": { "until": 1790000000001, "reason": "降智" } },
+    { "name": "正好到点就恢复", "entry": { "until": 1790000000000, "reason": "降智" }, "expect": null },
+    { "name": "过期了", "entry": { "until": 1789999999999 }, "expect": null },
+    { "name": "直到用户恢复", "entry": { "at": 1, "until": 0 }, "expect": { "until": 0, "reason": "" } },
+    { "name": "没写到什么时候：写坏了，不算", "entry": { "reason": "降智" }, "expect": null },
+    { "name": "时间不是数字：不算", "entry": { "until": "0" }, "expect": null },
+    { "name": "时间是布尔值：不算", "entry": { "until": true }, "expect": null },
+    { "name": "时间是负数：不算", "entry": { "until": -1 }, "expect": null },
+    { "name": "整条写坏了：不算", "entry": [0], "expect": null },
+    { "name": "原因里的换行和连着的空白并成一个空格", "entry": { "until": 0, "reason": "  今天\n\n有点\t 慢\u0007 " }, "expect": { "until": 0, "reason": "今天 有点 慢" } },
+    { "name": "原因不是字符串：当没写", "entry": { "until": 0, "reason": { "a": 1 } }, "expect": { "until": 0, "reason": "" } },
+    { "name": "原因最多 40 个字，表情算一个", "entry": { "until": 0, "reason": "🐦一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十多出来的" }, "expect": { "until": 0, "reason": "🐦一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九" } }
+  ]
+}

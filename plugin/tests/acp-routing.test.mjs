@@ -20,9 +20,9 @@ function sandbox(t, mode = 'stream') {
     assert.doesNotMatch(r.stdout + r.stderr, /fake-secret/);
     return JSON.parse(r.stdout);
   };
-  function install(name, before = '') {
+  function install(name, before = '', behavior = mode) {
     fs.writeFileSync(path.join(dir, name), '#!/bin/sh\nexport FAKE_ACP_LOG="$HOME/acp.log"\n' + before + '\nexec "' + process.execPath + '" "' +
-      path.join(FIX, 'fake-acp.mjs') + '" ' + mode + ' "$@"\n', { mode: 0o755 });
+      path.join(FIX, 'fake-acp.mjs') + '" ' + behavior + ' "$@"\n', { mode: 0o755 });
   }
   return { ...e, env, json, cwd, install, records: () => fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
 }
@@ -113,3 +113,90 @@ test('ACP 鉴权失败留下可读记录，正文、stderr、错误明细不进�
   assert.match((await e.json('read', band)).error, /登录/);
   assert.doesNotMatch(JSON.stringify(e.journal()), /fake-secret|only-in-body/);
 });
+
+for (const [id, args, mode, place, rel, container] of [
+  ['cline', ['--acp'], 'plan', 'cli-config', '.cline/data/settings/cline_mcp_settings.json', 'mcpServers'],
+  ['qwen', ['--acp', '--approval-mode', 'plan'], null, 'config', '.qwen/settings.json', 'mcpServers'],
+  ['kilo', ['acp'], 'ask', 'config', '.config/kilo/kilo.jsonc', 'mcp'],
+]) {
+  test(`${id} 安装探测、ACP 分析会话、拒权、认证失败和停止`, async t => {
+    const e = sandbox(t, 'ask'), { json } = e;
+    e.env.PIGEON_PORT = String(await deadPort());
+    e.env.PIGEON_FROM_AGENT = 'you';
+    const list = async () => (await json('agents', 'list')).agents.find(f => f.id === id);
+    const send = () => json('new', '--agent', id, '--cwd', e.cwd, '--title', '分析', '请分析');
+    assert.equal((await list()).acp.available, false);
+    e.install(id);
+    const installed = await list();
+    assert.equal(installed.acp.available, true);
+    assert.equal(installed.acp.enabled, false);
+    assert.equal((await send()).reason, 'blocked');
+
+    const file = path.join(e.root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const before = '{\n  // 我的服务\n  "' + container + '": { "mine": { "token": "fake-secret" } }\n}\n';
+    fs.writeFileSync(file, before);
+    const draft = await json('agents', 'plan', id, '--places', place);
+    assert.ok(draft.preview, JSON.stringify(draft));
+    const change = await json('agents', 'add', id, '--places', place, '--preview', draft.preview);
+    assert.ok(change.ok, JSON.stringify(change));
+    assert.equal((await list()).status[place].configured, true);
+    assert.equal((await send()).reason, 'blocked');
+    const added = fs.readFileSync(file, 'utf8');
+    assert.match(added, /"mine".*fake-secret/);
+    assert.match(added, /\/\/ 我的服务/);
+    if (id === 'kilo') assert.match(added, /"type"\s*:\s*"local"/);
+    const changeId = change.results[0].change;
+    assert.ok((await json('changes', 'show', changeId)).ok);
+    const updated = before.replace('我的服务', '后来加的备注');
+    fs.writeFileSync(file, added.replace('我的服务', '后来加的备注'));
+    assert.equal((await json('changes', 'restore', changeId)).how, 'surgical');
+    assert.equal(fs.readFileSync(file, 'utf8'), updated);
+
+    assert.ok((await json('agents', 'add', id, '--places', 'acp')).ok);
+    const probe = await json('agents', 'test', id, '--places', 'acp');
+    assert.equal(probe.sessionReady, true, JSON.stringify(probe));
+    const messages = () => e.records().filter(x => x.method).map(x => x.method);
+    assert.deepEqual(messages(), ['initialize', 'session/new', ...(mode ? ['session/set_mode'] : [])]);
+    assert.deepEqual(e.records().find(x => x.pid).args, args);
+    assert.equal(fs.readFileSync(file, 'utf8'), updated);
+
+    const reply = await send();
+    assert.ok(reply.ok, JSON.stringify(reply));
+    await until(() => ['home', 'lost', 'refused'].includes(e.journal().notes.find(n => n.band === reply.band)?.state));
+    const received = await json('read', reply.band);
+    assert.equal(received.answer, '未授权', JSON.stringify(received));
+    assert.ok(e.records().some(x => x.result?.outcome?.optionId === 'no'));
+    assert.ok(e.records().some(x => x.result?.outcome?.outcome === 'cancelled'));
+    if (mode) assert.deepEqual(e.records().filter(x => x.method === 'session/set_mode').map(x => x.params.modeId), [mode, mode]);
+
+    e.install(id, '', id === 'kilo' ? 'authPrompt' : 'auth');
+    const authProbe = await json('agents', 'test', id, '--places', 'acp');
+    if (id === 'kilo') assert.equal(authProbe.sessionReady, true);
+    else assert.equal(authProbe.login, 'loggedOut');
+    const unauthorized = await send();
+    await until(() => e.journal().notes.find(n => n.band === unauthorized.band)?.state === 'lost');
+    assert.match((await json('read', unauthorized.band)).error, /登录/);
+    assert.ok(!messages().includes('authenticate'));
+
+    if (mode) {
+      e.install(id, '', 'modeUnavailable');
+      const count = messages().filter(method => method === 'session/prompt').length;
+      const unavailable = await send();
+      await until(() => e.journal().notes.find(n => n.band === unavailable.band)?.state === 'lost');
+      assert.equal(messages().filter(method => method === 'session/prompt').length, count);
+    }
+
+    e.install(id, '', 'hang');
+    const hanging = await send();
+    await until(() => e.records().some(x => x.grandchild));
+    const records = e.records();
+    const pids = records.flatMap(x => [x.pid, x.grandchild].filter(Number.isInteger));
+    assert.ok((await json('stop', hanging.band)).ok);
+    await until(() => pids.every(pid => {
+      try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; }
+    }));
+    assert.equal(e.journal().notes.find(n => n.band === hanging.band)?.state, 'stopped');
+    assert.doesNotMatch(JSON.stringify(e.journal()), /fake-secret/);
+  });
+}

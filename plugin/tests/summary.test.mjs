@@ -56,7 +56,7 @@ test('Codex 新派给 Claude Code 和 agy，标题贯穿排队、补会话和回
   });
   for (const agent of ['claude', 'antigravity']) {
     const title = '核对摘要', text = '只在详情展示\n- 第一步\n- 第二步';
-    const r = await pigeon(['new', '--json', '--agent', agent, '--cwd', e.root, '--title', title, '--', text], e.env);
+    const r = await pigeon(['new', '--json', '--agent', agent, ...(agent === 'claude' ? [] : ['--cwd', e.root]), '--title', title, '--', text], e.env);
     assert.equal(r.code, 0, r.stderr + r.stdout);
     const { band } = JSON.parse(r.stdout);
     await until(() => app.events.some(n => n.band === band && n.state === 'home'));

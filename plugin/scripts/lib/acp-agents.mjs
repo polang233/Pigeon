@@ -11,9 +11,15 @@ const profiles = {
   gemini:   ['gemini', '--acp'],
   copilot:  ['copilot', '--acp', '--stdio'],
   opencode: ['opencode', 'acp'],
+  cline:    ['cline', '--acp'],
+  qwen:     ['qwen', '--acp', '--approval-mode', 'plan'],
+  kilo:     ['kilo', 'acp'],
 };
 
 export const ACP_IDS = Object.keys(profiles);
+// 这三家只开分析会话。自测检查会话准备情况，Kilo 的模型认证仍可能到第一轮才发生。
+const analysisModes = { cline: 'plan', qwen: 'plan', kilo: 'ask' };
+export const acpAnalysisMode = id => Object.hasOwn(analysisModes, id) ? analysisModes[id] : '';
 export const GROK_ACP_PLACE = 'grok-acp';
 export const GROK_ACP_PROVIDER = 'grok-build';
 export const GROK_ACP_MODEL = 'grok-4.7';
@@ -48,7 +54,7 @@ const grokErrors = {
 };
 export const grokAcpError = kind => catText(`cli.acp.cursor.${kind}`, grokErrors[kind]);
 
-export const isAcp = id => Object.hasOwn(profiles, id);
+export const isAcp = id => typeof id === 'string' && Object.hasOwn(profiles, id);
 export const acpEnabled = (raw, id) => {
   const places = raw?.agents?.[id]?.added?.places;
   return isAcp(id) && Array.isArray(places) && places.includes('acp');
@@ -65,6 +71,24 @@ export function acpPlace(id) {
 
 const binDirs = () => process.env.PIGEON_BIN_DIRS?.split(path.delimiter) ??
   [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.opencode/bin')];
+
+function analysisBinDirs(id) {
+  if (process.env.PIGEON_BIN_DIRS != null || !acpAnalysisMode(id)) return [];
+  const home = os.homedir();
+  return [
+    ...(id === 'kilo' ? [path.join(home, '.kilo/bin')] : []),
+    ...(id === 'qwen' && path.isAbsolute(process.env.QWEN_INSTALL_ROOT || '') ? [path.join(process.env.QWEN_INSTALL_ROOT, 'bin')] : []),
+    path.join(home, '.npm-global/bin'), path.join(home, '.volta/bin'), path.join(home, '.bun/bin'), '/usr/bin',
+    ...['.nvm/versions/node', '.local/share/fnm/node-versions'].flatMap(dir => {
+      const root = path.join(home, dir);
+      try {
+        return fs.readdirSync(root).filter(name => /^v\d+\.\d+\.\d+$/.test(name))
+          .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+          .map(name => path.join(root, name, ...(dir.includes('fnm') ? ['installation'] : []), 'bin'));
+      } catch { return []; }
+    }),
+  ];
+}
 
 function* executableFiles(name, dirs) {
   for (const dir of dirs) {
@@ -83,7 +107,7 @@ function legacyCommand(id) {
   if (!isAcp(id)) return null;
   const [name, ...args] = profiles[id];
   if (windows) return findCommand(name, args);
-  for (const { command, target } of executableFiles(name, binDirs())) {
+  for (const { command, target } of executableFiles(name, [...binDirs(), ...analysisBinDirs(id)])) {
     if (id !== 'cursor') return { command, args };
     // Cursor 官方包装的终点仍叫 cursor-agent。用解析后的路径，避免启动前安装器重指入口。
     if (path.basename(target) === name) return { command: target, args };
@@ -221,7 +245,7 @@ export function grokAcpReadiness({ probe = false } = {}) {
 export function acpRoute(raw, id, { probe = false } = {}) {
   if (id === 'cursor' && acpEnabled(raw, id) && grokSelected(raw)) return grokAcpReadiness({ probe });
   const profile = legacyCommand(id);
-  if (profile) return { profile };
+  if (profile) return { profile: acpAnalysisMode(id) ? { ...profile, analysisMode: acpAnalysisMode(id) } : profile };
   if (id === 'cursor' && grokCliDiagnostic() === 'unified') return { error: grokAcpError('optIn') };
   return { error: t('cli.acp.missing', { command: profiles[id]?.join(' ') }) };
 }
@@ -231,8 +255,9 @@ export function acpStatus(raw, id) {
   if (!isAcp(id)) return null;
   const enabled = acpEnabled(raw, id);
   const grok = id === 'cursor' && enabled && grokSelected(raw);
-  // 列表只判断入口。自测核对版本和握手，启用和接活才检查登录，接活才发起 ACP 认证。
+  // 列表只判断入口。会话及账户状态由自测或实际派活报告。
   const route = grok ? grokEntry() : acpRoute(raw, id);
   return { enabled, available: grok ? !!route.command : !!route.profile, command: grok ? grokCommandLabel : profiles[id].join(' '),
+    ...(acpAnalysisMode(id) ? { analysisMode: acpAnalysisMode(id), ...(route.error ? { error: route.error } : {}) } : {}),
     ...(grok ? { provider: GROK_ACP_PROVIDER, ...(route.error ? { error: route.error } : {}) } : {}) };
 }

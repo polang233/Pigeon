@@ -52,7 +52,7 @@ function taskResult(fields, data, { timeout, waitFailed, readFailed }) {
     return issue('unconfirmed', fields, truncated ? '回信已截断。' : '未读到回信内容。', '请人工查看 pigeon_read 的 full=true 详情，勿重发。');
 
   // 收件方依赖双方端点，首单验证还需比对派出的口令原文。
-  return { ok: true, outcome: 'answered', ...fields, from: data.from, to: data.to,
+  return { ok: true, outcome: 'answered', ...fields, from: data.from && { ...data.from, origin: undefined }, to: data.to,
     ...(verification && { body }), answer };
 }
 

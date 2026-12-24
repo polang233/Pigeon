@@ -92,6 +92,14 @@ export async function main(argv) {
     case 'relay': return (await import('./lib/post.mjs')).relayCmd(args);
     case 'models': return (await import('./lib/post.mjs')).modelsCmd(args);
     case 'mcp': return (await import('./mcp.mjs')).startStdioServer(rest);
+    case 'device': return (await import('./lib/devicecmd.mjs')).deviceCmd(args);
+    case '_device': return (await import('./lib/devicecmd.mjs')).deviceAPI();
+    case '_remote-send': return (await import('./lib/devicecmd.mjs')).remoteSendCmd();
+    case '_remote-ready':
+      console.log(JSON.stringify(await (await import('./lib/remote-serve.mjs')).describeReceiver()));
+      return 0;
+    case '_remote': return (await import('./lib/remote-serve.mjs')).serve();
+    case '_remote-run': return (await import('./lib/remote-serve.mjs')).runInbound();
     case '_watch': return (await import('./lib/post.mjs')).watch(args._[0]);
     // 顺手收没人管了的 run：命令被 SIGKILL 之类来不及收拾的，停掉它起的 Codex 进程组、记成已停止
     case '_reap': try { (await import('./lib/run.mjs')).liveRuns(); } catch {} return (await import('./lib/post.mjs')).reapCmd();

@@ -145,7 +145,8 @@ export async function agentsCmd(args) {
       if (cid === 'minimax') return out(args, { ok: false, agent: cid, error: t('conn.how.minimax.out') }, () => t('conn.how.minimax.out'));
       const places = csv(args.places);
       if (args.place) places.push(args.place);
-      if (cid === 'copilot' && (places.length > 1 || places.some(key => !familyOf(cid).places.some(p => p.id === key))))
+      const multiPlace = cid === 'copilot' || cid === 'cline';
+      if (multiPlace && (places.length > 1 || places.some(key => !familyOf(cid).places.some(p => p.id === key))))
         return out(args, { ok: false, error: t('cli.agents.err.place') }, () => t('cli.agents.err.place'));
       if (cid === 'claude' && places.includes('cli')) {
         const r = await probe(cid, 'cli');
@@ -156,14 +157,14 @@ export async function agentsCmd(args) {
       if (grok || cid === 'opencode' || places.includes('acp')) {
         const r = await probe(cid, grok ? GROK_ACP_PLACE : 'acp');
         return out(args, { ...r, agent: cid }, () => r.ok ? [
-          t('cli.acp.ok'),
+          t(r.sessionReady ? 'agents.acp.sessionReady' : 'cli.acp.ok'),
           r.agentCapabilities.loadSession === true
             ? catText('agents.acp.loadDeclared', 'agent 声明支持加载会话（session/load）。')
             : catText('agents.acp.loadAbsent', 'agent 未声明支持加载会话（session/load）。'),
           catText('agents.acp.singleTurn', '未验证本机续聊。当前版本的 Pigeon 仅支持 ACP 单轮对话。'),
         ].join('\n') : r.error);
       }
-      const place = cid === 'copilot' ? places[0] || '' : '';
+      const place = multiPlace ? places[0] || '' : '';
       const r = await probe(cid || id, place), last = readSeen()[cid];
       const seen = last && (!place || last.place === place) ? last : null;
       const res = { ...r, agent: cid, seen };

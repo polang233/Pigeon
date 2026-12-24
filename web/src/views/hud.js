@@ -2,7 +2,7 @@
 // 等你的一队，光带上飞的信鸽。设置里关掉刘海后，同一个面板从菜单栏的鸽子图标展开。
 // 等你的一队照 docs/DESIGN.md 的“重构前定下的事”：键盘只在面板展开、且鼠标在面板上或焦点在面板里时算数；
 // 回车放行选中的那条，焦点在某个按钮上时回车就是按那个按钮；跨设备的倒计时到点就不发；暂停中放行的先排着。
-import { whenOf, takes } from '../core/route.js';
+import { whenOf, takes, routeOf } from '../core/route.js';
 import { html, raw, bool, fill } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon, Brand } from '../icons.js';
@@ -13,6 +13,8 @@ import { g, devIc, thinkPick, secretBody, secretNote } from './parts.js';
 import { secretsIn } from '../core/secrets.js';
 import { registerAll, onKey } from '../actions.js';
 import { toast } from './toast.js';
+import { askSnoozed, anySnoozed } from './snooze.js';
+import { snoozeOf, snoozeText } from '../core/snooze.js';
 import { DEVICES, geometry, earPlan, centerWidth, ringPlan, barsVisible, notchInfo, barList } from '../core/notch.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
 import { doQ as doQueue, setFly } from './shared.js';
@@ -49,8 +51,8 @@ function cgridHTML() {
     const on = (st.CONN[d] || []).filter(canTake);
     return on.length ? html`<span class="lb">${shortDev(st, d)}</span><span class="chips">${on.map(c => { const k = `${c.a}@${d}`; return html`<button class="chip" type="button" data-action="target" data-k="${k}" aria-pressed="${bool(k === target)}">${g(c.a, 'sm')}${SHORT[c.a]}</button>`; })}</span>` : '';
   });
-  if (isAcp(a) || a === 'minimax') return html`<div class="tgrid" data-part="cgrid">${rows}
-    <span class="lb">${isAcp(a) ? 'ACP' : 'mmx'}</span><span class="none" data-tip="${t(isAcp(a) ? 'agents.acp.scope' : 'agents.minimax.blurb')}">${t(!takes(st, target) ? 'chan.pick.unavailable' : isAcp(a) ? 'agents.acp.once' : 'chan.singleText')}</span></div>`;
+  if (isAcp(a) || a === 'minimax' || a === 'claude') return html`<div class="tgrid" data-part="cgrid">${rows}
+    <span class="lb">${a === 'claude' ? 'CLI' : isAcp(a) ? 'ACP' : 'mmx'}</span><span class="none" data-tip="${t(a === 'claude' ? 'agents.claude.scope' : isAcp(a) ? 'agents.acp.scope' : 'agents.minimax.blurb')}">${t(!takes(st, target) ? 'chan.pick.unavailable' : a === 'claude' ? 'agents.claude.once' : isAcp(a) ? 'agents.acp.once' : 'chan.singleText')}</span></div>`;
   const models = [...st.MODELS[a].map(([m]) => html`<button class="mchip" type="button" data-action="pick-model" data-m="${m}" aria-pressed="${bool(m === p.m)}">${m}</button>`),
     ...(st.MAGPIE.on ? st.MAGPIE.groups.map(([m, tip]) => html`<button class="mchip mg" type="button" data-action="pick-model" data-m="${m}" aria-pressed="${bool(m === p.m)}" data-tip="${t('hud.compose.magpieTip', { tip })}">${m}</button>`) : [])];
   const think = p.m.startsWith('group/') ? html`<span class="none">${t('hud.compose.magpieEffort')}</span>` : thinkPick(lv, p.t, 'pick-think');
@@ -58,11 +60,15 @@ function cgridHTML() {
 }
 // 规则建议给谁（和选中的不一样时给一个“选它”）
 function csugHTML() {
-  const k = ui.hud.suggest, target = store.target();
-  if (!k) return html`<p class="csug" data-part="csug" hidden></p>`;
-  const name = nameOf(st, k);
-  return k === target ? html`<p class="csug" data-part="csug">${t('hud.compose.ruleSelected', { name })}</p>`
-    : html`<p class="csug" data-part="csug">${fill(t('hud.compose.ruleSuggestion'), { name, button: html`<button class="hbtn link" type="button" data-action="target" data-k="${k}">${t('hud.compose.pickSuggested')}</button>` })}</p>`;
+  const target = store.target(), rest = snoozeOf(st, agOf(target));
+  const res = routeOf(st, ui.hud.draft, 'you');
+  const k = takes(st, res.to) ? res.to : '';
+  const warning = res.rest && !res.to ? t('snooze.try.none', { original: nameOf(st, res.r.to), detail: snoozeText(res.rest) })
+    : rest ? t('snooze.on', { detail: snoozeText(rest) }) : '';
+  const name = k && nameOf(st, k);
+  const suggestion = !k ? '' : k === target ? t('hud.compose.ruleSelected', { name })
+    : fill(t('hud.compose.ruleSuggestion'), { name, button: html`<button class="hbtn link" type="button" data-action="target" data-k="${k}">${t('hud.compose.pickSuggested')}</button>` });
+  return html`<div data-part="csug">${warning ? html`<p class="csug warn">${warning}</p>` : ''}${suggestion ? html`<p class="csug">${suggestion}</p>` : ''}</div>`;
 }
 function cfootHTML() {
   const target = store.target(), d = dvOf(target), away = d !== st.home, msg = ui.hud.mode === 'msg' && by(st, ui.hud.session);
@@ -106,6 +112,7 @@ function qDetail(q, x) {
       context: ctx.files.length ? t('notch.queue.files', { n: ctx.files.length }) : t('hud.queue.contextText'), status,
     }) : status;
     return html`<div class="qd"><div class="route">${g(x.from.agent, 'sm')}<b>${AG[x.from.agent].name}</b><span class="arr">→</span>${g(agOf(x.to), 'sm')}<b>${AG[agOf(x.to)].name}</b><span class="badge">${devIc(st, d)}${st.DEV[d].name}</span></div>
+      ${q.fromDevice ? html`<p class="qnote">${t('conn.ssh.incoming', { name: q.fromDevice })}</p>` : ''}
       <div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
       <p class="qnote">${note}</p>
       ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release()}</span></div>`}</div>`;
@@ -117,6 +124,13 @@ function qDetail(q, x) {
     return html`<div class="qd"><p class="qline">${fill(t('notch.queue.relay'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p><div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
       ${r ? html`<p class="qnote">${t('hud.queue.ruleMatch', { rule: whenOf(r) })}</p>` : ''}
       ${q.paused ? held : cut || html`<div class="acts"><span>${jump}<button class="hbtn link" type="button" data-action="qauto" data-qid="${q.id}" data-tip="${t('notch.queue.autoRelay.tip')}">${t('queue.btn.autoRelay')}</button></span><span>${no} ${release()}</span></div>`}</div>`;
+  }
+  // 让 Claude Code 改文件：写明目录，每次都要点，没有“以后直接放行”
+  if (q.kind === 'edit') {
+    const from = x.from.id === 'you' ? AG[x.from.agent].name : t('notch.queue.fromIn', { name: AG[x.from.agent].name, title: x.from.title });
+    return html`<div class="qd"><p class="qline">${fill(t('notch.queue.edit'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p>
+      <p class="qnote">${icon('folder')} ${q.project}</p><div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release()}</span></div>`}</div>`;
   }
   return html`<div class="qd"><p class="qline">${t('notch.queue.split', { title: x.from.title, n: x.parts.length })}</p><div class="qparts">${x.parts.map(([k, v]) => html`<div>${g(agOf(k), 'sm')}<b>${SHORT[agOf(k)]}</b><span class="ell">${v}</span></div>`)}</div>
     ${q.paused ? held : html`<div class="acts"><span>${jump}</span><span>${no} <button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}">${t('queue.btn.releaseAll')}</button></span></div>`}</div>`;
@@ -211,7 +225,7 @@ const decide = (ok, auto = false) => ({ d, e }) => {
   doQueue(store, d.qid, ok, { mask: !!d.mask, raw: !!d.raw, auto });
 };
 // 快速派活发出后怎么说
-const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline'), no_target: tk('tasks.retry.noTarget') });
+const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline'), no_target: tk('tasks.retry.noTarget'), snoozed: tk('snooze.refused') });
 
 export function mountHud(s) {
   store = s; st = s.state; ui = st.ui;
@@ -219,7 +233,7 @@ export function mountHud(s) {
   store.on(['ui.hud', 'SRV', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets', 'lang'], drawBody);
   store.on(['S', 'Q', 'T', 'paused', 'ui.hud', 'ui.set.dev', 'settings.light', 'settings.lightWhen', 'settings.ears', 'settings.shape', 'settings.bars', 'lang'], drawEars);
   // 打字时：规则自动换了对象就重画对象那几块；建议那一行跟着字走
-  store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });
+  store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'csug', csugHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });
   store.on(['draft'], () => { if (ui.hud.state === 'compose') part(hudEl(), 'csug', csugHTML()); });
   drawEars(); drawBody();
 
@@ -249,10 +263,16 @@ export function mountHud(s) {
     'pick-model': ({ d }) => { store.pickModel(d.m); store.hud('compose'); },
     'pick-think': ({ d }) => { store.pickThink(d.t); store.hud('compose'); },
     draft: [({ value }) => store.setDraft(value), 'input'],
-    send: () => {
+    send: async () => {
       const k = store.target();
       if (!takes(st, k)) return toast(t('chan.pick.unavailable'));
-      const p = store.pickOf(k), model = p.t ? t('common.modelThinking', { model: p.m, effort: TH[p.t][0] }) : p.m || SHORT[agOf(k)], r = store.send();
+      const snoozeOk = anySnoozed(st, [agOf(k)]);
+      const draft = ui.hud.draft;
+      if (snoozeOk && draft.trim()) {
+        const saved = JSON.stringify(st.SRV?.snooze);
+        if (!await askSnoozed(st, [agOf(k)]) || store.target() !== k || ui.hud.draft !== draft || JSON.stringify(st.SRV?.snooze) !== saved) return;
+      }
+      const p = store.pickOf(k), model = p.t ? t('common.modelThinking', { model: p.m, effort: TH[p.t][0] }) : p.m || SHORT[agOf(k)], r = store.send({ snoozeOk });
       if (r.empty) return toast(t('compose.needText'));
       if (r.result === 'flying') return toast(r.fresh ? t('hud.sent.fresh', { model, title: r.task.title.slice(0, 18) }) : t('hud.sent.existing', { title: by(st, r.task.to).title }));
       toast(r.result === 'asking' ? t('hud.sent.asking', { model }) : SENT[r.result]);

@@ -59,12 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         Lang.setUp(webRoot: Paths.resolveWebRoot())
         menuLang = L10n.language
         buildMenu()
-        buildWindow()
 
         // 旧默认目录 ~/.pigeon 还没迁到 ~/.config/pigeon 的，在读数据之前先迁（迁不了照旧用旧目录，不拦启动）
         StorageMigration.runOnLaunchIfNeeded()
-        let show: () -> Void = { [weak self] in self?.showMainWindow(nil) }
+        // 建窗口时网页要用 hub 的停用口令，hub 必须先建好
         hub = Hub(webRoot: Paths.resolveWebRoot())
+        buildWindow()
+        let show: () -> Void = { [weak self] in self?.showMainWindow(nil) }
         notch = NotchBridge(hub: hub, showWindow: { [weak self] page in self?.showPage(page) })
         statusBar = StatusBar(showWindow: show, detect: { [weak self] in self?.hub?.detectNow(); return },
                               notchEnabled: { Settings.notchEnabled() },
@@ -248,6 +249,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         releaseTask = nil
         guard webView == nil else { return }
         let view = WindowChrome.makeWebView(background: night)
+        view.configuration.userContentController.addUserScript(WKUserScript(
+            source: "if (location.href === '\(Hub.origin)/') window.pigeonSnoozeToken = '\(hub.snoozeUIToken)';",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
         view.navigationDelegate = self
         view.uiDelegate = self
         webView = view

@@ -1,0 +1,30 @@
+// 临时停用某个 agent（用户在 Pigeon 里点的“暂时不用”）。设置里的 snooze：{ "<agent>": { at, until, reason } }，毫秒；until 0 是直到用户恢复。
+// 和 disabledAgent（移除、停用接入）是两回事：到点自己失效，只拦新派给它的活，不拦它往外派，正在跑的也不管。
+// 网页（web/src/core/snooze.js）、Mac（Snooze.swift）判法一样，共用用例 tests/fixtures/snooze-cases.json。
+import { t } from './i18n.mjs';
+import { familyOf } from './catalog.mjs';
+
+export const cleanReason = v => Array.from((typeof v === 'string' ? v : '').replace(/[\s\p{Cc}]+/gu, ' ').trim()).slice(0, 40).join('');
+
+export function activeSnooze(entry, now = Date.now()) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const until = entry.until;
+  if (typeof until !== 'number' || !Number.isFinite(until) || until < 0 || (until && until <= now)) return null;
+  return { until, reason: cleanReason(entry.reason) };
+}
+export function snoozeOf(raw, agent, now = Date.now()) {
+  const all = raw?.snooze;
+  return all && typeof all === 'object' && Object.hasOwn(all, agent) ? activeSnooze(all[agent], now) : null;
+}
+
+// “到 18:00，降智”
+export function snoozeDetail(s, now = Date.now()) {
+  const two = n => String(n).padStart(2, '0'), d = new Date(s.until), end = new Date(now);
+  end.setHours(24, 0, 0, 0);
+  const clock = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  const until = !s.until ? t('cli.snooze.manual') : s.until === end.getTime() ? t('cli.snooze.today')
+    : t('cli.snooze.until', { time: s.until < end.getTime() ? clock : `${d.getMonth() + 1}/${d.getDate()} ${clock}` });
+  return [until, s.reason].filter(Boolean).join(t('cli.snooze.sep'));
+}
+export const snoozeName = agent => familyOf(agent)?.name || agent;
+export const snoozeMessage = (agent, s) => t('cli.snooze.refused', { name: snoozeName(agent), detail: snoozeDetail(s) });

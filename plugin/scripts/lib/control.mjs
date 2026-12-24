@@ -24,6 +24,8 @@ export async function stopCmd(args) {
   const r = isRunId(id) ? await stopRun(id) : await stopNote(id);
   if (r.ok && isRunId(id)) {
     out(json, r, [r.status === 'stopped' ? t('cli.stop.runDone', { id }) : t('cli.stop.runFinished', { id, status: r.status }), r.summary, r.status === 'stopped' ? t('cli.stop.resendHint', { id }) : '']);
+  } else if (r.ok && r.outcome?.startsWith('remote_')) {
+    out(json, r, [r.detail]);
   } else {
     out(json, r, [t('cli.stop.noteDone', { id }), r.detail, t('cli.stop.resendHint', { id })]);
   }

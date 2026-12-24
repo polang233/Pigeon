@@ -10,7 +10,8 @@ import { dshRuntime } from './dsh-runtime.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { whyOf, toKeyOf } from './meta.mjs';
-import { authorizeRun, overHops } from './post.mjs';
+import { originOf } from './origin.mjs';
+import { authorizeRun, overHops, snoozeApproval, snoozeBlock } from './post.mjs';
 import { claudeCommand } from './claude.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
@@ -20,7 +21,7 @@ import { openOutbox, finishOutputs, imageDirOf } from './outputs.mjs';
 import { beginChanges, finishChanges, discardChanges } from './changes.mjs';
 import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, cwdStamp, saveOrder, readOrder, readRunMeta, writeRunMeta, isRunId, isPigeonProc, signalPigeon } from './proc.mjs';
 import {
-  HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome,
+  HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, readSettingsFile, codexBin, codexHome,
   pigeonDir, entryDir, runsDir, runningDir, outputsDir, codexAppRunning, withLockSync, LockBusy,
   TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir,
   readMovingMarker, localHostname, isSameHost, pidAlive, procStartTimeMs, OUTPUTS_DEFAULTS,
@@ -269,6 +270,9 @@ export function codexLoggedIn(bin) {
 
 // 预检通过才请求放行，等待确认不占并发位。重发也按这次的发件人和设置重新判断。
 async function checkRun(request, count) {
+  const approval = await snoozeApproval(request.raw, 'codex', request.from);
+  const resting = snoozeBlock(request.raw, 'codex', approval);
+  if (resting) return { code: 1, reason: 'snoozed', error: resting };
   const bin = codexBin();
   if (!bin) return { code: 3, error: 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。请改用子代理或自己完成。' };
   if (codexLoggedIn(bin) === false) return { code: 3, error: 'Codex 还没登录。先打开 ChatGPT 桌面应用登录一次，或在终端运行 codex login，再派活。这次没有派出去。' };
@@ -280,7 +284,7 @@ async function checkRun(request, count) {
   const why = await whyOf(reason, brief, 'codex@local', from.agent === 'you' ? 'you' : toKeyOf(from));
   const auth = await authorizeRun({ ...request, why });
   if (!auth.ok) return { code: 1, error: auth.error };
-  return { bin, text: auth.text, why };
+  return { bin, text: auth.text, why, approval };
 }
 
 const startupError = e => 'codex 没起来：' + oneLine(e.code || e.message, 160);
@@ -310,7 +314,7 @@ export async function run(args, { imageTrial = false } = {}) {
   const timeoutMin = timeoutMinFor(kind, s);
   const timeoutMs = timeoutMin * 60000;
   const t0 = Date.now();
-  const from = sender();
+  const from = await originOf(sender(), { retryOf });
   const origin = { from, ...delegationContext(from), ...(retryOf ? { retry_of: retryOf } : {}), ...(imageTrial ? { imageCheck:true } : {}) };
 
   waitIfStorageMovingSync();
@@ -392,7 +396,7 @@ export async function run(args, { imageTrial = false } = {}) {
   const why = preflight.why || { kind: 'lead', reason: typeof args.reason === 'string' ? args.reason.trim() : '' };
   const start = () => queueReport({ phase: 'start', task_id: taskId, title, kind, prompt: meta.prompt, cwd, model, temp: !keep, why, ...origin });
   // 启动前就结束的任务也有编号和原文。先落盘再撤掉标记，避免应用把它误判成孤儿。
-  const early = async (exitCode, summary) => {
+  const early = async (exitCode, summary, reason) => {
     const status = exitCode === 5 ? 'stopped' : 'failed';
     // stop 兜底时已经写了终态并发过 end，不重复通知。
     const saved = registered && status === 'stopped' && readRunMeta(taskId);
@@ -400,8 +404,8 @@ export async function run(args, { imageTrial = false } = {}) {
     // stop 可能在取基准之前已经写完终态，仍要清掉随后建立的快照。
     const discarded = discardChanges(taskId);
     const changes = saved?.changes ?? discarded;
-    const result = { status, summary, changes, files: [], outputs: [], copied: [], raw: [], out_dir: meta.out_dir, thread_id: null, usage: null, last_steps: [] };
-    if (!alreadyStopped) saveMeta({ status, summary, changes, ended: Date.now() });
+    const result = { status, summary, ...(reason && { reason }), changes, files: [], outputs: [], copied: [], raw: [], out_dir: meta.out_dir, thread_id: null, usage: null, last_steps: [] };
+    if (!alreadyStopped) saveMeta({ status, summary, ...(reason && { reason }), changes, ended: Date.now() });
     release();
     if (!registered) await start();
     if (!alreadyStopped) await queueReport({ phase: 'end', task_id: taskId, ...result, model });
@@ -411,7 +415,7 @@ export async function run(args, { imageTrial = false } = {}) {
   };
 
   if (stopSig) return early(5, t('cli.run.stoppedQueued'));
-  if (!preflight.bin) return early(preflight.code, preflight.error);
+  if (!preflight.bin) return early(preflight.code, preflight.error, preflight.reason);
   const { bin } = preflight;
 
   try {
@@ -452,6 +456,8 @@ export async function run(args, { imageTrial = false } = {}) {
     await beginChanges({ id: taskId, cwd });
     if (stopSig || readRunMeta(taskId)?.status === 'stopped') return early(5, t('cli.run.stoppedQueued'));
     if (!sameFolder()) return early(1, t('cli.order.projectChanged'));
+    const resting = snoozeBlock(readSettingsFile().raw, 'codex', preflight.approval);
+    if (resting) return early(1, resting, 'snoozed');
     if (kind === 'image') queueReport({ phase: 'activity', task_id: taskId, activity: 'image' });
 
     log = fs.createWriteStream(logFile, { mode: 0o600 });
