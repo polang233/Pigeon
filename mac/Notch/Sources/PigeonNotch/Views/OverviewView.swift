@@ -38,7 +38,7 @@ struct OverviewView: View {
                 }
                 .buttonStyle(.plain)
                 .help(tr("notch.over.seeAll"))
-                ForEach(m.liveSessions.prefix(6)) { s in SessionRow(vm: vm, s: s) }
+                ForEach(m.overviewRows.prefix(6)) { row in SessionRow(vm: vm, row: row) }
                 if m.liveSessions.count > 6 {
                     Button(tr("notch.over.more", ["n": m.liveSessions.count - 6])) { vm.openMain(.stage) }.buttonStyle(.hud(.link))
                 }
@@ -105,17 +105,71 @@ struct PromptRow: View {
     }
 }
 
+/// 派来的对话左边那条线：从发起的那一行拐进来，同一层还有下一个就继续往下。旁边穿过去的是上一层的线
+struct LinkLine: View {
+    static let step: CGFloat = 26
+    var row: OverviewRow
+
+    private func x(_ depth: Int) -> CGFloat { CGFloat(depth) * Self.step - 7 }
+
+    var body: some View {
+        GeometryReader { g in
+            let h = g.size.height
+            ForEach(row.rails, id: \.self) { rail in
+                Path { p in
+                    p.move(to: CGPoint(x: x(rail.depth), y: 0))
+                    p.addLine(to: CGPoint(x: x(rail.depth), y: h))
+                }
+                .stroke(Theme.link(rail.agent), lineWidth: 2)
+            }
+            if row.depth > 0, let by = row.by {
+                Path { p in
+                    let x = x(row.depth), r: CGFloat = 7
+                    p.move(to: CGPoint(x: x, y: -4))
+                    p.addLine(to: CGPoint(x: x, y: h / 2 - r))
+                    p.addQuadCurve(to: CGPoint(x: x + r, y: h / 2), control: CGPoint(x: x, y: h / 2))
+                    p.addLine(to: CGPoint(x: x + 13, y: h / 2))
+                    if !row.last {
+                        p.move(to: CGPoint(x: x, y: h / 2 - r))
+                        p.addLine(to: CGPoint(x: x, y: h))
+                    }
+                }
+                .stroke(Theme.link(by.agent), lineWidth: 2)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 struct SessionRow: View {
     @Bindable var vm: NotchViewModel
-    var s: SessionInfo
+    var row: OverviewRow
+    private var s: SessionInfo { row.session }
     @State private var hover = false
+
+    /// 发起的写明派出几件；发起方不在这一列里时写明是谁派的
+    private var link: String {
+        [row.sent > 0 ? tr("notch.over.sent", ["n": row.sent]) : "",
+         row.depth == 0 ? row.by.map { tr("notch.over.from", ["name": $0.displayName]) } ?? "" : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// 谁派来的，悬停提示和读屏用
+    private var source: String {
+        guard let by = row.by else { return "" }
+        return by.sessionTitle.isEmpty ? tr("notch.over.from", ["name": by.displayName])
+            : tr("notch.over.fromIn", ["name": by.displayName, "title": by.sessionTitle])
+    }
 
     var body: some View {
         HStack(spacing: 9) {
             AgentLogo(agent: s.agent, size: 18).frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(s.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                Text(s.agent.displayName + (s.isLocal ? "" : " @ \(s.deviceName)") + (s.detail.isEmpty ? "" : " · \(s.detail)"))
+                (Text(s.agent.displayName + (s.isLocal ? "" : " @ \(s.deviceName)"))
+                    + Text(link.isEmpty ? "" : " · ") + Text(link).foregroundStyle(Theme.soft)
+                    + Text(s.detail.isEmpty ? "" : " · \(s.detail)"))
                     .font(.system(size: 11.5)).foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -126,9 +180,11 @@ struct SessionRow: View {
         .onHover { hover = $0 }
         .contentShape(Rectangle())
         .onTapGesture { vm.jump(s.endpoint) }
-        .help(tr("notch.over.clickJump"))
+        .padding(.leading, CGFloat(row.depth) * LinkLine.step)
+        .background(LinkLine(row: row))
+        .help([source, tr("notch.over.clickJump")].filter { !$0.isEmpty }.joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(s.isLocal ? tr("notch.over.sessionAria", ["title": s.title, "agent": s.agent.displayName, "state": s.state.label, "detail": s.detail]) : tr("notch.over.sessionAriaRemote", ["title": s.title, "agent": s.agent.displayName, "device": s.deviceName, "state": s.state.label, "detail": s.detail]))
+        .accessibilityLabel([(s.isLocal ? tr("notch.over.sessionAria", ["title": s.title, "agent": s.agent.displayName, "state": s.state.label, "detail": s.detail]) : tr("notch.over.sessionAriaRemote", ["title": s.title, "agent": s.agent.displayName, "device": s.deviceName, "state": s.state.label, "detail": s.detail])), row.sent > 0 ? tr("notch.over.sent", ["n": row.sent]) : "", source].filter { !$0.isEmpty }.joined(separator: " "))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { vm.jump(s.endpoint) }
     }

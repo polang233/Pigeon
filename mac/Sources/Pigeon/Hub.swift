@@ -101,8 +101,8 @@ final class Hub: @unchecked Sendable {
         self.webRoot = webRoot
         self.port = port
         // 只读有活进程占位的任务，启动时不改写 meta，也不触发孤儿进程清理。
-        let liveRuns = Self.aliveRunTaskIDs(allowCleanup: false).compactMap(Self.runMeta)
-        watch.seed(journal: Self.readJournal(), liveRuns: liveRuns)
+        let alive = Self.aliveRunTaskIDs(allowCleanup: false)
+        watch.seed(journal: Self.readJournal(), liveRuns: alive.compactMap(Self.runMeta), pastRuns: Self.pastRuns(except: Set(alive)))
         usage.onNewReceipts = { [weak self] in
             self?.queue.async { [weak self] in self?.scheduleUsageBroadcast() }
         }
@@ -695,6 +695,19 @@ final class Hub: @unchecked Sendable {
     }
 
     /// 旧记录没有主机名，沿用原来的占位判断。其他主机的 PID 和占位不能在本机处理。
+    /// 近一天动过、已经不在跑的派活记录，只读。总览靠它在重启后仍看得出谁派给了谁
+    static func pastRuns(except alive: Set<String>) -> [[String: Any]] {
+        let dir = Paths.runsDir, since = Date().addingTimeInterval(-24 * 3600)
+        guard Paths.unmountedVolume(of: dir) == nil,
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+        return files.compactMap { url in
+            guard url.lastPathComponent.hasSuffix(".meta.json"),
+                  let at = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, at > since,
+                  let meta = readJSONObject(url), let id = meta["id"] as? String ?? meta["task_id"] as? String, !alive.contains(id) else { return nil }
+            return meta
+        }
+    }
+
     private static func isLocalRun(_ meta: [String: Any]) -> Bool {
         guard let host = meta["host"] else { return true }
         guard let name = host as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }

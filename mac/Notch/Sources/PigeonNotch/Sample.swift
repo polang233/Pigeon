@@ -45,6 +45,12 @@ extension NotchModel {
                             state: .error, detail: tr("sample.s.s9.error")),
                 SessionInfo(id: "s1a", agent: .claude, title: tr("sample.s.s1a.title"), state: .run, detail: tr("sample.s.s1a.note"), parent: "s1"),
             ],
+            handoffs: [
+                Handoff(band: "t-8f2c", from: lead, to: local(.codex, "s2", tr("sample.s.s2.title"))),
+                Handoff(band: "t-71ab", from: lead, to: far(.codex, "s6", tr("sample.s.s6.title"))),
+                Handoff(band: "t-66d0", from: local(.codex, "s2", tr("sample.s.s2.title")), to: local(.cursor, "s4", tr("sample.s.s4.title"))),
+                Handoff(band: "t-5c11", from: lead, to: local(.codex, "s3", tr("sample.s.s3.title"))),
+            ],
             queue: [
                 QueueItem(id: "q2", kind: .relay, from: local(.codex, "s2", tr("sample.s.s2.title")), to: local(.deepseek),
                           preview: tr("sample.t.tc0d5.title"),

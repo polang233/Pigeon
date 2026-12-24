@@ -35,6 +35,9 @@ struct Watch {
         var session = ""
         var title = ""
         var cwd = ""
+        /// 会话号没写在 session 里时，从 origin 认出发起的对话（子代理认它的顶层对话）。只用于显示关系
+        var origin = ""
+        var originTitle = ""
 
         init() {}
         init(_ raw: Any?) {
@@ -45,6 +48,9 @@ struct Watch {
             session = d["session"] as? String ?? ""
             title = d["title"] as? String ?? ""
             cwd = d["cwd"] as? String ?? ""
+            let o = d["origin"] as? [String: Any] ?? [:]
+            origin = [o["root"], o["session"]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+            originTitle = o["title"] as? String ?? ""
         }
 
         var isRemote: Bool { loft != "local" }
@@ -87,6 +93,8 @@ struct Watch {
             if !other.session.isEmpty { session = other.session }
             if !other.title.isEmpty { title = other.title }
             if !other.cwd.isEmpty { cwd = other.cwd }
+            if !other.origin.isEmpty { origin = other.origin }
+            if !other.originTitle.isEmpty { originTitle = other.originTitle }
         }
     }
 
@@ -143,6 +151,8 @@ struct Watch {
         var waiting: [Waiting] = []
         var notes: [Note] = []
         var replies: [Reply] = []
+        /// 最近派出去的活，做完的也在，从新到旧。刘海总览按它看谁派给了谁
+        var handoffs: [Note] = []
 
         var inFlight: [Note] {
             (notes + running.compactMap(\.run)).sorted { $0.since < $1.since }
@@ -164,6 +174,9 @@ struct Watch {
     /// 最近的回信，新的在前
     private var replies: [Reply] = []
     static let keepReplies = 10
+    /// 最近派出去的活，按编号
+    private var handoffs: [String: Note] = [:]
+    static let keepHandoffs = 200
     /// 收过尾的编号防止重复提醒。没回音的保留双方和链，方便补取回信。
     private var endedBands: [String: (at: Date, lost: Note?)] = [:]
 
@@ -171,7 +184,8 @@ struct Watch {
         Snapshot(running: running.values.sorted { $0.since < $1.since },
                  waiting: waiting.values.sorted { $0.since < $1.since },
                  notes: notes.values.sorted { $0.since < $1.since },
-                 replies: replies)
+                 replies: replies,
+                 handoffs: handoffs.values.sorted { ($0.since, $0.band) > ($1.since, $1.band) })
     }
 
     /// 处理一条 hook 原文；返回需要发出的通知（可能没有）。
@@ -260,10 +274,12 @@ struct Watch {
                 alert = nil
             case "thread":
                 if let thread = p["thread_id"] as? String, !thread.isEmpty { running[id]?.run?.to.session = thread }
+                if let run = running[id]?.run { remember(run) }
                 alert = nil
             case "end":
                 guard var task = running.removeValue(forKey: id), task.run != nil else { return nil }
                 if let thread = p["thread_id"] as? String, !thread.isEmpty { task.run?.to.session = thread }
+                if var run = task.run { run.state = "ended"; remember(run) }
                 if p["status"] as? String == "done", let run = task.run {
                     addReply(run, answer: String((p["summary"] as? String ?? "").prefix(160)), now: now)
                 }
@@ -313,8 +329,14 @@ struct Watch {
 
     // MARK: 消息
 
-    /// start 事件和启动时读到的 meta 共用同一套来源、链和接收方映射。
     private mutating func startRun(id: String, raw: [String: Any], since: Date) {
+        let run = runNote(id: id, raw: raw, since: since)
+        running[id] = Running(id: id, title: run.preview, kind: .codex, session: run.from.session, since: run.since, run: run)
+        remember(run)
+    }
+
+    /// start 事件和启动时读到的 meta 共用同一套来源、链和接收方映射。
+    private func runNote(id: String, raw: [String: Any], since: Date) -> Note {
         let title = (raw["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("notify.codexTask")
         let from = Party(raw["from"])
         var to = Party()
@@ -327,13 +349,20 @@ struct Watch {
         run.from.merge(from)
         run.to.merge(to)
         run.links.merge(raw)
-        running[id] = Running(id: id, title: run.preview, kind: .codex, session: run.from.session, since: run.since, run: run)
+        return run
     }
 
     private mutating func addReply(_ n: Note, answer: String, now: Date) {
         replies.insert(Reply(band: n.band, from: n.from, to: n.to, preview: n.preview, answer: answer,
                              at: now, took: now.timeIntervalSince(n.since), links: n.links), at: 0)
         if replies.count > Self.keepReplies { replies.removeLast(replies.count - Self.keepReplies) }
+    }
+
+    private mutating func remember(_ n: Note) {
+        handoffs[n.band] = n
+        guard handoffs.count > Self.keepHandoffs,
+              let oldest = handoffs.values.min(by: { ($0.since, $0.band) < ($1.since, $1.band) }) else { return }
+        handoffs[oldest.band] = nil
     }
 
     static let inFlightStates: Set<String> = ["asking", "queued", "flying", "delivered"]
@@ -346,7 +375,7 @@ struct Watch {
         guard inFlight || ["home", "refused", "lost", "stopped"].contains(state) else { return nil }
         let ended = endedBands[band]
         if let ended, ended.lost == nil || state != "home" { return nil }
-        var n = notes[band] ?? ended?.lost
+        var n = notes[band] ?? ended?.lost ?? handoffs[band]
             ?? Note(band: band, state: state, from: Party(), to: Party(),
                     since: Self.date(p["created"]) ?? Self.date(p["ts"]) ?? now, updated: now, preview: "")
         n.state = state
@@ -355,6 +384,7 @@ struct Watch {
         n.to.merge(Party(p["to"]))
         n.links.merge(p)
         if let preview = p["preview"] as? String, !preview.isEmpty { n.preview = preview }
+        remember(n)
         if inFlight {
             notes[band] = n
             return nil
@@ -390,20 +420,28 @@ struct Watch {
     }
 
     /// 应用启动时从任务记录里接上还在路上的消息（不发通知）。只认两小时内更新过的。
-    mutating func seed(journal: [[String: Any]], liveRuns: [[String: Any]] = [], now: Date = Date()) {
+    /// `pastRuns` 是已经结束的 pigeon run，只用来记谁派给了谁。
+    mutating func seed(journal: [[String: Any]], liveRuns: [[String: Any]] = [], pastRuns: [[String: Any]] = [], now: Date = Date()) {
+        for raw in pastRuns {
+            guard let id = raw["id"] as? String ?? raw["task_id"] as? String, !id.isEmpty else { continue }
+            var run = runNote(id: id, raw: raw, since: Self.date(raw["started"]) ?? now)
+            run.state = "ended"
+            remember(run)
+        }
         for raw in liveRuns where raw["status"] as? String == "running" {
             guard let id = raw["id"] as? String ?? raw["task_id"] as? String, !id.isEmpty else { continue }
             startRun(id: id, raw: raw, since: Self.date(raw["started"]) ?? now)
         }
         for raw in journal {
             guard let band = raw["band"] as? String, !band.isEmpty,
-                  let state = raw["state"] as? String, Self.inFlightStates.contains(state),
-                  notes[band] == nil else { continue }
+                  let state = raw["state"] as? String, notes[band] == nil else { continue }
             let updated = Self.date(raw["updated"]) ?? now
-            guard now.timeIntervalSince(updated) < Self.noteStaleAfter else { continue }
-            notes[band] = Note(band: band, state: state, from: Party(raw["from"]), to: Party(raw["to"]),
-                               since: Self.date(raw["created"]) ?? updated, updated: updated, preview: raw["preview"] as? String ?? "")
-            notes[band]?.links.merge(raw)
+            var n = Note(band: band, state: state, from: Party(raw["from"]), to: Party(raw["to"]),
+                         since: Self.date(raw["created"]) ?? updated, updated: updated, preview: raw["preview"] as? String ?? "")
+            n.links.merge(raw)
+            remember(n)  // 做完的只记关系，不算在路上
+            guard Self.inFlightStates.contains(state), now.timeIntervalSince(updated) < Self.noteStaleAfter else { continue }
+            notes[band] = n
         }
     }
 
