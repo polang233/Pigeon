@@ -42,13 +42,30 @@ Keep working in Claude Code or Codex. The overview shows assignments, replies an
 
 > The table shows 8 filtered transactions, but the CSV contains all 42. Use Pigeon to have Codex fix the export and its tests. Ask Codex to get two reviews in parallel, with Antigravity checking filter edge cases and DeepSeek checking CSV escaping. Summarize the results here.
 
-When Claude usage is limited, you can keep it focused on planning and review. Codex can also create illustrations if its image tool is enabled. Send the purpose, dimensions and style. Each tool uses its own permissions and quota.
+**Every agent stays in its own app.** You don't need to plug Claude into another client. Keep talking to it in Claude Code. When it needs help, it assigns work through Pigeon and the result returns to the same conversation. Other tools keep their own sign-in, quota and permissions.
+
+**Let the expensive model plan and cheaper ones do the work.** Stronger models often cost more and have tighter limits. Use one to break down the task, set the criteria and check the result, then hand coding or research to a cheaper model. Savings depend on the task and each tool's usage.
+
+**Get a second perspective.** A model from another vendor can catch things the first one missed. Codex can also create illustrations if its image tool is enabled.
 
 **Share the context the task needs.** Your lead can send a goal, relevant inputs, scope and acceptance criteria. Recipients do not need the entire conversation. Pigeon disables reading other agents’ conversations by default. A recipient with project access can still read files in its working directory.
 
 After [installing](#install), choose a lead and a recipient in **Connections**. Use **Verify the first task** to check delivery and retrieval. Verification sends a real task and may use quota. [Setup and troubleshooting in Chinese](docs/GUIDE.md#验证第一单)
 
-> Screenshots use the Classic theme and sample data. The model picker reflects what your clients offer. Remote tasks currently go to Codex over its own remote connection.
+> Screenshots use the Classic theme and sample data. The model picker reflects what your clients offer.
+
+## When it doesn't work well
+
+**If the lead misunderstands you, everyone after it does too.** Recipients usually see only the task the lead wrote, not your original words.
+
+A real example: I wanted a sticker set of “奶蛙” (“milk frog”), a popular Chinese meme that parodies the yellow cartoon dragon Nailong. Claude didn't know the meme, designed a milky-white frog of its own and sent that to ChatGPT to draw. ChatGPT does know the character and can draw it, so asking it directly would have worked.
+
+For memes, specific characters or niche terms:
+
+- Ask the lead to pass on your exact words, ideally with a reference image.
+- Have the recipient explain its understanding before it starts.
+- Ask the lead to show you the task before sending it. By default, a lead can assign local work without asking each time, so say so in the chat.
+- If one agent can do the whole job, go straight to that agent.
 
 ## Routing rules: which work goes where
 
