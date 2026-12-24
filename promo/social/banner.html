@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pigeon</title>
+  <style>
+    :root {
+      --paper: #f6f5f1;
+      --ink: #242426;
+      --red: #e3262a;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "SF Pro Display", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :lang(zh-Hans) {
+      font-family: "PingFang SC", system-ui, sans-serif;
+    }
+
+    .banner {
+      position: relative;
+      width: 1280px;
+      height: 640px;
+    }
+
+    .copy {
+      position: absolute;
+      left: 72px;
+      top: 76px;
+    }
+
+    .brand, h1, .description { margin: 0; }
+
+    .brand {
+      font-size: 31px;
+      font-weight: 650;
+      line-height: 1.25;
+    }
+
+    h1 {
+      margin: 18px 0 20px;
+      font-size: 84px;
+      font-weight: 750;
+      line-height: 1.04;
+      letter-spacing: -.038em;
+    }
+
+    h1:lang(zh-Hans) {
+      font-size: 80px;
+      font-weight: 700;
+      line-height: 1.16;
+      letter-spacing: -.025em;
+    }
+
+    h1 span { display: block; }
+
+    .description {
+      font-size: 29px;
+      font-weight: 450;
+      line-height: 1.35;
+      color: #505055;
+    }
+
+    .artwork {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .ask {
+      font-size: 23px;
+      font-weight: 650;
+      fill: var(--paper);
+      text-anchor: middle;
+    }
+  </style>
+  <script src="../assets/sprites.js"></script>
+</head>
+<body>
+  <main class="banner">
+    <div class="copy">
+      <p class="brand"></p>
+      <h1><span></span> <span></span></h1>
+      <p class="description"></p>
+    </div>
+    <svg class="artwork" viewBox="0 0 1280 640" aria-hidden="true">
+      <!-- 一根红线：从信筒出来，横贯整张图，鸽子都站在上面，成果挂在下面 -->
+      <path d="M0 474 H1280" stroke="#e3262a" stroke-width="5"/>
+      <g id="mark" transform="translate(752 18) scale(.5)"></g>
+      <g id="lead"></g>
+      <path d="M1018 40 H1218 a18 18 0 0 1 18 18 V88 a18 18 0 0 1 -18 18 H1104 L1082 124 L1078 106 H1018 a18 18 0 0 1 -18 -18 V58 a18 18 0 0 1 18 -18z" fill="#242426"/>
+      <text class="ask" x="1118" y="81"></text>
+      <g id="workers"></g>
+      <!-- 画笔、铅笔和鼠标箭头 -->
+      <g stroke-linecap="butt">
+        <path d="M184 456 L212 412" stroke="#8a6648" stroke-width="8"/><path d="M212 412 L218 402" stroke="#b9bcc2" stroke-width="12"/><path d="M218 402 L226 390" stroke="#e3262a" stroke-width="12"/>
+        <path d="M424 452 L450 408" stroke="#f2b84b" stroke-width="12"/><path d="M450 408 L455 399" stroke="#e8918f" stroke-width="12"/><path d="M657 408 v48 l11 -10 l8 18 l10 -4.500 l-8 -17.500 h15z" fill="#242426" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M418.800 449 L429.200 455 L417 465z" fill="#242426"/>
+      </g>
+
+      <g stroke="#242426" stroke-width="3" stroke-linejoin="round">
+        <!-- 夹子上的绳 -->
+        <path d="M104 474 V498 M208 474 V498 M328 474 V498 M432 474 V498 M552 474 V498 M656 474 V498 M900 474 V498 M1132 474 V498" stroke="#e3262a"/>
+        <!-- Codex 画的主图 -->
+        <rect x="84" y="496" width="144" height="100" rx="6" fill="#fff"/>
+        <image href="../assets/hero.jpg" x="92" y="504" width="128" height="84" preserveAspectRatio="xMidYMid slice"/>
+        <!-- Antigravity 写的文案 -->
+        <rect x="308" y="496" width="144" height="100" rx="6" fill="#fff"/>
+        <g stroke="none"><rect x="324" y="512" width="104" height="14" rx="2" fill="#242426"/><rect x="324" y="532" width="72" height="14" rx="2" fill="#242426"/>
+          <g fill="#a9bbd8"><rect x="324" y="558" width="112" height="6" rx="3"/><rect x="324" y="572" width="84" height="6" rx="3"/></g></g>
+        <!-- DeepSeek 搭的版面 -->
+        <rect x="532" y="496" width="144" height="100" rx="6" fill="#fff"/>
+        <g stroke="none"><rect x="544" y="508" width="120" height="38" fill="#3f5fe0"/><rect x="544" y="554" width="54" height="30" fill="#9fb0f2"/><rect x="610" y="554" width="54" height="30" fill="#9fb0f2"/></g>
+        <!-- 合在一起的成品 -->
+        <rect x="872" y="496" width="288" height="104" rx="8" fill="#fff"/>
+        <image href="../assets/hero.jpg" x="1032" y="506" width="118" height="84" preserveAspectRatio="xMidYMid slice"/>
+        <g stroke="none"><rect x="888" y="512" width="118" height="14" rx="2" fill="#242426"/><rect x="888" y="532" width="82" height="14" rx="2" fill="#242426"/><rect x="888" y="556" width="124" height="6" rx="3" fill="#a9bbd8"/><rect x="888" y="572" width="56" height="16" rx="4" fill="#3f5fe0"/></g>
+      </g>
+    </svg>
+  </main>
+
+  <script>
+    const lang = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "zh";
+    const copy = {
+      zh: {
+        brand: "Pigeon 信鸽",
+        ask: "做个咖啡新品页",
+        title: ["一个 agent 开口，", "一群 agent 开工。"],
+        description: "帮你把任务发给合适的 agent",
+      },
+      en: {
+        brand: "Pigeon",
+        ask: "Build a coffee page",
+        title: ["Ask one agent.", "Get a whole team."],
+        description: "Sends each task to the right agent",
+      },
+    }[lang];
+
+    document.documentElement.lang = lang === "zh" ? "zh-Hans" : "en";
+    document.querySelector(".brand").textContent = copy.brand;
+    document.querySelector(".description").textContent = copy.description;
+    document.querySelectorAll("h1 span").forEach((line, index) => {
+      line.textContent = copy.title[index];
+    });
+
+    document.querySelector(".ask").textContent = copy.ask;
+
+    const parser = new DOMParser();
+    window.bannerReady = (async () => {
+      const response = await fetch("../assets/pigeon-logo.svg");
+      if (!response.ok) throw new Error("无法读取信鸽标志");
+      const logo = parser.parseFromString(await response.text(), "image/svg+xml");
+      logo.querySelector("#bg").remove();
+      document.querySelector("#mark").append(...logo.documentElement.children);
+      // 现成动作：裁掉四周空白，停在第 t 秒，去掉影子和铁砧
+      const put = (host, attrs) => {
+        const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+        for (const [k, v] of Object.entries(attrs)) image.setAttribute(k, v);
+        document.querySelector(host).append(image);
+      };
+      const uri = svg => "data:image/svg+xml," + encodeURIComponent(svg);
+      const pose = async (name, viewBox, t) => uri((await (await fetch(`../assets/${name}.svg`)).text())
+        .replace(/viewBox="[^"]*"/, `viewBox="${viewBox}"`)
+        .replace("</svg>", `<style>*{animation-play-state:paused!important;animation-delay:-${t}s!important}[id*=shadow],[class*=shadow],#work-piece,#work-piece+g,.sweat{display:none}</style></svg>`));
+      put("#lead", { href: await pose("clawd-working-building", "-4 -4 26 19", 0), x: 966, y: 103, width: 169, height: 123.5, transform: "rotate(22 1040 226)" });
+      put("#workers", { href: await pose("dsh-happy", "-4 -5 23 20", 0), x: 520, y: 349, width: 144, height: 125 });
+      // Codex 和 Antigravity 没有小人，用它们的像素图标
+      put("#workers", { href: uri(SPR.icons.codex.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ')), x: 108, y: 397, width: 80, height: 80 });
+      put("#workers", { href: uri(SPR.icons.antigravity.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ')), x: 336, y: 404, width: 80, height: 80 });
+      await Promise.all([...document.querySelectorAll("image")].map(i => i.decode()));
+      await document.fonts.ready;
+    })();
+  </script>
+</body>
+</html>
