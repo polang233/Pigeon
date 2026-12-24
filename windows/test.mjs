@@ -527,7 +527,8 @@ test('Claude Code 接项目目录：默认只读、可改留变更、可续聊�
   const proj = path.join(tmp, 'proj-claude');
   fs.mkdirSync(proj);
   fs.writeFileSync(path.join(proj, 'a.txt'), '旧');
-  execFileSync('git', ['init', '-q', proj]);
+  // 安装包验收时 PATH 里没有 git，和 changes.mjs 一样按固定位置找
+  execFileSync(win ? path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git/cmd/git.exe') : '/usr/bin/git', ['init', '-q', proj]);
   fs.writeFileSync(path.join(tmp, 'scenario'), 'ok');
   if (win) fs.writeFileSync(path.join(bin, 'claude.cmd'), `@"${process.execPath}" "${fixture}" %*\r\n`);
   else fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
