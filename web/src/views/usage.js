@@ -1,10 +1,10 @@
-// 接入页用量。只画快照，读取 CLI 由接入页的手动刷新动作触发。
+// 接入页用量。只画快照，读取 CLI 由打开接入页和手动刷新触发。
 import { html, bool } from '../html.js';
 import { t, tk, lazy, fmtDay, fmtTime, fmtNum, fmtList } from '../i18n.js';
 import { icon, brand } from '../icons.js';
 import { AG } from '../core/labels.js';
 import { qc, PROV } from '../core/quota.js';
-import { agyQuota, magpieCards, taskUsage, tokenUsage, fmtTokens, METRIC, PERIOD } from '../core/usage.js';
+import { agyQuota, magpieAgyGroups, magpieCards, taskUsage, tokenUsage, fmtTokens, METRIC, PERIOD } from '../core/usage.js';
 
 const UMETRICS = lazy([
   ['input', tk('conn.usage.input')], ['output', tk('conn.usage.output')],
@@ -16,7 +16,7 @@ const logo = a => html`<span aria-hidden="true" class="usage-brand">${brand(a)}<
 const when = ms => `${fmtDay(ms)} ${fmtTime(ms)}`;
 
 function selector(k, map, current) {
-  return html`<span class="seg sm" role="group" aria-label="${k === 'up' ? t('conn.usage.period') : t('conn.usage.metric')}">
+  return html`<span class="seg sm" role="group" aria-label="${t(k === 'up' ? 'conn.usage.period' : k === 'ut' ? 'usage.tasks.title' : 'conn.usage.metric')}">
     ${Object.entries(map).map(([v, label]) => html`<button type="button" data-action="use-set" data-k="${k}" data-v="${v}" aria-pressed="${bool(current === v)}">${label}</button>`)}
   </span>`;
 }
@@ -50,36 +50,35 @@ function tokensHTML(st, conn) {
 }
 
 const switches = lazy({ on: tk('usage.tasks.on'), off: tk('conn.dev.off'), na: tk('conn.notWired') });
-const taskGroups = lazy({
-  done: [tk('task.home'), 'var(--ok)'], run: [tk('flow.active'), 'var(--run)'],
-  ask: [tk('flow.attention'), 'var(--antigravity)'], held: [tk('ear.paused'), 'var(--claude)'],
-  error: [tk('flow.trouble'), 'var(--wait)'], stop: [tk('task.stopped'), 'var(--idle)'],
-  other: [tk('usage.family.other'), 'var(--mut)'],
-});
+const SIDES = lazy({ received: tk('usage.tasks.received'), sent: tk('usage.tasks.sent') });
 
-function taskChart(total, counts) {
+// 一次看一侧：谁收到了多少，或者谁发出了多少。点圆环或上面的切换换另一侧
+function taskChart(rows, side) {
+  const total = rows.reduce((n, r) => n + r[side], 0);
   let end = 0;
-  const parts = Object.entries(counts).filter(([, n]) => n).map(([key, n]) => {
-    const [label, color] = taskGroups[key];
+  const parts = rows.filter(r => r[side]).sort((a, b) => b[side] - a[side]).map(r => {
     const start = end;
-    end += n;
-    return { label, color, n, stop: `${color} ${100 * start / total}% ${100 * end / total}%` };
+    end += 100 * r[side] / total;
+    return { ...r, n: r[side], color: AG[r.a]?.c || 'var(--accent)', start, end };
   });
-  const fill = parts.length === 1 ? parts[0].color : `conic-gradient(${parts.map(p => p.stop).join(',')})`;
+  // 相邻两块留一道缝，颜色相近的两家也分得开
+  const fill = !parts.length ? 'var(--line)' : parts.length === 1 ? parts[0].color
+    : `conic-gradient(${parts.map(p => `var(--card) ${p.start}% ${p.start + Math.min(.6, (p.end - p.start) / 4)}%,${p.color} 0 ${p.end}%`).join(',')})`;
+  const other = side === 'sent' ? 'received' : 'sent';
   return html`<div class="usage-summary num">
-    <div class="usage-ring">
+    <button type="button" class="usage-ring" data-action="use-set" data-k="ut" data-v="${other}" aria-label="${t('usage.tasks.switch', { side: SIDES[side], n: fmtNum(total), other: SIDES[other] })}" data-tip="${t('usage.tasks.switchTip', { other: SIDES[other] })}">
       <span aria-hidden="true" style="background:${fill}"></span>
-      <small>${t('tasks.title')}</small><strong class="${total >= 10000 ? 'compact' : ''}">${fmtNum(total)}</strong>
-    </div>
+      <small>${SIDES[side]}</small><strong class="${total >= 10000 ? 'compact' : ''}">${fmtNum(total)}</strong>
+    </button>
     <ul class="usage-legend" role="list">${parts.map(p => html`<li>
-      <i aria-hidden="true" style="background:${p.color}"></i><span>${p.label}</span>
+      <i aria-hidden="true" style="background:${p.color}"></i><span>${p.name}</span>
       <b>${fmtNum(p.n)}</b> <small>${percent(100 * p.n / total)}</small>
     </li>`)}</ul>
   </div>`;
 }
 
-function tasksHTML(st) {
-  const { total, counts, rows } = taskUsage(st);
+function tasksHTML(st, conn) {
+  const { total, rows } = taskUsage(st), side = conn.ut === 'sent' ? 'sent' : 'received';
   // 两列共用峰值，横向、纵向都能比较收发次数。
   const peak = rows.reduce((max, r) => Math.max(max, r.sent, r.received), 0);
   const cell = (a, n) => html`<td>${fmtNum(n)}${bar(a, peak ? 100 * n / peak : 0)}</td>`;
@@ -87,7 +86,7 @@ function tasksHTML(st) {
     <div class="usage-title"><h3 id="usage-tasks">${t('usage.tasks.title')}</h3>${demoTag(st.mode === 'demo')}
       ${total ? '' : html`<strong class="num">${total == null ? '—' : fmtNum(total)}</strong>`}
     </div>
-    ${total ? taskChart(total, counts) : ''}
+    ${total ? html`<div class="usage-options">${selector('ut', SIDES, side)}</div>${taskChart(rows, side)}` : ''}
     <p class="usage-note">${total === 0 ? t('flow.noTasks') : t('usage.tasks.scope')}</p>
     ${total && rows.length ? html`<table class="usage-tasks num" aria-labelledby="usage-tasks">
       <thead><tr><th scope="col">${t('usage.tasks.agent')}</th><th scope="col">${t('usage.tasks.local')}</th>
@@ -115,7 +114,9 @@ const errors = lazy({
 });
 function agyHTML(st) {
   const q = agyQuota(st.AGY_QUOTA), busy = q.state === 'loading';
-  const status = busy ? t('usage.quota.loading') : q.state === 'idle' ? t(st.mode === 'demo' ? 'integrations.agy.demo' : 'usage.agy.idle')
+  // 本机 agy 读不到时，用 Magpie 里反重力那张卡
+  const spare = !q.groups.length && !busy ? magpieAgyGroups(st.MPQ) : null, groups = spare?.groups || q.groups;
+  const status = spare ? t('usage.agy.fromMagpie', { time: spare.readAt == null ? '—' : when(spare.readAt) }) : busy ? t('usage.quota.loading') : q.state === 'idle' ? t(st.mode === 'demo' ? 'integrations.agy.demo' : 'usage.agy.idle')
     : q.state === 'error' ? errors[q.code] : !q.groups.length ? t('magpie.quotaUnread')
     : q.readAt == null ? '' : t('usage.quota.read', { time: when(q.readAt) });
   return html`<section class="usage-block" aria-labelledby="usage-agy">
@@ -124,7 +125,7 @@ function agyHTML(st) {
     </div>
     <p class="usage-note">${t('usage.agy.scope')}</p>
     <div role="status" class="usage-note">${status}</div>
-    <div class="usage-accounts">${q.groups.map(g => html`<div class="usage-account">
+    <div class="usage-accounts">${groups.map(g => html`<div class="usage-account">
       <b>${g.id === 'gemini' ? t('usage.agy.gemini') : t('usage.agy.shared')}</b>
       ${windowsHTML(g.windows)}</div>`)}</div>
   </section>`;
@@ -153,7 +154,7 @@ function magpieHTML(mpq) {
 export function usageHTML(st, ui = st.ui) {
   return html`<div data-part="usage" class="usage">
     <div class="sechead"><h2 id="sec-use">${t('conn.usage.title')}</h2></div>
-    <div class="panel usage-pair">${tokensHTML(st, ui?.conn || {})}${tasksHTML(st)}</div>
+    <div class="panel usage-pair">${tokensHTML(st, ui?.conn || {})}${tasksHTML(st, ui?.conn || {})}</div>
     <section class="panel usage-quota" aria-labelledby="usage-quota">
       <h3 id="usage-quota">${t('usage.quota.title')}</h3>
       ${st.SETUP?.capabilities?.agyQuota === false ? '' : agyHTML(st)}${magpieHTML(st.MPQ)}

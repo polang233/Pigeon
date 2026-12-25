@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { isEntryScript, isPeer, settingsFiles, readJson, ensureDataDir, leadsFromSettings, writeJsonAtomic, withLock, pigeonDir, runsDir, codexBin, port } from '../plugin/scripts/lib/common.mjs';
 import { leadKeysOf, matchingRules } from '../plugin/scripts/lib/hint.mjs';
 import { advice } from './advice.mjs';
+import { agyUsage } from './agy.mjs';
 import { checker, version } from './release.mjs';
 import { boundSession, resumeEnabled } from '../plugin/scripts/lib/acp-resume.mjs';
 import { acpRoute, isAcp } from '../plugin/scripts/lib/acp-agents.mjs';
@@ -34,8 +35,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const capabilities = Object.freeze({
   projectChannels: true, versionCheck: true, opencodeResume: true,
   notch: false, codexHooks: false, remote: false, shortcuts: false, notifications: false, dataReset: false,
-  storageMove: false, imageTrial: false, openGrok: false, agentWindow: false, agyQuota: false, outputActions: false,
-  autostart: false, legacyMcp: false, usage: false, codexModels: false, agentModels: false, localPet: false,
+  storageMove: false, imageTrial: false, openGrok: false, agentWindow: false, agyQuota: true, outputActions: false,
+  autostart: false, legacyMcp: false, usage: false, codexModels: false, agentModels: true, localPet: false,
 });
 const site = fs.realpathSync(path.join(root, 'web'));
 const cli = path.join(root, 'plugin/scripts/pigeon.mjs');
@@ -355,10 +356,14 @@ export async function start(number = port(), notify = () => {}) {
       })) };
       case 'GET /api/runs': return { runs: runs() };
       case 'GET /api/agents': return list({ doMigrate: false });
+      case 'GET /api/agents/models': return run(['models', 'antigravity']);
+      case 'POST /api/antigravity/usage':
+        if (Object.keys(data).length) fail(400);
+        return agyUsage();
       case 'GET /api/storage': return storageSnapshot(settings());
       case 'GET /api/setup': return { version, platform: 'windows',
         capabilities,
-        node: { ok: true, version: process.version, zstd: true },
+        node: { ok: true, version: process.version, path: process.execPath, zstd: true },
         codex: { found: !!codexBin() }, checked: Object.entries(settings().agents || {}).flatMap(([lead, a]) => a?.lastVerified ? [{ lead, ...a.lastVerified }] : []), magpiePort: magpiePort() };
       case 'GET /api/changes': return run(['changes', 'list']);
       case 'POST /api/send': {
@@ -466,7 +471,7 @@ export async function start(number = port(), notify = () => {}) {
           (site && !['none', 'same-origin'].includes(site))) fail(403);
       if (!['GET', 'POST', 'PATCH', 'PUT'].includes(req.method) || !req.url.startsWith('/')) fail(405);
       const url = req.url.split('?')[0];
-      if (url === '/api/version/check' && req.method === 'POST' && origin !== 'http://' + host) fail(403);
+      if (['/api/version/check', '/api/antigravity/usage'].includes(url) && req.method === 'POST' && origin !== 'http://' + host) fail(403);
       // 顾问可能会把正文发送给模型。只接受本机页面发起的单次原始 JSON 请求。
       const consult = url === '/api/assistant/advice';
       if (consult) {

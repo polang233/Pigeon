@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from '../src/store.js';
 import { createMock } from '../src/data/mock.js';
-import { LANGS, setLang } from '../src/i18n.js';
+import { LANGS, setLang, t as tr } from '../src/i18n.js';
 import { listen } from '../src/actions.js';
 import { setupStatus } from '../src/core/setup.js';
 import { canLead, leadsOf } from '../src/core/names.js';
@@ -37,6 +37,27 @@ test('默认只建议一个可用入口，支持名称、别名和接入方式�
   assert.ok(matchesAgent(gemini, 'aCp'));
   assert.ok(matchesAgent(family(s, 'deepseek'), 'dsh'));
   assert.ok(!matchesAgent(family(s, 'minimax'), 'mcp'));
+});
+
+test('本机没有它时只说缺什么、怎么装，不能添加，也不显示权限和改动', () => {
+  const s = demo();
+  initConn(s);
+  s.reloadAgents();
+  const f = family(s, 'deepseek');
+  Object.assign(f, { detected: false, added: null });
+  for (const [platform, id, cmd] of [['windows', 'deepseek', 'npm install -g @deepseek-ai/dsh@latest'], ['windows', 'antigravity', 'winget install Google.AntigravityCLI'], ['mac', 'antigravity', 'antigravity.google/cli/install.sh']]) {
+    s.state.SETUP.platform = platform;
+    Object.assign(family(s, id), { detected: false, added: null });
+    s.state.ui.conn.add = { step: 'confirm', agent: id, places: [], plan: { ok: true, files: [] }, send: 'ask', read: 'off' };
+    const out = String(addSheetHTML());
+    assert.ok(out.includes(cmd), out);
+    assert.match(out, /data-action="ag-refresh"/);
+    assert.doesNotMatch(out, /ag-go|ag-place|ag-send|ag-read|access-diff/);
+  }
+  f.detected = true;
+  s.state.ui.conn.add.agent = 'deepseek';
+  assert.match(String(addSheetHTML()), /data-action="ag-go"/);
+  s.state.ui.conn.add = null;
 });
 
 test('演示从推荐、改选、预览、确认到验证和撤回，旧请求不能越过确认', async t => {
@@ -84,16 +105,15 @@ test('演示从推荐、改选、预览、确认到验证和撤回，旧请求�
   await tick();
   assert.equal(conn.add.plan.ok, true);
   assert.match(sheet(), /<details class="access-diff"/);
-  assert.match(sheet(), /data-action="ag-send" data-v="ask" aria-pressed="true"/);
-  assert.match(sheet(), /data-action="ag-read" data-v="off" aria-pressed="true"/);
-  fire('ag-send', { v: 'no' });
+  assert.doesNotMatch(sheet(), /ag-send|ag-read/, '权限留到卡片里改');
+  assert.ok(sheet().includes(tr('access.defaults')));
   fire('ag-go');
   fire('ag-go');
   fire('ag-close');
   await tick();
   assert.equal(conn.add.step, 'done');
   assert.match(sheet(), /data-action="ag-next"/);
-  assert.deepEqual(family(s, 'gemini').prefs, { send: 'no', read: 'off' });
+  assert.deepEqual(family(s, 'gemini').prefs, { send: 'ask', read: 'off' });
   assert.equal(st.CHG.list.length, before + 1);
   assert.deepEqual(leadsOf(st), leads);
   assert.match(sheet(), /data-action="ag-simulate" data-id="gemini"/);
@@ -129,15 +149,16 @@ test('演示从推荐、改选、预览、确认到验证和撤回，旧请求�
   const name = value => fire('ag-name', {}, 'input', { value });
   name('Zed');
   await new Promise(resolve => setTimeout(resolve, 280));
-  assert.match(sheet(), /x-zed/);
+  assert.equal(conn.add.plan.agent, 'x-zed');
+  assert.ok(sheet().includes(tr('access.manualNext')));
   name('Warp');
   fire('ag-go');
   assert.equal(st.AGS.custom.length, 0);
   await new Promise(resolve => setTimeout(resolve, 280));
-  fire('ag-read', { v: 'masked' });
   fire('ag-go');
   await tick();
-  assert.equal(st.AGS.custom[0].prefs.read, 'masked');
+  assert.equal(st.AGS.custom[0].prefs.read, 'off');
+  assert.match(sheet(), /--client x-warp/, '要自己加的那几行在添加后给');
   assert.equal(canLead(st, 'x-warp', st.home), false);
   assert.match(sheet(), /data-action="ag-simulate" data-id="x-warp"/);
   fire('ag-simulate', { id: 'x-warp' });

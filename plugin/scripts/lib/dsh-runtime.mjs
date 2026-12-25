@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t } from './i18n.mjs';
+import { windows } from './windows.mjs';
 
 function triple(text) {
   if (typeof text !== 'string' || !/^\d+\.\d+\.\d+$/.test(text)) return null;
@@ -55,6 +56,7 @@ function dshPackage(file) {
 }
 
 function usesCurrentNode(file, env) {
+  if (windows) return true; // 没有 shebang，一律由当前的 node.exe 启动
   const fd = fs.openSync(file, 'r');
   const buf = Buffer.alloc(256);
   let line;

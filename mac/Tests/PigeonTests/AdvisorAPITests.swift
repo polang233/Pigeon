@@ -89,7 +89,7 @@ import Testing
         echo "$TMPDIR" >> "$HOME/calls"
         if [ "$*" = "auth status --output json" ]; then
           echo '{"method":"api-key","usage":{"model_remains":[]},"key":"PRIVATE_MARKER"}'
-        elif [ "$*" = "text chat --messages-file - --output json --non-interactive --model MiniMax-M4" ]; then
+        elif [ "$*" = "text chat --messages-file - --output json --non-interactive --max-tokens 65536 --model MiniMax-M4" ]; then
           /bin/cat > /dev/null
           echo '{"content":[{"type":"text","text":"{\"text\":\"OK\",\"intent\":\"help\"}"}]}'
         else

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mmxAnswer, textChat } from '../scripts/lib/minimax.mjs';
+import { mmxAnswer, textChat, exitError } from '../scripts/lib/minimax.mjs';
 
 const thinking = { type: 'thinking', thinking: 'PRIVATE', text: 'PRIVATE' };
 const text = { type: 'text', text: '正文' };
@@ -28,9 +28,12 @@ function fakeChat(t) {
     import fs from 'node:fs';
     import assert from 'node:assert/strict';
     const { model, code } = JSON.parse(fs.readFileSync('config'));
-    const args = ['text','chat','--messages-file','-','--output','json','--non-interactive'];
+    const args = ['text','chat','--messages-file','-','--output','json','--non-interactive','--max-tokens','65536'];
     if (model) args.push('--model', model);
-    assert.deepEqual(process.argv.slice(2), args);
+    // 截止时间在 5 秒后，请求超时跟着它走
+    assert.deepEqual(process.argv.slice(2, -2), args);
+    assert.equal(process.argv.at(-2), '--timeout');
+    assert.ok(Number(process.argv.at(-1)) >= 1 && Number(process.argv.at(-1)) <= 5);
     assert.deepEqual(JSON.parse(fs.readFileSync(0)), [{role:'user',content:'写摘要'}]);
     fs.appendFileSync('calls', '1');
     console.error(JSON.stringify({error:{code, message:'PRIVATE', hint:'PRIVATE'}}));
@@ -50,7 +53,7 @@ function fakeChat(t) {
   };
 }
 
-test('单次非流式 Messages 只交付公开文本，保持模型和 token 默认值', async t => {
+test('单次非流式 Messages 只交付公开文本，不写模型就用默认的，输出上限放宽', async t => {
   const chat = fakeChat(t);
   assert.deepEqual(await chat(message), { answer: '第一段\n正文', model: message.model });
   assert.deepEqual(await chat({ content: [text], model: 'PRIVATE@example.invalid' }, 0, 'MiniMax-M4'),
@@ -98,6 +101,25 @@ test('登录结果、流式汇总、其他接口和损坏的输出都不能充�
     Buffer.concat([Buffer.from('{"content":[{"type":"text","text":"'), Buffer.from([255]), Buffer.from('"}]}')]),
   ]) assert.deepEqual(await chat(data), { error: 'format' });
   assert.deepEqual(await chat(Buffer.alloc(4 * 1024 * 1024 + 1)), { error: 'too_large' });
+});
+
+test('随 mmx 加载的脚本取消 undici 的 300 秒限制，找不到 undici 也照常运行', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon mmx-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bin = path.join(root, 'mmx.mjs'), dep = path.join(root, 'node_modules/undici');
+  fs.writeFileSync(bin, '#!' + process.execPath + `\nconsole.log(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(globalThis.seen ?? null) }] }));`, { mode: 0o700 });
+  const run = () => textChat({ bin, message: '写摘要', model: '', deadline: Date.now() + 5000, onStart() {} });
+  assert.equal((await run()).answer, 'null');
+  fs.mkdirSync(dep, { recursive: true });
+  fs.writeFileSync(path.join(dep, 'index.js'), 'exports.Agent = class { constructor(o) { this.o = o; } }; exports.setGlobalDispatcher = a => { globalThis.seen = a.o; };');
+  assert.deepEqual(JSON.parse((await run()).answer), { headersTimeout: 0, bodyTimeout: 0 });
+});
+
+test('等满 5 分钟才断开的算没写完，早早断开的才是连不上', () => {
+  assert.equal(exitError(6, 301_000), 'cli_timeout');
+  assert.equal(exitError(6, 2_000), 'network');
+  assert.equal(exitError(6, 900_000), 'network');
+  assert.equal(exitError(4, 301_000), 'quota');
 });
 
 test('退出码优先于看似成功的 stdout，CLI 超时与看护超时分开', async t => {

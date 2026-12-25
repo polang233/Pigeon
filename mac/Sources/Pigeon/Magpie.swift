@@ -16,7 +16,7 @@ enum Magpie {
     }
 
     static let cardKeys = ["provider", "name", "kind", "plan", "balance", "error", "readAt", "asOf", "last", "lastServedAt", "from"]
-    static let windowKeys = ["name", "used", "remaining", "resetsAt", "display", "text", "lane", "unlimited"]
+    static let windowKeys = ["name", "used", "remaining", "resetsAt", "display", "text", "lane", "unlimited", "pool"]
     static let modelKeys = ["id", "context_window", "reasoning_levels"]
     static let mask = "‹账号›"
 

@@ -47,7 +47,7 @@ if (args[0] === 'auth') {
     ? ['-p', '--output-format', 'json', '--tools', '', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
       '--safe-mode', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
       '--mcp-config', '{"mcpServers":{}}', '--settings', '{"disableAllHooks":true}', '--max-turns', '1']
-    : ['text', 'chat', '--messages-file', '-', '--output', 'json', '--non-interactive'];
+    : ['text', 'chat', '--messages-file', '-', '--output', 'json', '--non-interactive', '--max-tokens', '65536'];
   if (agent === 'minimax' && mode === 'with-model') expected.push('--model', 'MiniMax-M4');
   assert.deepEqual(args, expected);
   const stdin = fs.readFileSync(0, 'utf8');

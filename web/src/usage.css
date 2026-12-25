@@ -52,6 +52,13 @@
   margin: 10px 0;
 }
 .usage-ring {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 50%;
   display: grid;
   place-content: center;
   grid-template-columns: 76px;

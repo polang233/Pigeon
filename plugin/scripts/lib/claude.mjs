@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnJob, windows, findCommand } from './windows.mjs';
+import { spawnJob, viaNode, windows, findCommand } from './windows.mjs';
 import { disabledAgent, readSettingsFile, isEntryScript, pigeonDir } from './common.mjs';
 import { killGroup, onStopSignals } from './proc.mjs';
 import { t } from './i18n.mjs';
@@ -103,7 +103,7 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
     const cwd = project || (scratch = fs.mkdtempSync(path.join(tmp, 'pigeon-claude-')));
     // 登录可能输出带授权参数的链接。三个描述符直接接空设备，连内存也不收集。
     const login = args === LOGIN;
-    const child = spawnJob(bin, args, {
+    const child = spawnJob(...viaNode(bin, args), {
       cwd, detached: true, stdio: login ? 'ignore' : ['pipe', 'pipe', 'ignore'],
       env: windows ? { USERPROFILE: os.homedir(), HOME: os.homedir(), TEMP: tmp, TMP: tmp,
         SystemRoot: process.env.SystemRoot, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA,

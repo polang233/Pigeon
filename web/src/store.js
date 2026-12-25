@@ -66,7 +66,7 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       chan: { id: '', focus: '', focusKind: '', picks: {}, draftTargets: {}, requirePick: {}, unchecked: {}, mode: 'task', drafts: {}, seen: {}, extra: {}, people: true, taskFolders: { ...saved.taskFolders } },
       route: { try: '', hit: -1, hitTo: '', hitFb: false },
       // setupFold：还差几步时检查清单默认展开，用户点了收起（只记这一次打开）；checking：正在重新检查
-      conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', storageDraft: null, movingStorage: false, setupFold: false, checking: false, checkLead: '', checkAgent: '',
+      conn: { plan: false, mp: '', ap: '', dp: '', rdel: '', sheet: null, fresh: '', rm: '', up: 'week', um: 'all', ut: 'received', storageDraft: null, movingStorage: false, setupFold: false, checking: false, checkLead: '', checkAgent: '',
         open: { ag: { ...(saved.connOpen?.ag || {}) }, dev: { ...(saved.connOpen?.dev || {}) }, setup: !!saved.connOpen?.setup, storage: !!saved.connOpen?.storage, chg: !!saved.connOpen?.chg } },
       // 刘海：state 五种样子，pinned 鼠标移开也不收，target 派活对象，mode new 新开对话 / msg 发给 session 那个对话，
       // auto 打字时按规则自动选对象（手动点过对象就不自动了），suggest 规则建议的对象，pick 每个对象选过的模型，q 等你的一队选中第几件

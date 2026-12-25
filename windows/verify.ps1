@@ -26,6 +26,7 @@ $knownPrevious = @{
   '87def00e2ff9f29d7530baa5e63327858706db152319c59a222888f88bd96740' = '1.0.0'
   'db4bf8334d54bc3b245be284b6a544ac39c0da8e125f7e607806a9fa4be43774' = '1.0.1'
   '6b34e5f09e19a38a0ac1da5dde6cdce909102f18c4f6b304d36a89b95f6b591d' = '1.1.0'
+  '5b65c6d162af6baca5108f7d52137d4fc79850d1f08e3b7500d97f1f2f7e726b' = '1.1.1'
 }
 function Read-Json([string]$Path) { [IO.File]::ReadAllText($Path) | ConvertFrom-Json }
 # 读出安装包内嵌的 app.zip：每个文件的 SHA256 和插件版本号。只读资源，不执行安装包。
@@ -43,7 +44,10 @@ function Read-Package([string]$Path) {
       try { $list[$item.FullName.Replace('\','/')] = [BitConverter]::ToString($sha.ComputeHash($data)).Replace('-','') }
       finally { $data.Dispose() }
     }
-    $data = $zip.GetEntry('plugin/.claude-plugin/plugin.json').Open()
+    # Windows 自带的 PowerShell 5.1 打包时用反斜杠分隔目录
+    $plugin = $zip.Entries | Where-Object { $_.FullName.Replace('\','/') -eq 'plugin/.claude-plugin/plugin.json' }
+    if (!$plugin) { throw 'Package version' }
+    $data = $plugin.Open()
     try { $version = ((New-Object IO.StreamReader($data)).ReadToEnd() | ConvertFrom-Json).version }
     finally { $data.Dispose() }
   } finally {

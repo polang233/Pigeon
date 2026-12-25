@@ -15,7 +15,7 @@ import {
   waitIfStorageMovingSync, ensureDataDir, receiverEnv,
 } from './common.mjs';
 import { ensureWrapper, wrapperPath, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
-export { dshBin, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
+export { dshBin, dshCommand, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
 import { ACP_IDS, isAcp } from './acp-agents.mjs';
 import { familyOf } from './catalog.mjs';
 

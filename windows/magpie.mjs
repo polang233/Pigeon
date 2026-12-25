@@ -21,7 +21,7 @@ export function slim(route, raw) {
   if (route === 'models') return { data: rows(raw?.data).map(v => pick(v, 'id context_window reasoning_levels')) };
   return { data: rows(raw?.data).map(v => ({
     ...pick(v, 'provider name kind plan balance error readAt asOf last lastServedAt from'),
-    windows: rows(v?.windows).map(w => pick(w, 'name used remaining resetsAt display text lane unlimited')),
+    windows: rows(v?.windows).map(w => pick(w, 'name used remaining resetsAt display text lane unlimited pool')),
   })) };
 }
 export function magpiePort() {

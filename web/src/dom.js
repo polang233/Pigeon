@@ -1,7 +1,7 @@
 // 和 DOM 打交道的小工具：查元素、局部重画（不丢焦点）、减少动态效果。
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-export const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reduce = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 export const typing = () => /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '');
 
 // 一个元素的“焦点键”：重画后靠它找回同一个元素。优先 data-focus，其次 id，再其次动作名加全部参数（悬停说明不算，它会跟着状态变）

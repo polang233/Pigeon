@@ -117,7 +117,8 @@ test('MiniMax 只用标准输入传单次文本，回信只取可见文本，支
   e.env.PIGEON_MMX_BIN = e.fake('mmx', `
     import fs from 'node:fs';
     import assert from 'node:assert/strict';
-    assert.deepEqual(process.argv.slice(2), ['text','chat','--messages-file','-','--output','json','--non-interactive','--model','MiniMax-M4']);
+    assert.deepEqual(process.argv.slice(2, -2), ['text','chat','--messages-file','-','--output','json','--non-interactive','--max-tokens','65536','--model','MiniMax-M4']);
+    assert.ok(process.argv.at(-2) === '--timeout' && Number(process.argv.at(-1)) > 0);
     assert.deepEqual(JSON.parse(fs.readFileSync(0,'utf8')), [{ role:'user', content:'整理内容' }]);
     console.log(JSON.stringify({model:'MiniMax-M4',content:[{type:'thinking',thinking:'PRIVATE'},{type:'text',text:'初稿'}]}));
   `);

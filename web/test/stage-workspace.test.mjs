@@ -111,7 +111,8 @@ test('接入、频道和指挥台直接画扩展标志，轮廓与原图一致�
   const sprite = readFileSync(new URL('../assets/agent-logos.svg', import.meta.url), 'utf8');
   const symbols = new Map([...sprite.matchAll(/<symbol id="([^"]+)"[^>]*>([\s\S]*?)<\/symbol>/g)].map(([, id, body]) => [id, body]));
   const paths = svg => [...new Set([...svg.matchAll(/<path\b[^>]* d="([^"]+)"/g)].map(m => m[1]))];
-  for (const { id } of CATALOG.slice(5)) {
+  for (const { id, name, short, color, letter } of CATALOG.slice(5)) {
+    registerAgent(id, { name, short, color, letter });
     const svg = String(brand(id));
     if (id === 'qwen' || id === 'kilo') {
       assert.match(svg, /^<i class="agmono" .*aria-hidden="true">[QK]<\/i>$/, id);

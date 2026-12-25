@@ -13,7 +13,7 @@ enum AntigravityQuota {
     typealias Run = @Sendable () -> Result<Data, Failure>
 
     /// 阻塞调用，只在后台队列执行。不给交互输入，不收集诊断，也不继承工作目录里的项目配置。
-    static func run(executable: String?, timeout: TimeInterval = 8) -> Result<Data, Failure> {
+    static func run(executable: String?, timeout: TimeInterval = 20) -> Result<Data, Failure> {
         guard let executable, executable.hasPrefix("/") else { return .failure(.missing) }
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)

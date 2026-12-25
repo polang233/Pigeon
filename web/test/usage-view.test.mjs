@@ -131,19 +131,9 @@ test('任务统计不把一封独立回信再算一次派单', () => {
   assert.deepEqual(result, taskUsage(st));
 });
 
-test('状态分组覆盖每条派单，缺失会话、未知状态和暂停任务不算成失败', () => {
-  const states = ['home', 'queued', 'flying', 'delivered', 'asking', 'refused', 'failed', 'lost', 'stopped', 'private'];
-  const T = states.map((state, i) => ({ id: String(i), from: 's1', to: 's2', state }));
-  T.push({ id: 'held', state: 'queued', paused: true }, { id: 'detached', state: 'home' });
-  const result = taskUsage({ ...st, T });
-  assert.deepEqual(result.counts, { done: 2, run: 3, ask: 1, held: 1, error: 3, stop: 1, other: 1 });
-  assert.equal(result.total, T.length);
-  assert.doesNotMatch(String(usageHTML({ ...st, T })), /private/);
-});
-
 const taskSection = (src, ui) => String(usageHTML(src, ui)).split('id="usage-tasks"')[1].split('</section>')[0];
 
-test('环图和图例按派单计数，收发条共用峰值，切换 token 周期和口径不影响任务', () => {
+test('环图按 agent 分收到和发出两侧，点圆环或切换看另一侧，切换 token 周期和口径不影响任务', () => {
   const src = { ...st, T: [
     { id: '4', from: 's2', to: 's1', state: 'home', reply_to: '2' },
     { id: '3', from: 'you', to: 's1', state: 'queued' },
@@ -151,12 +141,35 @@ test('环图和图例按派单计数，收发条共用峰值，切换 token 周�
   ] };
   const out = taskSection(src);
   assert.equal(out, taskSection(src, { conn: { up: 'today', um: 'output' } }));
-  assert.match(out, /aria-hidden="true" style="background:conic-gradient\(var\(--ok\) 0% 66\.6.+%,var\(--run\) 66\.6.+% 100%\)"/);
-  assert.match(out, /已回信<\/span>\s*<b>2<\/b>\s*<small>67%/);
-  assert.match(out, /进行中<\/span>\s*<b>1<\/b>\s*<small>33%/);
+  // 收到：Gemini 2 件、Codex 1 件
+  assert.match(out, /data-k="ut" data-v="received" aria-pressed="true"/);
+  assert.match(out, /class="usage-ring" data-action="use-set" data-k="ut" data-v="sent"/);
+  assert.match(out, /conic-gradient\(.*0% 0\.6%,[^ ]+ 0 66\.6.+%,.*100%\)/);
+  assert.match(out, /Gemini CLI<\/span>\s*<b>2<\/b>\s*<small>67%/);
+  assert.match(out, /Codex<\/span>\s*<b>1<\/b>\s*<small>33%/);
+  assert.doesNotMatch(out, /已回信|进行中/);
   assert.deepEqual([...out.matchAll(/class="usage-share"><i style="width:(\d+)%/g)].map(m => Number(m[1])),
     [50, 100, 0, 50, 0, 0, 0, 0]);
   assert.doesNotMatch(out, /usage-meter|777/);
+  // 发出：只有 Gemini 一家，画整环
+  const sent = taskSection(src, { conn: { ut: 'sent' } });
+  assert.match(sent, /class="usage-ring" data-action="use-set" data-k="ut" data-v="received"/);
+  assert.match(sent, /Gemini CLI<\/span>\s*<b>1<\/b>\s*<small>100%/);
+  assert.doesNotMatch(sent, /conic-gradient/);
+});
+
+test('Magpie 的反重力卡只在本机 agy 读不到时顶上，只取两个共用池，不带出模型名和账号', () => {
+  const MPQ = { state: 'live', quotaCards: [{ provider: 'agy-cli', name: 'private', readAt: iso, windows: [
+    { name: 'Claude Opus 5.5', used: 40, family: 'Claude', pool: 'Claude & GPT' }, { name: '7 days', used: 30, resetsAt: iso, pool: 'Claude & GPT' },
+    { name: '5 hours', used: 20, pool: 'Gemini' }, { name: '7 days', used: 1, pool: 'private' }] }] };
+  const missing = String(usageHTML({ ...st, MPQ, AGY_QUOTA: { state: 'error', code: 'missing' } })).split('id="usage-agy"')[1].split('</section>')[0];
+  assert.equal(missing.match(/class="usage-meter"/g).length, 2);
+  assert.match(missing, /70%/);
+  assert.match(missing, /80%/);
+  assert.doesNotMatch(missing, /private|Opus/);
+  const own = String(usageHTML({ ...st, MPQ, AGY_QUOTA: agy })).split('id="usage-agy"')[1].split('</section>')[0];
+  assert.doesNotMatch(own, /70%/);
+  assert.match(own, /60%/);
 });
 
 test('空列表显示零，未读取显示破折号，均不画虚假的任务比例', () => {
@@ -167,18 +180,25 @@ test('空列表显示零，未读取显示破折号，均不画虚假的任务�
   assert.doesNotMatch(empty + absent, /usage-ring|usage-share|usage-legend|NaN|Infinity/);
 });
 
-test('单一状态显示整环，三种语言都保留文字图例和收发列标题', () => {
+test('只有一家时显示整环，三种语言都保留文字图例和收发列标题', () => {
   const prev = lang();
   try {
     for (const l of LANGS) {
       setLang(l);
       const out = taskSection({ ...st, T: [{ ...st.T[0], state: 'home' }] });
-      assert.match(out, /aria-hidden="true" style="background:var\(--ok\)"/);
+      assert.doesNotMatch(out, /conic-gradient/);
       assert.match(out, /<small>100%<\/small>/);
-      assert.ok(out.includes(t('task.home')));
       for (const key of ['usage.tasks.sent', 'usage.tasks.received']) {
         assert.ok(out.includes(`<th scope="col">${t(key)}</th>`));
       }
     }
   } finally { setLang(prev); }
+});
+
+test('Magpie 有几张反重力卡时，跳过没读到数字的和别的电脑的', async () => {
+  const { magpieAgyGroups } = await import('../src/core/usage.js');
+  const win = { name: '5h', pool: 'Gemini', remaining: 40 }, card = o => ({ provider: 'antigravity', windows: [win], ...o });
+  const of = quotaCards => magpieAgyGroups({ state: 'live', quotaCards });
+  assert.equal(of([card({ windows: [] }), card({ from: 'remote' }), card({})])?.groups[0].windows[0].remaining, 40);
+  assert.equal(of([card({ windows: [] }), card({ from: 'remote' })]), null);
 });

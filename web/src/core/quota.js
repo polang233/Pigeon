@@ -19,7 +19,7 @@ export const PROV = {
   claude: ['claude', 'Claude'], codex: ['codex', 'ChatGPT'], cursor: ['cursor', 'Cursor'], dsh: ['deepseek', 'DeepSeek'],
   minimax: ['minimax', 'MiniMax Code'], opencode: ['opencode', 'OpenCode Go'], gemini: ['gemini', 'Gemini CLI'],
 };
-const aliases = new Map([['minimaxcode', 'minimax'], ['opencodego', 'opencode'], ['geminicli', 'gemini']]);
+const aliases = new Map([['minimaxcode', 'minimax'], ['opencodego', 'opencode'], ['geminicli', 'gemini'], ['agycli', 'antigravity'], ['agy', 'antigravity']]);
 export function magpieProvider(id) {
   const key = String(id).toLowerCase().replace(/[-_ ]/g, '');
   return aliases.get(key) || key;

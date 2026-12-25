@@ -2,14 +2,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { windows, findCommand, spawnJob } from './windows.mjs';
+import { windows, findCommand, spawnJob, viaNode } from './windows.mjs';
 import { killGroup } from './proc.mjs';
 
 export const MMX = 'minimax';
 
 // 接入页会自动查询登录状态，不能在当前项目里搜索可执行文件。
 export function mmxBin() {
-  if (windows) return findCommand('mmx')?.command || '';
+  if (windows) {
+    const found = findCommand('mmx');
+    return found?.args[0] || found?.command || '';
+  }
   const dirs = process.env.PIGEON_BIN_DIRS != null ? process.env.PIGEON_BIN_DIRS.split(':')
     : [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   const candidates = process.env.PIGEON_MMX_BIN != null ? [process.env.PIGEON_MMX_BIN]
@@ -62,16 +65,26 @@ export function mmxAnswer(data) {
   return chatResult(data).answer || '';
 }
 
+// mmx 默认只给 4096 token，思考也算在里面，长一点的任务还没写正文就停了。
+const MAX_TOKENS = '65536';
 export function mmxTextArgs(model) {
-  const args = ['text', 'chat', '--messages-file', '-', '--output', 'json', '--non-interactive'];
+  const args = ['text', 'chat', '--messages-file', '-', '--output', 'json', '--non-interactive', '--max-tokens', MAX_TOKENS];
   if (model) args.push('--model', model);
   return args;
 }
 
+// mmx-fetch.mjs 没生效时（比如走代理），满 300 秒还没写完就会断，mmx 报成连不上（6）。
+const preload = '--import=' + new URL('./mmx-fetch.mjs', import.meta.url).href;
+export function exitError(code, ms) {
+  if (code === 6 && ms >= 295_000 && ms < 310_000) return 'cli_timeout';
+  return { 2: 'usage', 3: 'auth', 4: 'quota', 5: 'cli_timeout', 6: 'network', 10: 'filtered' }[code] || 'cli';
+}
+
 export async function textChat({ bin, message, model, deadline, onStart }) {
   if (deadline <= Date.now()) return { error: 'timeout' };
-  const args = mmxTextArgs(model);
-  const child = spawnJob(bin, args, { cwd: os.homedir(), detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  const started = Date.now();
+  const args = [...mmxTextArgs(model), '--timeout', String(Math.ceil((deadline - started) / 1000))];
+  const child = spawnJob(...viaNode(bin, args), { cwd: os.homedir(), env: { ...process.env, NODE_OPTIONS: preload }, detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
   const closed = new Promise(resolve => {
     child.once('error', () => resolve(-1));
     child.once('close', resolve);
@@ -98,10 +111,7 @@ export async function textChat({ bin, message, model, deadline, onStart }) {
   if (failed) return { error: failed };
   // mmx src/errors/codes.ts。认证失败不代表未登录，登录探测另走 auth status。
   // stderr、原始错误和未知停止原因都可能带账号或请求内容，诊断只返回固定枚举。
-  if (code !== 0) {
-    const errors = { 2: 'usage', 3: 'auth', 4: 'quota', 5: 'cli_timeout', 6: 'network', 10: 'filtered' };
-    return { error: errors[code] || 'cli' };
-  }
+  if (code !== 0) return { error: exitError(code, Date.now() - started) };
   let data;
   try {
     const output = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));

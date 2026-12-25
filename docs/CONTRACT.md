@@ -314,7 +314,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 `agents` 支持 `claude`、`subagent`、`codex`、`gemini`、`antigravity` 等。缺失的周期或指标不补零。Claude Code、Codex、Gemini CLI 读取本机用量。Antigravity 只计本机 Pigeon 通过 agy 成功派活并取得回执的任务，按任务编号去重，以结束日期归入最近七个自然日。`today.totalTokens` 和 `week.totalTokens` 优先于分项，不能外推输出量或把不同模型都算进 Gemini。
 
-`POST /api/antigravity/usage` 只接受来自同源页面的空对象。用户点刷新时用本机 `agy usage --json` 读取一次。并发请求合并，最多等 8 秒。只返回 `ok`、`readAt`、`groups`。每组包含 `id`（`gemini` 或 `3p`）和 `windows`，窗口仅含 `window`（`5h` 或 `weekly`）、`remaining`（剩余百分比）与 `resetsAt`。失败仅返回错误码，不转发原始输出。
+`POST /api/antigravity/usage` 只接受来自同源页面的空对象。用本机 `agy usage --json` 读取一次，并发请求合并，最多等 20 秒。网页在用户点刷新时请求，打开接入页时也会自动请求，成功或失败后十分钟内不再自动读。Mac 和 Windows 都有，`capabilities.agyQuota` 为 `true` 时可用。只返回 `ok`、`readAt`、`groups`。每组包含 `id`（`gemini` 或 `3p`）和 `windows`，窗口仅含 `window`（`5h` 或 `weekly`）、`remaining`（剩余百分比）与 `resetsAt`。失败仅返回错误码，不转发原始输出。
 
 页面读用量的做法在 `web/src/backend/live.js`：加载时 GET 一次，之后靠 SSE 的 `usage` 更新。应用没开（演示模式）时用示例数据。
 
@@ -680,7 +680,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 - `devices.customModels`：自己填的模型名，`{ "codex@<主机 id>": ["local/qwen3-coder"] }`。模型列表是从本机 Codex 读的，别的电脑上自定义的模型读不到，可以填在这里；这些模型几档思考强度（`low` 到 `ultra`）都列出来，由对方建对话时校验。
 - `dispatch.rules`：分派规则，从上到下第一条命中的算数。`kw` 按空格、顿号、逗号分开，任意一个出现在任务文字里就命中，不分大小写；没写关键词的永远不命中。阈值是 `quota.low`。
 - `dispatch.rules[].mode`：`suggest`（默认，只是建议，由指挥判断）或 `must`（照做：用户的话里出现这类活就交给它，除非用户在那句话里明说不要）。两种都只是写进提示的口气不同，Pigeon 不硬拦。
-- `dispatch.seeded`：加到了第几版默认规则（现在是 `2`）。网页第一次在应用里打开时加七条：生图、改图交给 `codex@local`（`must`；原来的 `codex.preferForImages` 关着时这条也关着）；做声音（音效、提示音、配乐、配音、语音）交给 `antigravity@local`（`must`）；听音频、分析音频交给 `antigravity@local`；创作内容、设计新东西交给 `antigravity@local`，`fb` 是 `claude@local`；复审、复核交给 `deepseek@local`；简单、要快的小活交给 `deepseek@local`；规划、统筹、拆解任务交给 `claude@local`（后五条 `suggest`）。已经有同一类规则的不重复加。`seeded` 是 `1` 的（加过最早那五条）只补第 2 版新加的创作、规划两条，加在最后，删掉过的旧规则不会回来。加过以后，生图交给谁只看规则，`codex.preferForImages` 不再用。
+- `dispatch.seeded`：加默认规则时的版本（现在是 `3`）。网页第一次在应用里打开、还没有这个值时加三条：生图、改图交给 `codex@local`（`must`；原来的 `codex.preferForImages` 关着时这条也关着）；做声音（音效、提示音、配乐、配音、语音）交给 `antigravity@local`（`must`）；复审、复核交给 `deepseek@local`（`suggest`）。已经有同一类规则的不重复加。只要大于 0 就不再动用户的规则，不补也不删，旧版加过的七条照留。加过以后，生图交给谁只看规则，`codex.preferForImages` 不再用。
 - 交给的正好是指挥（按当前指挥的 `agent@设备` 判断）：这条的意思是“指挥自己做”。不管在不在 `alive` 里都算数，不问用户；写进提示时写成“你自己做，不用交出去”，`fb` 是指挥时写“它额度不够时你自己做”。`POST /api/dispatch/suggest` 照样回 `suggested` 是指挥，指挥却派了出去就是 `override`。用户自己当指挥时没有这回事。
 - 关键词命中时的提醒：插件的 `UserPromptSubmit` hook 读设置里的 `dispatch.rules`，用户这句话命中某条规则的关键词时（最多两条；规则开着、交给的那家在 `dispatch.json` 的 `alive` 里），在这一轮的提示里点名“像是哪类活、交给谁、怎么交”（同一个对象只点名一次，取排在前面的规则；交给指挥自己的不点名）；`must` 写“请交给”，`suggest` 写“建议交给，由你判断”。只在指挥是 Claude Code、`dispatch.seeded` 了的时候。整段“派活建议”照旧来自 `dispatch.json` 的 `text`。
 - 配色、明暗、场景、连线样式、实验样式这些纯外观的设置只记在浏览器里，不进设置文件。
@@ -766,7 +766,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | `pigeon new --agent cursor --cwd <目录> --title <标题> <正文>` | 本机 ACP 新开，另支持 `gemini`、`copilot`、`opencode`。不能指定模型或思考强度 |
 | `pigeon send/new --parent-id <编号>` | 在收到的任务下另派子任务，MCP 对应字段为 `parent_id`。和 `--reply-to` 互斥 |
 | `pigeon new --agent claude --title "…" --stdin` | 需在本机 `agents.claude.added.places` 显式启用 `cli` 并确认登录。只接受本机单轮文本，禁用工具、会话保存和续聊，忽略项目路径和 cwd，拒绝自定义模型与思考强度 |
-| `pigeon new --agent minimax [--model <模型>] --stdin` | 本机 `mmx text chat` 单轮文本，不支持 `--effort` 或续聊。只交回非流式 JSON 的有效文本块，截断、拒答、工具请求和接口错误均不作成功回信 |
+| `pigeon new --agent minimax [--model <模型>] --stdin` | 本机 `mmx text chat` 单轮文本，不支持 `--effort` 或续聊。只交回非流式 JSON 的有效文本块，输出上限 65536 token（含思考），请求超时跟着任务时限。截断、拒答、工具请求和接口错误均不作成功回信 |
 | `pigeon send/new/run --reason "<一句理由>"` | 指挥为什么交给它，写进消息的 `why.reason` |
 | `pigeon send/new --retry-of <编号>` | 重发，写进 `retry_of`（一般用 `pigeon resend <编号>`，它从派活原文里读原文和参数，自己带上这个） |
 | `pigeon send --to pg-…` | 接着那件 `pigeon run` 开的 Codex 对话说（`--keep` 留下的才有；`--temp` 的回 64）。标题沿用 run 的 `--title` |

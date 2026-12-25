@@ -89,7 +89,8 @@ test('Codex 经 MCP 派活：每次按请求里的会话号记发起对话，身
   assert.equal(notes.length, 3);
   assert.deepEqual(notes.map(n => [n.from.agent, n.from.session || '', n.from.origin?.session, n.from.origin?.root]), [
     ['codex', '', TOP, TOP], ['codex', '', SUB, TOP], ['codex', '', undefined, undefined]]);
-  const child = JSON.parse(fs.readFileSync(path.join(e.root, 'dsh-env.json'), 'utf8'));
+  // 派活不等对方做完，假的 DSH 可能还没写完
+  const child = await until(() => { try { return JSON.parse(fs.readFileSync(path.join(e.root, 'dsh-env.json'), 'utf8')); } catch { return null; } });
   assert.ok(!Object.keys(child).some(k => k.startsWith('PIGEON_FROM_')), '归类用的编号不传给接活方');
   const log = await rpc('tools/call', { name: 'pigeon_log', arguments: {} });
   assert.doesNotMatch(log.content[0].text, new RegExp(TOP));

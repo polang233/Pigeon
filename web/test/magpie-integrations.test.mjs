@@ -9,7 +9,7 @@ import { listen } from '../src/actions.js';
 
 const media = globalThis.matchMedia;
 globalThis.matchMedia ??= () => ({ matches: false });
-const { startMagpie, refreshAgyQuota } = await import('../src/data/magpie.js');
+const { startMagpie, autoAgyQuota, refreshAgyQuota } = await import('../src/data/magpie.js');
 const { integrationsHTML } = await import('../src/views/integrations.js');
 const { initSettings } = await import('../src/views/settings.js');
 if (!media) delete globalThis.matchMedia;
@@ -195,7 +195,27 @@ test('连接失败清掉上次的结果，点击后可恢复，用量入口能�
   assert.equal(e.st.AGY_QUOTA.state, 'ready');
 });
 
-test('反重力只在手动查询时同源 POST，重复点击合并，结果不改变派活额度', async t => {
+test('打开接入页时自动读一次反重力：没有 agy、已关闭、十分钟内都不读，重读时先留着旧数字', async t => {
+  const e = await live(t, false);
+  const { st, s } = e, sent = () => e.calls.filter(c => c.url === '/api/antigravity/usage').length;
+  st.AGY_CLI = false;
+  await autoAgyQuota(s, Date.now());
+  assert.equal(sent(), 0);
+  st.AGY_CLI = true;
+  await autoAgyQuota(s);
+  assert.equal(st.AGY_QUOTA.state, 'ready');
+  await autoAgyQuota(s);
+  assert.equal(sent(), 1);
+  const states = [];
+  s.on(['AGY_QUOTA'], () => states.push([st.AGY_QUOTA.state, st.AGY_QUOTA.groups.length]));
+  await autoAgyQuota(s, Date.now() + 11 * 60000);
+  assert.deepEqual(states, [['loading', 2], ['ready', 2]]);
+  st.SETUP = { ...st.SETUP, capabilities: { agyQuota: false } };
+  await autoAgyQuota(s, Date.now() + 60 * 60000);
+  assert.equal(sent(), 2);
+});
+
+test('反重力不随轮询读，手动查询同源 POST，重复点击合并，结果不改变派活额度', async t => {
   const e = await live(t, false);
   const { st, s } = e, before = structuredClone(st.SUB);
   const sent = () => e.calls.filter(c => c.url === '/api/antigravity/usage');

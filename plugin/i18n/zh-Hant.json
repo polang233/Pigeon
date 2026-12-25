@@ -339,7 +339,7 @@
   "cli.minimax.api": "MiniMax 服務傳回錯誤，未交付回答。",
   "cli.minimax.auth": "MiniMax 文字請求未通過驗證。請檢查 mmx 憑證和模型存取權限。",
   "cli.minimax.cli": "mmx 文字請求失敗。請檢查 CLI 安裝和模型設定。",
-  "cli.minimax.cli_timeout": "mmx 回報請求逾時，未自動重送。",
+  "cli.minimax.cli_timeout": "MiniMax 沒有及時寫完，mmx 中斷了連線，未自動重送。請把任務拆小，或改用更快的模型。",
   "cli.minimax.empty": "MiniMax 傳回了空白回答。",
   "cli.minimax.filtered": "MiniMax 拒絕了請求或過濾了內容，未交付回答。",
   "cli.minimax.format": "無法辨識 mmx 的回答格式。請檢查 CLI 版本及非串流 JSON 輸出。",

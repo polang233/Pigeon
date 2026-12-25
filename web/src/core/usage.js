@@ -1,6 +1,6 @@
 // 接入页用量。只有本机用量摘要能提供 token，任务和订阅各自统计。
 import { SOURCE, fmtNum, lang, lazy, t, tk } from '../i18n.js';
-import { AG, LIVE } from './labels.js';
+import { AG } from './labels.js';
 import { taskRows } from './timeline.js';
 import { PROV, magpieProvider, quotaPlan, quotaWindow, quotaTime, quotaBalance, quotaPercent, windowName } from './quota.js';
 
@@ -98,17 +98,6 @@ export const fmtTokens = n => {
   return u === 1 ? display : t(u === 1e8 ? 'usage.tokens.hundredMillion' : 'usage.tokens.tenThousand', { n: display });
 };
 
-// 收发两端会重复出现同一件任务。环图按派单状态计一次，缺少会话也保留它的状态。
-function taskGroup({ state, paused }) {
-  if (state === 'home') return 'done';
-  if (paused && (state === 'queued' || state === 'asking')) return 'held';
-  if (state === 'asking') return 'ask';
-  if (LIVE.includes(state)) return 'run';
-  if (['refused', 'failed', 'lost'].includes(state)) return 'error';
-  if (state === 'stopped') return 'stop';
-  return 'other';
-}
-
 // 任务按当前列表计数，跨设备按 agent 合并。本机开关只反映本机配置。
 export function taskUsage(st) {
   const byAgent = new Map();
@@ -124,18 +113,16 @@ export function taskUsage(st) {
   const sessions = new Map(list(st.S).filter(s => s?.id).map(s => [s.id, s.agent]));
   const records = list(st.T).filter(Boolean);
   const rowsById = taskRows({ S: list(st.S).filter(Boolean), T: records, home: st.home });
-  const counts = { done: 0, run: 0, ask: 0, held: 0, error: 0, stop: 0, other: 0 };
   let total = 0;
   for (const task of records) {
     if (rowsById.get(task.id)?.kind === 'reply') continue;
-    counts[taskGroup(task)]++;
     total++;
     const from = sessions.get(task.from), to = sessions.get(task.to);
     if (from && from !== 'you') row(from).sent++;
     if (to && to !== 'you') row(to).received++;
   }
   const rows = [...byAgent.values()].sort((a, b) => b.received - a.received || b.sent - a.sent);
-  return { total: Array.isArray(st.T) ? total : null, counts, rows };
+  return { total: Array.isArray(st.T) ? total : null, rows };
 }
 
 // 额度只输出已知枚举、数值和时间戳。账号按本次卡片顺序编号，忽略卡名和原始错误。
@@ -157,11 +144,26 @@ export function magpieCards(mpq) {
   return [...groups.values()].flatMap(cards => cards.map((c, i) => ({ ...c, account: cards.length > 1 ? i + 1 : null })));
 }
 
+// Magpie 开了反重力那家时，卡里按共用池给窗口（Gemini、Claude & GPT），另有每个模型一行。只取两个池自己的 5 小时和每周。
+const poolOf = w => /^gemini$/i.test(w?.pool || '') ? 'gemini' : /^claude\b/i.test(w?.pool || '') ? '3p' : '';
+export function magpieAgyGroups(mpq) {
+  if (!['live', 'demo'].includes(mpq?.state)) return null;
+  // 有几张卡时，用第一张读到了数字的
+  for (const card of list(mpq.quotaCards)) {
+    if (!card || card.from || magpieProvider(card.provider) !== 'antigravity') continue;
+    const groups = ['gemini', '3p'].map(id => ({ id, windows: list(card.windows).filter(w => poolOf(w) === id).map(quotaWindow).filter(Boolean) }))
+      .filter(g => g.windows.length);
+    if (groups.length) return { readAt: quotaTime(card.readAt) ?? quotaTime(card.asOf), groups };
+  }
+  return null;
+}
+
 export function agyQuota(q) {
   const state = ['idle', 'loading', 'ready', 'error'].includes(q?.state) ? q.state : 'idle';
   const code = state === 'error' && ['missing', 'timeout', 'invalid'].includes(q.code) ? q.code : 'unavailable';
   const groups = [];
-  if (state === 'ready') for (const g of list(q.groups)) {
+  // 重读时先留着上一次的数字，免得闪一下空白
+  if (state === 'ready' || state === 'loading') for (const g of list(q.groups)) {
     if (!['gemini', '3p'].includes(g?.id)) continue;
     const wins = list(g.windows).filter(w => ['weekly', '5h'].includes(w?.window) && quotaPercent(w.remaining))
       .map(w => ({ name: windowName(w.window), remaining: w.remaining, resetAt: quotaTime(w.resetsAt) }));

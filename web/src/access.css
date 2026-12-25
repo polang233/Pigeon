@@ -122,9 +122,6 @@ svg.px:not(.wires), #ch-people svg.px {
 .access-sheet .agplace span { min-width: 0; }
 .access-sheet .agplace:has(:checked) { border-color: color-mix(in srgb, var(--accent) 48%, var(--line)); }
 .access-sheet .agplace:has(:disabled) { cursor: default; }
-.access-sheet .access-perms { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; justify-items: start; }
-.access-sheet .access-perms .seg { flex-wrap: wrap; }
-.access-sheet .access-perms button { font-size: 12px; min-height: 27px; }
 .access-sheet .access-diff { margin: 12px 0 6px; border-top: 1px solid var(--line); }
 .access-sheet .access-diff summary { padding: 10px 0; cursor: pointer; font-weight: 550; }
 .access-sheet .access-diff summary span { margin-left: 6px; font-size: 12px; color: var(--mut); font-weight: 400; }
@@ -153,10 +150,9 @@ svg.px:not(.wires), #ch-people svg.px {
   .conn .setup-card .access-end { display: grid; }
 }
 @media (max-width: 530px) {
-  .access-sheet .access-options, .access-sheet .access-perms { grid-template-columns: minmax(0, 1fr); }
+  .access-sheet .access-options { grid-template-columns: minmax(0, 1fr); }
   .access-sheet .sheet-body, .access-sheet .sheet-head, .access-sheet .sheet-foot { padding-inline: 13px; }
   .access-sheet .sheet-foot button { flex-shrink: 1; }
-  .access-sheet .access-perms button { padding-inline: 8px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :is(.access, .access-sheet) button:not(.sw), .access-sheet .agplace, .access .acard > header {

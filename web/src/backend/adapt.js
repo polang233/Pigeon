@@ -269,37 +269,28 @@ export const agyModelsOf = am => (Array.isArray(obj(obj(am).antigravity).models)
     const name = String(m.name || m.id);
     return [String(m.id), (Array.isArray(m.efforts) ? m.efforts : []).filter(e => TH[e]).join(' '), m.tag && m.tag !== 'New' ? t('live.model.tagged', { name, tag: String(m.tag) }) : name];
   });
-// 第一次用这一版时加上的几条规则（线上的样子）。原来“生图先交给 Codex”是 Codex 设置里的开关，现在是第一条规则，开关关着的这条也关着。
+// 第一次打开时只放三条关键的：两件要靠别家才能做成的事（生图、做声音），加一条换个 agent 复审。别的由用户自己加。
+// 原来“生图先交给 Codex”是 Codex 设置里的开关，开关关着的那条也关着。
 // 交给的那家没装时这条不往提示里写（见 promptText），装上了自己就生效。交给的正好是指挥时，提示里写成“你自己做”
 export function defaultRules(settings) {
   const preferImages = obj(obj(settings).codex).preferForImages !== false;
   return [
     { id: 'seed-image', when: '生图、改图（插画、图标、头图、像素图、抠图）', kw: '画图 画一张 画个 图片 插画 插图 配图 头图 图标 头像 海报 壁纸 封面 贴图 素材 像素图 抠图 去背景 logo icon image illustration sprite', to: 'codex@local', fb: '', ask: false, on: preferImages, mode: 'must' },
-    // 做声音要能听成品，Claude 听不见，照做；分析音频 Claude 自己算也够准，只是建议
+    // 做声音要能听成品，Claude 听不见，照做
     { id: 'seed-audio-make', when: '做声音：音效、提示音、配乐、配音、语音（要能听成品）', kw: '做个音效 做音效 做声音 提示音 音效 配乐 配音 作曲 铃声 语音合成 tts bgm 合成声音', to: 'antigravity@local', fb: '', ask: false, on: true, mode: 'must' },
-    { id: 'seed-audio', when: '听音频、分析音频：有几段、有没有爆音、听感怎么样', kw: '听一下 听听 音频 声音 爆音 杂音 咔哒 wav mp3 m4a audio', to: 'antigravity@local', fb: '', ask: false, on: true, mode: 'suggest' },
-    // 要创想的活 Antigravity 更合适；Claude Code 也能做一部分，写成额度不够时改派给它（Claude 当指挥时提示里写“它额度不够时你自己做”）
-    { id: 'seed-create', when: '创作内容、设计新东西：文案、故事、起名、新界面、新玩法这类要创想的活', kw: '创作 创意 构思 脑暴 头脑风暴 起名 取名 想名字 文案 写故事 编故事 剧情 世界观 新玩法 原创 灵感 slogan 设计一款 设计个新 设计新 新设计 新点子', to: 'antigravity@local', fb: 'claude@local', ask: false, on: true, mode: 'suggest' },
     { id: 'seed-review', when: '复审、复核：让另一个 agent 再看一遍改动，审查可以宽松些', kw: '复审 复核 再审 二审 再看一遍 帮我审 审一下 review', to: 'deepseek@local', fb: '', ask: false, on: true, mode: 'suggest' },
-    { id: 'seed-quick', when: '简单、要快的小活', kw: '简单小活 快速改 顺手改 随手改 小改', to: 'deepseek@local', fb: '', ask: false, on: true, mode: 'suggest' },
-    // 规划、拆解交给 Claude Code。它是指挥时就是“你自己做”；它不是指挥、又还接不了活时，这条不往提示里写
-    { id: 'seed-plan', when: '规划、统筹、拆解任务：定方案、排步骤、把大活拆成几件分给别人', kw: '规划 统筹 拆解 拆成几 拆分任务 拆任务 分工 排期 定计划 做计划 排计划 路线图 roadmap', to: 'claude@local', fb: '', ask: false, on: true, mode: 'suggest' },
   ];
 }
-// 默认规则的版本：dispatch.seeded 记加到了第几版。1 是最早的五条；2 加了创作（交给 Antigravity）和规划（交给 Claude Code）
-export const SEED_VERSION = 2;
-const SEED_ADDED = { 1: ['seed-image', 'seed-audio-make', 'seed-audio', 'seed-review', 'seed-quick'], 2: ['seed-create', 'seed-plan'] };
-// 还没加到这一版的设置：只补上之后几版新加的（已经有同 id、或者自己写过同一类的不加），记下 seeded。
-// 用户删掉过的旧默认规则不会因为升级又冒出来
+// dispatch.seeded 记默认规则的版本。加过一次（不管哪一版）就不再动用户的规则，删掉的也不会回来
+export const SEED_VERSION = 3;
 export function seedRules(settings) {
-  const d = at(settings, ['dispatch']), from = Number(d.seeded) || 0;
-  if (from >= SEED_VERSION) return false;
+  const d = at(settings, ['dispatch']);
+  if (Number(d.seeded) > 0) return false;
   const old = (Array.isArray(d.rules) ? d.rules : []).filter(r => r && typeof r === 'object');
   const have = new Set(old.map(r => r.id)), text = old.map(r => `${r.when || ''} ${r.kw || ''}`).join(' ');
-  const want = new Set(Object.entries(SEED_ADDED).filter(([v]) => +v > from).flatMap(([, ids]) => ids));
-  // 已经有同一类的规则（自己写过“生图”“音频”“复审”“规划”）就不再加那条
-  const same = { 'seed-image': /生图|画图|插画|图标/, 'seed-audio-make': /音效|配乐|提示音|做声音/, 'seed-audio': /音频|听/, 'seed-review': /复审|复核|审查|review/i, 'seed-quick': /简单|快速/, 'seed-create': /创作|创意|文案|起名/, 'seed-plan': /规划|统筹|拆解|拆分/ };
-  d.rules = [...old, ...defaultRules(settings).filter(r => want.has(r.id) && !have.has(r.id) && !(same[r.id] && same[r.id].test(text)))];
+  // 已经自己写过同一类的规则就不再加那条
+  const same = { 'seed-image': /生图|画图|插画|图标/, 'seed-audio-make': /音效|配乐|提示音|做声音/, 'seed-review': /复审|复核|审查|review/i };
+  d.rules = [...old, ...defaultRules(settings).filter(r => !have.has(r.id) && !same[r.id].test(text))];
   d.seeded = SEED_VERSION;
   return true;
 }
@@ -397,6 +388,10 @@ function pluginReady(f, setup) {
   return installed === undefined ? undefined : installed === true;
 }
 
+// agent 列表比模型列表先到，两边谁说有 agy 都算
+const agyCliOf = raw => obj(obj(raw.agentModels).antigravity).cli === true ||
+  (Array.isArray(obj(raw.agents).agents) && raw.agents.agents.some(x => x?.id === 'antigravity' && x.receiverCli === true));
+
 // /api/setup 另有原生端的实际 hook 和登录检测。兼容仍返回旧迁移记录的列表，保留原始设置供管理。
 function liveAgents(raw) {
   const ags = agentsFromWire(raw.agents);
@@ -409,7 +404,7 @@ function liveAgents(raw) {
     const plugin = claude && (f.places.some(p => p.id === 'plugin' && p.st.installed === true) ||
       pluginReady(f, raw.setup?.claudePlugin) === true);
     const native = claude ? plugin : raw.detect?.[f.id]?.installed === true ||
-      (f.id === 'codex' && raw.setup?.codex?.found === true) || (f.id === 'antigravity' && raw.agentModels?.antigravity?.cli === true);
+      (f.id === 'codex' && raw.setup?.codex?.found === true) || (f.id === 'antigravity' && agyCliOf(raw));
     // 老版这四家只把目录作为路径返回。应用名和命令检测的本地化文案不参与解析。
     const dirsOnly = f.detectedBy.length && f.detectedBy.every(reason => /^(?:~\/|\/)/.test(reason));
     f.detected = native || f.receiverAvailable === true || f.claudeCode?.available === true || (f.detected && !dirsOnly);
@@ -443,7 +438,7 @@ export function claudeConn(f, on, installed) {
 // Codex、Antigravity 接了统一 MCP 后也能主动发出；Cursor 和后加的几家接上 MCP 后能当指挥。
 function localConn(raw, off, models, ags) {
   const det = a => obj(raw.detect?.[toWire(a)]), out = [];
-  const agyCli = raw.agentModels?.antigravity?.cli === true, plugin = raw.setup?.claudePlugin;
+  const agyCli = agyCliOf(raw), plugin = raw.setup?.claudePlugin;
   const fam = a => ags && [...ags.list, ...ags.custom].find(f => f.a === a);
   const has = ags ? a => !!fam(a)?.added : a => {
     const entry = raw.settings?.agents?.[toWire(a)];
@@ -768,7 +763,7 @@ export function mapLive(raw, now = Date.now()) {
     RULES: rulesFromWire(obj(S0.dispatch).rules, ruleHits(notes, now)), LOW: Number(q0.low) || 20, RULES2: rules2Of(S0),
     paused: { all: !!P.all, dev: { ...obj(P.lofts) } },
     settings: { lang: LANG_SETTING.includes(S0.language) ? S0.language : 'system', ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
-    AGY_CLI: !!obj(obj(raw.agentModels).antigravity).cli,
+    AGY_CLI: agyCliOf(raw),
     CUSTOMM: Object.fromEntries(Object.entries(obj(dv.customModels)).filter(([k]) => k.lastIndexOf('@') > 0).map(([k, v]) => { const i = k.lastIndexOf('@'); return [`${fromWire(k.slice(0, i))}@${k.slice(i + 1)}`, (Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(Boolean)]; }).filter(([, v]) => v.length)),
     MODELS: { claude: [], codex: (Array.isArray(raw.codexModels) ? raw.codexModels : []).filter(m => m && m.slug).map(m => [String(m.slug), efforts(m), String(m.name || m.slug)]), cursor: [], dsh: [], antigravity: agyModelsOf(raw.agentModels) },
     DEF_MODEL: { claude: ['', ''], codex: ['', ''], cursor: ['', ''], dsh: ['', ''], antigravity: ['', ''] },

@@ -101,7 +101,7 @@ test('预置规则：还是预置那句话就按界面语言显示，改过的�
     assert.equal(whenOf({ id: 'seed-quick', when: '我改过的' }), '我改过的');
     assert.equal(whenOf({ id: 'r9', when: '用户写的' }), '用户写的');
   } finally { setLang('zh-Hans'); }
-  // 和 backend/adapt.js 写进设置的七条一字不差
+  // 和 backend/adapt.js 写进设置的几条一字不差
   const { seedRules } = await import('../src/backend/adapt.js');
   const s = {}; seedRules(s);
   for (const r of s.dispatch.rules) assert.equal(SEED_WHEN[r.id], r.when, r.id);
