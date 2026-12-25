@@ -1,4 +1,4 @@
-import { mcpArgs } from './windows.mjs';
+import { mcpArgs, replaceFile } from './windows.mjs';
 // 本机接收方的名称与能力。这里实现能续聊的 DeepSeek Harness（DSH）和 Antigravity，单轮接收由 claude.mjs、minimax.mjs、acp.mjs 处理。
 //
 // DSH：自带命令行 dsh。headless 档案跑一件事就退出：--json 一行一个事件，--session-id 接着已有对话，正文从标准输入读（`-`）。
@@ -51,7 +51,7 @@ export function ensureDshPatch({ wrapper } = {}) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, yaml, { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    replaceFile(tmp, file);
   }
   return file;
 }

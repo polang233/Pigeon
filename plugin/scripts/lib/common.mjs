@@ -1,4 +1,4 @@
-import { windows, roaming, findCommand } from './windows.mjs';
+import { windows, roaming, findCommand, replaceFile } from './windows.mjs';
 // Pigeon 的公共小工具：路径、参数解析、和应用通信、读设置、找 codex 命令。
 // 所有路径都可以用环境变量改，测试靠这个把读写引到临时目录，不碰真实的 ~/.codex、~/.config/pigeon 和 ~/.pigeon。
 import { canonId, familyOf } from './catalog.mjs';
@@ -843,7 +843,7 @@ export function writeJsonAtomic(file, obj) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   const fd = fs.openSync(tmp, 'w', 0o600);
   try { fs.writeSync(fd, JSON.stringify(obj, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  fs.renameSync(tmp, file);
+  try { replaceFile(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
 }
 export function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }

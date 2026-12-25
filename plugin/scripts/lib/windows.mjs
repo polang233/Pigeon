@@ -81,6 +81,17 @@ export function findCommand(name, args = [], dirs = directories(name)) {
   return null;
 }
 
+// 用写好的临时文件换掉正式文件。Windows 上别的进程正开着它时（读记录、杀毒扫描）替换会被拒绝，通常几毫秒就放开，
+// 所以等一下再试，最多约 2 秒；一直不行才照原样报错，临时文件留给调用方处理。
+const nap = new Int32Array(new SharedArrayBuffer(4));
+export function replaceFile(from, to, { rename = fs.renameSync, retry = windows, limit = 2000 } = {}) {
+  for (let waited = 0, step = 5; ; waited += step, step = Math.min(step * 2, 100)) {
+    try { return rename(from, to); }
+    catch (e) { if (!retry || waited >= limit || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; }
+    Atomics.wait(nap, 0, 0, step);
+  }
+}
+
 // npm 包的入口是脚本，Windows 不能直接启动，交给 Node。
 export const viaNode = (bin, args) => windows && /\.[cm]?js$/i.test(bin) ? [process.execPath, [bin, ...args]] : [bin, args];
 

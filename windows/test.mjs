@@ -9,6 +9,7 @@ import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import test from 'node:test';
+import { stress } from './stress.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const base = process.env.PIGEON_TEST_APP || repo;
@@ -27,7 +28,7 @@ Object.assign(process.env, { HOME: tmp, USERPROFILE: tmp, TMPDIR: tmp, TEMP: tmp
 assert.equal(os.homedir(), tmp);
 const mod = file => import(pathToFileURL(path.join(base, file)));
 const { start } = await mod('windows/server.mjs');
-const { findCommand, viaNode } = await mod('plugin/scripts/lib/windows.mjs');
+const { findCommand, viaNode, replaceFile } = await mod('plugin/scripts/lib/windows.mjs');
 const { acpPrompt } = await mod('plugin/scripts/lib/acp.mjs');
 const { settingsFiles } = await mod('plugin/scripts/lib/common.mjs');
 const host = await start(0);
@@ -78,6 +79,22 @@ test('回环服务、静态资源、拒绝异源和 SSE 重连', async () => {
   assert.equal(suggestion.ask, true);
   await api('/api/settings', { dispatch: { rules: [] } }, 'PATCH');
   assert.equal((await request('/api/settings', { storage: { dataDir: tmp } }, 'PATCH')).status, 409);
+});
+
+test('记录正被别的进程读着时，保存会等一下再试，不丢任务', async () => {
+  const denied = code => Object.assign(new Error(code), { code });
+  let n = 0;
+  replaceFile('a', 'b', { retry: true, rename: () => { if (++n < 4) throw denied('EPERM'); } });
+  assert.equal(n, 4);
+  for (const [code, retry, limit] of [['ENOENT', true, 2000], ['EPERM', false, 2000], ['EPERM', true, 0]]) {
+    n = 0;
+    assert.throws(() => replaceFile('a', 'b', { retry, limit, rename: () => { n++; throw denied(code); } }), { code });
+    assert.equal(n, 1);
+  }
+  const result = await stress(4000, tmp, base);
+  assert.deepEqual(result.errors, {});
+  assert.ok(result.writes > 20 && result.reads > 20);
+  assert.equal(result.saved, result.writes);
 });
 
 test('确认队列按码点判断截断、超时、拦下和打码放行', async () => {
