@@ -56,6 +56,28 @@ export function verificationOf(st, lead, receiver, place, via, purpose = 'lead')
   return { id: task.id, state, via: v.via, at: v.retrieved, error: task.error, paused: !!task.paused };
 }
 
+// 接活靠哪个命令、没有时怎么装。添加面板和连接检查共用这一份。
+export function cliOf(st, a) {
+  const win = st.SETUP?.platform === 'windows';
+  return { dsh: { bin: 'dsh', cmd: 'npm install -g @deepseek-ai/dsh@latest' },
+    codex: { bin: 'codex', cmd: 'npm install -g @openai/codex' },
+    minimax: { bin: 'mmx', cmd: 'npm install -g mmx-cli' },
+    antigravity: { bin: 'agy', cmd: win ? 'winget install Google.AntigravityCLI' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash' } }[a] || null;
+}
+// 没装时给的安装命令：上面几家，加上从 npm 装的 ACP 几家。包名和 plugin/scripts/lib/windows.mjs 里找命令用的一致。
+const ACP_NPM = { copilot: '@github/copilot', gemini: '@google/gemini-cli', opencode: 'opencode-ai', cline: 'cline', qwen: '@qwen-code/qwen-code', kilo: '@kilocode/cli' };
+export const installOf = (st, a) => cliOf(st, a) || (ACP_NPM[a] ? { bin: a, cmd: 'npm install -g ' + ACP_NPM[a] } : null);
+// 加进来了、开着，却还不能当接收方的几家，各说一个原因。ACP 和 Claude Code 另有“启用”按钮，不在这里重复。
+export function blockedReceivers(st, lead, receivers) {
+  return (st.CONN?.[st.home] || []).flatMap(c => {
+    const cli = cliOf(st, c.a), f = localAgent(st, c.a);
+    if (!cli || !c.on || c.a === lead || receivers.includes(c.a)) return [];
+    if (f?.receiverError) return [{ a: c.a, error: f.receiverError }];
+    if (c.a === 'antigravity' && st.AGY_CLI) return [{ a: c.a, app: true }];
+    return [{ a: c.a, ...cli }];
+  });
+}
+
 // 多个指挥时本次选中的入口只影响验证，不改派活规则，也不替用户增删指挥。
 export function checkRoute(st) {
   const local = st.CONN?.[st.home] || [], ui = st.ui?.conn || {};
@@ -91,7 +113,7 @@ export function checkRoute(st) {
   const check = verificationOf(st, lead, agent, place, via);
   const seen = localAgent(st, lead)?.seen;
   const handshake = seen?.from === 'config' && (!place || place === seen.place) && !!seen.at;
-  return { leads: [...leads.keys()], key, lead, place, via, receivers, agent, check, handshake };
+  return { leads: [...leads.keys()], key, lead, place, via, receivers, blocked: receivers.length ? [] : blockedReceivers(st, lead, receivers), agent, check, handshake };
 }
 
 export function setupStatus(st) {

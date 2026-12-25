@@ -13,8 +13,9 @@ test('演示里的 agent 描述和插件 catalog.mjs 一致（名字、颜色、
   delete process.env.CODEX_HOME; // 只读描述，不碰文件；Codex 的位置按默认的 ~/.codex 比
   delete process.env.COPILOT_HOME;
   const { CATALOG, publicFamily } = await import('../../plugin/scripts/lib/catalog.mjs');
+  // 演示用 Mac 的路径，Windows 上不比
   const pick = f => ({ id: f.id, name: f.name, short: f.short, color: f.color, letter: f.letter, receive: f.receive, blurb: f.blurb,
-    places: f.places.map(p => ({ id: p.id, label: p.label, kind: p.kind, surface: p.surface, optional: !!p.optional, file: p.file || '' })) });
+    places: f.places.map(p => ({ id: p.id, label: p.label, kind: p.kind, surface: p.surface, optional: !!p.optional, file: process.platform === 'win32' ? '' : p.file || '' })) });
   assert.deepEqual(DEMO.map(pick), CATALOG.map(publicFamily).map(pick));
 });
 

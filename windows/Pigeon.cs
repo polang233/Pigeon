@@ -9,6 +9,9 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
+// 系统自带的 csc 不写目标版本，运行时会按 4.0 的旧行为走，Pigeon.exe.config 里的高分屏设置就不生效
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
+
 class Pigeon : Form {
     readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
     readonly NotifyIcon tray = new NotifyIcon();
@@ -45,7 +48,8 @@ class Pigeon : Form {
 
     Pigeon() {
         Text = "Pigeon · 信鸽";
-        Width = 1240; Height = 820; MinimumSize = new Size(880, 600);
+        AutoScaleMode = AutoScaleMode.None; // 大小在 OnLoad 里按屏幕缩放算
+        Width = 1240; Height = 820;
         StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Controls.Add(web);
@@ -56,6 +60,22 @@ class Pigeon : Form {
         tray.DoubleClick += delegate { Reveal(); };
         tray.BalloonTipClicked += delegate { Reveal(); };
         Shown += async delegate { await Start(); };
+    }
+
+    // 声明了高分屏感知后，窗口大小是实际像素。按屏幕缩放换算，页面看到的宽度才和 100% 缩放时一样
+    static Size Scaled(int width, int height, int dpi, Rectangle area) {
+        return new Size(Math.Min(width * dpi / 96, area.Width), Math.Min(height * dpi / 96, area.Height));
+    }
+    protected override void OnLoad(EventArgs e) {
+        var area = Screen.FromControl(this).WorkingArea;
+        MinimumSize = Scaled(880, 600, DeviceDpi, area);
+        var size = Scaled(1240, 820, DeviceDpi, area);
+        Bounds = new Rectangle(area.X + (area.Width - size.Width) / 2, area.Y + (area.Height - size.Height) / 2, size.Width, size.Height);
+        base.OnLoad(e);
+    }
+    protected override void OnDpiChanged(DpiChangedEventArgs e) {
+        MinimumSize = Scaled(880, 600, e.DeviceDpiNew, Screen.FromRectangle(e.SuggestedRectangle).WorkingArea);
+        base.OnDpiChanged(e);
     }
 
     void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); }
@@ -119,6 +139,11 @@ class Pigeon : Form {
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
+            // 这是应用窗口，不是浏览器：Ctrl+滚轮、触控板捏合、Ctrl+加减号都不缩放，F5 不刷新。复制粘贴不受影响
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.IsPinchZoomEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            web.ZoomFactor = 1;
             core.PermissionRequested += (s, e) => e.State = CoreWebView2PermissionState.Deny;
             core.NewWindowRequested += (s, e) => {
                 e.Handled = true;

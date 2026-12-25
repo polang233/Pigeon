@@ -1,5 +1,5 @@
 // 三个 Magpie 接口都只读应用转发、打码后的数据。演示只在内存中生成示例。
-// 反重力另有手动查询，不参与 Magpie 轮询或 SUB 的派活判断。
+// 反重力的额度打开接入页时读一次，也能手动刷新，不参与 Magpie 轮询或 SUB 的派活判断。
 import { fromCards, magpieEnabled, quotaSig } from '../core/quota.js';
 import { hm } from '../core/time.js';
 import { typing } from '../dom.js';
@@ -13,7 +13,7 @@ const snapshot = (state, quotaCards = [], ver = '') => {
 
 // 与应用的 Magpie.slimCard 对齐，只让本机卡的标量字段进入共享状态。
 const cardKeys = ['provider', 'kind', 'plan', 'balance', 'error', 'readAt', 'asOf', 'last', 'lastServedAt', 'from'];
-const windowKeys = ['name', 'used', 'remaining', 'resetsAt', 'text', 'lane', 'unlimited'];
+const windowKeys = ['name', 'used', 'remaining', 'resetsAt', 'text', 'lane', 'unlimited', 'pool'];
 const pick = (obj, keys) => Object.fromEntries(keys.filter(k => ['string', 'number', 'boolean'].includes(typeof obj[k])).map(k => [k, obj[k]]));
 function localCards(cards) {
   return cards.filter(c => typeof c?.provider === 'string' && !c.from).map(c => ({
@@ -176,7 +176,16 @@ function usageGroups(data) {
   return groups;
 }
 
-// 只从 refresh-agy-quota 点击动作进入。拒绝透传接口的错误原文、账号等额外字段。
+// 打开接入页时自动读一次。要启动命令行，所以十分钟内不重复，本机没有 agy 时也不去试。
+const AGY_EVERY = 10 * 60000;
+export function autoAgyQuota(store, now = Date.now()) {
+  const st = store.state;
+  if (st.SETUP?.capabilities?.agyQuota === false || (st.mode === 'live' && !st.AGY_CLI)) return;
+  if (st.AGY_QUOTA?.state === 'loading' || now - (st.agyTried ?? -Infinity) < AGY_EVERY) return;
+  return refreshAgyQuota(store);
+}
+
+// 拒绝透传接口的错误原文、账号等额外字段。
 export async function refreshAgyQuota(store) {
   const st = store.state;
   if (st.AGY_QUOTA?.state === 'loading') return;
@@ -184,7 +193,8 @@ export async function refreshAgyQuota(store) {
     st.AGY_QUOTA = { state, code, readAt, groups };
     store.emit('AGY_QUOTA');
   }
-  update('loading');
+  st.agyTried = Date.now();
+  update('loading', '', st.AGY_QUOTA?.readAt, st.AGY_QUOTA?.groups);
   try {
     let data, ok = true;
     if (st.mode === 'live') {

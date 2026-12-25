@@ -13,11 +13,12 @@ import { AGENTS, AG, TH, CAP, isAcp } from '../core/labels.js';
 import { named, shortDev, isPaused, levelsOf, online, leadKey, leadKeys, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
 import { fmtTokens } from '../core/usage.js';
 import { usageHTML } from './usage.js';
+import { autoAgyQuota } from '../data/magpie.js';
 import { devIc, quotaDisc, modelTag, thinkPick, howChip, LINK, icOf, cmdBox } from './parts.js';
 import { mcpPresent } from '../backend/adapt.js';
 import { addForCheck, receiverRow, setupLinks, verifyRow } from './first-order.js';
 import { clientGuideHTML } from './client-guide.js';
-import { setupStatus, codexState, nodeState, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
+import { cliOf, setupStatus, codexState, nodeState, nodeCmd, codexLoginCmd, NODE_MIN } from '../core/setup.js';
 import { registerAll, guard } from '../actions.js';
 import { startRename } from './rename.js';
 import { toast, after } from './toast.js';
@@ -58,6 +59,9 @@ function mpanelHTML(c) {
 const relayTitle = id => ((st.RELAY?.relays || []).find(r => r.id === id) || {}).title || (st.S.find(s => s.id === id) || {}).title || (id ? id.slice(0, 8) + '…' : '');
 const hasRemote = () => Object.keys(st.DEV).some(d => d !== st.home && st.DEV[d].link !== 'ssh');
 
+// Windows 只有命令行 agy 能接活，没有应用那条路
+const onWindows = () => st.SETUP?.platform === 'windows';
+const agyByCli = via => onWindows() || via === 'cli' || (via === 'auto' && !!st.AGY_CLI);
 function waysHTML(a, c) {
   const det = c && c.det && c.det.detail ? c.det.detail : '';
   if (a === 'claude') {
@@ -105,10 +109,10 @@ function waysHTML(a, c) {
     </div>`;
   }
   if (a === 'antigravity') {
-    const cli = !!st.AGY_CLI, via = srv(st, ['agents', 'antigravity', 'via'], 'auto'), useCli = via === 'cli' || (via === 'auto' && cli);
+    const cli = !!st.AGY_CLI, useCli = agyByCli(srv(st, ['agents', 'antigravity', 'via'], 'auto'));
     return html`<div class="cpanel ways">
-      ${segRow('antigravity', 'via', t('conn.ways.agy.via'), [['auto', t('conn.auto')], ['cli', t('conn.ways.agy.cli')], ['app', t('conn.ways.agy.app')]], t('conn.ways.agy.viaTip'), 'auto', useCli ? t('conn.ways.agy.nowCli') : t('conn.ways.agy.nowApp'))}
-      ${useCli && !cli ? html`<span></span><small class="bad">${t('conn.ways.agy.missing')}</small>` : ''}
+      ${onWindows() ? html`${lb(t('conn.ways.agy.cli'))}<span class="mut">${cli ? t('agents.pick.detected') : t('check.noCli', { bin: 'agy' })}</span>` : segRow('antigravity', 'via', t('conn.ways.agy.via'), [['auto', t('conn.auto')], ['cli', t('conn.ways.agy.cli')], ['app', t('conn.ways.agy.app')]], t('conn.ways.agy.viaTip'), 'auto', useCli ? t('conn.ways.agy.nowCli') : t('conn.ways.agy.nowApp'))}
+      ${useCli && !cli ? html`<span></span>${onWindows() ? cmdBox(cliOf(st, a).cmd) : html`<small class="bad">${t('conn.ways.agy.missing')}</small>`}` : ''}
       ${placesHTML(famOf('antigravity'))}
     </div>`;
   }
@@ -173,7 +177,7 @@ function agRunHTML(a) {
     ${timeout}
     <span></span><small class="mut">${t('conn.run.dsh.modelNote')}</small>
   </div>`;
-  const cli = !!st.AGY_CLI, via = v('via', 'auto'), useCli = via === 'cli' || (via === 'auto' && cli);
+  const useCli = agyByCli(v('via', 'auto'));
   return html`<div class="cpanel aset">
     <h4>${t('conn.run.ag.title', { name: 'Antigravity' })}</h4>
     ${useCli ? segRow('antigravity', 'mode', t('conn.run.agy.mode'), [['', t('conn.run.ownDefault')], ['accept-edits', t('conn.run.agy.acceptEdits')], ['plan', t('conn.run.agy.plan')]], t('conn.run.agy.modeTip')) : ''}
@@ -182,10 +186,9 @@ function agRunHTML(a) {
     ${useCli ? '' : html`${lb(t('conn.run.agy.approve'))}<span class="mut">${t('conn.run.agy.approveDesc')}</span>`}
   </div>`;
 }
-// 更多设置：交给它的活怎么跑（Codex、DeepSeek Harness、Antigravity），加上经 MCP 来时能做什么（每家都有）
-const runHTML = a => { const r = a === 'codex' ? codexRunHTML() : a === 'dsh' || a === 'antigravity' ? agRunHTML(a) : '', f = famOf(a);
-  return html`${hasPrefs(f) ? html`<div class="cpanel aset">${prefsHTML(f)}</div>` : ''}${r}`; };
-const hasRun = (a, c) => (!!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a)) || (!!famOf(a)?.added && hasPrefs(famOf(a)));
+// 更多设置：交给它的活怎么跑（Codex、DeepSeek Harness、Antigravity）。能不能派活、读对话直接放在卡片展开的第一屏
+const runHTML = a => (a === 'codex' ? codexRunHTML() : agRunHTML(a));
+const hasRun = (a, c) => !!c && !c.na && ['codex', 'dsh', 'antigravity'].includes(a);
 
 /* ---------- 怎么连的：发消息走什么、会在哪留下文件、存储设置 ---------- */
 function fmtBytes(n) {
@@ -325,7 +328,7 @@ function outputsKeepHTML() {
 }
 function storageSectionHTML() {
   const S = st.STORAGE || fallbackStorage();
-  if (st.SETUP?.capabilities?.storageMove === false) return html`<section class="foldsec" id="sec-storage" data-part="storage"><div class="foldsec-h">${icon('storage')}<h2>${t('conn.storage.files')}</h2><span class="foldsec-meta mono">${S.dataDirDisplay || S.dataDir}</span></div></section>`;
+  if (st.SETUP?.capabilities?.storageMove === false) return html`<section class="foldsec" id="sec-storage" data-part="storage"><div class="foldsec-main static">${icon('storage')}<h2>${t('conn.storage.files')}</h2><span class="sp"></span><code class="stpath">${S.dataDirDisplay || S.dataDir}</code></div></section>`;
   const cfg = srv(st, ['storage'], {}) || {};
   const cfgDataDir = typeof cfg.dataDir === 'string' ? cfg.dataDir.trim() : (S.configuredDataDir || '');
   const draft = ui.conn.storageDraft != null ? ui.conn.storageDraft : cfgDataDir;
@@ -486,12 +489,13 @@ function agentCardHTML(a) {
     </header>
     ${expanded ? html`<div class="acard-body">
       <div class="acard-acts">
-        ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="${['codex', 'dsh', 'antigravity'].includes(a) ? t('conn.card.settingsTipRun') : t('conn.card.settingsTip')}">${icon('gear')}<span>${t('set.title')}</span></button>` : ''}
+        ${run ? html`<button type="button" class="chip2 cxbtn" data-action="ag-panel" data-a="${a}" aria-expanded="${bool(open)}" data-tip="${t('conn.card.settingsTipRun')}">${icon('gear')}<span>${t('set.title')}</span></button>` : ''}
         ${snoozeBtn(st, a)}${cardActionsHTML(famOf(a))}
       </div>
       ${f?.receiverError ? html`<p class="warn">${f.receiverError}</p>` : ''}
       ${removeAskHTML(famOf(a))}
       ${run && open ? runHTML(a) : ''}
+      ${f?.added && hasPrefs(f) ? html`<div class="cpanel aset">${prefsHTML(f)}</div>` : ''}
       ${home || f?.added ? waysHTML(a, home) : ''}
       <div class="arows">${rows.map(([d, c]) => devRowHTML(d, c))}</div>
       ${clientGuideHTML(f, ui.conn.test?.[a], live())}
@@ -690,7 +694,7 @@ const nodeOrg = () => extLink('https://nodejs.org', 'nodejs.org');
 const recheckBtn = (id = '') => html`<button class="ghost sm" type="button" data-action="setup-recheck" data-id="${id}" ${ui.conn.checking ? raw('disabled') : ''}>${icon('undo')}${t(ui.conn.checking ? 'conn.setup.checking' : 'conn.setup.recheck')}</button>`;
 function nodeRow(S0, s) {
   const cmd = nodeCmd(S0), n = S0.node || {};
-  if (s === 'ok') return { desc: `${n.version} · ${n.path}` };
+  if (s === 'ok') return { desc: [n.version, n.path].filter(Boolean).join(' · ') };
   const desc = s === 'old' ? t(cmd ? 'conn.setup.nodeOldCmd' : 'conn.setup.nodeOld', { ver: n.version, min: NODE_MIN }) : s === 'broken' ? t('conn.setup.nodeBroken', { path: n.path }) : t('conn.setup.nodeMissing');
   return { desc, act: recheckBtn('node'), body: cmd
     ? html`<div class="cmdlist">${cmdBox(cmd)}</div><small class="mut">${fill(t('conn.setup.nodeOr'), { link: nodeOrg() })}</small>`
@@ -730,7 +734,7 @@ function setupHTML() {
       <span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle" aria-expanded="false">${t(S.ok ? 'conn.setup.details' : 'access.continue')}</button></div></div>`;
   }
   const rows = { node: s => nodeRow(S0, s), claude: s => claudeRow(S0, s), codex: s => codexRow(S0, s),
-    lead: leadRow, receiver: s => receiverRow(st, S.route, s), verify: () => verifyRow(st, S) };
+    lead: leadRow, receiver: s => receiverRow(st, S.route, s, recheckBtn('receiver')), verify: () => verifyRow(st, S) };
   // 一步：编号（好了是勾，说不准是问号），标题、一句话、照做的命令，右边重新检查
   const step = (cls, mark, title, r) => html`<div class="setup-row ${cls}"><span class="snum">${mark}</span><div class="smeta"><b>${title}</b>${r.desc ? html`<small class="mut">${r.desc}</small>` : ''}${r.body || ''}</div>${r.act ? html`<span class="sp"></span>${r.act}` : ''}</div>`;
   const must = S.steps.map((s, i) => {
@@ -969,12 +973,14 @@ export function mountConn(main) {
     lastSheet = open;
   };
   if (!st.AGS && !st.agentLoad) store.reloadAgents?.();
+  autoAgyQuota(store);
   part(main, 'head', headHTML()); setup(); agents(); devs(); storage(); chg(); agsheet(); part(main, 'rules2', rules2HTML()); mpart(main, 'usage', usageHTML(st, ui)); part(main, 'sheet', sheetHTML()); part(main, 'rm', rmHTML());
   // 从别的页带着开着的浮层翻过来：焦点放进去
   if (ui.conn.rm || ui.conn.sheet) { sheetFrom = rmFrom = $('[data-action="adddev"]', main); focusLayer(ui.conn.rm ? 'rm' : 'sheet'); }
   if (st.SETUP?.capabilities?.codexHooks !== false) store.loadCodexHooks?.();
   if (ui.conn.dp) store.loadRelay();
   const offs = [
+    store.on(['DEV'], () => { autoAgyQuota(store); }), // agy 在不在可能晚一步才知道
     store.on(['SUB', 'DEV'], () => part(main, 'head', headHTML())),
     // 确认框打开时把焦点放到主按钮上
     store.on(['ui.conn.rm', 'DEV', 'S', 'T', 'Q', 'lead'], rm),
@@ -986,7 +992,7 @@ export function mountConn(main) {
     store.on(['SETUP', 'HOOKS', 'S', 'T', 'DEV', 'lead', 'ui.conn.open', 'ui.conn.checking', 'ui.conn.checkLead', 'ui.conn.checkAgent'], setup),
     store.on(['RULES2'], () => part(main, 'rules2', rules2HTML())),
     store.on(['ui.conn.sheet', 'SUB', 'DEV', 'SRV', 'RELAY'], sheet),
-    store.on(['USAGE', 'AGY_QUOTA', 'SUB', 'DEV', 'S', 'T', 'ui.conn.up', 'ui.conn.um'], () => mpart(main, 'usage', usageHTML(st, ui))),
+    store.on(['USAGE', 'AGY_QUOTA', 'SUB', 'DEV', 'S', 'T', 'ui.conn.up', 'ui.conn.um', 'ui.conn.ut', 'SETUP', 'MPQ'], () => mpart(main, 'usage', usageHTML(st, ui))),
     // 输入框打字：只改“添加”按钮能不能点
     store.on(['sheetText'], () => { const b = $('[data-action="sheetdone"]', main); if (b && ui.conn.sheet) b.disabled = !sheetReady(ui.conn.sheet); }),
   ];

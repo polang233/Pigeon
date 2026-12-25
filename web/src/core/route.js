@@ -5,7 +5,7 @@ import { agOf, dvOf, isYou, askOn, nameOf, promptName, canTake, leadKeys, isLead
 import { snoozeOf } from './snooze.js';
 import { t } from '../i18n.js';
 
-// 预置的七条规则（backend/adapt.js 的 seedRules 写进设置的）在设置里存的是简体原文，按需生成的规则文本也使用原文。
+// 预置过的规则（现在 backend/adapt.js 的 seedRules 只写三条，其余是旧版写进设置的）在设置里存的是简体原文，按需生成的规则文本也使用原文。
 // 显示时：规则还是预置那句话就按界面语言显示（rule.seed.*），用户改过的就照用户写的
 export const SEED_WHEN = {
   'pigeon-image': '生成图片或插画',

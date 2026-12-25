@@ -4,7 +4,7 @@
 // 不假装成功：接口回错就把它的错误交给页面去提示（返回被拒绝的 Promise，或者调 notify）。
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
-import { mapLive, mergeNote, mergeRun, runOut, runStatus, lastSteps, taskResult, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, SEED_VERSION, barsToWire } from './adapt.js';
+import { mapLive, mergeNote, mergeRun, runOut, runStatus, lastSteps, taskResult, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, barsToWire } from './adapt.js';
 import { openProject } from './project.js';
 import { briefTitle } from '../core/md.js';
 import { settingsWriter } from './settings.js';
@@ -132,6 +132,18 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
     });
   }
   hook.catalog = readCatalog;
+  // agy models 要启动命令行，可能几秒。首屏同样只短暂等一下，晚到了再补上。
+  async function initialModels() {
+    const pending = get('/api/agents/models');
+    let timer;
+    const late = Symbol();
+    const result = await Promise.race([pending, new Promise(resolve => { timer = setTimeout(() => resolve(late), 1200); })]).finally(() => clearTimeout(timer));
+    if (result !== late) return result;
+    const had = raw.agentModels;
+    // 等的时候又读过一遍，就留着后来那份
+    pending.then(v => { if (v && typeof v === 'object' && raw.agentModels === had) { raw.agentModels = v; hook.soon(); } }, () => {});
+    return had;
+  }
   async function initialCatalog() {
     const pending = readCatalog();
     let timer;
@@ -147,7 +159,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
     const optional = (name, url) => lofts0?.capabilities?.[name] === false ? {} : { [name]: get(url) };
     const want = {
       lofts: get('/api/lofts'), detect: get('/api/detect'), settings: get('/api/settings'), notes: get('/api/notes').catch(() => new Promise(r => setTimeout(r, 1500)).then(() => get('/api/notes'))), queue: get('/api/queue'),
-      ...optional('usage', '/api/usage'), ...optional('codexModels', '/api/codex/models'), ...optional('agentModels', '/api/agents/models'),
+      ...optional('usage', '/api/usage'), ...optional('codexModels', '/api/codex/models'), ...(lofts0?.capabilities?.agentModels === false ? {} : { agentModels: my === 1 ? initialModels() : get('/api/agents/models') }),
       setup: get('/api/setup'), runs: get('/api/runs'), ...optional('autostart', '/api/autostart'), ...(lofts0?.capabilities?.legacyMcp === false ? {} : { mcp: get('/api/mcp') }), agents: my === 1 ? initialCatalog() : readCatalog(), storage: get('/api/storage'),
     };
     const keys = Object.keys(want), got = await Promise.allSettled(Object.values(want)), bad = [];
@@ -390,9 +402,9 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   function recheckSoon() { clearTimeout(checkT); checkT = setTimeout(() => recheck().catch(() => {}), 800); }
   // 还差几步时：从终端装完 node、登录完 Codex 切回窗口，自己重新检查一遍（隔几秒才查一次）
   globalThis.addEventListener?.('focus', () => { if (setupStatus(st).pending && Date.now() - lastCheck > 4000) recheck().catch(() => {}); });
-  // 第一次用这一版：加上默认的几条分派规则（生图给 Codex，音频、创作给 Antigravity，复审和简单的活给 DeepSeek Harness，规划给 Claude Code）。
-  // 加过旧版的只补新加的那几条
-  if ((Number(obj0(raw.settings.dispatch).seeded) || 0) < SEED_VERSION) bg(patch(s => { seedRules(s); }));
+  // 第一次用这一版：加上三条默认的分派规则（生图给 Codex，做声音给 Antigravity，复审给 DeepSeek Harness）。
+  // 加过一次就不再动，不管当时是哪一版
+  if (!(Number(obj0(raw.settings.dispatch).seeded) > 0)) bg(patch(s => { seedRules(s); }));
   // 对话列表一分钟再读一次（远程电脑上的变化不一定有推送）
   setInterval(() => { if (down) return; const g0 = gen.lofts; get('/api/lofts').then(v => { if (gen.lofts === g0 && v && Array.isArray(v.lofts)) { raw.lofts = v; gen.lofts++; rebuildSoon(); } }, () => {}); }, 60000);
   // 时间说法（几分钟前、用了多久）跟着走

@@ -20,7 +20,7 @@ import { originOf, snoozeApproved } from './origin.mjs';
 import { snoozeOf, snoozeMessage } from './snooze.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
-import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
+import { DSH, AGY, AGENT_NAME, AGY_TIERS, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshCommand, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
 import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject, pigeonTitleOf } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
 import { maskSecrets } from './secrets.mjs';
@@ -1217,7 +1217,7 @@ async function launchOther(o, note, d, post, args, text) {
   if (d.agent === MMX && !mmxBin()) return o.notReady(note, '没找到 MiniMax CLI。请安装 mmx 并登录。');
   if (d.agent === DSH) {
     const bin = dshBin();
-    if (!bin) return o.notReady(note, '没找到 DeepSeek Harness 的命令行：/Applications/DeepSeek Harness.app 装了吗？');
+    if (!bin) return o.notReady(note, windows ? '没找到 dsh 命令。先在终端运行 npm install -g @deepseek-ai/dsh@latest，再重试。' : '没找到 DeepSeek Harness 的命令行：/Applications/DeepSeek Harness.app 装了吗？');
     const { error } = dshRuntime(bin, childAgentEnv(DSH, band));
     if (error) return o.notReady(note, error);
   }
@@ -1225,8 +1225,9 @@ async function launchOther(o, note, d, post, args, text) {
   // 新开的看设置 agents.antigravity.via：auto（默认，装了 agy 就用它）、cli、app
   if (d.agent === AGY) {
     const { raw: r0 } = await loadSettings(), want = String(agentCfg(r0, AGY).via || 'auto');
+    if (windows) d.via = 'cli'; // agentapi 只有 Mac 有
     if (!d.via) d.via = d.session ? (agyCliSessions({ limit: 200 }).some(s => s.id === d.session) ? 'cli' : 'app') : want === 'app' ? 'app' : want === 'cli' || agyCliBin() ? 'cli' : 'app';
-    if (d.via === 'cli' && !agyCliBin()) return o.notReady(note, '没找到 Antigravity 的命令行 agy（~/.local/bin/agy）。装上它，或者在接入页把 Antigravity 改成“经 Antigravity 应用”。');
+    if (d.via === 'cli' && !agyCliBin()) return o.notReady(note, windows ? '没找到 agy 命令。先在终端运行 winget install Google.AntigravityCLI，再重试。' : '没找到 Antigravity 的命令行 agy（~/.local/bin/agy）。装上它，或者在接入页把 Antigravity 改成“经 Antigravity 应用”。');
     if (d.via === 'app' && !agentapiBin()) return o.notReady(note, '没找到 Antigravity 的 agentapi（~/.gemini/antigravity/bin/agentapi）。Antigravity 装了吗？');
     if (d.via === 'app' && !agyHub()) return o.notReady(note, HINT_AGY);
     if (d.via === 'cli' && d.session && !d.cwd) d.cwd = (agyCliSessions({ limit: 200 }).find(s => s.id === d.session) || {}).cwd || '';
@@ -1469,8 +1470,8 @@ async function watchDsh(note, d) {
   const band = note.band, t = note.track;
   const message = d && d.message || '';
   if (!message.trim()) { await move(band, { state: 'lost', error: '看护进程没收到消息内容，没有发送。' }); return 1; }
-  const bin = dshBin();
-  if (!bin) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 DeepSeek Harness 的命令行。' }); return 0; }
+  const bin = dshBin(), dsh = dshCommand();
+  if (!bin || !dsh) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 DeepSeek Harness 的命令行。' }); return 0; }
   const cwd = t.cwd || HOME;
   // 暂停或等放行期间，命令、链接和包声明都可能变动。按即将启动的入口和环境复查。
   const env = childAgentEnv(DSH, band);
@@ -1483,7 +1484,7 @@ async function watchDsh(note, d) {
       process.stderr.write(tr('cli.dsh.patchFailed', { error: e?.message || String(e) }) + '\n');
     }
   }
-  const child = spawnJob(bin, dshArgs({ session: d.session || '', mode: d.mode || '', patch }), { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env });
+  const child = spawnJob(dsh.command, [...dsh.args, ...dshArgs({ session: d.session || '', mode: d.mode || '', patch })], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env });
   const closed = new Promise(r => { child.on('close', r); child.on('error', () => r(-1)); }); // 先接住退出（同 watchExec）
   adoptChild(band, child);
   child.stdin.on('error', () => {});

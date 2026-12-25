@@ -1,7 +1,7 @@
 // 连接检查（core/setup.js）：哪几步必须、哪几步可选，还差几步；打开时先到哪一页；演示里的“重新检查”。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setupStatus, nodeState, codexState, claudeState, landingView, nodeCmd, codexLoginCmd } from '../src/core/setup.js';
+import { setupStatus, installOf, nodeState, codexState, claudeState, landingView, nodeCmd, codexLoginCmd } from '../src/core/setup.js';
 import { createMock } from '../src/data/mock.js';
 import { createStore } from '../src/store.js';
 import { NOW } from './helpers.mjs';
@@ -192,4 +192,17 @@ test('只重接一个位置也使旧回执失效，换了指挥的接入位置�
   assert.equal(setupStatus(st).tried, true);
   st.SETUP.checked[0].place = 'desktop';
   assert.equal(setupStatus(st).tried, false);
+});
+
+test('没装的几家都给得出安装命令；npm 包名和 Windows 找命令用的一致，不认识的不编', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../plugin/scripts/lib/windows.mjs', import.meta.url), 'utf8');
+  const st = createMock(NOW);
+  for (const [bin, pkg] of [['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai'],
+    ['cline', 'cline'], ['qwen', '@qwen-code/qwen-code'], ['kilo', '@kilocode/cli']]) {
+    assert.deepEqual(installOf(st, bin), { bin, cmd: 'npm install -g ' + pkg });
+    assert.ok(src.includes(`['${bin}', '${pkg}']`), bin);
+  }
+  assert.match(installOf(st, 'dsh').cmd, /@deepseek-ai\/dsh/);
+  for (const a of ['windsurf', '']) assert.equal(installOf(st, a), null);
 });

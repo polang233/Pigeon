@@ -57,8 +57,17 @@ const firstExecutable = files => files.find(file => file && path.isAbsolute(file
 const onPath = name => (process.env.PIGEON_BIN_DIRS ?? process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, name));
 // agents.mjs 的实际收件入口也用这几处查找。目录有 X_OK 只表示能进入，不能作为命令。
 const dshCli = 'DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-export const dshBin = () => windows ? findCommand('dsh')?.command || '' : firstExecutable([process.env.PIGEON_DSH_BIN,
-  ...appDirs().map(d => path.join(d, dshCli)), ...onPath('dsh')]);
+const dshFile = () => firstExecutable([process.env.PIGEON_DSH_BIN, ...appDirs().map(d => path.join(d, dshCli)), ...onPath('dsh')]);
+// npm 版在 Windows 上没有 exe，要用 Node 跑它的脚本，所以启动用 dshCommand，显示和查版本用 dshBin。
+export const dshCommand = () => {
+  if (windows) return findCommand('dsh');
+  const command = dshFile();
+  return command ? { command, args: [] } : null;
+};
+export const dshBin = () => {
+  const found = dshCommand();
+  return found ? found.args[0] || found.command : '';
+};
 export const agyHome = () => process.env.PIGEON_AGY_HOME || expand('~/.gemini/antigravity');
 export const agentapiBin = () => windows ? '' : firstExecutable([process.env.PIGEON_AGY_AGENTAPI || path.join(agyHome(), 'bin', 'agentapi')]);
 export const agyCliBin = () => windows ? findCommand('agy')?.command || '' : firstExecutable(process.env.PIGEON_AGY_BIN !== undefined ? [process.env.PIGEON_AGY_BIN]
@@ -76,7 +85,9 @@ export function receiverStatus(id, via) {
     const bin = dshBin(), { error } = dshRuntime(bin);
     return { receiverAvailable: !!bin && !error, ...(error ? { receiverError: error } : {}) };
   }
-  return { receiverAvailable: via === 'app' ? !!agentapiBin() : via === 'cli' ? !!agyCliBin() : !!(agyCliBin() || agentapiBin()) };
+  const cli = !!agyCliBin(), app = !!agentapiBin();
+  // receiverCli：首单验证只认命令行，界面不用等 agy models 读完就能判断
+  return { receiverAvailable: windows || via === 'cli' ? cli : via === 'app' ? app : cli || app, receiverCli: cli };
 }
 function nonemptyFile(file) {
   try { const stat = fs.statSync(file); return stat.isFile() && stat.size > 0; } catch { return false; }

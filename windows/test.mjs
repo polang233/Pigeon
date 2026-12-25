@@ -27,7 +27,7 @@ Object.assign(process.env, { HOME: tmp, USERPROFILE: tmp, TMPDIR: tmp, TEMP: tmp
 assert.equal(os.homedir(), tmp);
 const mod = file => import(pathToFileURL(path.join(base, file)));
 const { start } = await mod('windows/server.mjs');
-const { findCommand } = await mod('plugin/scripts/lib/windows.mjs');
+const { findCommand, viaNode } = await mod('plugin/scripts/lib/windows.mjs');
 const { acpPrompt } = await mod('plugin/scripts/lib/acp.mjs');
 const { settingsFiles } = await mod('plugin/scripts/lib/common.mjs');
 const host = await start(0);
@@ -168,9 +168,9 @@ test('Copilot CLI 停用只影响自己的 MCP 自测，保留 VS Code 和第三
 const fixture = path.join(repo, 'plugin/tests/fixtures/fake-acp.mjs');
 test('新 ACP 家族的 npm 入口与 Windows 服务路由', async () => {
   for (const [agent, pkg, entry, args] of [
-    ['cline', 'cline', 'bin/cline', ['--acp']],
+    ['cline', 'cline', './bin/cline', ['--acp']],
     ['qwen', '@qwen-code/qwen-code', 'dist/index.js', ['--acp', '--approval-mode', 'plan']],
-    ['kilo', '@kilocode/cli', 'bin/kilo', ['acp']],
+    ['kilo', '@kilocode/cli', './bin/kilo', ['acp']],
   ]) {
     const root = path.join(bin, 'node_modules', pkg), script = path.join(root, entry);
     const shim = path.join(bin, agent + '.cmd'), log = path.join(tmp, agent + '.log');
@@ -198,6 +198,68 @@ test('新 ACP 家族的 npm 入口与 Windows 服务路由', async () => {
       await action('remove');
     }
   }
+});
+
+test('经 npm 安装的 mmx 能找到，入口脚本交给 Node', () => {
+  const root = path.join(tmp, 'mmx 前缀'), pkg = path.join(root, 'node_modules/mmx-cli'), script = path.join(pkg, 'dist/mmx.mjs');
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'mmx-cli', bin: { mmx: 'dist/mmx.mjs' } }));
+  fs.writeFileSync(script, '');
+  fs.writeFileSync(path.join(root, 'mmx.cmd'), '@exit /b 77');
+  const found = findCommand('mmx', [], [root]);
+  assert.deepEqual(found, { command: process.execPath, args: [fs.realpathSync(script)] });
+  assert.deepEqual(viaNode(found.args[0], ['auth']), win ? [process.execPath, [found.args[0], 'auth']] : [found.args[0], ['auth']]);
+});
+
+test('DSH 的 npm 入口交给 Node 启动，agy 认官方目录和 PATH，网络与相对目录跳过', t => {
+  const root = path.join(tmp, 'npm 前缀'), pkg = path.join(root, 'node_modules/@deepseek-ai/dsh'), script = path.join(pkg, 'lib/bin.js');
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', bin: { dsh: 'lib/bin.js' } }));
+  fs.writeFileSync(script, '');
+  fs.writeFileSync(path.join(root, 'dsh.cmd'), '@exit /b 77');
+  const { PIGEON_BIN_DIRS, PATH } = process.env;
+  t.after(() => Object.assign(process.env, { PIGEON_BIN_DIRS, PATH }));
+  assert.equal(findCommand('dsh'), null, '设了 PIGEON_BIN_DIRS 就只看它');
+  delete process.env.PIGEON_BIN_DIRS;
+  process.env.PATH = ['relative', '\\\\server\\share', `"${root}"`].join(';');
+  assert.deepEqual(findCommand('dsh', ['x']), { command: process.execPath, args: [fs.realpathSync(script), 'x'] });
+  process.env.PATH = 'relative;\\\\server\\share';
+  const agy = path.join(process.env.LOCALAPPDATA, 'agy/bin/agy.exe');
+  assert.equal(findCommand('agy'), null);
+  fs.mkdirSync(path.dirname(agy), { recursive: true });
+  fs.writeFileSync(agy, '');
+  assert.equal(findCommand('agy').command, fs.realpathSync(agy));
+  fs.rmSync(agy);
+});
+
+test('反重力额度：只认已知的桶，不带出账号和报错，未安装、超时和坏数据分开报', async () => {
+  const { agyUsage, quotaOf } = await mod('windows/agy.mjs');
+  const bucket = (id, window, remaining_fraction, more) => ({ id, window, remaining_fraction, reset_time: '2026-12-22T05:57:08.000Z', ...more });
+  const report = { status: 'SUCCESS', account: 'private', command: { name: 'usage', data: { groups: [
+    { display_name: 'private', buckets: [bucket('gemini-weekly', 'weekly', .8123), bucket('gemini-5h', '5h', 1.02), bucket('other-5h', '5h', .5)] },
+    { buckets: [bucket('3p-weekly', 'weekly', 0, { reset_time: 'private' }), bucket('3p-5h', 'weekly', .5)] }] } } };
+  const file = path.join(tmp, 'fake-agy.mjs');
+  const use = code => fs.writeFileSync(file, code);
+  use('if (process.argv.slice(2).join() !== "usage,--json" || process.env.PIGEON_FROM_AGENT) process.exit(3); console.log(' + JSON.stringify(JSON.stringify(report)) + ')');
+  const [one, two] = await Promise.all([agyUsage(process.execPath, [file]), agyUsage(process.execPath, [file])]);
+  assert.equal(one, two, '同时来的请求只跑一次');
+  assert.deepEqual(one.groups, [
+    { id: 'gemini', windows: [{ window: 'weekly', remaining: 81.23, resetsAt: '2026-12-22T05:57:08.000Z' }, { window: '5h', remaining: 100, resetsAt: '2026-12-22T05:57:08.000Z' }] },
+    { id: '3p', windows: [{ window: 'weekly', remaining: 0, resetsAt: '' }] }]);
+  assert.doesNotMatch(JSON.stringify(one), /private/);
+  use('process.exit(1)');
+  assert.deepEqual(await agyUsage(process.execPath, [file]), { ok: false, code: 'unavailable' });
+  use('setInterval(() => {}, 1000)');
+  assert.deepEqual(await agyUsage(process.execPath, [file], 600), { ok: false, code: 'timeout' });
+  for (const [text, code] of [['{', 'invalid'], ['{}', 'invalid'], ['{"status":{"toString":1,"valueOf":1}}', 'invalid'], ['{"status":"error","message":"private"}', 'unavailable']]) assert.deepEqual(quotaOf(text), { ok: false, code });
+
+  assert.equal((await request('/api/antigravity/usage', {})).status, 403, '只接受本机页面');
+  assert.equal((await request('/api/antigravity/usage', { a: 1 }, 'POST', { origin: addr })).status, 400);
+  assert.deepEqual(await api('/api/antigravity/usage', {}, 'POST', { origin: addr }), { ok: false, code: 'missing' });
+  assert.equal((await api('/api/agents/models')).antigravity.cli, false);
+  const setup = await api('/api/setup');
+  assert.equal(setup.node.path, process.execPath);
+  assert.ok(setup.capabilities.agyQuota && setup.capabilities.agentModels);
 });
 
 test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与权限拒绝', async t => {

@@ -15,6 +15,7 @@ import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 import { toWire, fromWire, mcpPresent } from '../backend/adapt.js';
 import { t, tk, lazy } from '../i18n.js';
+import { installOf } from '../core/setup.js';
 
 let store, st, ui;
 const live = () => st.mode === 'live';
@@ -45,7 +46,8 @@ function matchesCopilotPlan(ad) {
   return files.length + manual.length === ad.places.length &&
     ad.places.every(id => (id === 'acp' ? manual : files).includes(id));
 }
-const ready = ad => ad.step === 'confirm' && !ad.busy && !ad.saving && ad.plan?.ok &&
+const absent = ad => { const f = famOf(fromWire(ad.agent)); return !!f && !f.detected && !f.added; };
+const ready = ad => ad.step === 'confirm' && !absent(ad) && !ad.busy && !ad.saving && ad.plan?.ok &&
   validPlaces(ad, famOf(fromWire(ad.agent))) && !duplicate(ad) && !ad.plan.files.some(x => x.error)
   && (ad.agent !== 'copilot' || matchesCopilotPlan(ad))
   && (!(cliOnly(ad) || grokOnly(ad)) || (!ad.plan.files.length && ad.plan.manual?.length === 1 && ad.plan.manual[0].id === ad.places[0]));
@@ -153,6 +155,10 @@ function manualHTML(m, fid) {
 function placeOptions(f, ad) {
   if (!f.places.length || f.id === 'deepseek') return '';
   const chosen = ad.places || [];
+  // 只有一种接法就不用选
+  const only = f.places.length === 1 && filePlaces(f)[0];
+  if (only && chosen.includes(only.id) && !only.st?.error && !only.st?.disabled)
+    return html`<p class="mut">${t('agents.confirm.places')} · ${placeText(f.id, only.id, '', only.label)}</p>`;
   const suggested = defaultPlaces(f, ad.setup);
   return html`<h3>${t('agents.confirm.places')}</h3>
     <div class="agplaces">${f.places.map(p => {
@@ -175,43 +181,44 @@ function placeOptions(f, ad) {
     ${chosen.some(isAcpPlace) ? html`<p class="mut">${acpScope(f)} ${t('agents.acp.permissions')}</p>${grokOnly(ad) ? '' : loginHTML(f.login)}` : ''}`;
 }
 
-const segHTML = (action, opts, cur, label, disabled) => html`<span class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) =>
-  html`<button type="button" data-action="${action}" data-v="${v}" aria-pressed="${bool(cur === v)}" ${disabled ? raw('disabled') : ''}>${l}</button>`)}</span>`;
-function permissionsHTML(ad, f) {
-  if (!withPrefs(ad)) return '';
+// 能不能派活、能不能读别家对话先用稳妥的默认值，添加后在卡片里改。这里只说一句现在是什么样
+function defaultsHTML(ad, f) {
+  if (!withPrefs(ad) || f?.added) return '';
   const lead = (st.ALL_LEADS || leadsOf(st)).some(l => l.dev === st.home && l.agent === (f?.a || ad.plan?.agent));
-  return html`<h3>${icon('shield')} MCP</h3>
-    <div class="access-perms">
-      <span>${t('agents.prefs.send')}</span>${segHTML('ag-send', SEND, ad.send, t('agents.prefs.send'), ad.saving)}
-      <span>${t('agents.prefs.read')}</span>${segHTML('ag-read', READ, ad.read, t('agents.prefs.read'), ad.saving)}
-    </div>
-    ${ad.read === 'masked' ? html`<small class="mut">${t('agents.prefs.readNote', { n: 20 })}</small>` : ''}
-    <p class="${lead ? 'warn' : 'mut'}">${t(lead ? 'access.existingLead' : 'access.leadNote')}</p>`;
+  return html`<p class="mut">${t(lead ? 'access.existingLead' : 'access.defaults')}</p>`;
+}
+// 本机没有它：说清缺什么、怎么装。这时不给别的选项，也不能添加，免得写了配置却用不了
+function missingHTML(f) {
+  const cli = installOf(st, f.a);
+  return html`<p class="warn">${cli ? t('check.noCli', { bin: cli.bin }) : t('access.notDetected')}</p>
+    ${cli ? copyBox(cli.cmd) : ''}<p class="mut">${t('access.installThen')}</p>`;
 }
 function previewHTML(ad, f) {
   const p = ad.plan;
   if (ad.busy) return html`<p class="mut" role="status">${t('agents.confirm.planning')}</p>`;
   if (duplicate(ad)) return html`<p class="bad" role="alert">${t('access.duplicate')}</p>`;
   if (!p?.ok) return p?.error ? html`<p class="bad" role="alert">${p.error}</p>` : '';
-  const manual = (p.manual || []).filter(m => !isAcpPlace(m.id) && m.id !== 'cli' && (!f || ad.places.includes(m.id) || f.id === 'deepseek'));
+  // 要用户自己敲的命令放在添加后的那一页，这里只预告一句
+  const manual = (p.manual || []).some(m => !isAcpPlace(m.id) && m.id !== 'cli' && (!f || ad.places.includes(m.id)));
   return html`${p.files.map(fp => fp.error || fp.same ? fileHTML(fp, f.id) : html`<details class="access-diff" id="preview-${fp.place}">
       <summary>${t('access.preview')} <span class="mono">${fp.file}</span></summary>${fileHTML(fp, f.id)}</details>`)}
     ${p.files.some(fp => !fp.error && !fp.same) ? html`<small class="mut">${t('agents.confirm.filesNote')}</small>` : ''}
     ${acpOnly(ad) ? html`<p class="mut">${t('agents.acp.noConfig')}</p>` : ''}
-    ${manual.map(m => f?.id === 'deepseek' ? html`<details class="access-diff"><summary>${placeText(f.id, m.id, '', m.label)}</summary>${manualHTML(m, f.id)}</details>` : manualHTML(m, f?.id))}`;
+    ${manual ? html`<p class="mut">${t('access.manualNext')}</p>` : ''}`;
 }
 function confirmHTML(ad) {
   const f = famOf(fromWire(ad.agent));
   if (ad.agent === 'other') return html`<h3>${t('agents.custom.nameTitle')}</h3>
     <input class="field2" data-action="ag-name" data-focus="ag-name" maxlength="24" value="${ad.name || ''}" placeholder="${t('agents.custom.namePlaceholder')}" autocomplete="off" aria-label="${t('agents.custom.nameAria')}" ${ad.saving ? raw('disabled') : ''}>
     <small class="mut">${t('agents.custom.nameNote')}</small>
-    ${permissionsHTML(ad)}${previewHTML(ad)}`;
+    ${previewHTML(ad)}${defaultsHTML(ad)}`;
   if (!f) return html`<p class="bad">${t('access.noCatalog')}</p>`;
   return html`<div class="agsum"><span class="g">${brand(f.a)}</span><div><b>${f.name}</b><small class="mut">${blurbOf(f)}</small></div></div>
-    ${f.detected ? html`<p class="mut access-source">${icon('check')}${t('agents.pick.detected')} ${f.detectedBy.join(t('common.listSep'))}</p>`
+    ${absent(ad) ? missingHTML(f) : html`${f.detected ? html`<p class="mut access-source">${icon('check')}${t('agents.pick.detected')} ${f.detectedBy.join(t('common.listSep'))}</p>`
       : html`<p class="warn">${t(f.receive === 'text' ? 'agents.minimax.missing' : 'access.notDetected')}</p>`}
+    ${f.receiverError ? html`<p class="warn">${f.receiverError}</p>` : ''}
     ${f.receive === 'text' ? html`<p class="mut">${t('conn.how.minimax.out')}</p>${loginHTML(f.login)}` : placeOptions(f, ad)}
-    ${permissionsHTML(ad, f)}${previewHTML(ad, f)}`;
+    ${previewHTML(ad, f)}${defaultsHTML(ad, f)}`}`;
 }
 function simulateHTML(f) {
   return !live() && f && (f.custom || mcpPresent(f)) && !f.seen
@@ -258,7 +265,7 @@ export function addSheetHTML() {
       ${pick ? '' : html`<div class="sheet-foot">${done ? html`<button class="ghost" type="button" data-action="ag-manage" data-id="${ad.result.agent}">${t('access.manage')}</button>
           <span class="sp"></span>${st.SETUP ? html`<button class="btn" type="button" data-action="ag-next">${t('conn.setup.title')}${icon('jump')}</button>` : ''}` :
         html`<button class="ghost" type="button" data-action="ag-back" ${lock}>${t('agents.add.back')}</button><span class="sp"></span>
-        <button class="btn" type="button" data-action="ag-go" ${ready(ad) ? '' : raw('disabled')}>${ad.saving ? t('agents.add.busy') : label}</button>`}</div>`}
+        ${absent(ad) ? html`<button class="btn" type="button" data-action="ag-refresh" ${ui.conn.scanning ? raw('disabled') : ''}>${icon('undo')}${t(ui.conn.scanning ? 'conn.setup.checking' : 'access.scan')}</button>` : html`<button class="btn" type="button" data-action="ag-go" ${ready(ad) ? '' : raw('disabled')}>${ad.saving ? t('agents.add.busy') : label}</button>`}`}</div>`}
     </div></div>`;
 }
 
@@ -581,8 +588,6 @@ export function initAgents(s) {
       ad.places = !el.checked ? rest : d.id === GROK_ACP_PLACE ? [d.id] : [...rest, d.id];
       replan();
     }, 'change'],
-    'ag-send': ({ d }) => set({ send: d.v }),
-    'ag-read': ({ d }) => set({ read: d.v }),
     'ag-name': [({ value }) => {
       const ad = ui.conn.add;
       if (!ad || ad.saving) return;

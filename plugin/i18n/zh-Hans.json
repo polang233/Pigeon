@@ -339,7 +339,7 @@
   "cli.minimax.api": "MiniMax 服务返回错误，未交付回答。",
   "cli.minimax.auth": "MiniMax 文本请求未通过认证。请检查 mmx 凭据和模型访问权限。",
   "cli.minimax.cli": "mmx 文本请求失败。请检查 CLI 安装和模型设置。",
-  "cli.minimax.cli_timeout": "mmx 报告请求超时，未自动重发。",
+  "cli.minimax.cli_timeout": "MiniMax 没有及时写完，mmx 断开了，未自动重发。请把任务拆小，或换更快的模型。",
   "cli.minimax.empty": "MiniMax 返回了空白回答。",
   "cli.minimax.filtered": "MiniMax 拒绝了请求或过滤了内容，未交付回答。",
   "cli.minimax.format": "无法识别 mmx 的回答格式。请检查 CLI 版本及非流式 JSON 输出。",

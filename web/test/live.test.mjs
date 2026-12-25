@@ -510,3 +510,17 @@ for (const [id, path, ok] of [['b-1', '/api/send', { ok: true, band: 'b-next', s
     assert.equal(n(), 7);
   });
 }
+
+test('头一次读模型太慢、期间又读过一遍：晚到的旧结果不盖掉新的', async () => {
+  const r = BASE(), slow = later(), cli = v => ({ antigravity: { cli: v } });
+  let n = 0;
+  r['/api/agents/models'] = () => (++n === 1 ? slow.p : cli(true));
+  const { st, reconnect } = await boot(r);
+  assert.equal(!!st.AGY_CLI, false);
+  reconnect();
+  await settle(); await settle();
+  assert.equal(st.AGY_CLI, true);
+  slow.done(cli(false));
+  await settle(); await settle();
+  assert.equal(st.AGY_CLI, true);
+});

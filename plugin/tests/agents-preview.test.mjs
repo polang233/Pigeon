@@ -227,7 +227,7 @@ async function isolatedTests() {
     const { listen } = await import('../../web/src/actions.js');
     const preview = 'a'.repeat(64), renewed = 'b'.repeat(64);
     const ad = { step: 'confirm', agent: 'cursor', places: ['config'], plan: { ok: true, files: [], preview } };
-    const state = { mode: 'live', AGS: { custom: [], list: [{ id: 'cursor', a: 'cursor', places: [{ id: 'config' }] }] }, ui: { conn: { add: ad } } };
+    const state = { mode: 'live', AGS: { custom: [], list: [{ id: 'cursor', a: 'cursor', detected: true, places: [{ id: 'config' }] }] }, ui: { conn: { add: ad } } };
     const requests = [];
     initAgents({
       state,

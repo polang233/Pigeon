@@ -19,13 +19,13 @@ Add-Type -AssemblyName System.Drawing
 $core = "Microsoft.Web.WebView2.Core.dll"
 $forms = "Microsoft.Web.WebView2.WinForms.dll"
 Copy-Item "$sdk\lib\net462\$core","$sdk\lib\net462\$forms","$sdk\runtimes\win-x64\native\WebView2Loader.dll" $app
-Copy-Item "$root\LICENSE" $app
+Copy-Item "$root\LICENSE","$PSScriptRoot\Pigeon.exe.config" $app
 Copy-Item "$sdk\NOTICE.txt" "$app\WebView2-NOTICE.txt"
 Get-ChildItem $sdk -File -Filter "*LICENSE*" | ForEach-Object { Copy-Item $_.FullName "$app\WebView2-LICENSE.txt" }
 Copy-Item "$root\plugin\scripts","$root\plugin\i18n" "$app\plugin" -Recurse
 New-Item -ItemType Directory -Path "$app\plugin\.claude-plugin" | Out-Null
 Copy-Item "$root\plugin\.claude-plugin\plugin.json" "$app\plugin\.claude-plugin"
-Copy-Item "$PSScriptRoot\advice.mjs","$PSScriptRoot\release.mjs","$PSScriptRoot\server.mjs","$PSScriptRoot\magpie.mjs","$PSScriptRoot\maintenance.mjs" "$app\windows"
+Copy-Item "$PSScriptRoot\advice.mjs","$PSScriptRoot\agy.mjs","$PSScriptRoot\release.mjs","$PSScriptRoot\server.mjs","$PSScriptRoot\magpie.mjs","$PSScriptRoot\maintenance.mjs" "$app\windows"
 foreach ($item in (Get-ChildItem "$root\web" -Recurse -File)) {
   $relative = $item.FullName.Substring($root.Length + 1)
   if ($relative -match '^web\\(test\\|art\\local\\|README\.md$)' -or $item.Name.StartsWith('.')) { continue }
@@ -44,7 +44,7 @@ function Compile-Pigeon {
   if ($LASTEXITCODE -ne 0) { throw "C# build failed" }
 }
 Compile-Pigeon /target:exe "/out:$app\Pigeon.Job.exe" "$PSScriptRoot\Job.cs" "$PSScriptRoot\ProcessTree.cs"
-Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/out:$app\Pigeon.exe" "/r:$app\$core" "/r:$app\$forms" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Pigeon.cs"
+Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$app\Pigeon.exe" "/r:$app\$core" "/r:$app\$forms" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Pigeon.cs"
 [IO.Compression.ZipFile]::CreateFromDirectory($app, "$build\app.zip")
-Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/out:$build\PigeonSetup.exe" "/resource:$build\app.zip,app.zip" /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll "$PSScriptRoot\Setup.cs" "$PSScriptRoot\ProcessTree.cs"
+Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$build\PigeonSetup.exe" "/resource:$build\app.zip,app.zip" /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll "$PSScriptRoot\Setup.cs" "$PSScriptRoot\ProcessTree.cs"
 Write-Output "$build\PigeonSetup.exe"

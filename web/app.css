@@ -2141,6 +2141,8 @@ nav button .count + .ndot { margin-left: 6px; }
 .foldsec-h { display: flex; align-items: center; gap: 6px; }
 .foldsec-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
 .foldsec-main:hover { border-color: var(--line2); background: var(--card2); }
+.foldsec-main.static { cursor: default; flex-wrap: wrap; }
+.foldsec-main.static:hover { border-color: var(--line); background: var(--card); }
 .foldsec-main h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
 .foldsec-main svg { width: 15px; height: 15px; color: var(--mut); flex: none; }
 .foldsec-meta { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2194,6 +2196,8 @@ nav button .count + .ndot { margin-left: 6px; }
 .check-links:empty, .check-links .leadchips:empty { display: none; }
 .check-links .check-link { display: inline-flex; align-items: center; gap: 5px; }
 .check-links .check-link :is(svg, .agmono) { width: 16px; height: 16px; }
+.check-blocked { display: grid; gap: 5px; justify-items: start; margin-top: 9px; }
+.check-blocked .cmdbox { max-width: 100%; }
 .check-again { margin-top: 7px; font-size: 12px; }
 .check-again summary { cursor: pointer; color: var(--mut); }
 .check-again[open] summary { margin-bottom: 5px; color: var(--text); }

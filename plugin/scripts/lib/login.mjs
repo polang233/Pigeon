@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { viaNode } from './windows.mjs';
 
 const TTL = 8000;
 const MAX_BYTES = 64 * 1024;
@@ -48,7 +49,7 @@ function loginState(code, stdout, stderr) {
 // 包装脚本退出后，后代仍可能持有管道。按整组终止，并让超时返回不依赖 close。
 function probe(bin, env) {
   return new Promise(resolve => {
-    const child = spawn(bin, ['auth', 'status', '--output', 'json'], {
+    const child = spawn(...viaNode(bin, ['auth', 'status', '--output', 'json']), {
       env, cwd: process.platform === 'win32' ? os.tmpdir() : '/', windowsHide:true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     });
     const stdout = [], stderr = [];

@@ -48,15 +48,22 @@ export function setupLinks(st, lead = true) {
     ${brand(a)}${t(lead ? 'check.connect' : place === 'cli' ? 'agents.claude.enable' : 'check.enable', { name: name(a) })}</button>`);
 }
 
-export function receiverRow(st, r, state) {
+// 已经添加、却还不能接活的几家：说清缺什么，给出能照抄的命令
+export const blockedHTML = list => list.map(b => html`<div class="check-blocked">
+  <span class="check-person">${brand(b.a)}<b>${name(b.a)}</b></span>
+  <small class="warn">${b.error || (b.app ? t('check.agyApp') : t('check.noCli', { bin: b.bin }))}</small>
+  ${b.cmd ? cmdBox(b.cmd) : ''}
+</div>`);
+
+export function receiverRow(st, r, state, recheck = '') {
   const grok = r.agent === 'cursor' && st.AGS?.list.find(f => f.a === 'cursor')?.grokAcp?.enabled;
   const pair = html`<div class="check-pair">
     <span class="access-end"><small class="mut">${t('stage.leader')}</small>${r.lead ? select(r.leads, r.key, 'check-lead', t('check.lead'), r.place) : html`<span class="mut">${t('check.noLead')}</span>`}</span>
     <span class="mut" aria-hidden="true">→</span>
     <span class="access-end"><small class="mut">${t('access.receiver')}</small>${r.agent ? select(r.receivers, r.agent, 'check-agent', t('check.receiver')) : html`<span class="mut">${t('check.noAgent')}</span>`}</span>
   </div>`;
-  return { body: html`${pair}${r.agent === 'claude' || grok ? html`<small class="mut">${t(grok ? 'agents.acp.scope' : 'agents.claude.scope')}</small>` : ''}${state === 'ok' ? '' : html`<small class="mut">${t(state === 'login' ? 'check.login' : 'check.add')}</small>
-    <div class="check-links">${setupLinks(st, false)}</div>`}`, act: addForCheck('receiver') };
+  return { body: html`${pair}${r.agent === 'claude' || grok ? html`<small class="mut">${t(grok ? 'agents.acp.scope' : 'agents.claude.scope')}</small>` : ''}${state === 'ok' ? '' : html`${r.blocked.length ? blockedHTML(r.blocked) : html`<small class="mut">${t(state === 'login' ? 'check.login' : 'check.add')}</small>`}
+    <div class="check-links">${setupLinks(st, false)}${r.blocked.length ? recheck : ''}</div>`}`, act: addForCheck('receiver') };
 }
 
 // 包含空格及单引号的应用路径也能复制到 shell 使用。
