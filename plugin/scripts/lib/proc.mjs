@@ -1,4 +1,4 @@
-import { windows, inspectJob } from './windows.mjs';
+import { windows, inspectJob, replaceFile } from './windows.mjs';
 // 管住派出去的活：Pigeon 自己起的进程（run 的 codex、看护进程起的 codex exec / dsh / agy）各自成一个进程组，
 // 停的时候整组一起停，连它们起的孙进程（vite 这类占端口的）也不留。还有派活原文（pigeon resend 用）的存取。
 // 这里只放不依赖 post.mjs / run.mjs 的小工具，免得互相引用。
@@ -105,7 +105,7 @@ export function saveOrder(id, order) {
     const file = path.join(dir, `${id}.order.json`), tmp = `${file}.${process.pid}.tmp`;
     const binding = order.args?.cwd ? { cwdStamp:cwdStamp(order.args.cwd) } : {};
     fs.writeFileSync(tmp, JSON.stringify({ v: 1, id, at: Date.now(), ...binding, ...order }), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    replaceFile(tmp, file);
     return true;
   } catch (e) {
     process.stderr.write(`Pigeon 保存派活原文失败（${id}）：${e?.message || e}\n`);
@@ -125,7 +125,7 @@ export const readRunMeta = (id, dir = runsDir()) => (isRunId(id) ? readJson(runM
 export function writeRunMeta(id, meta, dir = runsDir()) {
   const file = runMetaFile(id, dir), tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(meta), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  replaceFile(tmp, file);
 }
 // 某条 Codex 对话是哪件 run 开的（标题、在不在跑）：按 meta 的 thread 找，最新的在前
 export function runOfThread(thread, dir = runsDir()) {

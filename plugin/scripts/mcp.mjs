@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { isRunId } from './lib/proc.mjs';
+import { replaceFile } from './lib/windows.mjs';
 import { readRun } from './lib/run-read.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -67,7 +68,7 @@ export function recordSeen(key, info) {
     cur[key] = { ...(cur[key] || {}), ...info };
     const tmp = `${f}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(cur, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, f);
+    replaceFile(tmp, f);
   } catch (e) {
     process.stderr.write(`Pigeon 记录 MCP 握手失败（${key}）：${e?.message || e}\n`);
   }

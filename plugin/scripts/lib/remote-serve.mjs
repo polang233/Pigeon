@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { LOCAL, LOCAL_NAME, HOME, homeDir, isBand, loadSettings, request, readJson, disabledAgent, normalizeAgentName, shSingleQuote, pigeonPathOverrides } from './common.mjs';
 import { updateJournal, getNote, TERMINAL } from './journal.mjs';
 import { listProjects } from './codex-state.mjs';
-import { windows } from './windows.mjs';
+import { windows, replaceFile } from './windows.mjs';
 import { t } from './i18n.mjs';
 import { PROTOCOL, MARK, MAX_TEXT, encode, decode, lineReader, remoteCfg, isPeer, safeLabel, cleanStatus } from './remote.mjs';
 import { agentOfArg } from './agents.mjs';
@@ -49,7 +49,7 @@ export function writeEntry(script) {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, entryText(process.execPath, script, homeDir(), windows, process.env), { mode: 0o700, flag: 'wx' });
-    fs.renameSync(tmp, file);
+    replaceFile(tmp, file);
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 

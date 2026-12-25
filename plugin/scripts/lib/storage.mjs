@@ -21,6 +21,7 @@ import {
 import { CATALOG, familyOf, canonId, isCustomId, tilde, expand, serverName } from './catalog.mjs';
 import { jsonFind, jsonSetString, tomlFind, tomlSetString, jsonFindHookCommands, jsonUpdateHookCommands } from './cfgedit.mjs';
 import { writeTracked, realOf } from './ledger.mjs';
+import { replaceFile } from './windows.mjs';
 import { t, catText } from './i18n.mjs';
 
 export { PIGEON_ENTRIES, isPigeonBackupFile };
@@ -483,7 +484,7 @@ function updateMovingMarker(file, state) {
       try { fs.rmSync(tmp, { force: true }); } catch {}
       return false;
     }
-    fs.renameSync(tmp, file);
+    replaceFile(tmp, file);
     return true;
   } catch {
     return false;

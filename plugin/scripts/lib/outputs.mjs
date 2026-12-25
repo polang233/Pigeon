@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t } from './i18n.mjs';
+import { replaceFile } from './windows.mjs';
 import { cwdStamp } from './proc.mjs';
 import { imageProduct } from './image-product.mjs';
 import { tilde } from './catalog.mjs';
@@ -181,7 +182,7 @@ const metaFileOf = id => path.join(runsDir(), `${id}.meta.json`);
 function saveMetaFile(id, meta) {
   const f = metaFileOf(id), tmp = `${f}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(meta), { mode: 0o600 });
-  fs.renameSync(tmp, f);
+  replaceFile(tmp, f);
 }
 const reply = (args, obj, text) => {
   if (args.json) console.log(JSON.stringify(obj));

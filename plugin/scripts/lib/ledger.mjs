@@ -19,6 +19,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pigeonDir, readMovingMarker, waitIfStorageMovingSync, ensureDataDir, getSelfMoveBypass, withLockSync } from './common.mjs';
 import { jsonAdd, jsonRemove, jsonFind, jsonSetString, tomlAdd, tomlRemove, tomlFind, tomlSetString, jsonUpdateHookCommands } from './cfgedit.mjs';
 import { familyOf, tilde } from './catalog.mjs';
+import { replaceFile } from './windows.mjs';
 import { t } from './i18n.mjs';
 
 // 默认目录迁走的那一下（storage.mjs 的 migrateExternalConfigPaths）：全局搬家标记是迁移自己的，不能等它；
@@ -181,7 +182,7 @@ function stageFile(target, data, mode) {
 
 function writeAtomic(target, data, mode) {
   const tmp = stageFile(target, data, mode);
-  try { fs.renameSync(tmp, target); } finally { discard(tmp); }
+  try { replaceFile(tmp, target); } finally { discard(tmp); }
 }
 
 function saveEntry(e) {
@@ -259,7 +260,7 @@ function writeTrackedLocked(file, real, meta, mutate, expectedRevision, verifyOt
     verifyBefore();
     try {
       if (next == null) fs.unlinkSync(real);
-      else if (st) fs.renameSync(tmp, real);
+      else if (st) replaceFile(tmp, real);
       else fs.linkSync(tmp, real); // 新建使用独占落盘，期间出现的配置不会被覆盖。
     } catch (e) {
       if (e.code === 'EEXIST' || e.code === 'ENOENT') throw configConflict(file);
@@ -269,7 +270,7 @@ function writeTrackedLocked(file, real, meta, mutate, expectedRevision, verifyOt
     verifyPath();
     if (!sameFile(expected, current.st) || expected?.mode !== current.st?.mode ||
       !sameBytes(next, current.data) || !sameRevision(current.st, lstat(real))) throw configConflict(file);
-    fs.renameSync(pending, record);
+    replaceFile(pending, record);
     published = true;
   } finally {
     discard(tmp);
