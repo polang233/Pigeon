@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dataDirState, isEntryScript, readMovingMarker, settingsFiles } from '../plugin/scripts/lib/common.mjs';
 import { CATALOG, expand, serverName } from '../plugin/scripts/lib/catalog.mjs';
 import { jsonFind, tomlFind } from '../plugin/scripts/lib/cfgedit.mjs';
+import { replaceFile } from '../plugin/scripts/lib/windows.mjs';
 
 const marker = '.pigeon-install';
 // 第一份本地预览安装器只有文件名清单。只接受经核对的完整包内容，node.path 是安装时生成的。
@@ -121,7 +122,8 @@ function writeNew(file, value) {
 }
 function move(from, to) {
   if (exists(to)) uncertain();
-  fs.renameSync(from, to);
+  // 刚退出信鸽时，它的子进程和杀毒扫描可能还占着目录。最多等 10 秒，仍不行就照原样回滚。
+  replaceFile(from, to, { limit: 10000 });
 }
 function paths(target, id) {
   if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) uncertain();

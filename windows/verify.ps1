@@ -7,6 +7,7 @@ $original = [Environment]::GetEnvironmentVariables()
 $hostProcess = $null
 $installed = $false
 $foreign = $null
+$failure = $null
 function Get-TestPort {
   do {
     $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -83,8 +84,13 @@ function Start-Host {
     if ($p.HasExited) { throw "Host exited" }
     if ($p.MainWindowTitle.EndsWith("Windows")) { return $p }
   }
+  # 卡在启动时，看得出是窗口没反应、本机服务没起来，还是只差页面
+  try { Invoke-RestMethod -Uri "$api/settings" -TimeoutSec 2 | Out-Null; $service = 'yes' } catch { $service = 'no' }
+  $views = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count
+  $state = "title='$($p.MainWindowTitle)' responding=$($p.Responding) service=$service webview2=$views"
   $p.Kill()
-  throw "WebView2 did not enter live mode"
+  $p.WaitForExit()
+  throw "WebView2 did not enter live mode in 40s: $state"
 }
 function Stop-Host {
   Stop-Process -Id $script:hostProcess.Id -Force
@@ -270,6 +276,13 @@ try {
     }
     Write-Host 'RESTART PASS'
   }
+} catch {
+  # 先写下真正的原因。下面的清理再出错，也不会盖住它。
+  $failure = $_
+  Write-Host "FAILED: $($_.Exception.Message)"
+  Write-Host $_.InvocationInfo.PositionMessage
+  Write-Host $_.ScriptStackTrace
+  throw
 } finally {
   if ($hostProcess -and !$hostProcess.HasExited) { $hostProcess.Kill(); $hostProcess.WaitForExit() }
   try {
@@ -287,6 +300,9 @@ try {
         Write-Host 'USER DATA + FOREIGN MCP + MANUAL DIRECTORY PASS'
       }
     }
+  } catch {
+    if (!$failure) { throw }
+    Write-Host "CLEANUP ALSO FAILED: $($_.Exception.Message)"
   } finally {
     foreach ($k in [Environment]::GetEnvironmentVariables().Keys) {
       if (!$original.ContainsKey($k)) { [Environment]::SetEnvironmentVariable($k,$null) }
