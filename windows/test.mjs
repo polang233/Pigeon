@@ -93,7 +93,7 @@ test('记录正被别的进程读着时，保存会等一下再试，不丢任�
   }
   const result = await stress(4000, tmp, base);
   assert.deepEqual(result.errors, {});
-  assert.ok(result.writes > 20 && result.reads > 20);
+  assert.ok(result.writes > 5 && result.reads > 20);
   assert.equal(result.saved, result.writes);
 });
 

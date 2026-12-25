@@ -85,10 +85,11 @@ export function findCommand(name, args = [], dirs = directories(name)) {
 // 所以等一下再试，最多约 2 秒；一直不行才照原样报错，临时文件留给调用方处理。
 const nap = new Int32Array(new SharedArrayBuffer(4));
 export function replaceFile(from, to, { rename = fs.renameSync, retry = windows, limit = 2000 } = {}) {
-  for (let waited = 0, step = 5; ; waited += step, step = Math.min(step * 2, 100)) {
+  const start = Date.now();
+  while (true) {
     try { return rename(from, to); }
-    catch (e) { if (!retry || waited >= limit || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; }
-    Atomics.wait(nap, 0, 0, step);
+    catch (e) { if (!retry || Date.now() - start >= limit || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; }
+    Atomics.wait(nap, 0, 0, 1 + Math.random() * 15); // 间隔短、错开，读得很密时也抢得到
   }
 }
 
