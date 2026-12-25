@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
@@ -97,6 +97,23 @@ test('安装、升级、修复缺失文件、保留外部快捷方式、重复�
   f.run('remove');
   assert.equal(fs.existsSync(f.target), false);
   assert.equal(fs.readFileSync(f.shortcut, 'utf8'), 'foreign');
+});
+
+test('刚退出时安装目录还被占着，等放开后照常升级和卸载', async () => {
+  const f = fixture();
+  f.run();
+  for (const action of ['install', 'remove']) {
+    // 工作目录在安装目录里的进程会让 Windows 拒绝移动整个目录
+    const child = spawn(process.execPath, ['-e', "console.log('ready'); setTimeout(() => {}, 1500)"],
+      { cwd: path.join(f.target, 'plugin'), stdio: ['ignore', 'pipe', 'inherit'] });
+    const closed = new Promise(resolve => child.once('close', resolve));
+    await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('error', reject); });
+    f.run(action, 'after');
+    if (action === 'install') assert.equal(f.read(), 'after');
+    else assert.ok(!fs.existsSync(f.target) && !fs.existsSync(f.shortcut));
+    assert.ok(!fs.existsSync(f.target + '.pending'));
+    await closed;
+  }
 });
 
 test('文件被编辑、额外文件、未受管目录和伪造旧清单全部保留', () => {

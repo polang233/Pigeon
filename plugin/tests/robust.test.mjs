@@ -67,6 +67,20 @@ test('锁：不删别人的锁（同一个进程后来又拿到的也不删）',
   assert.ok(fs.existsSync(file + '.lock'), '别人的锁要留着');
 });
 
+test('锁：释放时先整个挪走再删，别人这时拿到的锁不受影响', t => {
+  const file = path.join(tmp(), 'x.json'), lock = file + '.lock', rm = fs.rmSync;
+  let taken = false, held = false;
+  t.mock.method(fs, 'rmSync', (target, options) => {
+    // 模拟释放到一半时，另一个进程刚好拿到锁
+    if (held && !taken) { taken = true; fs.mkdirSync(lock); fs.writeFileSync(path.join(lock, 'owner'), JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'next' })); }
+    return rm(target, options);
+  });
+  assert.equal(withLockSync(file, () => { held = true; return 'ok'; }), 'ok');
+  assert.ok(taken);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(lock, 'owner'), 'utf8')).token, 'next');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['x.json.lock'], '挪走的那份要删干净');
+});
+
 test('任务记录坏了：改名留底，从空记录开始，不直接覆盖', async () => {
   const dir = tmp(), file = path.join(dir, 'journal.json');
   fs.writeFileSync(file, '{"notes": [ {"band": "b-半截');

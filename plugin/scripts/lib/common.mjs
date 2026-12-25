@@ -1444,7 +1444,14 @@ function tryLock(lock) {
 }
 function unlock(lock, token) {
   const o = readOwner(lock);
-  if (o && o.token === token) fs.rmSync(lock, { recursive: true, force: true });
+  if (!o || o.token !== token) return;
+  // 先整个改名挪走再删。原地删是先删里面的文件再删目录，中间别人可能刚好拿到锁，会报错或删掉别人的
+  const gone = tmpName(lock);
+  try { replaceFile(lock, gone); } catch (e) {
+    if (e.code !== 'ENOENT') fs.rmSync(lock, { recursive: true, force: true });
+    return;
+  }
+  try { fs.rmSync(gone, { recursive: true, force: true }); } catch {}
 }
 const LOCK_TRIES = 400, LOCK_STEP = 25;
 const busyMsg = lock => '文件被别的 Pigeon 进程占用太久，没能写入：' + lock;
