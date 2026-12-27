@@ -448,7 +448,7 @@ pigeon new --agent antigravity --model gemini-4-neon --effort high --title "听�
 
 给它们已有的对话接着说，照样 `pigeon send --to <对话 id 或标题>`。也可以在刘海的快速派活里选它们。
 
-- **DeepSeek Harness**：用它自带的命令行在后台跑，用它自己配的模型。`--cwd` 是它干活的目录，`--sandbox read-only` 只看不改（复审用），不写时先看接入设置，再用 DSH 自己的默认权限。
+- **DeepSeek Harness**：用它自带的命令行在后台跑。不指定就用它自己配的模型，也可以用 `--model`、`--effort` 指定，比如 `--effort high`，只管这件活和之后接着说的，不改 DSH 的设置。`--cwd` 是它干活的目录，`--sandbox read-only` 只看不改（复审用），不写时先看接入设置，再用 DSH 自己的默认权限。
 - 接入页上这两行都有"设置"：DSH 默认的权限、在 Pigeon 里派活时用哪个目录、超时；Antigravity 的超时。超时填 0 时，普通任务最多跟进 4 小时。Pigeon 自己启动的命令行进程到期会被停止。Antigravity 默认用哪一档模型，在那一行的"默认模型"里选。
 - **Antigravity**：装了它的命令行 `agy` 就用它在后台跑，不用开 Antigravity 应用，在你派活的目录里干活（能读那里的音频之类的文件）；要人批准的操作它会跳过，回信末尾写明跳过了什么。它在做哪一步（读哪个文件、写哪个文件、跑什么命令）会显示在任务上。它在命令行里的对话不显示在 Antigravity 应用里：Google 的命令行和桌面应用把对话分开存，还没打通（[antigravity-cli#1773](https://github.com/google-antigravity/antigravity-cli/issues/1773)）。在 Pigeon 里点这个对话的"在终端里接着看"，会在终端里用 `agy -r` 打开它，整段历史都在。没装 `agy`，或者在接入页选了"Antigravity 应用"，就用它给 agent 用的 `agentapi` 新开对话、发消息，再读它本机的服务等回复，这时要 Antigravity 开着。装 `agy`：`curl -fsSL https://antigravity.google/cli/install.sh | bash`。模型和 Codex 一样选"模型 + 思考强度"：`--model gemini-4-neon --effort high`。`pigeon models` 列出它现在能用的（Gemini 4 Neon、Carbon、Hydrogen、Argon、Orchestrator、Claude 5.5 等），列表是从 Antigravity 读的；什么都不写就用它自己的默认。
   - 经 Antigravity 应用时：它新开的对话不绑项目目录，要它看的文件**写完整路径**。

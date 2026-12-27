@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import {
   LOCAL, LOCAL_NAME, sleep, clip, oneLine, fmtDur, fingerprint, newBand, isBand, emit, loadSettings, patchSettings,
   readSettingsFile, codexBin, codexAppRunning, pidAlive, sender, isRelayFrom, isPaused, POST_DEFAULTS, pigeonDir, HOME,
-  waitIfStorageMovingSync, ensureDataDir, isPeer, watcherEnv, receiverEnv, childAgentEnv, delegationContext, dispatchPermission, disabledAgent,
+  waitIfStorageMovingSync, ensureDataDir, tmpDir, isPeer, watcherEnv, receiverEnv, childAgentEnv, delegationContext, dispatchPermission, disabledAgent,
 } from './common.mjs';
 import { addNote, getNote, patchNote, recent, readJournal, updateJournal, keepDays, TERMINAL, STATE_ZH, stateLabel } from './journal.mjs';
 import { readFrom, fileSize, findRollout, localProgress, digest, turnForBand, parseLines } from './rollout.mjs';
@@ -22,7 +22,7 @@ import { originOf, snoozeApproved } from './origin.mjs';
 import { snoozeOf, snoozeMessage } from './snooze.mjs';
 import { getThread, latestRelayCandidate, listThreads, listProjects } from './codex-state.mjs';
 import { relayFor, relayIds, isRelay, useRelay, forgetRelay, relayRows, readTail, RELAY_WARN_TOKENS } from './relays.mjs';
-import { DSH, AGY, AGENT_NAME, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshCommand, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
+import { DSH, AGY, AGENT_NAME, HINT_AGY, agyModelsCached, agySlug, agentOfArg, dshBin, dshCommand, dshArgs, dshEvent, dshSessionInfo, findDshSession, dshHasOwnPigeonMcp, ensureDshPatch, dshModels, pickDshModel, dshModelYaml, agentapiBin, agyHub, agyNew, agySend, agyList, agySteps, agyAnswer, agyWaiting, agyCliBin, agyCliArgs, agyCliInput, agyCliEvent, agyDenials, agyCliSessions, AGY_CLI_MODES } from './agents.mjs';
 import { readLofts, saveLofts, resolveTarget, findLoft, resolveProject, pigeonTitleOf } from './lofts.mjs';
 import { confirmRemote, deniedError, timeoutError } from './confirm.mjs';
 import { maskSecrets } from './secrets.mjs';
@@ -742,14 +742,14 @@ export async function newCmd(args, verification = null, inbound = null) {
   const model = typeof args.model === 'string' ? args.model.trim() : '';
   const effort = typeof args.effort === 'string' ? args.effort.trim().toLowerCase() : '';
   if (args.model === true || args.effort === true) return o.usage(64, '--model 和 --effort 后面要跟值，比如 --model gpt-6-luna --effort high');
-  if (effort && !EFFORTS.includes(effort)) return o.usage(64, `思考强度只能是 ${EFFORTS.join(' / ')}，收到「${args.effort}」。`);
   const agent = agentOfArg(args.agent || 'codex');
+  // DSH 有自己的档位（off / low / high / max），派出前按它的配置核对
+  if (effort && agent !== DSH && !EFFORTS.includes(effort)) return o.usage(64, `思考强度只能是 ${EFFORTS.join(' / ')}，收到「${args.effort}」。`);
   if (!agent) return o.usage(64, tr('cli.new.unknownAgent', { agent: args.agent }));
   if (agent === CLAUDE && (effort || model || args.session || args['session-id'] || args.resume || args.continue || args.to))
     return o.usage(64, tr('cli.claude.single'));
   if (isAcp(agent) && (effort || model)) return o.usage(64, tr('cli.acp.model'));
   if (agent === MMX && (effort || (model && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/.test(model)))) return o.usage(64, 'MiniMax 文本任务只支持模型名，不接受 --effort。');
-  if (agent === DSH && (model || effort)) return o.usage(64, 'DeepSeek Harness 用它自己配的模型，--model 和 --effort 指定不了。');
   const { post, secrets, raw } = await loadSettings();
   const from = inbound ? inbound.from : await originOf(sender(), { retryOf: args['retry-of'] });
   const { chain, count, warn, parent_id, error } = inbound ? { chain: '', count: inbound.count } : routeOf(args, from);
@@ -1273,6 +1273,21 @@ async function launchOther(o, note, d, post, args, text) {
     if (!bin) return o.notReady(note, windows ? '没找到 dsh 命令。先在终端运行 npm install -g @deepseek-ai/dsh@latest，再重试。' : '没找到 DeepSeek Harness 的命令行：/Applications/DeepSeek Harness.app 装了吗？');
     const { error } = dshRuntime(bin, childAgentEnv(DSH, band));
     if (error) return o.notReady(note, error);
+    if (d.model || d.effort) {
+      const cfg = dshModels(childAgentEnv(DSH, band));
+      if (!cfg) return o.notReady(note, '读不到 DeepSeek Harness 的模型配置，没法指定模型和思考强度，没有发送。');
+      const pick = pickDshModel(cfg, d);
+      if (pick.error) return o.usage(64, pick.error);
+      d.dshModel = pick;
+    } else if (d.session) {
+      // DSH 接着说时会换回它的默认模型。原来那件指定过的，这一轮照旧
+      d.dshModel = readJournal().notes.filter(n => n.to?.agent === DSH && n.to.session === d.session && n.track?.dshModel)
+        .sort((a, b) => b.created - a.created)[0]?.track.dshModel;
+      // 原来的模型可能已经从 DSH 里删掉。读不到配置时照旧发，由 DSH 自己核对
+      const cfg = d.dshModel && dshModels(childAgentEnv(DSH, band)), bad = cfg && pickDshModel(cfg, d.dshModel).error;
+      if (bad) return o.notReady(note, `这条对话原来用的模型或思考强度现在用不了，没有发送。${bad} 请新开一件。`, 1, 'blocked');
+    }
+    if (d.dshModel) { note.track.dshModel = d.dshModel; note.model = d.dshModel.model; note.effort = d.dshModel.effort; }
   }
   // Antigravity 走哪条路：已有对话跟着它原来在哪（命令行的对话在桌面应用里看不到，反过来也一样）；
   // 新开的看设置 agents.antigravity.via：auto（默认，装了 agy 就用它）、cli、app
@@ -1550,7 +1565,22 @@ async function watchDsh(note, d) {
       process.stderr.write(tr('cli.dsh.patchFailed', { error: e?.message || String(e) }) + '\n');
     }
   }
-  const child = spawnJob(dsh.command, [...dsh.args, ...dshArgs({ session: d.session || '', mode: d.mode || '', patch })], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env });
+  // 只管这一次：写一份临时补丁，跑完就删，不动 DSH 自己的配置
+  let modelPatch = '';
+  if (d.dshModel) {
+    try {
+      fs.mkdirSync(tmpDir(), { recursive: true, mode: 0o700 });
+      // 看护进程被强杀时会留下补丁。临时目录可能是用户自选的，只删自己起的名字、超过一天的
+      for (const f of fs.readdirSync(tmpDir())) {
+        if (!/^dsh-model-b-[0-9a-f]+\.yml$/.test(f)) continue;
+        const old = path.join(tmpDir(), f);
+        try { if (Date.now() - fs.lstatSync(old).mtimeMs > 86400000) fs.rmSync(old, { force: true }); } catch {}
+      }
+      modelPatch = path.join(tmpDir(), `dsh-model-${band}.yml`);
+      fs.writeFileSync(modelPatch, dshModelYaml(d.dshModel), { mode: 0o600 });
+    } catch (e) { await move(band, { state: 'refused', reason: 'offline', error: `没能写入模型设置，没有发送：${oneLine(e?.message || e, 120)}` }); return 0; }
+  }
+  const child = spawnJob(dsh.command, [...dsh.args, ...dshArgs({ session: d.session || '', mode: d.mode || '', patch: [patch, modelPatch] })], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env });
   const closed = new Promise(r => { child.on('close', r); child.on('error', () => r(-1)); }); // 先接住退出（同 watchExec）
   adoptChild(band, child);
   child.stdin.on('error', () => {});
@@ -1579,6 +1609,7 @@ async function watchDsh(note, d) {
   const code = await closed;
   clearTimeout(killer);
   if (child.pid && groupAlive(child.pid)) await killGroup(child.pid, { graceMs: 2000 });
+  if (modelPatch) fs.rmSync(modelPatch, { force: true });
   tee.close();
   await pending;
   const answer = final != null && final !== '' ? final : last;

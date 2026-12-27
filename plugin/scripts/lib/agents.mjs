@@ -17,6 +17,7 @@ import {
   waitIfStorageMovingSync, ensureDataDir, receiverEnv,
 } from './common.mjs';
 import { ensureWrapper, wrapperPath, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
+import { dshCommand } from './connect.mjs';
 export { dshBin, dshCommand, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
 import { ACP_IDS, isAcp } from './acp-agents.mjs';
 import { familyOf } from './catalog.mjs';
@@ -69,13 +70,70 @@ export function dshHasOwnPigeonMcp(home = dshHome()) {
   return false;
 }
 
+// DSH 的命令行没有选模型的参数，但启动器能用 --patch 临时覆盖配置。先读它拼好的整份配置（约 0.3 秒，不调用模型）。
+// 输出里可能有密钥，只取模型相关的几项，别处不打印也不保存。按相对缩进读，不写死列数。
+// 写了模型或档位却没读懂时 unread 为真：宁可说读不到，也不能当成“没有限制”放行。
+export function parseDshModels(text) {
+  const out = { provider: '', model: '', effort: '', models: [], unread: false };
+  const value = s => { const v = String(s || '').replace(/(^|\s)#.*$/, '').trim(); return /^(['"]).*\1$/.test(v) ? v.slice(1, -1) : v; };
+  const none = v => ['[]', '{}', 'null', '~'].includes(v);
+  const FIELD = { provider: 'provider', model: 'model', reasoningEffort: 'effort' };
+  const lists = []; // 出现过的 models、reasoningEfforts：各读到几项
+  let stack = [], item = '', cur = null, models = null, efforts = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const [, pad, dash = '', body] = /^( *)(- +)?(.*)$/.exec(line), indent = pad.length;
+    // 列表项可以和它的上级键对齐，所以同一列只弹掉前一个列表项
+    while (stack.length && (stack.at(-1).indent > indent || (stack.at(-1).indent === indent && (!dash || stack.at(-1).key === '-')))) stack.pop();
+    if (dash) stack.push({ indent, key: '-' });
+    const m = /^("[^"]*"|'[^']*'|[^\s:#][^:]*?)\s*:(?:\s+(.*))?$/.exec(body), key = m && value(m[1]), v = m ? value(m[2]) : value(body);
+    if (dash && stack.length === 1) { item = ''; cur = models = efforts = null; }
+    const at = stack.map(x => x.key), inModels = at[0] === '-' && at[1] === 'config' && at[2] === 'providers' && at[4] === 'models';
+    if (dash && inModels && at.length === 6) { cur = { provider: at[3], id: '', efforts: [] }; out.models.push(cur); models.n++; }
+    if (inModels && at[6] === 'reasoningEfforts' && (key ? at.length === 7 : at.length === 8 && dash)) { cur.efforts.push(key || v); efforts.n++; }
+    if (!m) continue;
+    stack.push({ indent: indent + dash.length, key });
+    if (at.length === 1 && key === 'id') item = v;
+    else if (item === 'agent-default-model' && at.length === 2 && at[1] === 'config' && FIELD[key]) out[FIELD[key]] = v;
+    // providers 或某个供应商整个写在一行里，下面的模型就读不到
+    else if (at[1] === 'config' && ((at.length === 2 && key === 'providers') || (at.length === 3 && at[2] === 'providers'))) lists.push({ n: 1, v });
+    else if (at.length === 4 && at[1] === 'config' && at[2] === 'providers' && key === 'models') lists.push(models = { n: 0, v });
+    else if (inModels && at.length === 6 && key === 'id') cur.id = v;
+    else if (inModels && at.length === 6 && key === 'reasoningEfforts') lists.push(efforts = { n: 0, v });
+  }
+  out.unread = lists.some(l => (l.v ? !none(l.v) : !l.n)) || out.models.some(m => !m.id);
+  return out;
+}
+export function dshModels(env = process.env) {
+  const dsh = dshCommand();
+  if (!dsh) return null;
+  const r = spawnSync(dsh.command, [...dsh.args, 'headless', '--dump-config'], { env, encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  const cfg = r.status === 0 ? parseDshModels(r.stdout) : null;
+  return cfg?.provider && cfg.model && !cfg.unread ? cfg : null;
+}
+// 没写的那项沿用 DSH 的默认。同名模型优先用默认的供应商。DSH 没列出模型的供应商（比如官方账号）查不了，交给它自己核对。
+export function pickDshModel(cfg, { model = '', effort = '' } = {}) {
+  const id = model || cfg.model, same = cfg.models.filter(m => m.id === id);
+  const known = same.find(m => m.provider === cfg.provider) || same[0];
+  if (model && !known && cfg.models.some(m => m.provider === cfg.provider))
+    return { error: `DeepSeek Harness 里没有模型「${model}」。能用的：${cfg.models.map(m => m.id).join('、')}` };
+  const want = effort === 'none' ? 'off' : effort;
+  if (want && known?.efforts.length && !known.efforts.includes(want))
+    return { error: `${id} 的思考强度只能是 ${known.efforts.join(' / ')}，收到「${effort}」。` };
+  const kept = known?.efforts.length ? known.efforts.includes(cfg.effort) : id === cfg.model;
+  return { provider: known?.provider || cfg.provider, model: id, effort: want || (kept ? cfg.effort : '') };
+}
+// 补丁会整个换掉这一项的 config，所以供应商和模型都要写全
+export const dshModelYaml = ({ provider, model, effort = '' }) =>
+  `- id: agent-default-model\n  config:\n    provider: ${yamlSingleQuote(provider)}\n    model: ${yamlSingleQuote(model)}\n${effort ? `    reasoningEffort: ${yamlSingleQuote(effort)}\n` : ''}`;
+
 // 跑一件事的参数：正文从标准输入给，不出现在进程列表里。
 // --patch 是 dsh 启动器自己的参数，必须紧跟在档案名后面、排在所有给应用的参数（--json 等）之前；
 // 放到 --json 后面真的 dsh 会报 unknown option '--patch'（0.x 实测）
 export function dshArgs({ session = '', mode = '', patch = '' } = {}) {
   return [
     'headless',
-    ...(patch ? ['--patch', patch] : []),
+    ...[patch].flat().filter(Boolean).flatMap(p => ['--patch', p]),
     '--json',
     ...(session ? ['--session-id', session] : []),
     ...(mode ? ['--permission-mode', mode] : []),

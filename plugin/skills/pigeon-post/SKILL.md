@@ -86,7 +86,7 @@ node "PG" new --agent antigravity --model gemini-4-neon --effort high --title "�
 ```
 
 - Claude Code 收件要单独启用命令行且登录成功。下面的目录权限和续聊只适用于本机任务，SSH 收件只处理文字。Pigeon 不能操作已有窗口，不传模型和思考强度。不写 `--cwd` 时只收文字，给它必要原文。写了 `--cwd` 就能读这个目录，默认只读。只有用户要它改文件时才加 `--sandbox workspace-write`，Pigeon 会每次请用户放行。两档都不能运行命令，测试由你来跑。带目录的任务交回后，同一条对话可以 `send --to <任务编号>` 接着说。
-- DSH 用它自己配的模型，`--model`、`--effort` 指定不了。`--cwd` 是它干活的目录；只看不改的复审加 `--sandbox read-only`。
+- DSH 可用 `--model`、`--effort` 指定这一次的模型和思考强度，档位看模型，一般是 `off`、`low`、`high`、`max`。只写一个时另一个用它的默认，都不写就用它自己配的。之后接着说会沿用。`--cwd` 是它干活的目录；只看不改的复审加 `--sandbox read-only`。
 - Antigravity 用 `--model <模型> --effort <思考强度>` 选，比如 `gemini-4-neon`、`high`；`node "PG" models` 列出它能用的。不写就用它自己的默认（一般是 Gemini 4 Neon High）。装了它的命令行 `agy` 时在 `--cwd` 目录里后台跑，不用开应用；要批准的操作会被跳过，回信末尾会写，必要时告诉用户。经 Antigravity 应用跑时（没装 `agy` 或用户选了应用），它的对话不绑目录，文件要写完整路径，读工作区外的文件会停下来等用户在 Antigravity 里批准（任务上会写“在等你批准”），这时告诉用户去 Antigravity 里点，不要重发。
 - DSH、Antigravity 和 Codex 支持按对话 id 或标题接着说。带过目录的 Claude Code 和已启用续聊的 OpenCode 要用可续聊的任务编号。
 - **接着某件活说，`--to` 直接写它的任务编号**（`send --to b-3f9a02c1d7 "…"`），Pigeon 会找到那件活所在的对话，不用先去翻对话 id。支持按标题查找时，`new` 给的唯一 `--title` 也能当 `--to` 用。

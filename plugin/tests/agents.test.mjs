@@ -8,7 +8,7 @@ import http from 'node:http';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { makeEnv, fakeApp, pigeon, until } from './helpers.mjs';
-import { dshEvent, readZstdFrames, dshSessions, agyAnswer, agyDenials, agyWaiting, agentOfArg, dshArgs, agySlug, dshPatchYaml, dshHasOwnPigeonMcp } from '../scripts/lib/agents.mjs';
+import { dshEvent, readZstdFrames, dshSessions, agyAnswer, agyDenials, agyWaiting, agentOfArg, dshArgs, agySlug, dshPatchYaml, dshHasOwnPigeonMcp, parseDshModels, pickDshModel } from '../scripts/lib/agents.mjs';
 
 const zst = typeof zlib.zstdCompressSync === 'function';
 const frames = lines => Buffer.concat(lines.map(l => zlib.zstdCompressSync(Buffer.from(JSON.stringify(l) + '\n'))));
@@ -83,7 +83,9 @@ function fakeDsh(dir) {
   fs.writeFileSync(f, `#!/usr/bin/env node
 import fs from 'node:fs';
 const argv = process.argv.slice(2), i = argv.indexOf('--session-id'), sid = i >= 0 ? argv[i + 1] : 'session-fake-0001';
-fs.appendFileSync(process.env.FAKE_DSH_LOG, JSON.stringify({ argv, cwd: process.cwd() }) + '\\n');
+if (argv.includes('--dump-config')) { try { console.log(fs.readFileSync(process.env.DSH_HOME + '/dump.yml', 'utf8')); } catch {} process.exit(0); }
+const model = argv.filter((x, k) => argv[k - 1] === '--patch' && x.includes('dsh-model-')).map(f => fs.readFileSync(f, 'utf8'))[0];
+fs.appendFileSync(process.env.FAKE_DSH_LOG, JSON.stringify({ argv, cwd: process.cwd(), model }) + '\\n');
 const input = fs.readFileSync(0, 'utf8');
 const out = [{ type: 'session', sessionId: sid, cwd: process.cwd() }, { type: 'status', phase: 'step_start', turn: 1, step: 1 },
   { type: 'tool_call', callId: 'c1', tool: 'read', input: { file_path: process.cwd() + '/src/a.js' } }, { type: 'tool_result', callId: 'c1', status: 'completed', result: 'x' },
@@ -162,10 +164,120 @@ test('新开 DSH 对话、接着已有对话说：回信存下来能读；--sand
     assert.deepEqual(tr.steps.map(x => [x.k, x.text, x.s]), [['tool', '读 src/a.js', 'ok'], ['say', '收到：复审一下这个改动', 'ok']]);
     assert.ok(!/codex:\/\//.test(r.stdout), '不是 Codex 的对话，不给 codex:// 链接');
     // 参数不对的不发
-    r = await pigeon(['new', '--agent', 'dsh', '--model', 'x', 'hi'], e.env);
+    r = await pigeon(['new', '--agent', 'dsh', '--sandbox', 'x', 'hi'], e.env);
     assert.equal(r.code, 64);
     r = await pigeon(['new', '--agent', 'unknown', 'hi'], e.env);
     assert.equal(r.code, 64);
+  } finally { await app.close(); e.cleanup(); }
+});
+
+const DSH_DUMP = `# == base
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: magpie
+    model: "go/flash"
+    reasoningEffort: low
+- id: llm-pi-ai
+  config:
+    providers:
+      magpie:
+        apiKeyEnv: X
+        models:
+          - id: go/flash
+            name: Flash
+            input:
+              - text
+            reasoningEfforts:
+              off: none
+              low: low
+              high: high
+          - id: go/plain
+            name: Plain
+      other:
+        models:
+          - id: o/pro
+            reasoningEfforts:
+              max: max
+- id: jobs
+  config:
+    provider: spawn`;
+
+test('DSH 的模型配置：读默认和可选项，只写一项时另一项沿用默认', () => {
+  const cfg = parseDshModels(DSH_DUMP);
+  assert.deepEqual(cfg, { provider: 'magpie', model: 'go/flash', effort: 'low', models: [
+    { provider: 'magpie', id: 'go/flash', efforts: ['off', 'low', 'high'] }, { provider: 'magpie', id: 'go/plain', efforts: [] }, { provider: 'other', id: 'o/pro', efforts: ['max'] }], unread: false });
+  assert.deepEqual(pickDshModel(cfg, { effort: 'high' }), { provider: 'magpie', model: 'go/flash', effort: 'high' });
+  assert.deepEqual(pickDshModel(cfg, { effort: 'none' }), { provider: 'magpie', model: 'go/flash', effort: 'off' });
+  assert.deepEqual(pickDshModel(cfg, { model: 'o/pro' }), { provider: 'other', model: 'o/pro', effort: '' }, '新模型没有默认那一档就不写');
+  assert.match(pickDshModel(cfg, { effort: 'medium' }).error, /off \/ low \/ high/);
+  assert.match(pickDshModel(cfg, { model: 'nope' }).error, /go\/flash/);
+  const official = parseDshModels('- id: agent-default-model\n  config:\n    provider: official\n    model: flash');
+  assert.deepEqual(pickDshModel(official, { model: 'x', effort: 'high' }), { provider: 'official', model: 'x', effort: 'high' }, '没列出模型的供应商交给 DSH 核对');
+});
+
+test('DSH 的模型配置：缩进或写法变了照样读，读不懂的标出来，不当成没有限制', () => {
+  const efforts = t => { const c = parseDshModels(t); return [c.unread, c.models.find(m => m.id === 'go/flash')?.efforts]; };
+  const full = [false, ['off', 'low', 'high']], inEfforts = /^ {14}(?=\w+: \w+$)/gm;
+  const shallow = DSH_DUMP.split('\n').map(l => /^ {10}/.test(l) ? l.slice(2) : l).join('\n');
+  assert.deepEqual(efforts(shallow), full, '列表和 models 对齐');
+  assert.deepEqual(efforts(DSH_DUMP.replace(inEfforts, ' '.repeat(16))), full, '档位多缩进两格');
+  assert.deepEqual(efforts(DSH_DUMP.replaceAll('\n', '\r\n')), full, 'CRLF');
+  assert.deepEqual(efforts(DSH_DUMP.replace('off: none', '- off').replace('low: low', '- low').replace('high: high', '- high')), full, '档位写成列表');
+  assert.equal(parseDshModels(DSH_DUMP.replace(/reasoningEfforts:\n\s+max: max/, 'reasoningEfforts: {max: max}')).unread, true, '写在一行里的读不懂');
+  assert.equal(parseDshModels(DSH_DUMP.replace(/models:\n\s+- id: o\/pro\n\s+reasoningEfforts:\n\s+max: max/, 'models: [{id: o/pro}]')).unread, true);
+  assert.equal(parseDshModels(DSH_DUMP.replace(/\n\s+max: max/, '')).unread, true, '写了档位却一项都没有');
+  const head = DSH_DUMP.slice(0, DSH_DUMP.indexOf('    providers:'));
+  for (const x of ['    providers: {p: {models: [{id: m}]}}', '    providers:\n      p: {models: [{id: m}]}']) assert.equal(parseDshModels(head + x).unread, true, x);
+  assert.equal(parseDshModels(DSH_DUMP.replace(/models:\n\s+- id: o\/pro\n\s+reasoningEfforts:\n\s+max: max/, 'models: []')).unread, false, '明确写空的不算');
+});
+
+test('派给 DSH 能指定模型和思考强度：只带临时补丁，接着说沿用，参数不对不发', async () => {
+  const e = makeEnv(); const app = await fakeApp(); e.env.PIGEON_PORT = String(app.port);
+  try {
+    const log = path.join(e.root, 'dsh.log');
+    Object.assign(e.env, { PIGEON_DSH_BIN: fakeDsh(e.root), FAKE_DSH_LOG: log, DSH_HOME: path.join(e.root, 'dsh') });
+    const dump = path.join(e.env.DSH_HOME, 'dump.yml');
+    fs.mkdirSync(e.env.DSH_HOME, { recursive: true }); fs.writeFileSync(dump, DSH_DUMP);
+    const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x));
+    const home = band => until(() => e.journal().notes.find(n => n.band === band)?.state === 'home');
+    for (const bad of [['--effort', 'medium'], ['--model', 'nope']]) assert.equal((await pigeon(['new', '--agent', 'dsh', ...bad, 'hi'], e.env)).code, 64);
+    assert.equal(fs.existsSync(log), false, '参数不对时没有启动');
+    let r = await pigeon(['new', '--agent', 'dsh', '--cwd', e.root, '--effort', 'high', 'hi'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const first = bandOf(r.stdout); await home(first);
+    const want = "- id: agent-default-model\n  config:\n    provider: 'magpie'\n    model: 'go/flash'\n    reasoningEffort: 'high'\n";
+    assert.equal(calls()[0].model, want);
+    assert.equal(calls()[0].argv.indexOf('--json'), 5, '两个 --patch 都在 --json 前面');
+    assert.equal(fs.existsSync(calls()[0].argv[4]), false, '跑完就删');
+    const n = e.journal().notes.find(x => x.band === first);
+    assert.deepEqual([n.model, n.effort], ['go/flash', 'high']);
+    r = await pigeon(['send', '--to', first, '再来'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    await home(bandOf(r.stdout));
+    assert.equal(calls()[1].model, want, '接着说沿用原来的');
+    assert.ok(calls()[1].argv.includes('--session-id'));
+    // 看护进程被强杀留下的旧补丁顺手清掉，别的文件不碰
+    const tmp = path.dirname(calls()[0].argv[4]), day = new Date(Date.now() - 2 * 86400000);
+    for (const f of ['dsh-model-b-0123456789.yml', 'dsh-model-mine.yml', 'dsh-model-b-aaaaaaaaaa.yml']) fs.writeFileSync(path.join(tmp, f), 'x');
+    for (const f of ['dsh-model-b-0123456789.yml', 'dsh-model-mine.yml']) fs.utimesSync(path.join(tmp, f), day, day);
+    r = await pigeon(['send', '--to', first, '三'], e.env);
+    await home(bandOf(r.stdout));
+    assert.deepEqual(fs.readdirSync(tmp).filter(f => f.startsWith('dsh-model-')).sort(), ['dsh-model-b-aaaaaaaaaa.yml', 'dsh-model-mine.yml']);
+    // 原来的档位没有了：说明原因，不发
+    fs.writeFileSync(dump, DSH_DUMP.replace(/\n\s+high: high/, ''));
+    r = await pigeon(['send', '--to', first, '四'], e.env);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /现在用不了/);
+    // 配置写法读不懂：不发，不当成没有限制
+    fs.writeFileSync(dump, DSH_DUMP.replace(/reasoningEfforts:\n\s+max: max/, 'reasoningEfforts: {max: max}'));
+    r = await pigeon(['new', '--agent', 'dsh', '--effort', 'high', 'hi'], e.env);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /读不到 DeepSeek Harness 的模型配置/);
+    fs.rmSync(dump);
+    r = await pigeon(['new', '--agent', 'dsh', '--effort', 'high', 'hi'], e.env);
+    assert.notEqual(r.code, 0, '读不到配置就不发，不偷偷用默认的');
+    assert.equal(calls().length, 3);
   } finally { await app.close(); e.cleanup(); }
 });
 
