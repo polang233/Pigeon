@@ -157,7 +157,7 @@ test('演示不调用后端、不联网也不提供外链', async ctx => {
   const check = ctx.mock.method(store, 'checkRelease');
   assert.ok(render(store).includes(t('about.release.demo')));
   await checkRelease(store);
-  assert.ok(render(store).includes(t('about.release.available', { version: '1.1.4' })));
+  assert.ok(render(store).includes(t('about.release.available', { version: '1.1.6' })));
   assert.doesNotMatch(render(store), /https?:|href=|<details/);
   assert.equal(check.mock.callCount() + fetch.mock.callCount(), 0);
 });
@@ -314,7 +314,7 @@ test('演示可取消等待、显示进度、失败后重试并模拟重启', as
   assert.ok(render(store).includes(t('about.release.retry')));
   await startRelease(store, { delay });
   assert.deepEqual([...new Set(phases)], ['waiting', 'downloading', 'installing', 'restarting']);
-  assert.ok(render(store).includes(t('about.release.updated', { version: '1.1.4' })));
+  assert.ok(render(store).includes(t('about.release.updated', { version: '1.1.6' })));
   assert.match(render(store), /update-release-plugin/);
   assert.equal(fetch.mock.callCount(), 0);
 });
