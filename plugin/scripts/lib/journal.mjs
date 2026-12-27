@@ -1,6 +1,7 @@
 // 任务记录（数据目录的 journal.json，默认 ~/.config/pigeon/journal.json）：Pigeon 命令写，Mac 应用读。只存元数据，不存正文。
 // 发件的命令、后台看护进程、wait 可能同时写，所以写之前先拿一把目录锁，写临时文件再改名。
 import fs from 'node:fs';
+import { cleanFailure } from './failure.mjs';
 import path from 'node:path';
 import {
   homeDir, journalFile, pigeonDir, storageConfig, validateStorageDir,
@@ -12,32 +13,41 @@ import {
 
 // 原来的六个状态不变，前面加一个 asking（等用户确认），后面加一个 stopped（被 pigeon stop 或应用里的“停止”停下）。
 // asking 只能走到 queued、flying、refused、stopped；没结束的都能停，停了就不再动。
-export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped'];
-// 没发出的原因
-export const REASONS = ['blocked', 'timeout', 'no_target', 'max_hops', 'offline', 'snoozed'];
-export const TERMINAL = new Set(['home', 'refused', 'lost', 'stopped']);
-const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3, stopped: 3 };
+export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped', 'failed'];
+export const TERMINAL = new Set(['home', 'refused', 'lost', 'stopped', 'failed']);
+const RANK = { asking: -1, queued: 0, flying: 1, delivered: 2, home: 3, refused: 3, lost: 3, stopped: 3, failed: 3 };
 export const KEEP_MS = 7 * 24 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 export const keepDays = () => storageConfig().keepDays;
 export const keepMs = () => keepDays() * 24 * 3600 * 1000;
-export const STATE_ZH = { asking: '等你确认', queued: '排队', flying: '进行中', delivered: '已送达', home: '已回信', refused: '没发出', lost: '没回音', stopped: '已停止' };
+// 点过停止、却查不到进程停没停：状态是 lost，另带 stop_unconfirmed。可以再停一次，等到回信也照样改成已回信
+export const stateLabel = note => (note.state === 'lost' && note.stop_unconfirmed ? '无法确认' : STATE_ZH[note.state] || note.state);
+export const STATE_ZH = { asking: '等你确认', queued: '排队', flying: '进行中', delivered: '已送达', home: '已回信', refused: '没发出', lost: '没回音', stopped: '已停止', failed: '失败' };
 
 // 状态只能往前走；唯一的例外是“没回音”后来又等到了回信，可以改成“已回信”。
 export function canMove(from, to, note) {
   if (!STATES.includes(to)) return false;
   if (from === to) return false;
   if (from === 'lost' && to === 'home') return true;
-  if (from === 'lost' && note?.via === 'ssh' && ['refused', 'stopped'].includes(to)) return true;
+  if (from === 'lost' && note?.via === 'ssh' && ['refused', 'stopped', 'failed'].includes(to)) return true;
+  if (from === 'lost' && note?.stop_unconfirmed && to === 'stopped') return true;
   if (TERMINAL.has(from)) return false;
-  if (from === 'asking') return to === 'queued' || to === 'flying' || to === 'refused' || to === 'stopped';
+  if (from === 'asking') return to === 'queued' || to === 'flying' || to === 'refused' || to === 'stopped' || to === 'failed';
   return RANK[to] > RANK[from];
 }
 
 export function readJournal(file = journalFile()) {
   const j = readJson(file, null);
   if (!j || !Array.isArray(j.notes)) return { version: 1, notes: [] };
-  return { version: 1, notes: j.notes };
+  return { version: 1, notes: j.notes.map(cleanNote) };
+}
+
+function cleanNote(note) {
+  if (!note || typeof note !== 'object') return note;
+  if (note.state === 'failed') note.failure = cleanFailure(note.failure) || { code: 'unknown' };
+  else delete note.failure;
+  if (note.state !== 'lost') delete note.stop_unconfirmed;
+  return note;
 }
 
 export function prune(notes, now = Date.now(), ms = keepMs()) {
@@ -172,7 +182,7 @@ export async function updateJournal(mutate, file = null) {
       }
       const j = { version: 1, notes };
       const res = await mutate(j.notes);
-      j.notes = prune(j.notes);
+      j.notes = prune(j.notes).map(cleanNote);
       writeJsonAtomic(target, j);
       return { __ok: true, value: res };
     });
@@ -189,7 +199,9 @@ export async function updateJournal(mutate, file = null) {
 }
 
 // 从别的电脑收下的活先占了编号（remote-serve.mjs），真正开始时换成完整的一条。期间已经停下或作废的不再改
+const replyReadyState = state => state === 'home' || state === 'failed';
 export const addNote = (note, file) => updateJournal(notes => {
+  if (replyReadyState(note.state)) note.replyReady = true;
   const at = note.track?.inbound ? notes.findIndex(n => n.band === note.band) : -1;
   if (at < 0) { notes.push(note); return note; }
   if (TERMINAL.has(notes[at].state)) return structuredClone(notes[at]);
@@ -211,11 +223,15 @@ export function patchNote(band, patch, file) {
     }
     const { to, track, ...rest } = patch;
     Object.assign(n, rest);
+    cleanNote(n);
     if (to) n.to = { ...n.to, ...to };
     if (track) n.track = { ...(n.track || {}), ...track };
     n.updated = Date.now();
     // 取回、验收与异步补充的文件摘要不能延长执行耗时。
-    if (moved && TERMINAL.has(n.state)) n.ended = n.updated;
+    if (moved && TERMINAL.has(n.state)) {
+      n.ended = n.updated;
+      if (replyReadyState(n.state)) n.replyReady = true;
+    }
     return { note: structuredClone(n), moved };
   }, file);
 }

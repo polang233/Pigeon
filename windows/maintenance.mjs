@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dataDirState, isEntryScript, readMovingMarker, settingsFiles } from '../plugin/scripts/lib/common.mjs';
-import { CATALOG, expand, serverName } from '../plugin/scripts/lib/catalog.mjs';
+import { CATALOG, claudeDir, expand, serverName } from '../plugin/scripts/lib/catalog.mjs';
 import { jsonFind, tomlFind } from '../plugin/scripts/lib/cfgedit.mjs';
 import { replaceFile } from '../plugin/scripts/lib/windows.mjs';
 
@@ -23,12 +23,16 @@ const same = (a, b) => typeof a === 'string' && path.isAbsolute(a)
   && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const entries = dir => exists(dir) ? fs.readdirSync(dir) : [];
 
-function files(root) {
+// empty：空目录也列出来（名字以 / 结尾），由调用方判断。不给就当作不认识的内容
+function files(root, empty = false) {
   if (!stat(root)?.isDirectory()) changed();
   const items = [];
   function walk(dir) {
     const names = fs.readdirSync(dir);
-    if (!names.length) changed();
+    if (!names.length) {
+      if (!empty || dir === root) changed();
+      items.push([path.relative(root, dir).split(path.sep).join('/') + '/', '']);
+    }
     for (const name of names) {
       const file = path.join(dir, name), st = stat(file);
       if (st?.isDirectory()) walk(file);
@@ -40,12 +44,12 @@ function files(root) {
   return items.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 }
 const fingerprint = items => sha(JSON.stringify(items));
-export const tree = dir => fingerprint(files(dir));
+export const tree = dir => fingerprint(files(dir, true));
 const validHash = hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash);
 const readText = file => fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
 
 function installed(root) {
-  const all = files(root), actual = all.filter(([name]) => name !== marker);
+  const all = files(root, true), actual = all.filter(([name]) => name !== marker);
   const inventory = path.join(root, marker);
   if (!stat(inventory)?.isFile()) changed();
   const raw = readText(inventory).trim();
@@ -63,7 +67,10 @@ function installed(root) {
     if (known.size !== meta.files.length || !['Pigeon.exe', 'Pigeon.Job.exe', 'node.path', 'plugin/scripts/mcp.mjs',
       'windows/server.mjs', 'windows/maintenance.mjs'].every(name => validHash(known.get(name)))) changed();
     // 允许修复缺失文件。已存在的每个文件必须与上次写入时相同。
-    for (const [name, hash] of actual) if (known.get(name) !== hash) changed();
+    // 文件被误删或被杀毒软件隔离后会留下空目录，只认清单里有的目录。
+    for (const [name, hash] of actual) {
+      if (name.endsWith('/') ? !meta.files.some(([f]) => f.startsWith(name)) : known.get(name) !== hash) changed();
+    }
     shortcut = meta.shortcut;
   }
   return { hash: fingerprint(all), shortcut };
@@ -106,6 +113,11 @@ function checkClients(target) {
     if (usesScript || normalized.includes(script.replaceAll('\\', '/').toLowerCase()))
       references.add(family.name + ' · ' + place.id);
   }
+  // Claude Code 的插件直接从安装目录读取，删掉目录前要先在那边移除
+  const markets = path.join(claudeDir(), 'plugins/known_marketplaces.json');
+  if (exists(markets) && readText(markets).replaceAll('\\\\', '/').replaceAll('\\', '/').toLowerCase()
+    .includes(target.replaceAll('\\', '/').toLowerCase() + '"'))
+    references.add('Claude Code · 插件（在 Claude Code 里运行 /plugin uninstall pigeon@pigeon 和 /plugin marketplace remove pigeon）');
   if (references.size) stop(12, '以下客户端还引用当前安装目录，请先在接入页移除或手动改用其他入口，再重试。\n' + [...references].join('\n'));
 }
 
@@ -124,6 +136,13 @@ function move(from, to) {
   if (exists(to)) uncertain();
   // 刚退出信鸽时，它的子进程和杀毒扫描可能还占着目录。最多等 10 秒，仍不行就照原样回滚。
   replaceFile(from, to, { limit: 10000 });
+}
+// 开始菜单可能在另一个盘（用户目录被重定向）。跨盘不能改名，先抄到同一目录的临时文件再换上，最后删原件。
+function moveLink(from, to) {
+  try { return move(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; }
+  const tmp = `${to}.${process.pid}.tmp`;
+  try { fs.copyFileSync(from, tmp); move(tmp, to); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  fs.unlinkSync(from);
 }
 function paths(target, id) {
   if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) uncertain();
@@ -169,8 +188,10 @@ export function recover(target, shortcut) {
   if (!backed && r.before && current !== r.before) uncertain();
   if (r.link) {
     const liveLink = regularHash(shortcut), savedLink = regularHash(tx.link);
-    if (r.after && liveLink === r.link && !savedLink) move(shortcut, tx.link);
-    else if (!r.after && !liveLink && savedLink === r.link) move(tx.link, shortcut);
+    // 跨盘时两边都在：抄完还没删原件就断了，删掉多出来的那份
+    if (r.after && liveLink === r.link && savedLink === r.link) fs.unlinkSync(shortcut);
+    else if (r.after && liveLink === r.link && !savedLink) moveLink(shortcut, tx.link);
+    else if (!r.after && !liveLink && savedLink === r.link) moveLink(tx.link, shortcut);
     else if (r.after ? savedLink !== r.link : liveLink !== r.link) uncertain();
   }
   if (current && (backed || !r.before)) {
@@ -203,8 +224,8 @@ export function replace(target, shortcut, tx, record, checkpoint = () => {}) {
     if (record.link) {
       if (record.after) {
         fs.mkdirSync(path.dirname(shortcut), { recursive: true });
-        move(tx.link, shortcut);
-      } else move(shortcut, tx.link);
+        moveLink(tx.link, shortcut);
+      } else moveLink(shortcut, tx.link);
       checkpoint('shortcut');
     }
     fs.unlinkSync(pending);

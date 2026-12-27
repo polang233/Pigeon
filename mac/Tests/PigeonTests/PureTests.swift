@@ -106,6 +106,23 @@ import Testing
         }
     }
 
+    @Test func imageRuleFixtures() throws {
+        let root = json(try Data(contentsOf: Self.fixtureURL))
+        for rule in try #require(root["imageRules"] as? [[String: Any]]) {
+            let fixtures = try #require(root["imageCases"] as? [[String: Any]])
+            let reviewed = try #require(root["imageReviewCases"] as? [[String: Any]])
+            let holdout = try #require(root["imageHoldoutCases"] as? [[String: Any]])
+            for c in fixtures + reviewed + holdout {
+                let edit = c["edit"] as? [String: Any] ?? [:]
+                if edit["to"] != nil && rule["id"] as? String == "pigeon-image" { continue }
+                let rules = Dispatch.rules(from: ["dispatch": ["rules": [rule.merging(edit) { _, new in new }]]])
+                let ctx = Dispatch.Context(rules: rules, alive: ["codex@local", "antigravity@local"])
+                let got = Dispatch.suggest(text: c["text"] as? String ?? "", to: nil, ctx)
+                #expect((!got.rule.isEmpty) == (c["hit"] as? Bool), "\(c["name"] ?? "")")
+            }
+        }
+    }
+
     @Test func aliveUnlimitedByDefault() {
         let rules = [Dispatch.Rule(id: "r1", kw: "图", to: "codex@x")]
         let s = Dispatch.suggest(text: "画图", to: nil, Dispatch.Context(rules: rules))
@@ -221,6 +238,20 @@ import Testing
     static let fixtureURL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("tests/fixtures/storage-path-cases.json")
+
+    @Test func sharedDataEntryCases() throws {
+        let file = Self.fixtureURL.deletingLastPathComponent().appendingPathComponent("storage-entry-cases.json")
+        let groups = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: file))
+        for group in ["lockOrTemp", "ignored", "defaultOnly", "occupied"] {
+            let names = try #require(groups[group])
+            #expect(!names.isEmpty)
+            for name in names {
+                let ignore = group == "lockOrTemp" || group == "ignored"
+                #expect(Paths.isIgnorableDataDirEntry(name, isDefault: false) == ignore, "\(name)")
+                #expect(Paths.isIgnorableDataDirEntry(name, isDefault: true) == (group != "occupied"), "\(name)")
+            }
+        }
+    }
 
     @Test func sharedPathCases() throws {
         let root = json(try Data(contentsOf: Self.fixtureURL))

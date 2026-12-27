@@ -1,5 +1,49 @@
 import Foundation
 import PigeonNotch
+import CoreFoundation
+
+/// 任务事件和磁盘快照使用一致的失败字段。旧 run 沿用原摘要。
+enum TaskFailure {
+    private static let codes: Set<String> = ["quota", "auth", "permission", "too_long", "timeout", "network", "unknown"]
+
+    static func clean(_ row: [String: Any], state: String?, defaultUnknown: Bool = false) -> [String: Any] {
+        var out = row
+        let raw = out.removeValue(forKey: "failure") as? [String: Any]
+        guard state == "failed" else { return out }
+        guard let code = raw?["code"] as? String, codes.contains(code) else {
+            if defaultUnknown { out["failure"] = ["code": "unknown"] }
+            return out
+        }
+        var failure: [String: Any] = ["code": code]
+        if let n = raw?["resetsAt"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+           n.doubleValue > 0, n.doubleValue <= 8.64e15, n.doubleValue.rounded(.towardZero) == n.doubleValue {
+            failure["resetsAt"] = n.int64Value
+        }
+        out["failure"] = failure
+        return out
+    }
+
+    static func message(_ row: [String: Any]) -> String {
+        let failure = row["failure"] as? [String: Any]
+        let code = failure?["code"] as? String ?? "unknown"
+        if code == "quota", let reset = failure?["resetsAt"] as? NSNumber {
+            return tr("task.failure.quotaAt", ["time": resetTime(reset.doubleValue)])
+        }
+        if code == "unknown", let error = (row["error"] ?? row["summary"]) as? String, !error.isEmpty {
+            return String(Secrets.masked(error).prefix(480))
+        }
+        return tr("task.failure.\(codes.contains(code) ? code : "unknown")")
+    }
+    static func resetTime(_ ms: Double, language: String = L10n.language, timeZone: TimeZone = .current) -> String {
+        let short = DateFormatter()
+        short.locale = Locale(identifier: ["zh-Hans": "zh_CN", "zh-Hant": "zh_TW", "en": "en_US"][language] ?? language)
+        short.timeZone = timeZone
+        short.dateStyle = .short
+        short.timeStyle = .short
+        return short.string(from: Date(timeIntervalSince1970: ms / 1000))
+    }
+
+}
 
 /// 从 hook 事件里整理出"谁在干活、谁在等你"，并决定要不要发系统通知。
 /// 和网页里的 Store 规则一致，但只留菜单栏和通知需要的那一小部分。只在 Hub 的 queue 上调用。
@@ -284,7 +328,9 @@ struct Watch {
                     addReply(run, answer: String((p["summary"] as? String ?? "").prefix(160)), now: now)
                 }
                 // 停下（stopped）是有人让它停的，不是失败，不提醒
-                alert = (p["status"] as? String) == "stopped" ? nil : finished(task, ok: (p["status"] as? String) == "done", folder: folder, notify: notify)
+                let status = p["status"] as? String
+                alert = status == "stopped" || status == "unconfirmed" ? nil : finished(task, ok: status == "done", folder: folder, notify: notify,
+                    failure: status == "failed" && p["failure"] != nil ? TaskFailure.message(p) : nil)
             default:
                 alert = nil
             }
@@ -372,9 +418,12 @@ struct Watch {
         guard let band = p["band"] as? String, !band.isEmpty else { return nil }
         let state = p["state"] as? String ?? ""
         let inFlight = Self.inFlightStates.contains(state)
-        guard inFlight || ["home", "refused", "lost", "stopped"].contains(state) else { return nil }
+        guard inFlight || ["home", "refused", "lost", "stopped", "failed"].contains(state) else { return nil }
         let ended = endedBands[band]
-        if let ended, ended.lost == nil || state != "home" { return nil }
+        if let ended {
+            guard let prior = ended.lost,
+                  state == "home" || (state == "failed" && prior.to.isRemote) else { return nil }
+        }
         var n = notes[band] ?? ended?.lost ?? handoffs[band]
             ?? Note(band: band, state: state, from: Party(), to: Party(),
                     since: Self.date(p["created"]) ?? Self.date(p["ts"]) ?? now, updated: now, preview: "")
@@ -413,8 +462,12 @@ struct Watch {
             let error = (p["error"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let why = Self.refusedText(reason) ?? (error.isEmpty ? tr("notify.refused.unknown") : error)
             return messageAlert(tr("notify.refused.title"), why)
-        default:
+        case "failed":
             guard notify.noteLost else { return nil }
+            return messageAlert(tr("task.failed"), TaskFailure.message(p))
+        default:
+            // 刚点过停止、没法确认停没停的，结果已经当场说了
+            guard notify.noteLost, p["stop_unconfirmed"] as? Bool != true else { return nil }
             return messageAlert(tr("notify.lost.title"), tr("notify.lost.body", ["took": Self.duration(took)]))
         }
     }
@@ -458,7 +511,7 @@ struct Watch {
 
     static func noteStateText(_ state: String) -> String {
         switch state {
-        case "asking", "queued", "flying", "delivered", "home", "refused", "lost", "stopped": tr("task.\(state)")
+        case "asking", "queued", "flying", "delivered", "home", "refused", "lost", "stopped", "failed": tr("task.\(state)")
         default: state
         }
     }
@@ -483,12 +536,12 @@ struct Watch {
         return command.range(of: #"(^|[\s;&|(])codex(\s|$)"#, options: .regularExpression) != nil
     }
 
-    private func finished(_ task: Running, ok: Bool, folder: String, notify: NotifyPrefs) -> Alert? {
+    private func finished(_ task: Running, ok: Bool, folder: String, notify: NotifyPrefs, failure: String? = nil) -> Alert? {
         guard ok ? notify.done : notify.failed else { return nil }
         let took = Self.duration(Date().timeIntervalSince(task.since))
         let claude = task.run.map { $0.from.agent == "claude" && !$0.from.isRemote } ?? !task.id.hasPrefix("codex:")
         return Alert(title: tr(ok ? "notify.finished" : "notify.failed", ["who": task.label]),
-                     body: Self.join(folder, "\(task.title) · \(took)"), url: task.run?.url, focusClaude: claude)
+                     body: Self.join(folder, failure ?? "\(task.title) · \(took)"), url: task.run?.url, focusClaude: claude)
     }
 
     /// 两小时还没收尾的任务多半是丢了结束事件（会话被关掉等），不再算在跑。

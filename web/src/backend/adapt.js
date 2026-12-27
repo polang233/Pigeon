@@ -1,3 +1,4 @@
+import { IMAGE_INTENT, imageRuleKeywords } from '../core/route.js';
 // 应用模式的适配层：把应用接口给的数据（docs/CONTRACT.md）换成界面用的形状（和 data/mock.js 一样），
 // 以及界面改了以后要写回设置里的样子。纯函数，不碰 DOM，不发请求（测试见 test/adapt.test.mjs）。
 //
@@ -5,6 +6,7 @@
 //   - 设备：接口里是 loft（本机固定是 local），界面里是 dev
 //   - DeepSeek Harness：接口里是 deepseek，界面里是 dsh（图片文件名也用 dsh）
 import { LANG_SETTING, t } from '../i18n.js';
+import { FAILURE_CODES, failureText } from '../core/failure.js';
 import { AG, ST, ACT, TH, agentName, registerAgent, isAcp, ACP_COMMANDS } from '../core/labels.js';
 import { mdPreview, briefTitle } from '../core/md.js';
 import { maskSecrets } from '../core/secrets.js';
@@ -57,7 +59,6 @@ const splitKey = k => { const i = String(k || '').indexOf('@'); return i < 0 ? [
 export const keyFromWire = k => { if (!k) return ''; const [a, d] = splitKey(k); return `${fromWire(a)}@${d}`; };
 export const keyToWire = k => { if (!k) return ''; const [a, d] = splitKey(k); return `${toWire(a)}@${d}`; };
 export const endFromWire = e => ({ dev: e?.loft || HOME, agent: fromWire(e?.agent), session: e?.session || '' });
-export const endToWire = e => ({ loft: e.dev, agent: toWire(e.agent), session: e.session || '' });
 
 const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const oneLine = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
@@ -73,19 +74,33 @@ const DONE_FOR = 10 * 60e3; // 刚完成：一轮结束后 10 分钟内
 /* ---------- 纸条：GET /api/notes 和 SSE 的 PigeonNote 合成一份 ---------- */
 const NOTE_STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped', 'failed'];
 const TERMINAL = new Set(['home', 'refused', 'lost', 'stopped', 'failed']);
+function failureOf(value) {
+  if (!FAILURE_CODES.includes(value?.code)) return undefined;
+  const resetsAt = value.resetsAt;
+  return { code: value.code, ...(Number.isSafeInteger(resetsAt) && resetsAt > 0 && resetsAt <= 8.64e15 && { resetsAt }) };
+}
+const failureMessage = (failure, diagnostic = '') =>
+  diagnostic && ['unknown', 'timeout'].includes(failure.code) ? maskSecrets(diagnostic) : failureText(failure);
 const linkKeys = ['chain', 'parent_id', 'reply_to', 'retry_of'];
 const links = p => Object.fromEntries(linkKeys.filter(k => p?.[k]).map(k => [k, String(p[k])]));
-// 人工验收和任务进度各有自己的更新时间。撤销也保留记录，重连时不能被旧快照覆盖。
+// 验收和任务进度各有自己的更新时间。用户结论优先，撤销也保留记录。
 export function taskResult(prev, p) {
-  const fields = {}, review = p?.review, changes = p?.changes;
+  const failure = (p?.state === 'failed' || p?.status === 'failed') && failureOf(p.failure) || failureOf(prev?.failure);
+  const fields = failure ? { failure } : {}, review = p?.review, changes = p?.changes;
   const check = p?.verification;
   if (check?.v === 1 && check.lead && check.agent && (check.via === 'mcp' || check.via === 'cli') &&
       (!prev?.verification?.retrieved || check.retrieved >= prev.verification.retrieved)) {
     fields.verification = { v: 1, ...(check.purpose === 'dispatch' ? { purpose:'dispatch' } : {}), lead: fromWire(check.lead), agent: fromWire(check.agent), via: check.via,
       place: check.place || '', retrieved: Number(check.retrieved) || 0, matched: check.matched === true };
   } else if (prev?.verification) fields.verification = prev.verification;
-  if (typeof review?.accepted === 'boolean' && Number.isSafeInteger(review.updated) && review.updated > (prev?.review?.updated || 0)) {
-    fields.review = { accepted: review.accepted, updated: review.updated };
+  const old = prev?.review, lead = review?.by === 'lead';
+  if (typeof review?.accepted === 'boolean' && Number.isSafeInteger(review.updated) && review.updated > 0 &&
+      (lead ? (!old || old.by === 'lead' && review.updated > old.updated) : (!old || old.by === 'lead' || review.updated > old.updated))) {
+    fields.review = { accepted: review.accepted, updated: review.updated,
+      ...((lead || review.by === 'user') && { by: review.by }),
+      ...(lead && typeof review.agent === 'string' && { agent: review.agent }),
+      ...(lead && !review.accepted && typeof review.reason === 'string' && { reason: maskSecrets(review.reason) }),
+    };
   } else if (prev?.review) fields.review = prev.review;
   if (['ok', 'partial', 'unavailable'].includes(changes?.state) && Array.isArray(changes.files)) fields.changes = changes;
   else if (prev?.changes) fields.changes = prev.changes;
@@ -144,8 +159,8 @@ const endpoint = (o, old = {}) => {
 // 状态只往前走。到终态后，只有 lost 能补成 home。
 // 页面看到的是隔一阵的样子，可能跳过中间几步（比如断线时 asking 一路走到了 delivered），所以只比先后，不要求一步一步走
 const RANK = { asking: 0, queued: 1, flying: 2, delivered: 3, home: 4, refused: 4, lost: 4, stopped: 4, failed: 4 };
-export const canMove = (a, b, via) => a === b || (TERMINAL.has(a)
-  ? a === 'lost' && (b === 'home' || (via === 'ssh' && ['stopped', 'refused'].includes(b))) : RANK[b] > RANK[a]);
+export const canMove = (a, b, via, unsure = false) => a === b || (TERMINAL.has(a)
+  ? a === 'lost' && (b === 'home' || (unsure && b === 'stopped') || (via === 'ssh' && ['stopped', 'refused', 'failed'].includes(b))) : RANK[b] > RANK[a]);
 // 合并纸条时，状态回退或时间更旧的消息只补固定字段，
 // 除非它让状态往前走了：那只拿它的状态（和暂停），对话、回信预览、进度这些留着手上新的，错误和原因只补空的；
 // 从 lost 补成 home 的例外：错误和原因清掉，回信预览拿它的（手上那份是没回音时的，没有回信）
@@ -153,7 +168,9 @@ export function mergeNote(prev, p, ts = Date.now()) {
   const at1 = Number(p.updated || p.ts) || ts, s = NOTE_STATES.includes(p.state) ? p.state : null;
   // 快照可能比 SSE 旧，但带回了事件缺少的固定关系。只补缺项，不回退进度。
   const via = prev?.via || p.via;
-  if (prev && (at1 < prev.updated || (s && !canMove(prev.state, s, via)))) {
+  // 停止途中的快照会先写已停止，核对不到进程再改成无法确认
+  const go = () => canMove(prev.state, s, via, prev.stop_unconfirmed) || (prev.state === 'stopped' && s === 'lost' && p.stop_unconfirmed === true && at1 >= prev.updated);
+  if (prev && (at1 < prev.updated || (s && !go()))) {
     const missing = taskResult(prev, p);
     if (p.kind === 'new' && prev.kind !== 'new') missing.kind = 'new';
     if (!prev.preview && p.preview) missing.preview = head(p.preview, 80);
@@ -168,7 +185,7 @@ export function mergeNote(prev, p, ts = Date.now()) {
     }
     if (Object.keys(missing).length) prev = { ...prev, ...missing };
   }
-  if (prev && s && !canMove(prev.state, s, via)) return prev;
+  if (prev && s && !go()) return prev;
   if (prev && at1 < (Number(prev.updated) || 0)) {
     if (!s || s === prev.state) return prev;
     const n = { ...prev, state: s };
@@ -181,6 +198,7 @@ export function mergeNote(prev, p, ts = Date.now()) {
       if (!n.reason && p.reason) n.reason = String(p.reason);
     }
     if (!['queued', 'asking'].includes(n.state)) delete n.paused;
+    if (n.state !== 'lost') delete n.stop_unconfirmed;
     return n;
   }
   const n = prev ? { ...prev } : { band: p.band, chain: p.band, count: 1, kind: 'send', via: '', state: 'queued', from: endpoint(), to: endpoint(), preview: '', answer_preview: '', error: '', created: ts, updated: ts };
@@ -204,6 +222,8 @@ export function mergeNote(prev, p, ts = Date.now()) {
   if (!prev && !p.created && n.to.acpResume) delete n.to.acpResume;
   n.updated = Math.max(at1, prev ? Number(prev.updated) || 0 : 0);
   if (s) n.state = s;
+  if (n.state !== 'lost') delete n.stop_unconfirmed;
+  else if (p.stop_unconfirmed === true) n.stop_unconfirmed = true;
   // 暂停只叠在排队和等你确认上
   if (!['queued', 'asking'].includes(n.state)) delete n.paused;
   return n;
@@ -225,8 +245,8 @@ export function runOut(r, p) {
   if (typeof p?.out_dir === 'string') o.out_dir = p.out_dir; else o.out_dir ??= '';
   return o;
 }
-// 派活记录的状态：running、done、stopped（被停下，不算失败），别的都算 failed
-export const runStatus = s => (['running', 'done', 'stopped'].includes(s) ? s : 'failed');
+// 派活记录的状态：running、done、stopped（被停下，不算失败）、unconfirmed（没法确认停没停），别的都算 failed
+export const runStatus = s => (['running', 'done', 'stopped', 'unconfirmed'].includes(s) ? s : 'failed');
 // 最后几步（meta 的 last_steps）：{ k: 'cmd' | 'edit', text }，最多 5 条
 export const lastSteps = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x.text === 'string' && x.text).slice(-5).map(x => ({ k: x.k === 'edit' ? 'edit' : 'cmd', text: oneLine(x.text, 120) }));
 export function mergeRun(prev, p, ts = Date.now()) {
@@ -238,8 +258,9 @@ export function mergeRun(prev, p, ts = Date.now()) {
   if (p.phase === 'thread') r.thread = p.thread_id || r.thread;
   if (p.phase === 'activity') r.detail = oneLine(p.detail, 80);
   if (p.phase === 'end') {
-    r.status = runStatus(p.status); r.summary = head(p.summary, 300); r.thread = p.thread_id || r.thread; r.ended = ts;
+    r.status = runStatus(p.status); r.summary = head(p.summary, r.status === 'failed' ? 480 : 300); r.thread = p.thread_id || r.thread; r.ended = ts;
     if (Array.isArray(p.last_steps)) r.steps = lastSteps(p.last_steps);
+    if (p.warning === 'no_images') r.warning = p.warning;
   }
   return r;
 }
@@ -259,7 +280,7 @@ export function ruleHits(notes, now = Date.now()) {
 
 /* ---------- 规则在设置里的样子（dispatch.rules）和界面里的样子互换 ---------- */
 export const rulesFromWire = (list, hits = {}) => (Array.isArray(list) ? list : []).filter(r => r && r.id).map(r => ({
-  id: String(r.id), when: String(r.when || ''), kw: String(r.kw || ''), to: keyFromWire(r.to), fb: keyFromWire(r.fb || ''), ask: !!r.ask, on: r.on !== false, must: r.mode === 'must',
+  id: String(r.id), when: String(r.when || ''), kw: String(imageRuleKeywords(r) || ''), to: keyFromWire(r.to), fb: keyFromWire(r.fb || ''), ask: !!r.ask, on: r.on !== false, must: r.mode === 'must',
   n: hits[r.id]?.n || 0, over: hits[r.id]?.over || 0,
 }));
 // Antigravity 的模型：GET /api/agents/models 的 antigravity.models（应用跑 pigeon models 读它本机服务）→ [系列 id, 几档思考强度, 显示名]
@@ -275,7 +296,7 @@ export const agyModelsOf = am => (Array.isArray(obj(obj(am).antigravity).models)
 export function defaultRules(settings) {
   const preferImages = obj(obj(settings).codex).preferForImages !== false;
   return [
-    { id: 'seed-image', when: '生图、改图（插画、图标、头图、像素图、抠图）', kw: '画图 画一张 画个 图片 插画 插图 配图 头图 图标 头像 海报 壁纸 封面 贴图 素材 像素图 抠图 去背景 logo icon image illustration sprite', to: 'codex@local', fb: '', ask: false, on: preferImages, mode: 'must' },
+    { id: 'seed-image', when: '生图、改图（插画、图标、头图、像素图、抠图）', kw: IMAGE_INTENT, to: 'codex@local', fb: '', ask: false, on: preferImages, mode: 'must' },
     // 做声音要能听成品，Claude 听不见，照做
     { id: 'seed-audio-make', when: '做声音：音效、提示音、配乐、配音、语音（要能听成品）', kw: '做个音效 做音效 做声音 提示音 音效 配乐 配音 作曲 铃声 语音合成 tts bgm 合成声音', to: 'antigravity@local', fb: '', ask: false, on: true, mode: 'must' },
     { id: 'seed-review', when: '复审、复核：让另一个 agent 再看一遍改动，审查可以宽松些', kw: '复审 复核 再审 二审 再看一遍 帮我审 审一下 review', to: 'deepseek@local', fb: '', ask: false, on: true, mode: 'suggest' },
@@ -617,6 +638,7 @@ export function mapLive(raw, now = Date.now()) {
     let state = NOTE_STATES.includes(n.state) ? n.state : 'queued';
     const stale = live(state) && state !== 'asking' && now - (Number(n.updated) || 0) > STALE;
     if (stale) state = 'lost';
+    const failure = state === 'failed' && failureOf(n.failure);
     const w = n.why && typeof n.why === 'object' ? n.why : null, c = n.ctx && typeof n.ctx === 'object' ? n.ctx : null;
     const created = Number(n.created) || now, ended = live(state) ? now : Number(n.ended) || Number(n.updated) || created;
     if (resumeNote(n)) {
@@ -636,8 +658,10 @@ export function mapLive(raw, now = Date.now()) {
       ...(w && !n.verification ? { why: { kind: w.kind || 'lead', ...(w.rule ? { rule: String(w.rule) } : {}), ...(w.suggested ? { suggested: { agent: fromWire(w.suggested.agent), dev: w.suggested.loft || HOME } } : {}), ...(w.reason ? { reason: String(w.reason) } : {}) } } : {}),
       ...(c && Number(c.tokens) >= 0 ? { ctx: { tokens: Number(c.tokens) || 0, window: Number(c.window) || 0, files: Array.isArray(c.files) ? c.files.map(String) : [] } } : {}),
       ...taskLinks(n), ...chanOf(n.from, n.band), ...taskResult(null, n), ...(n.paused && ['queued', 'asking'].includes(state) ? { paused: true } : {}),
-      ...(n.answer_preview ? { reply: n.answer_preview } : {}), ...(n.retryable ? { retryable: true } : {}), ...(n.error ? { error: maskSecrets(n.error) } : {}),
-      ...(stale ? { stale: true } : {}), ...(q?.text ? { body: String(q.text) } : {}), via: n.via || '',
+      ...(n.answer_preview ? { reply: n.answer_preview } : {}), ...(n.retryable && state !== 'lost' ? { retryable: true } : {}),
+      ...(failure ? { failure, error: failureMessage(failure, n.error) }
+        : state === 'lost' && !(n.stop_unconfirmed && n.error) ? { error: t('task.lost.next') } : n.error ? { error: maskSecrets(n.error) } : {}),
+      ...(state === 'lost' && n.stop_unconfirmed ? { unsure: true } : {}), ...(stale ? { stale: true } : {}), ...(q?.text ? { body: String(q.text) } : {}), via: n.via || '',
       ...(peerId(n.from?.loft) ? { fromDevice: n.from.loft_name || DEV[n.from.loft]?.name || t('device.other') } : {}),
       ...(n.progress && live(state) ? { doing: n.progress } : {}),
       // 新开对话时指定的模型和思考强度（发给已有对话的没有，用那个对话自己的）
@@ -660,7 +684,9 @@ export function mapLive(raw, now = Date.now()) {
     const sstate = r.status === 'running' ? 'run' : !recent ? 'idle'
       : r.status === 'failed' ? 'error' : r.status === 'done' ? 'done' : 'idle';
     const title = mdPreview(maskSecrets(r.title || ''), 40) || t('notify.codexTask');
-    const error = r.status === 'failed' ? maskSecrets(r.summary || '').trim() || t('session.err.unfinished') : '';
+    const failure = r.status === 'failed' && failureOf(r.failure);
+    const error = failure && r.warning !== 'no_images' ? failureMessage(failure, r.summary)
+      : r.status === 'failed' ? maskSecrets(r.summary || '').trim() || t('session.err.unfinished') : '';
     const from = r.from?.agent ? sender(endpoint(r.from), `${r.id}:from`)
       : (r.session && find(HOME, r.session)?.id) || party({ loft: HOME, agent: 'claude' }, 'run-lead', { title: t('live.run.leadSession') });
     const thread = r.from?.agent || (r.thread && find(HOME, r.thread, 'codex')) ? r.thread : '';
@@ -679,8 +705,8 @@ export function mapLive(raw, now = Date.now()) {
       if (r.model) ss.model = r.model;
     }
     T.push({ id: r.id, time: whenZh(r.started, now), created: r.started, from, to, kind: RUN_KIND[r.kind] || '派活', title, dur: durZh((r.ended || now) - r.started), ...(r.ended ? { ended: r.ended } : {}),
-      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : r.status === 'stopped' ? 'stopped' : 'failed', ...(r.summary ? { reply: error || r.summary } : {}), ...(error ? { error } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
-      ...taskLinks(r), ...chanOf(r.from, r.id), ...taskResult(null, r), ...(r.cwd && !r.imageCheck ? { toCwd: r.cwd } : {}), ...(r.retryable ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
+      state: r.status === 'running' ? (r.thread ? 'delivered' : 'flying') : r.status === 'done' ? 'home' : r.status === 'stopped' ? 'stopped' : r.status === 'unconfirmed' ? 'lost' : 'failed', ...(r.status === 'unconfirmed' ? { unsure: true, error: r.summary || t('task.lost.next') } : {}), ...(r.summary && r.status !== 'unconfirmed' ? { reply: error || r.summary } : {}), ...(error ? { error } : {}), via: 'run', files: r.files || [], ...(r.model ? { model: String(r.model) } : {}),
+      ...taskLinks(r), ...chanOf(r.from, r.id), ...taskResult(null, r), ...(r.cwd && !r.imageCheck ? { toCwd: r.cwd } : {}), ...(r.retryable && r.status !== 'unconfirmed' ? { retryable: true } : {}), ...(r.steps && r.steps.length ? { steps: r.steps } : {}),
       ...(r.imageCheck === true ? { imageCheck:true } : {}),
       ...(r.status === 'running' && r.detail ? { doing: r.detail } : {}),
       out: { ...(r.copyIncomplete || r.copy_errors?.length ? { incomplete:true } : {}), files: r.files || [], outputs: r.outputs || [], copied: r.copied || [], raw: r.raw || [], dir: r.out_dir || '' } });

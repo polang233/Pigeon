@@ -1,5 +1,6 @@
 // ACP v1 stdio：每次起一个进程，新建或加载指定对话，最多发一轮纯文本。
 // https://agentclientprotocol.com/protocol/v1/initialization
+import { classifyFailure } from './failure.mjs';
 import { spawnJob } from './windows.mjs';
 import { isAbsolute, resolve } from 'node:path';
 import { t } from './i18n.mjs';
@@ -179,6 +180,7 @@ async function run(options, probe) {
     if (failure) throw failure;
     return result;
   }
+  let permissionDenied = false;
   function update(params) {
     const u = params?.update;
     if (typeof params?.sessionId !== 'string' || typeof u?.sessionUpdate !== 'string') throw new AcpError('protocol');
@@ -218,6 +220,7 @@ async function run(options, probe) {
         if (method === 'session/update') update(params);
       } else if (method === 'session/request_permission') {
         send({ id, result: { outcome: denyPermission(params, sessionId) } });
+        if (pending?.method === 'session/prompt' && params?.sessionId === sessionId) permissionDenied = true;
         if (!loading || pending?.method === 'session/prompt') progress(t('cli.acp.transport.denied'));
       } else {
         send({ id, error: { code: -32601, message: 'Method not found' } });
@@ -230,7 +233,10 @@ async function run(options, probe) {
       const code = rpcFailure(msg.error);
       const grokAuthFailed = grokCachedAuth && code !== 'protocol' && (pending.method === 'authenticate' || code === 'auth');
       const grokTurnFailed = grokCachedAuth && code === 'failed' && pending.method === 'session/prompt';
-      fail(code, grokAuthFailed ? grokError('authFailed') : grokTurnFailed ? grokError('turnFailed') : undefined);
+      const error = grokAuthFailed ? grokError('authFailed') : grokTurnFailed ? grokError('turnFailed') : new AcpError(code);
+      const detail = classifyFailure({ ...msg.error?.data, ...msg.error }, code === 'auth' ? 'auth' : undefined);
+      if (detail.code !== 'unknown') error.failure = detail;
+      fail(code, error);
       pending = null;
       return;
     }
@@ -325,15 +331,20 @@ async function run(options, probe) {
     }
     if (failure) throw failure;
     const { stopReason } = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
-    if (stopReason !== 'end_turn') {
+    const answer = chunks.join(''), hasAnswer = !!answer.trim();
+    if (stopReason !== 'end_turn' || !hasAnswer) {
       const known = ['max_tokens', 'max_turn_requests', 'refusal', 'cancelled'];
-      throw new AcpError(known.includes(stopReason) ? stopReason : 'protocol');
+      const code = stopReason === 'end_turn' ? 'empty' : known.includes(stopReason) ? stopReason : 'protocol';
+      const error = new AcpError(code);
+      if (permissionDenied && !hasAnswer && ['empty', 'refusal', 'cancelled'].includes(code))
+        error.failure = { code: 'permission' };
+      throw error;
     }
-    const answer = chunks.join('');
-    if (!answer.trim()) throw new AcpError('empty');
     // 密钥也可能拆在两个文本块里，合并后再打码。
     // 可显式读取 canLoad，原调用方序列化结果时仍仅包含回复和会话编号。
-    return Object.defineProperty({ answer: maskSecrets(answer).text, sessionId }, 'canLoad', { value: canLoad });
+    return Object.defineProperties({ answer: maskSecrets(answer).text, sessionId }, {
+      canLoad: { value: canLoad }, permissionDenied: { value: permissionDenied },
+    });
   } catch (e) {
     throw e instanceof AcpError ? e : new AcpError('failed');
   } finally {

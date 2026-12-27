@@ -217,7 +217,7 @@ extension Hub {
         let s = Dispatch.suggest(text: text, to: to, from: from, ctx)
         let base = Self.jsonData(s.json)
         guard to?.isEmpty != false, s.rule.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !ctx.rules.contains(where: { $0.on && Dispatch.matches(text, $0.kw) }),
+              !ctx.rules.contains(where: { $0.on && Dispatch.matches(text, $0) }),
               (settings["dispatch"] as? [String: Any])?["smart"] as? Bool != false,
               let node = Detector.which("node"), let scripts = pluginScriptsOverride ?? PluginScripts.locate() else {
             return completion(200, base)
@@ -386,7 +386,7 @@ extension Hub {
     /// node、codex 由调用方在 hub 队列外读好（`Detector.nodeInfo`、`CodexLogin.check` 会起子进程）
     func setupStatus(node: (ok: Bool, path: String, version: String, zstd: Bool),
                      codex login: CodexLogin.Status = CodexLogin.Status(found: false, bin: "", loggedIn: nil, via: "")) -> Data {
-        let claudeDir = Paths.home.appendingPathComponent(".claude", isDirectory: true)
+        let claudeDir = DataReset.claudeDir
         let installedPlugins = (try? String(contentsOf: claudeDir.appendingPathComponent("plugins/installed_plugins.json"), encoding: .utf8)) ?? ""
         let claudeSettings = (try? String(contentsOf: claudeDir.appendingPathComponent("settings.json"), encoding: .utf8)) ?? ""
         let claudeLocal = (try? String(contentsOf: claudeDir.appendingPathComponent("settings.local.json"), encoding: .utf8)) ?? ""
@@ -421,6 +421,8 @@ extension Hub {
 
         let payload: [String: Any] = [
             "version": versionInfo(installedPlugins: installedPlugins),
+            "capabilities": ["versionCheck": true, "versionInstall": releaseUpdater != nil,
+                             "claudePluginUpdate": releaseUpdater != nil && DataReset.claudeCLI() != nil],
             "node": ["ok": node.ok, "path": node.path, "version": node.version, "zstd": node.zstd,
                      "manager": Detector.nodeManager(path: node.path),
                      "hint": node.ok ? "" : tr("setup.node.hint")],
@@ -442,25 +444,26 @@ extension Hub {
     /// 只有启用自动检查或点击关于页按钮才会访问 GitHub，版本信息本身仍然离线。
     func handleReleaseCheck(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
         let invalid = Self.jsonData(["ok": false, "code": "invalid"])
-        guard let host = req.header("host")?.lowercased(), let origin = req.header("origin")?.lowercased(),
-              origin == "http://" + host, Self.allowedOrigins(port: port).contains(origin) else {
+        guard Self.fromPage(req, port: port) else {
             return respondStatus(conn, 403, invalid, keepAlive: false)
         }
-        guard req.target == req.path, req.body.count <= 64,
-              req.header("content-type")?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() == "application/json",
-              (try? JSONSerialization.jsonObject(with: req.body) as? [String: Any])?.isEmpty == true else {
+        guard Self.emptyReleaseRequest(req) else {
             return respondStatus(conn, 400, invalid, keepAlive: keepAlive)
         }
         Task {
-            let body = Self.jsonData(await ReleaseCheck.shared.check())
+            var result = await ReleaseCheck.shared.check()
+            if result["installable"] as? Bool == true, !ReleasePackage().location(Bundle.main.bundleURL.standardizedFileURL) {
+                result["installable"] = false
+                result["installBlock"] = "location"
+            }
+            let body = Self.jsonData(result)
             queue.async { [self] in respondStatus(conn, 200, body, keepAlive: keepAlive) }
         }
     }
 
     /// GET /api/version：只读两个小文件，打开设置时读一次，不用像 /api/setup 那样起 node
     func versionBody() -> Data {
-        let file = Paths.home.appendingPathComponent(".claude/plugins/installed_plugins.json")
-        return Self.jsonData(versionInfo(installedPlugins: (try? String(contentsOf: file, encoding: .utf8)) ?? ""))
+        Self.jsonData(versionInfo(installedPlugins: ClaudePluginUpdate.installedJSON()))
     }
 
     func versionInfo(installedPlugins: String) -> [String: Any] {
@@ -491,6 +494,7 @@ extension Hub {
             "build": info["CFBundleVersion"] as? String ?? "",
             "plugin": bundled,
             "claudePlugin": installed,
+            "claudeUserPlugin": ClaudePluginUpdate.userVersion(installedPlugins) ?? "",
         ]
     }
 

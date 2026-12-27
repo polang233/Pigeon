@@ -41,6 +41,7 @@ import { snoozeId, untilOf, cleanReason } from './core/snooze.js';
 import { pinRecipient } from './core/destination.js';
 import { channelsOf, targetsOf, taskChan, seqNow, recipientId } from './core/channels.js';
 import { landingView } from './core/setup.js';
+import { shouldAutoGuide, isGuideSkipped, guideResumeStep, restoreGuideRoute } from './core/guide.js';
 import { createDemo } from './backend/demo.js';
 import { fmtTime } from './i18n.js';
 
@@ -73,6 +74,29 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       hud: { state: 'idle', pinned: false, target: data.DEMO.target, mode: 'new', session: '', auto: true, suggest: '', draft: '', pick: {}, q: 0 },
       // 设置页：cat 看哪一类；dev、scene 是刘海预览用的机型和场面（只是预览，不存）
       set: { cat: 'look', tab: 'ui', dev: 'air', scene: 'busy' },
+      // 第一次使用的引导：open 占满内容区显示，step 当前步骤，lead/receiver 本次选择草稿，skipped 跳过标记
+      guide: {
+        open: false,
+        step: '',
+        lead: saved.guide?.lead || '',
+        leadPlace: saved.guide?.leadPlace || '',
+        restartHint: saved.guide?.restartHint || '',
+        receiverPicked: !!saved.guide?.receiverPicked,
+        receiver: saved.guide?.receiver || '',
+        receiverPlace: saved.guide?.receiverPlace || '',
+        skipped: !!saved.guide?.skipped,
+        forced: !!saved.guide?.forced,
+        manual: false,
+        moreLead: false,
+        moreRecv: false,
+        plans: null,
+        planBusy: false,
+        planErr: '',
+        saving: false,
+        connected: false,
+        undoIds: [],
+        demoStage: 0,
+      },
       petBad: {},
     },
   };
@@ -96,6 +120,11 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
   state.ui.view = landingView(state);
   state.ui.landed = !!state.SETUP;
   state.ui.moved = false;
+  if (state.ui.guide.forced || shouldAutoGuide(state, saved)) {
+    state.ui.guide.open = true;
+    restoreGuideRoute(state.ui);
+    state.ui.guide.step = state.ui.guide.forced && !state.SETUP ? 'lead' : guideResumeStep(state, state.ui.guide);
+  }
 
   /* ---------- 订阅和通知 ---------- */
   const subs = new Set();
@@ -142,10 +171,46 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       if (!v) return false;
       // 点了当前页也算用户自己碰过导航：之后读到的检查结果不再把人跳去接入页
       ui.moved = true;
-      if (ui.view === v) return false;
+      const wasGuide = ui.guide.open;
+      if (wasGuide) { ui.guide.open = false; ui.guide.manual = false; }
+      if (ui.view === v && !wasGuide) return false;
       ui.view = v;
-      emit('ui.view');
+      emit('ui.view', ...(wasGuide ? ['ui.guide'] : []));
       return true;
+    },
+    openGuide({ step } = {}) {
+      ui.guide.open = true;
+      ui.guide.manual = true;
+      restoreGuideRoute(ui);
+      ui.guide.step = step || guideResumeStep(st, ui.guide);
+      ui.guide.plans = null;
+      ui.guide.planErr = '';
+      ui.guide.demoStage = 0;
+      emit('ui.guide', 'ui.view');
+    },
+    closeGuide(targetView = '') {
+      const wasOpen = ui.guide.open;
+      ui.guide.open = false;
+      ui.guide.manual = false;
+      ui.guide.demoStage = 0;
+      if (targetView) {
+        ui.moved = true;
+        ui.view = targetView;
+      }
+      if (wasOpen || targetView) emit('ui.guide', 'ui.view');
+    },
+    skipGuide() {
+      ui.guide.skipped = true;
+      ui.guide.open = false;
+      ui.guide.manual = false;
+      ui.guide.demoStage = 0;
+      ui.moved = true;
+      emit('ui.guide', 'ui.view');
+      return be.setServer?.(['guide', 'skipped'], true);
+    },
+    setGuide(patch) {
+      Object.assign(ui.guide, patch);
+      emit('ui.guide');
     },
     // 改一项设置：界面马上换；应用模式下非外观的那几项（刘海、额度显示、查密钥）由后端存进应用的设置，返回它的 Promise
     setSetting(k, v) {
@@ -161,7 +226,20 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       // 一打开时检查结果没读到、后来读到了：用户还没换过页、还差几步，就到接入页（只跳这一次）
       if (!ui.landed && st.SETUP) {
         ui.landed = true;
-        if (!ui.moved && ui.view === 'stage' && landingView(st) === 'conn') { ui.view = 'conn'; emit('ui.view'); }
+        if (!ui.moved && ui.view === 'stage' && landingView(st) === 'conn') {
+          ui.view = 'conn';
+          if (shouldAutoGuide(st, saved)) {
+            ui.guide.open = true;
+            restoreGuideRoute(ui);
+            ui.guide.step = guideResumeStep(st, ui.guide);
+            emit('ui.guide');
+          }
+          emit('ui.view');
+        }
+      } else if (ui.guide.open && !ui.guide.forced && !ui.guide.manual && isGuideSkipped(st)) {
+        // 同步到服务端“已跳过”设置时不再自动停留
+        ui.guide.open = false;
+        emit('ui.guide', 'ui.view');
       }
     },
     // 等你的一队变短了：选中的那件别越界；刘海停在“等你处理”而队空了就收起

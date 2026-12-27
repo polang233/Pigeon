@@ -11,7 +11,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { entryDir, pigeonDir, loadSettings, patchSettings, readJson, leadsFromSettings, claudeSenderAvailable, codexBin, receiverEnv } from './common.mjs';
-import { CATALOG, OTHER, familyOf, canonId, isCustomId, customId, expand, tilde, entryValue, serverName, publicFamily, codexHomeDir } from './catalog.mjs';
+import { CATALOG, OTHER, familyOf, canonId, isCustomId, customId, claudeDir, expand, tilde, entryValue, serverName, publicFamily, codexHomeDir } from './catalog.mjs';
 import { jsonAdd, jsonRemove, jsonFind, tomlAdd, tomlRemove, tomlFind } from './cfgedit.mjs';
 import { changesDir, configPreview, sha, withConfigPreviews, writeTracked, setLegacyFiles, listChanges } from './ledger.mjs';
 import { t, catText } from './i18n.mjs';
@@ -104,8 +104,7 @@ function installedApp(dir, app) {
 
 // 只看安装登记和明确的 hook，不能把 Claude 本身、其他插件或任意字符串当成 Pigeon。
 function claudePluginStatus() {
-  if (windows) return { kind:'manual', installed:false, disabled:true };
-  const root = expand('~/.claude');
+  const root = claudeDir();
   const read = file => readJson(path.join(root, file), {}) || {};
   const registry = read('plugins/installed_plugins.json');
   const settings = [read('settings.json'), read('settings.local.json')];

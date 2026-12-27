@@ -9,11 +9,17 @@ import { fileURLToPath } from 'node:url';
 export const windows = process.platform === 'win32';
 export const roaming = () => process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming');
 export const mcpArgs = () => windows ? [fileURLToPath(new URL('../mcp.mjs', import.meta.url))] : [];
-const runner = fileURLToPath(new URL('../../../Pigeon.Job.exe', import.meta.url));
 const packages = new Map([['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai'],
-  ['cline', 'cline'], ['qwen', '@qwen-code/qwen-code'], ['kilo', '@kilocode/cli'], ['dsh', '@deepseek-ai/dsh'], ['mmx', 'mmx-cli']]);
+  ['cline', 'cline'], ['qwen', '@qwen-code/qwen-code'], ['kilo', '@kilocode/cli'], ['dsh', '@deepseek-ai/dsh'], ['mmx', 'mmx-cli'],
+  ['claude', '@anthropic-ai/claude-code']]);
 const nodeWrappers = { cline: 'bin/cline', kilo: 'bin/kilo' };
 const isFile = file => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+// 从 Claude Code 的插件缓存里运行时，旁边没有 Pigeon.Job.exe，用安装目录里的那一份。
+export function jobRunner(beside = fileURLToPath(new URL('../../../Pigeon.Job.exe', import.meta.url))) {
+  const installed = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local'), 'Programs/Pigeon/Pigeon.Job.exe');
+  return !isFile(beside) && isFile(installed) ? installed : beside;
+}
+const runner = jobRunner();
 
 function directories(name) {
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local');
@@ -83,12 +89,24 @@ export function findCommand(name, args = [], dirs = directories(name)) {
 
 // 用写好的临时文件换掉正式文件。Windows 上别的进程正开着它时（读记录、杀毒扫描）替换会被拒绝，通常几毫秒就放开，
 // 所以等一下再试，最多约 2 秒；一直不行才照原样报错，临时文件留给调用方处理。
+// 有程序不停地读时，光靠重试抢不到空档（云机实测），过 0.3 秒就请 Pigeon.Job.exe 换：它能替换正被读着的文件。
+// 只换已有的文件。改目录名（升级、释放锁）不走这里，免得占住自己要搬的安装目录。
+function forceReplace(from, to) {
+  if (!isFile(runner) || !isFile(from) || !isFile(to)) return false;
+  const r = spawnSync(runner, ['--replace', path.resolve(from), path.resolve(to)], { timeout: 3000, windowsHide: true, stdio: 'ignore' });
+  return r.status === 0 || !fs.existsSync(from); // 超时但其实换完了，也算成功
+}
 const nap = new Int32Array(new SharedArrayBuffer(4));
-export function replaceFile(from, to, { rename = fs.renameSync, retry = windows, limit = 2000 } = {}) {
+export function replaceFile(from, to, { rename = fs.renameSync, retry = windows, limit = 2000, force = forceReplace, forceAfter = 300 } = {}) {
   const start = Date.now();
+  let next = start + forceAfter;
   while (true) {
     try { return rename(from, to); }
     catch (e) { if (!retry || Date.now() - start >= limit || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; }
+    if (Date.now() >= next) {
+      if (force(from, to)) return;
+      next = Date.now() + forceAfter;
+    }
     Atomics.wait(nap, 0, 0, 1 + Math.random() * 15); // 间隔短、错开，读得很密时也抢得到
   }
 }
@@ -109,4 +127,13 @@ export function inspectJob(pid, stop = false) {
     encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
   });
   return result.status === 0 ? Number(result.stdout) : 0;
+}
+// 作业的启动时间。确定不在了（或编号已归别的程序）回 0，查不到回 null
+export function jobStartedAt(pid) {
+  const result = spawnSync(runner, ['--inspect', String(pid)], {
+    encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (result.status === 0) return Number(result.stdout) || null;
+  if (result.status === 2) return 0;
+  try { process.kill(Number(pid), 0); return null; } catch (e) { return e?.code === 'ESRCH' ? 0 : null; }
 }

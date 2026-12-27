@@ -2,8 +2,10 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 
 // 每个任务只有这个进程持有作业句柄。先把自己放入作业，再启动 CLI，避免遗漏先启动的孙进程。
 class Job {
@@ -32,8 +34,35 @@ class Job {
         thread.Start();
         return thread;
     }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, IntPtr info, uint size);
+
+    // 正式文件正被别的进程读着时，普通替换会被拒绝。按 POSIX 规则替换：读着的继续读旧内容，之后打开的读到新内容。
+    // 需要 Windows 10 1607 以上和 NTFS；做不到就返回非零，由调用方接着重试。
+    static int Replace(string from, string to) {
+        const uint Delete = 0x10000, ShareAll = 7, OpenExisting = 3;
+        const int RenameInfoEx = 22, ReplaceIfExists = 1, PosixSemantics = 2;
+        // FILE_RENAME_INFO：标志、根目录句柄（按指针对齐）、名字的字节数、名字
+        int lengthAt = IntPtr.Size * 2, nameAt = lengthAt + 4;
+        var name = to.ToCharArray();
+        int size = nameAt + name.Length * 2 + 2;
+        using (var file = CreateFile(from, Delete, ShareAll, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero)) {
+            if (file.IsInvalid) return 4;
+            var info = Marshal.AllocHGlobal(size);
+            try {
+                Marshal.Copy(new byte[size], 0, info, size);
+                Marshal.WriteInt32(info, 0, ReplaceIfExists | PosixSemantics);
+                Marshal.WriteInt32(info, lengthAt, name.Length * 2);
+                Marshal.Copy(name, 0, IntPtr.Add(info, nameAt), name.Length);
+                return SetFileInformationByHandle(file, RenameInfoEx, info, (uint)size) ? 0 : 5;
+            } finally { Marshal.FreeHGlobal(info); }
+        }
+    }
     static int Main(string[] args) {
         try {
+            if (args.Length == 3 && args[0] == "--replace") return Replace(args[1], args[2]);
             using (var self = Process.GetCurrentProcess()) {
                 if (args.Length == 2 && (args[0] == "--inspect" || args[0] == "--stop")) {
                     using (var target = Process.GetProcessById(int.Parse(args[1]))) {

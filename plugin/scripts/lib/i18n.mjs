@@ -52,6 +52,7 @@ export function systemLangs() {
 
 let cur = null;
 export const lang = () => (cur ??= pickLang(settingLang(), systemLangs()));
+export const locale = () => LOCALE[lang()];
 export const setLang = l => { cur = LANGS.includes(l) ? l : SOURCE; };
 
 // 一句话：和网页的 t() 一样，{名字} 是变量，单复数按 n 选

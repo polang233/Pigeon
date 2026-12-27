@@ -3,7 +3,7 @@ import { html, bool, raw } from '../html.js';
 import { $, mpart, patch } from '../dom.js';
 import { t, fmtDay, fmtTime, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
-import { AG, agentName, ST, ACT, TS, TH, SHORT, REASON } from '../core/labels.js';
+import { AG, agentName, ST, ACT, tsOf, TH, SHORT, REASON } from '../core/labels.js';
 import { by, kids, isLead, canLead, canTake, worst, jumpLabel, devName, shortDev } from '../core/names.js';
 import { leadSessions, outboundPolicy } from '../core/pages.js';
 import { cwdOf, singleTurn, doingOf } from '../core/channels.js';
@@ -53,7 +53,7 @@ function statusText(row) {
   if (status === 'relay' || status === 'ok' && forwarded) return t('chan.timeline.handedOff');
   if (status === 'ok' && task.review?.accepted) return t('tasks.review.accepted');
   if (task.state === 'refused' && REASON[task.reason]) return REASON[task.reason];
-  return TS[task.state]?.[0] || t('task.failed');
+  return tsOf(task)?.[0] || t('task.failed');
 }
 
 // 与频道共用轨道和回程。右侧只显示所选任务的因果关系，工作目录随所选步骤变化。

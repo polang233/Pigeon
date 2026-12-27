@@ -2,12 +2,12 @@
 
 [README](../README.md) 讲的是 Pigeon 是什么、怎么装。这一页是细节：每样功能现在做到哪、命令行怎么用、跨电脑怎么设、有哪些限制。开发者内容（从源码构建、测试、目录）在 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
-> 适用于 Pigeon 0.9.0。先[选择指挥和接收方](#选择本机指挥和接收方)，再[验证第一单](#验证第一单)。
+> 本页随源码更新。使用发布版时，请对照[更新记录](../CHANGELOG.md)。第一次使用先[选择指挥和接收方](#选择本机指挥和接收方)，再[验证第一单](#验证第一单)。
 
 ## 能做什么
 
 - **发消息**：从选好的指挥给已有的 Codex 对话发一条消息，或新开一个对话；等它做完，读回信。本机的 DeepSeek Harness 和 Antigravity 也能这样收活（见下文"DeepSeek Harness 和 Antigravity"）。也可以你自己在应用里派活（刘海面板的快速派活），这时发件人记为"你"。
-- **跨电脑**：Codex 已经连接的远程设备，也能收到消息（需要先设置中继站，见下文）。
+- **跨电脑**。通过 [SSH](#跨电脑ssh-派活) 给另一台电脑上的接收方派新任务。要接着远程 Codex 对话说，用[中继站](#跨电脑设置中继站)。
 - **看任务记录**：每条消息有编号（`band`，形如 `b-3f9a02c1d7`），应用里列出从谁到谁、状态、用时和预览。
 - **提醒**：消息已回信、没发出或没回音时发系统通知；菜单栏的数字是等你处理的事。
 - **派活**：用 `pigeon run` 把生图、审查、写代码这类一次性的活交给 Codex，过程会实时显示在应用里。
@@ -17,23 +17,21 @@
 
 ## Pigeon 和 magpie 可以一起用
 
-Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到谁把活交给了谁、哪些分支还没回信、哪里要放行。跨电脑派活走 Codex 的远程连接。
+Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到谁把活交给了谁、哪些分支还没回信、哪里要放行。
 
 [magpie 的工具库](https://usemagpie.ai/docs/library)也提供本机 Mailbox，供不同 agent 留言和等回复。Pigeon 可以直接读取本机 magpie 提供的模型、分组和[额度](https://usemagpie.ai/docs/quota)，不需要另外安装桥接插件。模型可用和某个客户端能接活是两件事。
 
-## 第一版做到的范围
+## 选择接入方式
 
-细节见 [CONTRACT.md](CONTRACT.md) 的"第一版真的能做的"。
+[接入表](../README.md#接入各家-agent)列出了每家工具能做什么。发件和收件分别开启。
 
 - 指挥：本机的 Claude Code，也可以是任何在接入页“添加”过、能往外派活的 agent（经统一 MCP 收发、读回信）；可以同时选好几个，一个都不选时由你在 Pigeon 里直接派。
-- Codex 可在本机和远程接活。DeepSeek Harness 和 Antigravity 支持本机派单。Claude Code CLI 可收文字或带项目目录的活，MiniMax CLI 只收单次文字。Cursor、Grok Build、Gemini CLI、Copilot CLI、OpenCode、Cline CLI、Qwen Code 和 Kilo Code CLI 通过 ACP 在本机接收任务。
 - 跨设备发送前，在 Pigeon 自己的面板里确认。经统一 MCP 接入、又不是指挥的 agent 往外派活（本机的也算）时，默认也先排进这一队等你放行（"转派"，每家可以在它的“设置”里改成直接派或不行）；"拆活前问你"还没做。
-- 添加设备可选“Codex 应用内”（经中继站重读远程电脑）或 SSH（[派给对方已启用的 agent](#跨电脑ssh-派活)）；经 magpie 添加设备仍是示例。
 - 客户端可通过 MCP 往外派活。Copilot CLI 和 VS Code 分别配置，前者使用 `~/.copilot/mcp-config.json` 或 `COPILOT_HOME` 指定的目录，后者使用 VS Code 的 `mcp.json`。OpenCode 目前只接活。
 
-## 演示里的样子：打算做成什么样
+## 看懂演示画面
 
-不开 Mac 应用也能看一套用示例数据的演示（`python3 tools/serve.py`，见 [DEVELOPMENT.md](DEVELOPMENT.md) 的"从源码构建"）。演示里画的比现在真能做到的多，下面这几张图就是要慢慢做到的样子。每张图下面写了现在真的能做到哪。图是 `node tools/shots.mjs` 截的，界面改了可以重新截。
+下面的截图使用示例数据。按[网页预览说明](../web/README.md#怎么看)可以在浏览器里操作。
 
 **指挥台**。任务概况在标题旁边，底部切换设备。点头像后，右侧按任务显示完整交接路径。
 
@@ -45,22 +43,22 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 
 这两个画面在演示页里点远程设备卡片就能看到。
 
-现在真的能做到：远程那台只有 Codex，经本机的中继站对话发过去。经远程 Codex 带起那台的别的 agent 还只是设想。
+中继站只转发给远程 Codex。图里由远程 Codex 带起其他 agent 的流程是设想。要派给其他工具，请用 [SSH](#跨电脑ssh-派活)。
 
 **频道：按对话看所有往来。** 你开的一条对话一个频道，它派出去的、接活方再转派的都在里面，跨工具、跨电脑、跨目录也一样；跨设备的消息就地放行或拦下，像密钥的字符串会标出来；在输入框里 @ 谁就派给谁，不 @ 时需要指挥本身能接活。
 
 <img src="images/channels.png" width="800" alt="频道时间线和派活输入框，右侧为频道列表">
 
-当前版本的频道列在右侧，可调整宽度或收起。列表默认按项目分组，点列表顶上的文件夹图标改为按最近动静排列。你在对话频道里派的活留在这个频道。在目录频道里派的活和认不出发起对话的记录按目录归类，用文件夹图标标出。Cursor 和 DeepSeek Harness 经 MCP 派活时不提供会话号，也按目录归类。成员从标题栏打开。工作目录按实际收发端点记录。单轮 Claude Code 任务只按频道名归档，在独立空目录中执行。
+当前版本的频道列在右侧，可调整宽度或收起。列表默认按项目分组，点列表顶上的文件夹图标改为按最近动静排列。你在对话频道里派的活留在这个频道。在目录频道里派的活和认不出发起对话的记录按目录归类，用文件夹图标标出。Cursor 和 DeepSeek Harness 经 MCP 派活时不提供会话号，也按目录归类。成员从标题栏打开。工作目录按实际收发端点记录。不带目录的 Claude Code 文字任务只按频道名归档，在独立空目录中执行。
 
-**刘海：等你处理的一队、快速派活。** 等你处理的事按到来的先后排着，方向键选、回车放行、删除键拦下：除了跨设备发送，还有"接活的 agent 想往下转派""指挥想一次拆成好几件"。快速派活能选本机或远程的 agent、模型和思考强度。
+**刘海面板。** 方向键选中待确认的任务，回车放行，删除键拦下。快速派活时可选择本机或远程接收方。
 
 <p>
 <img src="images/notch-approve.png" width="420" alt="刘海演示：等你处理的三件事，转派、拆活、跨设备">
 <img src="images/notch-compose.png" width="420" alt="刘海演示：快速派活，选 agent、模型和思考强度">
 </p>
 
-现在真的能做到：原生刘海面板已经做了，可用全局快捷键 `⌥ 空格`（可在设置中自定义录制）随时呼出或收起，本机新开对话时能直接选项目目录，也支持选择在接入页自己填的远程自定义模型名；等你处理的一队里有跨设备发送和转派两类，拆活还没做。
+按 `⌥ 空格` 呼出或收起面板。新开本机对话可以选项目目录。跨设备发送、需要放行的转派和让 Claude Code 改文件的请求都会在这里等你确认。
 
 **分派规则和接入。** 规则页把"哪类活交给谁"画成一张图，额度不够时改派给谁、发之前要不要问你，都能按条设；下面能试一句话看它走哪条规则。接入页列出添加过的 agent：每家怎么接进来，每台设备上用什么模型、开没开；“添加 agent”先给你看会改哪个文件、加哪几行。下面是 Pigeon 改过的文件和协作的规矩。
 
@@ -74,28 +72,31 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 - **Pigeon 任务量**。按当前任务列表统计各家发出和收到的任务。圆环按 agent 分，点圆环或上面的按钮在“收到”和“发出”之间切换。回信不另算一次派单。
 - **订阅余量与余额**。反重力在打开接入页时自动读一次，也可以点“刷新额度”。它使用 `agy usage --json` 读取 Gemini 组和 Claude / GPT 共用组各自的五小时、每周余量和重置时间。本机没有 agy、但 Magpie 里有反重力的额度时，显示 Magpie 的数字并注明来源。Gemini CLI 单独统计。本机 Magpie 提供已缓存的订阅卡。没有数据会标明缺失，不按零处理。
 
-在“设置 → 连接”里可以关闭 Magpie。默认只查询本机服务、模型和订阅。单独授权文字顾问后也需要逐次确认问题。关闭集成会清除网页快照、停止查询、取消后续提问权限，已发出的请求无法撤回。客户端登录和反重力额度读取不受影响。
+在“设置 → Magpie”里可以关闭它。默认只查询本机服务、模型和订阅。单独授权文字顾问后也需要逐次确认问题。关闭集成会清除网页快照、停止查询、取消后续提问权限，已发出的请求无法撤回。客户端登录和反重力额度读取不受影响。
 
 **远程设备的设置。** 远程设备卡片右上角的设置按钮里：往这台发经过哪条中继对话、它用什么模型、上一轮读了多少上下文，太长了提醒你换；用过的中继对话能换回去、归档、删除。下面那台 Codex 的模型面板里能自己填那台上自定义的模型名。
 
 <img src="images/relay.png" width="800" alt="接入页演示：远程设备的设置，中继对话太长的提醒、用过的两条">
 
-现在真的能做到：上面这些都接上了真数据。中继对话的模型和思考强度只能在 Codex 里改，要换新的也得你在 Codex 里建（Pigeon 自己建的对话拿不到往别的电脑发消息的工具）。接入页填过的远程自定义模型名也已同步到刘海快速派活。
+中继对话的模型和思考强度只能在 Codex 里改，要换新的也得你在 Codex 里建（Pigeon 自己建的对话拿不到往别的电脑发消息的工具）。接入页填过的远程自定义模型名也已同步到刘海快速派活。
 
 ## 消息的状态
 
 | 状态 | 界面上叫 | 含义 |
 |---|---|---|
-| `asking` | 等你确认 | 跨设备发送或需要确认的本机转派，在等你放行或拦下 |
+| `asking` | 等你确认 | 跨设备发送、转派或 Claude Code 改文件，在等你放行或拦下 |
 | `queued` | 排队 | 已经排进队列，对方还没接；暂停中排着的也是这个状态，带 `paused` |
 | `flying` | 进行中 | 正在送：对方已接手，或中继站正在转发 |
 | `delivered` | 已送达 | 对方开始处理 |
-| `home` | 已回信 | Pigeon 收到回信，原指挥可能还没取回，仍待人工验收 |
-| `refused` | 没发出 | 发送被拒，原因分五种：你拦下（`blocked`）、没人理（`timeout`，超时没人点，和你拦下分开显示）、对方不在了、来回超过上限、那台连不上 |
-| `lost` | 没回音 | 超时没有结果。Pigeon 不会自动重发，由你决定 |
+| `home` | 已回信 | Pigeon 收到回信，原指挥可能还没取回，验收结论另记 |
+| `refused` | 没发出 | 查看拦截原因，例如未放行、入口不可用或接收方暂时停用 |
+| `lost` | 没回音 | 结果还不确定，对方可能仍在执行。先查原编号 |
+| `failed` | 出错了 | 已确认失败。先看任务详情里的原因和处理建议 |
 | `stopped` | 已停止 | Pigeon 停止跟进，已交给外部队列的任务可能仍在执行 |
 
-旧界面和旧文档里把这几个状态叫作待飞、飞行中、已送达、已归巢、被拒收、迷路（比喻词，现在不用了）。
+停止后查不到进程停没停时，界面显示“无法确认”，可以再点一次停止。
+
+接口中的 `reason` 和 `failure.code` 见[状态表](CONTRACT.md#消息的状态)。
 
 ## 安装和第一次派活
 
@@ -125,15 +126,19 @@ macOS 15 起，右键“打开”已经不能绕过这个提示，要走上面�
 
 如果直接在 dmg 窗口里双击打开了 Pigeon，它会弹框提醒先放进“应用程序”；点“放进应用程序”，它会自己拷过去、从那里重新打开，并推出安装包。
 
-关于页默认在启动后自动检查稳定版，也可以关闭自动检查或手动检查。它只打开发布页提示，不会自动下载、安装或覆盖应用。
+### 更新应用
 
-遇到启动警告时，先核对文件来源和发布页的 SHA-256。请按 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)决定是否继续。来源或摘要异常时不要打开。
+打开 **设置 → 关于** 检查稳定版，或点击侧栏的可更新提示。Mac 版装在可写的固定位置时，点 **更新并重启**，就能看到下载和安装进度。有任务在执行时会等它们做完，可以取消等待。新版启动后会提示一次。如果无法启动，Pigeon 会恢复并打开旧版。失败时可重试或去发布页。启动时自动检查可以关闭，每次安装都要用户点击。Windows 版可检查更新和打开发布页。
 
-已经被拦过一次之后再运行，可能会报 `Operation not permitted`（系统的“App 管理”保护），那就走第 4、5 步。
+Pigeon 会核对 GitHub 给的 SHA-256、应用标识、版本和代码签名。有 TeamIdentifier 的现有应用还要求新包的 TeamIdentifier 相同。公开包是 ad-hoc 签名、未公证，SHA-256 只能确认与 GitHub 上的附件一致。更新过程保留隔离属性。Pigeon 退出前会先做 Gatekeeper 预检。系统拒绝时，当前版本继续运行，主按钮会打开发布页。若正从 DMG 或临时位置运行，也可从发布页取得安装包，按上面的安装步骤和 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)处理。
+
+如果 Claude Code 里用户范围的 Pigeon 插件比随应用附带的版本旧，关于页会显示 **更新插件**。点击后由 Claude Code 更新，完成后请重启 Claude Code。
+
+已经被拦过一次之后再运行，可能会报 `Operation not permitted`（系统的“App 管理”保护），那就走[安装步骤](#装应用)中的第 4、5 步。
 
 ### 选择本机指挥和接收方
 
-第一次打开先到 **接入 → 连接检查清单**。新装没有默认指挥，检测到某家工具或在迁移时把它列为“已添加”，都不会自动选它当指挥。只配置这次要用的两家，按提示完成后点“重新检查”。
+首次打开可跟随引导，也可以到 **接入 → 连接检查清单**。新装没有默认指挥，检测到某家工具或在迁移时把它列为“已添加”，都不会自动选它当指挥。只配置这次要用的两家，按提示完成后点“重新检查”。
 
 1. **选指挥。** 以 Codex 为例，如果它已经出现在“已添加”里，点“选指挥”旁的“为 Codex 配置 MCP…”。尚未添加时，点“添加 agent”选择 Codex。核对配置预览并确认，再选 Codex 当指挥。在客户端启用 Pigeon，按提示重开客户端或新开对话。用 Claude Code 当指挥时才需要[装插件](#接入-claude-code)。Claude 桌面应用的 MCP 是另一个入口。
 2. **选不同的本机接收方。** 例如点“让 Cursor 通过 ACP 接活…”，或添加 Cursor 并只勾选“通过 ACP 接活”，按[下表](#通过-acp-接活)检查命令。选 Codex 接活时请先登录；选 Antigravity 验证时需要 `agy` 命令行；MiniMax CLI 未登录时运行 `mmx auth login`。
@@ -208,7 +213,7 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 
 桌面 Code 和终端用[同一个引擎](https://code.claude.com/docs/en/desktop)，部分本地对话可以接续。Pigeon 要取回单次结果，走 [Claude Code 命令行](https://code.claude.com/docs/en/headless)。登录状态以该命令行的 `auth status --json` 为准。已登录桌面应用时，CLI 仍可能需要单独授权。在 Pigeon 主窗口点击“登录 Claude Code”，核对系统确认框后在浏览器中授权。独立 CLI 也可在终端运行 `claude auth login`，登录后重新检测。
 
-接收任务会消耗 Claude Code 额度。每次在新的临时空目录里处理一条文字，关闭工具、MCP 和会话保存，不控制桌面窗口，不会把任务塞进你已有的对话。请在正文里给出要评审的内容。停用 CLI 只关闭收件能力，不影响插件或桌面聊天的 MCP。
+接收任务会消耗 Claude Code 额度。不带项目目录时，每次在新的临时空目录里处理一条文字，关闭工具和 MCP，请在正文里给出要评审的内容。带上项目目录（`--cwd`）时默认只读，要改文件需加 `--sandbox workspace-write`，每次由你放行，两种都不能运行命令。交回后可以按任务编号接着说。它不控制桌面窗口，也不会把任务塞进你已有的对话。停用 CLI 只关闭收件能力，不影响插件或桌面聊天的 MCP。
 
 **推荐：装插件。** 插件会自动接好 hook（Claude Code 在工具调用等时刻执行的脚本），并带上两个 skill：`pigeon-post`（教 Claude 什么时候发消息、怎么写消息）和 `codex-delegation`（把活交给 Codex）。装一次，所有项目都生效。应用在“应用程序”里时，在 Claude Code 里依次发送 `/plugin marketplace add /Applications/Pigeon.app/Contents/Resources` 和 `/plugin install pigeon@pigeon`。marketplace 和插件都叫 `pigeon`。装了应用的，以接入页检查清单给的命令为准；从源码跑的，可以直接指向仓库目录：
 
@@ -236,7 +241,7 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 
 > 请通过 Pigeon 把导出页的代码实现交给 Codex。说明允许修改的文件和测试要求，等它回信后整理给我。需要放行就告诉我。
 
-指挥无需逐次确认本机派单。普通 Agent 也能发件。在接入卡的设置里找到“经 MCP 来的时候 → 能往外派活吗”，可选“先问我”“直接派”“不行”。分派规则中的全局转派确认也会影响结果。跨电脑需要单独检查远程权限。频道里的手动派活由你发出，不会借用聊天客户端身份。
+指挥默认可直接派本机任务。需要确认的规则和 Claude Code 写入请求仍会等你放行。普通 Agent 也能发件。在接入卡的设置里找到“经 MCP 来的时候 → 能往外派活吗”，可选“先问我”“直接派”“不行”。分派规则中的全局转派确认也会影响结果。跨电脑需要单独检查远程权限。频道里的手动派活由你发出，不会借用聊天客户端身份。
 
 ### 缩小刘海
 
@@ -277,11 +282,12 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 - 原对话关了，在已回信任务里点“复制接回指令”，交给这台 Mac 的新对话执行。也可以复制带编号的回信或摘要。正文和回信受留存期限限制。
 - 消息用 `b-…`，Codex 的 `pigeon run` 用 `pg-…`。两种都能用 `node plugin/scripts/pigeon.mjs read <编号> --json` 读回，或调用 `pigeon_read`，把完整编号填入 `band`。经 MCP 读 `pg-…` 需使用已配置且启用的指挥或原发件 agent。`wait` 只等 `b-…`。读回不会重启对话。
 - **文件变更**比较部分本机任务执行前后的 Git 工作树，可能标出原有修改、并行任务和重叠文件。摘要可能不完整，也可能包含你或别的任务的修改。请查看实际差异、核对产出并跑相关测试，不能据此认定是谁改的。
-- 确认符合要求后，点“标为已验收”。需要重新检查时点“撤销验收”，只改变验收记录，不会回滚文件或重新执行。收到回复和首单口令匹配都不会自动验收。
+- 指挥在原发件会话核对结果后，用 `pigeon_check` 传任务编号和 `ok`，退回时再附一句 `reason`。命令行可用 `pigeon check <编号> --ok` 或 `pigeon check <编号> --redo "一句原因"`，支持 `--json`。首单验证跳过这一步，未记录结论也能照常交回结果。
+- 你可以从任务详情的更多菜单点“标为已验收”或“撤销验收”。你的结论优先，操作只改变验收记录。无法确认原发件会话的接入可在这里手动验收。
 
 ## 发消息
 
-命令入口是 `plugin/scripts/pigeon.mjs`。下面用 `pigeon` 代指它，实际输入时写成 `<仓库目录>/plugin/scripts/pigeon.mjs`，也可以把它链接到 `PATH` 里。装了插件后，Claude 会自己调用这些命令，你一般不用手敲。
+下文的 `pigeon` 代表仓库根目录下的 `node plugin/scripts/pigeon.mjs`。安装了 Mac 应用时，可把它换成 `node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs`。把尖括号和里面的字一起换成实际值。
 
 列出能到达的设备和上面的对话：
 
@@ -289,13 +295,13 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs data
 pigeon lofts
 ```
 
-给已有对话发一条消息。`--to` 可以写对话 id、对话标题（标题唯一时），或者某件活的任务编号（`b-…`，发到那件活所在的对话）；远程对话写成 `<对话>@<设备名或id>`：
+给已有对话发一条消息。`--to` 可以写对话 id、对话标题（标题唯一时），或者可续聊任务的编号（`b-…` 或保留了对话的 `pg-…`）；远程对话写成 `<对话>@<设备名或id>`：
 
 ```bash
 pigeon send --to "构建助手" "构建 main 分支，把报错带回来"
 ```
 
-在某台设备里新开一个对话。本机的 `new` 用 `codex exec` 新建对话；远程的 `new` 经过中继站，必须指定项目（那台电脑只保存了一个项目时可以省略 `--project`）：
+给 Codex 新开对话。本机用 `codex exec`。经中继站新开时必须指定 `--project`，即使对方只有一个项目。用 `pigeon lofts` 查名称和路径，用 `pigeon lofts --json` 查项目 ID。[SSH 派活](#跨电脑ssh-派活)可以使用远端默认目录。
 
 ```bash
 pigeon new --loft <设备> --project <项目> --title "标题" "要说的话"
@@ -309,15 +315,17 @@ pigeon new --loft <设备> --project <项目> --title "标题" --model gpt-6-lun
 
 注意：`codex exec` 建的对话审批策略是 `never`，拿不到跨设备的工具，所以不能把它当中继站。
 
-`send` 和 `new` 会立刻返回编号，同时在后台启动一个独立的进程，一直跟到结果出来：更新记录、通知应用、超时就标成"没回音"。加 `--wait` 则会一直等到结果并直接打印回信。`send` 还支持 `--reply-to <编号>`（沿用同一条链回信）和 `--file <消息文件>`（从文件读消息正文）。普通 Codex 消息末尾会自动加一行说明（编号和来源），对方的记录里据此认出这一轮，也方便你自己追查。这一行目前仍写作 `（Pigeon 纸条 b-…，来自…）`，没有改成新词，原因见下面"限制和没做的事"。
+需要审批时，`send` 和 `new` 先等放行。派出后返回编号，后台继续跟进。加 `--wait` 可在本次命令里等回信。暂停时先返回排队状态。普通派活带 `--json` 时，即使写了 `--wait` 也只返回派发结果，请另用 `pigeon wait <编号> --json`。验证命令 `verify --wait --json` 会等待。
 
-等一条消息已回信（或没回音），`--timeout` 的单位是分钟，不写用设置里的“等回信多久”，`0` 表示一直等到有结果（最多 4 小时）：
+长消息可用 `--file <消息文件>` 或 `--stdin`。普通 Codex 消息末尾会自动加编号和来源，见[限制和没做的事](#限制和没做的事)。
+
+`pigeon wait` 只等 `b-…` 消息。`--timeout` 单位为分钟，默认取“等回信多久”（初始为 10），填 `0` 最多等 4 小时。退出码 `2` 表示本次等待到期，稍后可按原编号再查。
 
 ```bash
 pigeon wait <编号> --timeout 10
 ```
 
-“等回信多久”只管发给已有对话、经中继站的消息：到点记成“没回音”，对方照样在做，回信后来到了会改成“已回信”。本机新开的 Codex 对话（`pigeon new`）是 Pigeon 自己起的进程，不受它限制，最多跑 4 小时。
+等待命令结束后，后台仍可继续工作。本机已有 Codex 对话排队后，即使标成“没回音”，收到迟到的回信也会改成“已回信”。本机 `pigeon new` 新开的 Codex 任务默认最多跑 4 小时。
 
 读回信：
 
@@ -343,10 +351,10 @@ pigeon log -n 20
 
 - **消息要自成一体。** 对方看不到你这边的对话，消息里要把背景、要做的事和希望带回什么写清楚。
 - **防循环。** 每条消息属于一条"链"，并记着这是链上的第几次传递。回信时用 `--reply-to <编号>` 沿用同一条链；传递次数超过设置里的往返上限（`post.maxHops`，默认 10）就拒发，状态是"没发出"。
-- **不盲目重发。** 任何拿不准的情况都标成"没回音"，由你决定要不要再送一次。
+- **不要盲目重发。** [消息状态](#消息的状态)会区分没发出、没回音和明确失败。重发会新建任务。
 - **发送失败。** 先检查任务编号、状态和错误说明。启动失败或排队超时也可能留下任务记录。没有编号时看命令返回的提示。
-- **日志与正文存储。** `journal.json` 记录编号、双方、状态、预览等任务信息；为了在应用里看全文，发出去的正文（如选了打码则为打码后的文本）和回信会以仅本机可读权限（`0600`）存在 `~/.config/pigeon/bodies/` 与 `answers/` 下；DSH、Antigravity 命令行干活时的输出（频道里的“过程”）另存在 `trails/` 下，同样只有自己能读，7 天后自动清理。
-- **放在哪。** 默认在 `~/.config/pigeon`（设了 `XDG_CONFIG_HOME` 就在 `$XDG_CONFIG_HOME/pigeon`）。以前在 `~/.pigeon` 的，升级后第一次运行自动搬过来，别的应用配置里指着旧位置的路径一并改好。想放到别的盘：接入页“会在哪留下文件”里填目录一步搬过去，或者 `pigeon data move <目录>`；搬回默认是 `pigeon data use-default`。有活在路上时不搬。
+- **日志与正文存储。** `journal.json` 记录编号、双方、状态、预览等任务信息；为了在应用里看全文，发出去的正文（如选了打码则为打码后的文本）和回信会以仅本机可读权限（`0600`）存在 `~/.config/pigeon/bodies/` 与 `answers/` 下；DSH、Antigravity 命令行干活时的输出（频道里的“过程”）另存在 `trails/` 下，同样只有自己能读，默认保留 7 天。
+- **数据位置。** 默认目录是 `~/.config/pigeon`。若 `XDG_CONFIG_HOME` 为绝对路径，默认用其下的 `pigeon/`。从旧版升级见[自动迁移](CONTRACT.md#默认目录和自动迁移)。要连同文件一起搬走，用 `pigeon data move --to <目录>`，搬回用 `pigeon data move --default`。等任务结束再搬。**`pigeon data use-default` 只改设置，不搬文件。**
 - **发件人。** MCP 用配置的客户端身份；CLI 可识别 Claude Code 和带会话编号的 Codex。应用手动派活和无身份的终端记为 `you`。以 `whoami` 为准。
 - **记理由。** `pigeon send`、`new`、`run` 可以加 `--reason "<一句理由>"`，记下为什么交给它；消息的 `why.kind` 会标成按规则、额度改派、指挥改判或指挥判断。
 
@@ -357,6 +365,7 @@ pigeon log -n 20
 | 接收方 | `agent` | Pigeon 启动的命令 | 往外派活 |
 |---|---|---|---|
 | Cursor | `cursor` | `cursor-agent acp` | Cursor 的 MCP |
+| [Grok Build 2.x](GROK-BUILD.md#本机通过-acp-接活) | `cursor` | 单独选择 `grok-acp`，使用固定模型 | 沿用 Cursor 的 MCP |
 | [Gemini CLI](https://geminicli.com/docs/cli/acp-mode/) | `gemini` | `gemini --acp` | Gemini CLI 的 MCP |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) | `copilot` | `copilot --acp --stdio` | VS Code 或 [Copilot CLI 的 MCP](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode` | `opencode acp` | 暂不支持 |
@@ -366,7 +375,7 @@ pigeon log -n 20
 
 “ACP 自测”检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)。Cline、Qwen 和 Kilo 还会在临时目录建立分析会话。收到认证错误时，接入页或任务详情会提示；会话建立成功仍需实际任务确认模型可用性和额度。自测不发送提示词。找不到命令时可核对安装位置，Mac 默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
 
-以下用 `pigeon` 代指 `node plugin/scripts/pigeon.mjs`，以 Cursor 为例。先预览，再按需添加和自测：
+以 Cursor 为例，先预览，再按需添加和自测。命令写法见[发消息](#发消息)。
 
 ```bash
 pigeon agents plan cursor --places acp
@@ -409,7 +418,7 @@ pigeon new --agent cursor --cwd "$PWD" --title "检查文档" --reason "请另�
 
 npm 全局命令在 Unix 默认位于 `{prefix}/bin`，常见前缀还有 Homebrew 目录和用户 Node 版本管理器目录；Windows 默认位于 `%APPDATA%\npm`。Pigeon 会定位已装入口，Windows 上对 npm shim 直接调用已知包内的程序。接入预览和改动详情只显示这三家 CLI 的 Pigeon 条目，配置仍按现有台账机制备份和撤销。[npm 目录规则](https://docs.npmjs.com/cli/v11/configuring-npm/folders/)
 
-**仅接续 Pigeon 创建的 OpenCode 对话**
+### 接续 Pigeon 创建的 OpenCode 对话
 
 在「接入 → OpenCode」启用接活后，单独打开续聊。只有之后新建、本机已交回、客户端声明支持加载的会话，才会在原频道的已有对话里出现。点选后核对目录和根任务编号。也可以在原发件对话里用 `pigeon_send`，把 `to` 设为 Pigeon 任务编号。不要提供客户端的内部会话 ID。
 
@@ -439,8 +448,8 @@ pigeon new --agent antigravity --model gemini-4-neon --effort high --title "听�
 
 给它们已有的对话接着说，照样 `pigeon send --to <对话 id 或标题>`。也可以在刘海的快速派活里选它们。
 
-- **DeepSeek Harness**：用它自带的命令行在后台跑，用它自己配的模型。`--cwd` 是它干活的目录，`--sandbox read-only` 只看不改（复审用），不写就能改工作目录。
-- 接入页上这两行都有"设置"：DSH 默认的权限、在 Pigeon 里派活时用哪个目录、超时；Antigravity 的超时。超时默认 0，不限时，等它做完：它们是 Pigeon 在后台起的进程，到点停下就是把活停了。Antigravity 默认用哪一档模型，在那一行的"默认模型"里选。
+- **DeepSeek Harness**：用它自带的命令行在后台跑，用它自己配的模型。`--cwd` 是它干活的目录，`--sandbox read-only` 只看不改（复审用），不写时先看接入设置，再用 DSH 自己的默认权限。
+- 接入页上这两行都有"设置"：DSH 默认的权限、在 Pigeon 里派活时用哪个目录、超时；Antigravity 的超时。超时填 0 时，普通任务最多跟进 4 小时。Pigeon 自己启动的命令行进程到期会被停止。Antigravity 默认用哪一档模型，在那一行的"默认模型"里选。
 - **Antigravity**：装了它的命令行 `agy` 就用它在后台跑，不用开 Antigravity 应用，在你派活的目录里干活（能读那里的音频之类的文件）；要人批准的操作它会跳过，回信末尾写明跳过了什么。它在做哪一步（读哪个文件、写哪个文件、跑什么命令）会显示在任务上。它在命令行里的对话不显示在 Antigravity 应用里：Google 的命令行和桌面应用把对话分开存，还没打通（[antigravity-cli#1773](https://github.com/google-antigravity/antigravity-cli/issues/1773)）。在 Pigeon 里点这个对话的"在终端里接着看"，会在终端里用 `agy -r` 打开它，整段历史都在。没装 `agy`，或者在接入页选了"Antigravity 应用"，就用它给 agent 用的 `agentapi` 新开对话、发消息，再读它本机的服务等回复，这时要 Antigravity 开着。装 `agy`：`curl -fsSL https://antigravity.google/cli/install.sh | bash`。模型和 Codex 一样选"模型 + 思考强度"：`--model gemini-4-neon --effort high`。`pigeon models` 列出它现在能用的（Gemini 4 Neon、Carbon、Hydrogen、Argon、Orchestrator、Claude 5.5 等），列表是从 Antigravity 读的；什么都不写就用它自己的默认。
   - 经 Antigravity 应用时：它新开的对话不绑项目目录，要它看的文件**写完整路径**。
   - 经 Antigravity 应用时：它读工作区外的文件会停下来，等你在 Antigravity 里批准。Pigeon 不替你点：任务上会写"在等你批准"，指挥台上它显示成"等你"。
@@ -478,11 +487,11 @@ pigeon new --agent antigravity --model gemini-4-neon --effort high --title "听�
 
 ## 跨电脑：SSH 派活
 
-两台电脑使用已有的 SSH 登录。在终端核对接收方的主机指纹后，在接收方的「接入 → 本机卡片」把「接收其他电脑的任务」设为「每次询问」，保持 Pigeon 打开。在发起方用「添加设备 → SSH」，设备卡片会显示能接活的 agent。在频道输入框选择对应的设备和 agent，可以指定对方列出的项目或使用对方默认目录。
+两台电脑使用已有的 SSH 登录。在终端核对接收方的主机指纹后，在接收方的「接入 → 本机卡片」把「接收其他电脑的任务」设为「每次询问」，保持 Pigeon 打开。在发起方用「添加设备 → SSH」，设备卡片会显示能接活的 agent。在频道输入框选择对应的设备和 agent，需要项目的任务请选择对方列出的项目，或先在接收方为该 agent 设置默认目录。两项都没有时会拒收。经 SSH 派给 Claude Code 和 MiniMax 的是纯文字任务。
 
 发出默认由发起方用户放行。接收方可以拒收、每次询问或直接接收。频道时间线显示进度和回信，打开任务可停止或在断线后补取。Pigeon 使用用户的 SSH 配置，不开启端口。SSH 路线只新开任务，不续聊或传文件。
 
-命令行可用 `pigeon device receive ask`、`pigeon device add user@host`、`pigeon device check <设备编号>`。派活用 `pigeon new --loft <设备编号> --agent <agent> --stdin`，按编号用 `pigeon wait`、`pigeon read`、`pigeon fetch` 或 `pigeon stop`。接收设备为 Windows 时，添加设备要指定 `--os win`。经 MCP 派活时，先用 `pigeon_agents(loft)` 查询接收方，再用 `pigeon_new` 发出。
+用 `pigeon device --help` 查参数。命令行可用 `pigeon device receive ask`、`pigeon device add user@host`、`pigeon device check <设备编号>`。派活用 `pigeon new --loft <设备编号> --agent <agent> --stdin`，按编号用 `pigeon wait`、`pigeon read`、`pigeon fetch` 或 `pigeon stop`。接收设备为 Windows 时，添加设备要指定 `--os win`。经 MCP 派活时，先用 `pigeon_agents(loft)` 查询接收方，再用 `pigeon_new` 发出。
 
 ## 跨电脑：设置中继站
 
@@ -545,7 +554,7 @@ pigeon lofts --refresh
 
 ## 派活：`pigeon run`
 
-用 `pigeon run` 把一次性的活交给 Codex。它会用 ChatGPT 应用自带的 Codex 命令行，关闭 stdin（避免卡死）、按设置计时和限制并发，把每一步实时报给应用，最后只输出精简结果和 `codex://threads/<id>` 链接。
+用 `pigeon run` 把一次性任务交给本机 Codex。Mac 上优先用 `PIGEON_CODEX_BIN`，再查 ChatGPT、Codex 应用自带的命令行和本机安装的 `codex`。运行进度会显示在应用里。
 
 先检查环境：
 
@@ -559,8 +568,8 @@ pigeon doctor
 pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-file brief.md
 ```
 
-- 并发中的任务在 `~/.config/pigeon/running` 里各占一个槽位文件；每次运行的摘要与状态会写入 `~/.config/pigeon/runs/<taskId>.meta.json`，派活时的完整说明和 Codex 的完整回复在旁边的 `.brief.md`、`.last.md`（都是 7 天后自动清理），应用重开后会经 `GET /api/runs` 恢复历史与中断状态。
-- 单次任务可以加 `--temp`（临时任务，不在 Codex 应用里留对话）或 `--keep`；默认按设置里的"对话记录"。
+- 并发中的任务在 `~/.config/pigeon/running` 里各占一个槽位文件；每次运行的摘要与状态会写入 `~/.config/pigeon/runs/<taskId>.meta.json`，派活时的完整说明和 Codex 的完整回复在旁边的 `.brief.md`、`.last.md`（默认保留 7 天），应用重开后会经 `GET /api/runs` 恢复历史与中断状态。
+- 单次任务可以加 `--temp`（临时任务，不在 Codex 应用里留对话）或 `--keep`；默认按设置里的“对话记录”。用 `--model`、`--effort` 和 `--sandbox` 可以覆盖本次的模型、思考强度和权限。自动沙箱下，`review`、`general` 只读，`image`、`code` 可写工作区。
 - 超时默认按活的类型：写代码、审查 30 分钟，生图和其他 10 分钟；在接入页 Codex 的“设置”里填了超时，就所有类型都用你填的。
 - 生图的图存在哪：Pigeon 给每件生图活开一个收件箱 `~/.config/pigeon/outputs/<任务编号>/`，让 Codex 只把成品（包括它用脚本缩小、裁切、抠图后的）放进去，不往项目里写；Codex 没放的，就从它的缓存 `~/.codex/generated_images/<会话id>/` 拿原图。跑完 Pigeon 把成品复制进项目的 `.local/generated/`（接入页 Codex 的“设置”里能改目录，或者关掉复制；重名时加 `-2`、`-3`），收件箱里的那份按设置留 30 天（也可以选不留、一直留，以及连原图草稿一起留）。没复制的之后可以补：`pigeon outputs copy <任务编号>`；`pigeon outputs` 列出 Pigeon 留着的产出。
 - Codex 没登录时直接告诉你怎么登录，不派出去；生图的活做完却一张图都没产出时，会提醒你而不是报完成。
@@ -568,12 +577,12 @@ pigeon run --kind image --title "登录页插图" --cwd <项目目录> --brief-f
 
 ## 接入别的 agent（MCP）
 
-除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`，[12 个工具](CONTRACT.md#统一-mcp-服务pigeon-mcp)），支持本机 stdio MCP 的客户端接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
+除了 Claude Code 的插件，Pigeon 还带一个零依赖的 MCP 服务（`pigeon mcp`，[工具列表与回执](CONTRACT.md#统一-mcp-服务pigeon-mcp)），支持本机 stdio MCP 的客户端接上它，就能看有哪些 agent 和对话、读分派规则、新开对话派活、给已有对话发消息、等回信读回信，也能当指挥。
 
-在 Pigeon 的**接入**页点“添加 agent”，选择对应的 MCP 位置。Copilot 和 Cline 的编辑器与命令行位置各自独立，Qwen Code 和 Kilo Code CLI 也有各自的配置。Claude Code 可安装插件，DeepSeek Harness 接活时会自动带上 MCP，手动接入用于自己开的桌面对话。Pigeon 先预览会改哪个文件、加哪几行，确认后才写入。例如 Cursor 的条目：
+在 Pigeon 的**接入**页点“添加 agent”，选择对应的 MCP 位置。Copilot 和 Cline 的编辑器与命令行位置各自独立，Qwen Code 和 Kilo Code CLI 也有各自的配置。Claude Code 可安装插件，DeepSeek Harness 接活时会自动带上 MCP，手动接入用于自己开的桌面对话。Pigeon 先预览会改哪个文件、加哪几行，确认后才写入。下面是 macOS 默认目录下的 Cursor 配置片段。路径以预览里的绝对路径为准。
 
 ```json
-"pigeon": { "command": "~/.config/pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
+"pigeon": { "command": "/Users/me/.config/pigeon/pigeon-mcp", "args": ["--client", "cursor", "--place", "config"] }
 ```
 
 Codex 是 `config.toml` 里的一张 `[mcp_servers.pigeon]` 表，Kilo 使用 [`mcp.pigeon` 和命令数组](#cline-qwen-和-kilo-的-cli)。编辑仅针对 Pigeon 的条目，并保留原有的配置、注释和格式。每次改动都先把原文存进 `~/.config/pigeon/changes`，接入页的“Pigeon 改过的文件”里能看对比、一键还原。你后来又改过文件时，只撤 Pigeon 的条目。其他兼容客户端可选“别的支持 MCP 的客户端”，起个名字，把给出的几行放进它的配置。
@@ -596,20 +605,20 @@ pigeon changes
 
 ## 接收 Codex 自己的事件
 
-设置 → Codex →"接收 Codex 自己的事件"打开后，应用会往 `~/.codex/hooks.json` 加几条转发 hook（转发脚本在 `~/.config/pigeon/codex-hook.sh`；你自己的 hook 原样保留，关掉就原样删掉）。下次打开 Codex 时它会弹出 hook 审查，选"全部信任"一次就行。之后你直接在 Codex 应用里聊天干活，Pigeon 也会演出来，Codex 等你批准时也会提醒。
+在 Mac 的 **接入 → Codex → 事件回调** 打开开关。Pigeon 会向 Codex 的 `hooks.json` 添加转发项，保留你的其他 hook。默认配置文件是 `~/.codex/hooks.json`，转发脚本是 `~/.config/pigeon/codex-hook.sh`。如 Codex 提示审查，先核对脚本路径和内容再决定是否信任。开启后可在 Pigeon 查看会话状态和待批准提示。
 
 hook 配置在会话打开时读取，改完后请在那个项目里新开一个 Codex 会话。
 
 ## 限制和没做的事
 
-- **Claude Code 仅接本机单轮文本**。不向已有对话追加消息，不能代为改项目、续聊或转派。桌面聊天的 MCP 与 Code 插件负责外派。
-- **Codex 里需要审批的事，仍然要回到 Codex 里点。** Pigeon 的面板只处理 Pigeon 自己的确认（跨设备发送、需要放行的转派）。
-- **跨电脑要经过中继站**，所以要手动建中继站对话、每次要你在确认框里点放行、有 token 成本，并且依赖 Codex 桌面应用开着。
+- **Claude Code 接活有边界**。带项目目录时能读，改文件要你每次放行，不能运行命令或转派。能接着 Pigeon 派出的任务说，不会插进你自己开的对话。桌面聊天的 MCP 与 Code 插件负责外派。
+- **Codex 里需要审批的事，仍然要回到 Codex 里点。** Pigeon 的面板只处理 Pigeon 自己的确认（跨设备发送、需要放行的转派、Claude Code 改文件）。
+- **跨电脑**。已有远程 Codex 对话走[中继站](#跨电脑设置中继站)，需要打开桌面应用，每次转发消耗模型额度。[SSH](#跨电脑ssh-派活) 只新开任务。
 - 消息超时不会自动重发。普通任务保留派活原文时可按需手动重发，验证请使用清单里的新验证提示。
-- 看不到 Codex 内部做了什么，只能从它的对话记录里读到每一轮的结果。
+- 任务详情能显示部分执行步骤。可见内容取决于接收方提供的记录，不能当成完整操作日志。
 - 除单独启用的 OpenCode 本机会话外，ACP 入口只支持新开一轮。能读取的其他对话仍以本机权限和客户端支持为准。
 - 这一轮端到端自动化测试覆盖了本机与远程发送、中继解析、统一 MCP 握手与各端接口，但没有拿真实的远程 Windows Codex 做一轮人工全链路回归。
 - 等你处理的一队里的 `split`（一次拆多件前问你）、会话失败后自动重试、以及经 magpie 添加远程设备仍在后续阶段规划中（见 [ROADMAP.md](ROADMAP.md)）。
-- 安装包把完整的 `web/`、`plugin/`（含 `mcp.mjs`）和 `.claude-plugin/marketplace.json` 打进应用，不用留着源码仓库。还没有 Apple Developer 证书，所以安装包没公证，第一次打开要放行一次（见上面"安装和第一次派活"）；签名、公证的那条路写在打包脚本里，还没真跑过。
-- 应用更新后，Claude Code 缓存里的插件还是旧版，要在 Claude Code 里用 `/plugin` 更新一下（设置 → 关于 会提示两边版本对不上）。
+- Mac 安装包自带网页、插件和市场清单，打包范围见[构建脚本](../mac/scripts/build-app.sh)，不用留着源码仓库。还没有 Apple Developer 证书，所以安装包没公证，第一次打开要放行一次（见上面"安装和第一次派活"）；签名、公证的那条路写在打包脚本里，还没真跑过。
+- 应用更新后，Claude Code 中的插件可以在设置 → 关于手动更新，也可以在 Claude Code 中用 `/plugin` 更新。
 - 中继站的指令和消息末尾那一行说明（`（Pigeon 纸条 b-…，来自…）`）还是旧词，因为 Codex 读它、命令行也解析它，要先拿真的 Codex 试过才能改。

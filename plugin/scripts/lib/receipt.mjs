@@ -1,5 +1,6 @@
 // CLI 的 ok 可能只表示读到了记录。MCP 的 outcome 表示本次调用拿到了什么，
 // state / status 保留任务自己的状态。只有 answered 才有可交回的 answer。
+import { cleanFailure } from './failure.mjs';
 import { isBand } from './common.mjs';
 
 const check = '按原编号用 pigeon_read 核对，勿自动重发。';
@@ -19,12 +20,13 @@ function pending(fields, accepted = false) {
 
 export function dispatchReceipt(data, { wait = false, timedOut = false, code = 0 } = {}) {
   const { band, state, paused, reason, error } = data || {};
-  const fields = { band: isBand(band) ? band : undefined, state, ...(paused && { paused }), reason };
+  const failure = state === 'failed' && cleanFailure(data?.failure);
+  const fields = { band: isBand(band) ? band : undefined, state, ...(paused && { paused }), reason, ...(failure && { failure }) };
   if (state === 'refused' || reason === 'blocked')
     return issue('refused', fields, error || '没有发出。', inspect);
   if (timedOut) return issue('timeout', fields, '派单响应超时，是否发出尚未确认。', inspect);
   if (data?.uncertain) return issue('unconfirmed', fields, '未确认派单结果。', inspect);
-  if (data?.ok === false || ['lost', 'stopped'].includes(state))
+  if (data?.ok === false || ['lost', 'stopped', 'failed'].includes(state))
     return issue('failed', fields, error || '派单失败。', inspect);
   if (data?.ok !== true || !fields.band || code !== 0)
     return issue('unconfirmed', fields, '未确认派单结果。', inspect);
@@ -36,7 +38,7 @@ function taskResult(fields, data, { timeout, waitFailed, readFailed }) {
   const state = fields.status || fields.state;
   if (state === 'refused') return issue('refused', fields, error || '没有发出。', inspect);
   if (['lost', 'stopped', 'failed'].includes(state))
-    return issue('failed', fields, error || (state === 'lost' ? '没有收到可靠回信。' : '任务已停止或失败。'));
+    return issue('failed', fields, error || (state === 'lost' ? '结果未确认，对方可能仍在执行。' : '任务已停止或失败。'));
   if (verification?.matched === false) return issue('failed', fields, error || '验证口令不匹配。', inspect);
   if (['asking', 'queued', 'flying', 'delivered', 'running'].includes(state)) {
     if (timeout) return issue('timeout', fields, '本次等待超时，任务可能仍在进行。');
@@ -52,8 +54,10 @@ function taskResult(fields, data, { timeout, waitFailed, readFailed }) {
     return issue('unconfirmed', fields, truncated ? '回信已截断。' : '未读到回信内容。', '请人工查看 pigeon_read 的 full=true 详情，勿重发。');
 
   // 收件方依赖双方端点，首单验证还需比对派出的口令原文。
+  // 没记下原发件会话的（Cursor、DSH 当指挥，或用户自己派的），指挥记不了结论，就不提示
+  const own = data.from?.agent !== 'you' && (data.from?.origin?.session || data.from?.session);
   return { ok: true, outcome: 'answered', ...fields, from: data.from && { ...data.from, origin: undefined }, to: data.to,
-    ...(verification && { body }), answer };
+    ...(verification ? { body } : own && { next: '自己的任务核对完，用 pigeon_check 记一次结论。' }), answer };
 }
 
 export function readReceipt(band, data, { full = false, waited, read } = {}) {
@@ -67,9 +71,10 @@ export function readReceipt(band, data, { full = false, waited, read } = {}) {
     return issue(timeout || read?.timedOut ? 'timeout' : 'read_error', { ...fields, readOk: false }, error);
   }
 
-  const { ok, answer, verification, paused, truncated, reason, ...details } = data;
+  const { ok, answer, verification, paused, truncated, reason, failure: rawFailure, ...details } = data;
+  const failure = state === 'failed' && cleanFailure(rawFailure);
   const receipt = taskResult({
-    ...fields, readOk: true, ...(run ? { status: state } : { state }), verification, reason,
+    ...fields, readOk: true, ...(run ? { status: state } : { state }), verification, reason, ...(failure && { failure }),
     ...(paused && { paused }), ...(truncated && { truncated }),
   }, data, { timeout, waitFailed: !!waited?.code, readFailed: ok !== true || !!read?.code || !!data.uncertain });
   if (!full) return receipt;

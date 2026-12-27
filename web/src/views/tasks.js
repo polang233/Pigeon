@@ -7,7 +7,7 @@ import { html, fill, raw } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
-import { AG, REASON, TS, LIVE, STOPPABLE } from '../core/labels.js';
+import { AG, REASON, tsOf, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById, taskError } from '../core/names.js';
 import { g, taskSt, secretBody, secretNote, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll, guard } from '../actions.js';
@@ -16,7 +16,9 @@ import { durZh } from '../core/time.js';
 import { mdToHtml, looksMd, mdPreview } from '../core/md.js';
 import { askSnoozed, anySnoozed } from './snooze.js';
 import { changeOverlap } from './channel-details.js';
+import { failureLine, failureDetail } from '../core/failure.js';
 import { outputsHTML } from './outputs.js';
+import { fromWire } from '../backend/adapt.js';
 
 let store, st, ui, shown = '';
 
@@ -24,7 +26,7 @@ const FILTERS = lazy([['all', tk('common.all'), () => true], ['mine', tk('tasks.
 const listOf = () => st.T.filter(FILTERS.find(f => f[0] === ui.tasks.filter)[2]);
 // 能重发的：没回音、没人理、连不上、停下了、跑失败了。应用模式下要有存下的派活原文（retryable：插件存在数据目录里，命令行派的、重启以前派的都算）
 export function canRetry(task) {
-  if (!task || task.via === 'ssh' || (st.mode === 'live' && !task.retryable)) return false;
+  if (!task || task.unsure || task.via === 'ssh' || (st.mode === 'live' && !task.retryable)) return false;
   const to = by(st, task.to);
   if (to?.agent === 'claude' && (to.dev !== st.home || cross(st, task) || !takes(st, keyOf(to)))) return false;
   return ['lost', 'stopped', 'failed'].includes(task.state) || (task.state === 'refused' && ['timeout', 'offline', 'snoozed'].includes(task.reason));
@@ -39,10 +41,9 @@ export function retryBtn(task, cls = 'btn') {
   return html`<button class="${cls}" type="button" data-action="retry-task" data-id="${task.id}">${t(task.reason === 'snoozed' ? 'snooze.ask.once' : 'common.resend')}</button>`;
 }
 // 能停下的：排队、进行中、已送达
-export const canStop = t => STOPPABLE.includes(t.state) || (t.via === 'ssh' && t.state === 'lost');
+export const canStop = t => STOPPABLE.includes(t.state) || !!t.unsure || (t.via === 'ssh' && t.state === 'lost');
 // 停止按钮：点一下先变成“确认停止”（几秒内再点才停），免得误点。armed 是等确认的那件
 let armed = '', armTimer = 0;
-export const stopArmed = id => armed === id;
 export function stopBtn(task, cls = 'ghost') {
   if (!canStop(task) || (task.via === 'ssh' && st.DEV[by(st, task.to)?.dev]?.configured === false)) return '';
   const on = armed === task.id;
@@ -137,7 +138,7 @@ export function stepsHTML(task, x) {
   // 没发出停在哪一步：拦下、没人理停在“你确认”，其余停在“排队”；没回音停在“送达”
   const bad = task.state === 'refused' ? (['blocked', 'timeout'].includes(task.reason) && x ? 0 : order.indexOf('queued')) : ['lost', 'failed', 'stopped'].includes(task.state) ? order.indexOf('delivered') : -1;
   const at = bad >= 0 ? bad : order.indexOf(task.state);
-  const failure = task.state === 'refused' && REASON[task.reason] ? REASON[task.reason] : TS[task.state]?.[0];
+  const failure = task.state === 'refused' && REASON[task.reason] ? REASON[task.reason] : tsOf(task)?.[0];
   return html`<div class="steps">${order.map((k, i) => html`<div class="${i === bad ? 'bad' : i < at || task.state === 'home' ? 'done' : i === at ? 'now' : ''}"><b>${STEPS[k][0]}</b>${i === bad ? failure : i === at && task.paused ? t('tasks.step.paused') : STEPS[k][1]}</div>`)}</div>`;
 }
 // 全文：像 Markdown 的按 Markdown 画，不像的照原样（保留换行）
@@ -152,7 +153,7 @@ export function readCommand(id, script) {
   return `${cli} read ${id}`;
 }
 
-const changeKind = lazy({ added: tk('tasks.changes.added'), modified: tk('tasks.changes.modified'), deleted: tk('tasks.changes.deleted') });
+export const changeKind = lazy({ added: tk('tasks.changes.added'), modified: tk('tasks.changes.modified'), deleted: tk('tasks.changes.deleted') });
 function changesHTML(task, section) {
   if (task.verification) {
     const v = task.verification, ready = task.state === 'home';
@@ -182,16 +183,27 @@ function changesHTML(task, section) {
     ${ids.size ? html`<p class="note">${notice}</p>` : ''}`;
   return html`<h4>${t('tasks.changes.title')}</h4>${list()}`;
 }
+export function reviewLabel(review) {
+  if (review?.accepted === true) {
+    const agent = fromWire(review.agent);
+    return review.by === 'lead' && agent
+      ? t('tasks.review.leadAccepted', { name: AG[agent]?.name || agent }) : t('tasks.review.accepted');
+  }
+  return review?.by === 'lead' && review.accepted === false ? t('tasks.review.returned') : '';
+}
+
 // 频道、任务抽屉共用。验收不改变“已回信”状态，也不触发派活或握手。
 export function taskResultHTML(task, { compact = false, section } = {}) {
   const changes = compact && !task.changes && !task.verification ? '' : changesHTML(task, section), accepted = task.review?.accepted === true;
+  const label = reviewLabel(task.review), reason = !accepted && label && task.review.reason;
   const answer = fullOf(task.id)?.answer || (st.mode !== 'live' ? task.reply : '');
   const reply = (answer || task.reply || '').trim();
-  if (task.state !== 'home' || (!reply && !accepted)) return changes;
+  if (task.state !== 'home' || (!reply && !label)) return changes;
   const cmd = task.via === 'ssh' ? '' : readCommand(task.id, st.SETUP?.pigeonScript);
   return html`${changes}<h4>${t('tasks.review.title')}</h4><div class="task-review">
-    ${accepted ? html`<strong>${icon('check')}${t('tasks.review.accepted')}</strong>` : ''}
-    <button type="button" class="ghost sm" data-action="review-task" data-id="${task.id}" data-accept="${accepted ? 'no' : 'yes'}">${t(accepted ? 'tasks.review.undo' : 'tasks.review.accept')}</button>
+    ${label ? html`<strong class="${accepted ? '' : 'review-returned'}">${accepted ? icon('check') : ''}${label}</strong>` : ''}
+    ${reason ? html`<span class="review-reason">${reason}</span>` : ''}
+    ${(reply || accepted) ? html`<button type="button" class="ghost sm" data-action="review-task" data-id="${task.id}" data-accept="${accepted ? 'no' : 'yes'}">${t(accepted ? 'tasks.review.undo' : 'tasks.review.accept')}</button>` : ''}
     ${cmd ? html`<button type="button" class="ghost sm" data-action="copy-read" data-id="${task.id}" data-tip="${t('tasks.review.readTip')}">${t('tasks.review.copyRead')}</button>` : ''}
     ${reply ? html`<button type="button" class="ghost sm" data-action="copy-reply" data-id="${task.id}">${t(answer ? 'tasks.review.copyReply' : 'tasks.review.copyPreview')}</button>` : ''}
   </div>`;
@@ -232,7 +244,7 @@ function drawerHTML(task) {
     ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
     ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}
-    ${taskError(task) && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${taskError(task)}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
+    ${task.failure ? html`<p class="note">${failureLine(task)}${failureDetail(task) ? html` <span class="mut">${failureDetail(task)}</span>` : ''}</p>` : taskError(task) && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${taskError(task)}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
     ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: mdPreview(task.doing) })}</p>` : ''}
     ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdPreview(task.reply)}` : '') : fullHTML(task)}
     ${taskResultHTML(task)}
@@ -277,7 +289,8 @@ export function initTasks(s) {
       if (cmd) copyResult(cmd, 'tasks.review.readCopied');
     },
     'copy-reply': ({ d }) => {
-      const task = tById(st, d.id), text = fullOf(d.id)?.answer || task?.reply;
+      const task = tById(st, d.id);
+      const text = fullOf(d.id)?.answer || task?.reply || (task && isReply(task) ? fullOf(d.id)?.body || task.preview || task.title : '');
       if (text) copyResult(task?.via === 'ssh' ? text : `${d.id}\n${text}`, 'tasks.review.copied');
     },
     'confirm-retry': ({ d }) => store.confirmRetry?.(d.id),
@@ -302,7 +315,7 @@ export function initTasks(s) {
       }
       armed = ''; store.emit('T');
       return after(store.stopTask(d.id), r => {
-        if (r) toast(tById(st, d.id)?.via === 'ssh' && r.detail ? r.detail : r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done'));
+        if (r) toast((r.unsure || tById(st, d.id)?.via === 'ssh') && r.detail ? r.detail : r.detail ? t('tasks.stop.doneWith', { detail: r.detail }) : t('tasks.stop.done'));
       });
     }),
     // 在分派规则里看：把这件的标题填进试算框
@@ -310,6 +323,7 @@ export function initTasks(s) {
     // 照这件加一条规则：交给的就是这件交给的那家，接着去写“当任务是”和关键词
     'rule-from': ({ d }) => {
       const r = store.addRule(keyOf(by(st, tById(st, d.id).to)));
+      ui.route.edit = r.id;
       store.setTry(''); store.setView('route'); store.flush();
       document.querySelector(`[data-focus="rule-when:${r.id}"]`)?.focus();
       toast(t('tasks.ruleAdded'));

@@ -4,13 +4,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t } from './i18n.mjs';
-import { replaceFile } from './windows.mjs';
-import { cwdStamp } from './proc.mjs';
+import { cwdStamp, runMetaFile, writeRunMeta } from './proc.mjs';
 import { imageProduct } from './image-product.mjs';
 import { tilde } from './catalog.mjs';
 import { measure, fmtSize } from './storage.mjs';
 import {
-  emit, loadSettings, outputsConfig, codexHome, outputsDir, runsDir, readJson, CODEX_DEFAULTS,
+  emit, loadSettings, outputsConfig, codexHome, outputsDir, readJson, CODEX_DEFAULTS,
   waitIfStorageMovingSync, ensureDataDir, pigeonDir,
 } from './common.mjs';
 
@@ -178,12 +177,6 @@ export function finishOutputs({ outDir, threadId, cwd, codex, outputs: oc }) {
 }
 
 /* ---------- pigeon outputs ---------- */
-const metaFileOf = id => path.join(runsDir(), `${id}.meta.json`);
-function saveMetaFile(id, meta) {
-  const f = metaFileOf(id), tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(meta), { mode: 0o600 });
-  replaceFile(tmp, f);
-}
 const reply = (args, obj, text) => {
   if (args.json) console.log(JSON.stringify(obj));
   else console.log(obj.ok === false ? `✗ ${obj.error}` : text());
@@ -195,7 +188,7 @@ async function copyCmd(id, args) {
   const fail = error => reply(args, { ok: false, error });
   if (!id || !TASK_ID.test(id)) return fail(t('cli.outputs.badId', { id: id || '' }));
   waitIfStorageMovingSync();
-  const meta = readJson(metaFileOf(id), null);
+  const meta = readJson(runMetaFile(id), null);
   if (!meta || typeof meta !== 'object') return fail(t('cli.outputs.noTask', { id }));
   if (meta.imageCheck === true) return fail(t('cli.outputs.trial'));
   if (meta.status === 'running') return fail(t('cli.outputs.running', { id }));
@@ -217,7 +210,7 @@ async function copyCmd(id, args) {
   const raw = listOutputs(path.join(outDir, 'raw')).filter(imageProduct);
   Object.assign(meta, { copied, outputs: products, raw, out_dir: outDir, files: copied, updated: Date.now() });
   if (errors.length || Array.isArray(meta.copy_errors)) meta.copy_errors = errors;
-  try { saveMetaFile(id, meta); } catch (e) { return fail(t('cli.outputs.copyFailed', { error: e?.message || String(e) })); }
+  try { writeRunMeta(id, meta); } catch (e) { return fail(t('cli.outputs.copyFailed', { error: e?.message || String(e) })); }
   await emit('PigeonRun', { phase: 'files', task_id: id, files: meta.files, outputs: products, copied, raw,
     ...(Array.isArray(meta.copy_errors) ? { copy_errors: errors } : {}) });
   const out = { ok: true, copied, files: meta.files, ...(errors.length ? { errors } : {}) };
@@ -244,7 +237,7 @@ function listCmd(args) {
     let st;
     try { st = fs.lstatSync(d); } catch { continue; }
     if (!st.isDirectory() || st.isSymbolicLink()) continue;
-    const meta = readJson(metaFileOf(id), null) || {};
+    const meta = readJson(runMetaFile(id), null) || {};
     const m = measure(d);
     items.push({
       id, title: String(meta.title || ''), kind: String(meta.kind || ''), cwd: String(meta.cwd || ''),

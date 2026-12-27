@@ -8,6 +8,10 @@ enum PigeonMain {
     static let delegate = AppDelegate()
 
     static func main() {
+        if CommandLine.arguments.dropFirst().first == ReleaseRelaunch.worker {
+            ReleaseRelaunch.runWorker(CommandLine.arguments)
+        }
+        if ReleaseRelaunch.expectsUpdatedLaunch && ReleaseRelaunch.startup() == nil { exit(1) }
         // 只起本机服务，不开窗口、菜单栏和刘海。给自动测试用（tests/e2e）。
         if Paths.envValue("PIGEON_HEADLESS") == "1" { runHeadless() }
         let app = NSApplication.shared
@@ -48,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var notch: NotchBridge!
     private var hotkey: GlobalHotKey?
     private var serverReady = false
+    private let updateStartup = ReleaseRelaunch.startup()
     /// 应用菜单是按哪种语言建的
     private var menuLang = ""
     private let night = NSColor(srgbRed: 0x1d / 255.0, green: 0x2b / 255.0, blue: 0x38 / 255.0, alpha: 1)
@@ -61,9 +66,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         buildMenu()
 
         // 旧默认目录 ~/.pigeon 还没迁到 ~/.config/pigeon 的，在读数据之前先迁（迁不了照旧用旧目录，不拦启动）
-        StorageMigration.runOnLaunchIfNeeded()
+        if updateStartup == nil { StorageMigration.runOnLaunchIfNeeded() }
         // 建窗口时网页要用 hub 的停用口令，hub 必须先建好
         hub = Hub(webRoot: Paths.resolveWebRoot())
+        if Bundle.main.bundleIdentifier == ReleasePackage.bundleID {
+            let service = hub!
+            let app = Bundle.main.bundleURL.standardizedFileURL
+            let current = ReleaseCheck.currentVersion
+            service.releaseUpdater = ReleaseUpdate(operations: .init(
+                candidate: { try await ReleaseCheck.shared.installCandidate() },
+                activity: { [weak service] in service?.queue.sync { service?.releaseActivity() ?? 0 } ?? 0 },
+                prepare: { target, progress, installing in
+                    try await ReleaseUpdate.prepare(app: app, current: current, target: target, progress: progress, installing: installing)
+                },
+                restart: { [weak service] tx in
+                    guard let service else { throw ReleaseUpdateError.restart }
+                    let pending = service.queue.sync { service.releaseActivity() }
+                    guard pending == 0 else { return pending }
+                    return try await ReleaseRelaunch.arm(tx) { permission in
+                        let count = try service.queue.sync {
+                            let count = service.releaseActivity()
+                            guard count == 0 else { return count }
+                            try Data().write(to: permission, options: .atomic)
+                            service.updateRestarting = true
+                            return 0
+                        }
+                        if count == 0 {
+                            // 如果系统让旧进程继续运行，交接超时后恢复本机服务的写入口。
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 33) {
+                                service.queue.async {
+                                    service.updateRestarting = false
+                                    Task { await service.releaseUpdater?.restartTimedOut() }
+                                }
+                            }
+                            NSApp.terminate(nil)
+                        }
+                        return count
+                    }
+                }), startup: updateStartup)
+        }
         buildWindow()
         let show: () -> Void = { [weak self] in self?.showMainWindow(nil) }
         notch = NotchBridge(hub: hub, showWindow: { [weak self] page in self?.showPage(page) })
@@ -151,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private func serverDidStart() {
         serverReady = true
         log("Pigeon 已启动：\(Hub.origin)/ ，网页目录 \(hub.webRoot.path)")
-        if Paths.envValue("PIGEON_SNAPSHOT_DIR") == nil {
+        if updateStartup == nil, Paths.envValue("PIGEON_SNAPSHOT_DIR") == nil {
             MCPInstall.refreshWrapperIfPresent(scriptsDir: PluginScripts.locate())
         }
         hub.performLocalLoftsRefresh()

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 供「关于」里的检查按钮和启动后的自动检查调用（网页每次启动最多自动查一次，设置里能关）。
-/// 不要挂到刷新或 GET /api/version。全进程共用一个检查器，不持久化结果，也不重试。只返回发布页，不提供下载或安装入口。
+/// 不要挂到刷新或 GET /api/version。全进程共用一个检查器。网页只拿到发布摘要，下载器在进程内取得已验证的附件。
 actor ReleaseCheck {
     static let shared = ReleaseCheck()
     private static let endpoint = URL(string: "https://api.github.com/repos/polang233/Pigeon/releases/latest")!
@@ -11,6 +11,36 @@ actor ReleaseCheck {
     private let protocolClass: URLProtocol.Type?
     private var checking = false
     private var nextCheck: TimeInterval = 0
+    private var candidate: Candidate?
+    private var checkedAt: TimeInterval?
+
+    struct Candidate: Sendable {
+        let version: String
+        let url: URL
+        let sha256: String
+
+        fileprivate init(version: String, url: URL, sha256: String) {
+            self.version = version
+            self.url = url
+            self.sha256 = sha256
+        }
+    }
+
+    static var currentVersion: String {
+        (Bundle.main.infoDictionary?["PigeonVersion"] ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"]) as? String ?? ""
+    }
+
+    /// 用户点安装或重试后才调用。已有新鲜结果时复用，包括缺附件的结果。
+    func installCandidate(currentVersion: String = ReleaseCheck.currentVersion) async throws -> Candidate {
+        if checkedAt.map({ now() - $0 >= 900 }) ?? true {
+            let result = await check(currentVersion: currentVersion)
+            guard result["ok"] as? Bool == true else { throw ReleaseUpdateError.check }
+        }
+        guard let candidate, Self.isNewer(candidate.version, than: currentVersion) else {
+            throw ReleaseUpdateError.asset
+        }
+        return candidate
+    }
 
     private init() {
         now = { ProcessInfo.processInfo.systemUptime }
@@ -24,7 +54,7 @@ actor ReleaseCheck {
     }
 
     /// 本机版本只在收到发布信息后用于比较。返回值可直接交给 Hub.jsonData。
-    func check(currentVersion: String = (Bundle.main.infoDictionary?["PigeonVersion"] ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"]) as? String ?? "") async -> sending [String: Any] {
+    func check(currentVersion: String = ReleaseCheck.currentVersion) async -> sending [String: Any] {
         guard !checking else { return ["ok": false, "code": "busy"] }
         let remaining = nextCheck - now()
         if remaining > 0 {
@@ -35,7 +65,10 @@ actor ReleaseCheck {
         nextCheck = now() + Double(Self.interval)
         do {
             let data = try await fetch()
-            return Self.summary(data, currentVersion: currentVersion)
+            let (summary, asset) = Self.summary(data, currentVersion: currentVersion)
+            checkedAt = summary["ok"] as? Bool == true ? now() : nil
+            candidate = asset
+            return summary
         } catch Failure.limited(let seconds) {
             nextCheck = now() + Double(seconds)
             return ["ok": false, "code": "rate_limited", "retryAfter": seconds]
@@ -120,7 +153,7 @@ actor ReleaseCheck {
     }
 
     /// 只比较三段十进制稳定版，拒绝前导零、溢出、预发布或构建后缀。
-    private static func stable(_ version: String) -> [UInt]? {
+    static func stable(_ version: String) -> [UInt]? {
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { return nil }
         let numbers = parts.compactMap { UInt($0) }
@@ -128,17 +161,22 @@ actor ReleaseCheck {
         return numbers
     }
 
-    private static func summary(_ data: Data, currentVersion: String) -> [String: Any] {
+    static func isNewer(_ target: String, than current: String) -> Bool {
+        guard let old = stable(current), let new = stable(target) else { return false }
+        return old.lexicographicallyPrecedes(new)
+    }
+
+    static func summary(_ data: Data, currentVersion: String) -> ([String: Any], Candidate?) {
         guard let release = try? JSONDecoder().decode(Release.self, from: data),
-              !release.draft, !release.prerelease else { return ["ok": false, "code": "invalid"] }
+              !release.draft, !release.prerelease else { return (["ok": false, "code": "invalid"], nil) }
         let tag = release.tag_name
-        guard tag.hasPrefix("v") else { return ["ok": false, "code": "invalid"] }
+        guard tag.hasPrefix("v") else { return (["ok": false, "code": "invalid"], nil) }
         let version = String(tag.dropFirst())
         // 仓库曾以两种大小写出现。只接受完整、逐字匹配的 GitHub 地址，不解析或转发任意 URL。
         let roots = ["https://github.com/polang233/Pigeon/releases", "https://github.com/polang233/pigeon/releases"]
         guard let latest = stable(version),
               let root = roots.first(where: { release.html_url == "\($0)/tag/\(tag)" }) else {
-            return ["ok": false, "code": "invalid"]
+            return (["ok": false, "code": "invalid"], nil)
         }
         let status: String
         if let current = stable(currentVersion) {
@@ -151,17 +189,14 @@ actor ReleaseCheck {
         ]
         let name = "Pigeon-\(version).dmg"
         let matches = release.assets.filter { $0.name == name }
-        if matches.count == 1, let asset = matches.first, asset.state == "uploaded",
-           asset.browser_download_url == "\(root)/download/\(tag)/\(name)" {
-            result["dmgName"] = name
-            // GitHub 公布的摘要仅供手动核对。旧包可能没有摘要，不能据此断言签名或公证状态。
-            if let digest = asset.digest, digest.hasPrefix("sha256:") {
-                let hash = digest.dropFirst(7)
-                if hash.utf8.count == 64, hash.allSatisfy({ $0.isASCII && $0.isHexDigit }) {
-                    result["sha256"] = hash.lowercased()
-                }
-            }
-        }
-        return result
+        guard status == "available", matches.count == 1, let asset = matches.first, asset.state == "uploaded",
+              asset.browser_download_url == "\(root)/download/\(tag)/\(name)",
+              let url = URL(string: asset.browser_download_url),
+              let digest = asset.digest, digest.hasPrefix("sha256:") else { return (result, nil) }
+        let hash = digest.dropFirst(7)
+        guard hash.utf8.count == 64, hash.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return (result, nil) }
+        // 公开包是 ad-hoc 签名且没有公证。SHA-256 只能确认与 GitHub 上的附件一致，不能证明发布者身份。
+        result["installable"] = true
+        return (result, Candidate(version: version, url: url, sha256: hash.lowercased()))
     }
 }

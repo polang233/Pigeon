@@ -14,16 +14,18 @@ import { agyUsage } from './agy.mjs';
 import { checker, version } from './release.mjs';
 import { boundSession, resumeEnabled } from '../plugin/scripts/lib/acp-resume.mjs';
 import { acpRoute, isAcp } from '../plugin/scripts/lib/acp-agents.mjs';
-import { detect, list, plan, add, remove, probe } from '../plugin/scripts/lib/connect.mjs';
+import { detect, list, plan, add, remove, probe, placeStatus } from '../plugin/scripts/lib/connect.mjs';
 import { CATALOG } from '../plugin/scripts/lib/catalog.mjs';
 import { loginFromHost } from '../plugin/scripts/lib/claude.mjs';
 import { claudeBinding } from '../plugin/scripts/lib/claude-resume.mjs';
 import { readRun } from '../plugin/scripts/lib/run-read.mjs';
 import { maskSecrets } from '../plugin/scripts/lib/secrets.mjs';
 import { pickLang } from '../plugin/scripts/lib/i18n.mjs';
-import { getNote, recent, patchNote } from '../plugin/scripts/lib/journal.mjs';
+import { cleanFailure } from '../plugin/scripts/lib/failure.mjs';
+import { getNote, recent } from '../plugin/scripts/lib/journal.mjs';
 import { channelOrigin } from '../plugin/scripts/lib/origin.mjs';
-import { hasOrder, isBandId, readRunMeta } from '../plugin/scripts/lib/proc.mjs';
+import { hasOrder, isBandId, isRunId, readRunMeta } from '../plugin/scripts/lib/proc.mjs';
+import { readTaskReview, saveUserReview } from '../plugin/scripts/lib/task-review.mjs';
 import { storageSnapshot } from '../plugin/scripts/lib/storage.mjs';
 import { magpie, magpiePort } from './magpie.mjs';
 import { t } from '../plugin/scripts/lib/i18n.mjs';
@@ -178,6 +180,14 @@ function lofts() {
   return { version: 1, platform: 'windows', capabilities, updated: value?.updated || 0, lofts: [{ sessions: [], projects: [], ...here,
     id: 'local', name: os.hostname(), online: true, os: 'win' }, ...peers] };
 }
+const claudePlugin = (family => ({ family, place: family.places.find(p => p.id === 'plugin') }))(CATALOG.find(f => f.id === 'claude'));
+// Claude Code 从这个目录加插件。用户名带空格时写成 ~/ 开头，免得命令被空格断开
+export function marketplacePath(dir = path.resolve(root), home = os.homedir()) {
+  if (!fs.existsSync(path.join(dir, '.claude-plugin/marketplace.json'))) return '';
+  const rest = path.relative(home, dir);
+  return /\s/.test(dir) && rest && !rest.startsWith('..') && !path.isAbsolute(rest) && !/\s/.test(rest)
+    ? '~/' + rest.split(path.sep).join('/') : dir;
+}
 function detected() {
   return Object.fromEntries(CATALOG.map(f => {
     const { found, why } = detect(f);
@@ -202,15 +212,21 @@ function answerPreview(band) {
   } catch { return ''; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
-function publicNote({ track, ...note }) {
+function publicNote({ track, failure, review, ...note }) {
+  if (note.state === 'failed') note.failure = cleanFailure(failure) || { code: 'unknown' };
+  if (note.state === 'lost') delete note.retryable;
   if (note.to?.acpResume && (note.from?.agent !== 'you' || note.from.loft !== 'local'))
     note.to = { ...note.to, acpResume:false };
   return note;
 }
+function publicRun({ failure, review, ...run }) {
+  return { ...run, ...(run.status === 'failed' && { failure: cleanFailure(failure) }) };
+}
 function runs() {
   let names = [];
   try { names = fs.readdirSync(runsDir()); } catch {}
-  return names.filter(n => n.endsWith('.meta.json')).map(n => readRunMeta(n.slice(0, -10))).filter(Boolean).map(r => ({ ...r, retryable: hasOrder(r.id) }))
+  return names.filter(n => n.endsWith('.meta.json')).map(n => readRunMeta(n.slice(0, -10))).filter(Boolean)
+    .map(r => ({ ...publicRun(r), retryable: hasOrder(r.id), review: readTaskReview(r.id, r.review) }))
     .sort((a, b) => b.updated - a.updated).slice(0, 100);
 }
 
@@ -218,7 +234,7 @@ export async function start(number = port(), notify = () => {}) {
   const snoozeUIToken = randomUUID();
   let dispatch = {};
   const checkRelease = checker();
-  let consulting = false;
+  let consulting = false, claudeHook = false;
   const streams = new Set(), queue = new Map(), pending = new Map(), grants = new Map();
   const items = () => Array.from(queue.values(), q => q.item);
   const event = data => 'data: ' + JSON.stringify({ ts: Date.now(), ...data }) + '\n\n';
@@ -308,7 +324,7 @@ export async function start(number = port(), notify = () => {}) {
           : suggested !== data.to ? 'override' : hit.fallback ? 'quota' : 'rule';
         const cross = suggested && suggested !== self && !suggested.endsWith('@local') && raw.post?.confirmRemote !== false;
         const smart = !hit && !data.to && smartDispatch(raw, smartCache(), data.text, data.from || self);
-        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: !!suggested && suggested !== self && !!(hit.r.ask || cross), ...(target ? { snoozed: target } : {}), ...(data.to ? { kind } : {}), ...(smart && { smart }) };
+        return { rule: hit?.r.id || '', suggested, fb: !!hit?.fallback, ask: !!suggested && suggested !== self && !!(hit.r.ask || cross), ...(target ? { snoozed: target } : {}), ...(data.to ? { kind: data.from === 'you' && kind === 'override' ? 'lead' : kind } : {}), ...(smart && { smart }) };
       }
       case 'POST /api/assistant/advice': {
         if (!data.length) fail(400);
@@ -345,13 +361,25 @@ export async function start(number = port(), notify = () => {}) {
         return next;
       }
       case 'POST /ev':
-        if (['PigeonNote', 'PigeonRun'].includes(data.hook_event_name)) broadcast({ type: 'hook', payload: data.hook_event_name === 'PigeonNote' ? publicNote(data) : data });
+        // Claude Code 插件的 hook 只用来确认已经连上，不转发内容
+        if (['SessionStart', 'UserPromptSubmit'].includes(data.hook_event_name) && data.source !== 'codex' && !claudeHook) {
+          claudeHook = true;
+          broadcast({ type: 'hook', payload: { hook_event_name: data.hook_event_name } });
+        }
+        if (['PigeonNote', 'PigeonRun'].includes(data.hook_event_name)) broadcast({ type: 'hook', payload: data.hook_event_name === 'PigeonNote' ? publicNote(data) : publicRun(data) });
+        if (data.hook_event_name === 'PigeonReview') {
+          const id = data.id;
+          const row = isBandId(id) ? getNote(id) : isRunId(id) ? readRunMeta(id) : null;
+          const review = readTaskReview(id, row?.review);
+          if (review) broadcast({ type: 'taskReview', result: { ok: true, id, review } });
+        }
         res.writeHead(204).end();
         return;
       case 'GET /api/queue': return { items: items() };
       case 'POST /api/ask': return ask(data, res);
       case 'GET /api/notes': return { notes: recent(100).filter(n => isBandId(n.band)).map(n => ({
-        ...publicNote(n), retryable: hasOrder(n.band),
+        ...publicNote(n), ...(n.state !== 'lost' && hasOrder(n.band) && { retryable: true }),
+        review: readTaskReview(n.band, n.review),
         ...(n.state === 'home' && !n.answer_preview ? { answer_preview:answerPreview(n.band) } : {}),
       })) };
       case 'GET /api/runs': return { runs: runs() };
@@ -364,6 +392,8 @@ export async function start(number = port(), notify = () => {}) {
       case 'GET /api/setup': return { version, platform: 'windows',
         capabilities,
         node: { ok: true, version: process.version, path: process.execPath, zstd: true },
+        claudePlugin: { installed: placeStatus(claudePlugin.family, claudePlugin.place).installed === true, hookReceived: claudeHook },
+        marketplacePath: marketplacePath(), marketplaceTransient: false, pigeonScript: cli,
         codex: { found: !!codexBin() }, checked: Object.entries(settings().agents || {}).flatMap(([lead, a]) => a?.lastVerified ? [{ lead, ...a.lastVerified }] : []), magpiePort: magpiePort() };
       case 'GET /api/changes': return run(['changes', 'list']);
       case 'POST /api/send': {
@@ -398,12 +428,10 @@ export async function start(number = port(), notify = () => {}) {
       for (const q of queue.values()) if (q.item.band === match[1]) q.finish('block');
       return result;
     }
-    if (method === 'POST' && (match = url.match(/^\/api\/tasks\/(b-[a-f0-9]{10})\/review$/))) {
-      if (typeof data.accepted !== 'boolean') fail(400);
-      const review = { accepted: data.accepted, updated: Date.now() };
-      if (!await patchNote(match[1], { review })) fail(404);
-      const result = { ok: true, id: match[1], review };
-      broadcast({ type: 'taskReview', result });
+    if (method === 'POST' && (match = url.match(/^\/api\/tasks\/([^/]+)\/review$/))) {
+      const { status, result } = await saveUserReview(match[1], data.accepted);
+      res.statusCode = status;
+      if (result.ok) broadcast({ type: 'taskReview', result });
       return result;
     }
     if (method === 'GET' && (match = url.match(/^\/api\/magpie\/(hello|models|quotas)$/))) {
@@ -472,6 +500,7 @@ export async function start(number = port(), notify = () => {}) {
       if (!['GET', 'POST', 'PATCH', 'PUT'].includes(req.method) || !req.url.startsWith('/')) fail(405);
       const url = req.url.split('?')[0];
       if (['/api/version/check', '/api/antigravity/usage'].includes(url) && req.method === 'POST' && origin !== 'http://' + host) fail(403);
+      if (req.method === 'POST' && /^\/api\/tasks\/[^/]+\/review$/.test(url) && origin !== 'http://' + host) fail(403);
       // 顾问可能会把正文发送给模型。只接受本机页面发起的单次原始 JSON 请求。
       const consult = url === '/api/assistant/advice';
       if (consult) {

@@ -28,11 +28,11 @@
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-242426">
   <a href="#install"><img alt="Node.js 22.15+" src="https://img.shields.io/badge/Node.js-22.15%2B-35734e?logo=nodedotjs&logoColor=white"></a>
   <a href="https://github.com/polang233/Pigeon/releases"><img alt="GitHub release downloads, including repeat downloads" src="https://img.shields.io/github/downloads/polang233/Pigeon/total?label=Downloads&color=167a68"></a>
-  <a href="https://github.com/polang233/Pigeon/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/polang233/Pigeon?style=flat&label=Stars&color=5262a6"></a>
+  <a href="https://github.com/polang233/Pigeon"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/polang233/Pigeon?style=flat&label=Stars&color=5262a6"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-347d39"></a>
 </p>
 
-Keep working in Claude Code or Codex. The overview shows assignments, replies and approvals across projects. Select a task to see who took each step and which replies are still pending.
+Keep talking to Claude Code or Codex as usual, and ask for another agent when you need one. The overview shows assignments, replies and approvals across projects. Select a task to see who took each step and which replies are still pending.
 
 <p align="center">
   <img src="docs/images/stage.en.png" width="960" alt="Claude Code and Codex lead work across Cursor, DSH, Antigravity, MiniMax and a remote computer. The selected task branches into two reviews.">
@@ -42,7 +42,9 @@ Keep working in Claude Code or Codex. The overview shows assignments, replies an
 
 > The table shows 8 filtered transactions, but the CSV contains all 42. Use Pigeon to have Codex fix the export and its tests. Ask Codex to get two reviews in parallel, with Antigravity checking filter edge cases and DeepSeek checking CSV escaping. Summarize the results here.
 
-**Every agent stays in its own app.** You don't need to plug Claude into another client. Keep talking to it in Claude Code. When it needs help, it assigns work through Pigeon and the result returns to the same conversation. Other tools keep their own sign-in, quota and permissions.
+**Stay in the app you already use.** There's no new workspace to move into and no copying and pasting between windows. If you work in Claude Code, it assigns work through Pigeon when it needs help, then brings the result back to the same conversation. The other tools run in their own environments with their own sign-in, quota and permissions.
+
+**No need to remember how to call each agent.** Your lead can look up which agents are connected and what work each can take, then use your routing rules to choose. You can also name one yourself, such as “have Codex draw this”.
 
 **Let the expensive model plan and cheaper ones do the work.** Stronger models often cost more and have tighter limits. Use one to break down the task, set the criteria and check the result, then hand coding or research to a cheaper model. Savings depend on the task and each tool's usage.
 
@@ -71,7 +73,7 @@ For memes, specific characters or niche terms:
 
 <img src="docs/images/rules.en.png" width="860" alt="Routing rules: the lead connected to seven rules, each connected to an agent, with plan usage on the right">
 
-The Claude Code plugin gives leads a short hint when a rule matches. MCP leads can look up rules for the current task. Choose Suggest or Require for each rule. Explicit user instructions take precedence. Edit the defaults to route concept work, image generation and code review to agents equipped for each step.
+The Claude Code plugin gives leads a short hint when a rule matches. MCP leads can look up rules for the current task. Choose Suggest or Require for each rule. Explicit user instructions take precedence. The [default rules](docs/GUIDE.md#分派规则和提示词) route images to Codex and audio to Antigravity, and suggest DeepSeek Harness for reviews. You can edit, disable or delete each rule.
 
 Set a fallback if quota runs low. **Connections → Usage** shows task status, messages sent and received, and local token counts. Refresh Antigravity CLI quotas for the five-hour and weekly windows. Optional Magpie integration reads local quota and model information.
 
@@ -86,19 +88,19 @@ Choose **Add agent** in Connections and review the configuration changes. **Send
 | | Leads and assigns work | Receives work |
 |---|---|---|
 | Claude Code | Via the plugin | Opt in via the local CLI: text only, or with a project folder (read-only by default, edits need your approval each time) |
-| Codex (app and CLI) | add it, uses Pigeon MCP | this Mac, and other computers connected in Codex |
-| DeepSeek Harness | nothing to set up: Pigeon attaches Pigeon MCP when it starts it | this Mac, optionally read-only |
-| Antigravity | add it, uses Pigeon MCP | this Mac |
+| Codex (app and CLI) | add it, uses Pigeon MCP | Local, and other computers connected in Codex |
+| DeepSeek Harness | Pigeon attaches its MCP server by default when launching DSH | Local, optionally read-only |
+| Antigravity | add it, uses Pigeon MCP | Local |
 | Cursor / Grok Build, Gemini CLI | Pigeon MCP | One local turn with ACP enabled |
 | GitHub Copilot | Separate MCP entries for VS Code and Copilot CLI | One local turn through the CLI with ACP enabled |
 | OpenCode | No | Local ACP, with optional session resumption |
 | Cline CLI, Qwen Code, Kilo Code CLI | Pigeon MCP, configured separately for each | Single-turn local analysis once ACP is enabled |
-| MiniMax CLI | No | One text request on this Mac, without project tools or follow-up |
+| MiniMax CLI | No | One text request on this computer, without project tools or follow-up |
 | Pigeon (you assign) | from the notch or a channel | — |
 
-[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. OpenCode can resume eligible local sessions when explicitly enabled. Other ACP clients start a fresh session for each task. Pigeon declines extra ACP permission requests and provides no file or terminal proxy. Cline CLI, Qwen Code and Kilo Code CLI have only been tested with stand-in programs, not real accounts. The CLI retains its existing project permissions. Windsurf, Cline and Claude Desktop can use MCP to assign work. Some integrations still need testing with real clients.
+[Receiving via ACP](docs/GUIDE.md#通过-acp-接活) and assigning via MCP are separate settings. Pigeon declines extra ACP permission requests. Each CLI retains its existing project permissions. Windsurf, the Cline VS Code extension and Claude Desktop can also assign work via MCP. Dispatch to [Cline CLI, Qwen Code and Kilo Code CLI](docs/GUIDE.md#cline-qwen-和-kilo-的-cli) has been tested with stand-ins. Real accounts still need testing.
 
-To start a task on another computer, choose SSH in [Connections → Add device](docs/GUIDE.md#跨电脑ssh-派活), then select the recipient in your channel. Existing remote Codex conversations still work through the [Codex relay](docs/GUIDE.md#跨电脑设置中继站).
+To start a task on another computer, choose SSH in [Connections → Add device](docs/GUIDE.md#跨电脑ssh-派活), then select the recipient in your channel. On Mac, existing remote Codex conversations still work through the [Codex relay](docs/GUIDE.md#跨电脑设置中继站).
 
 ## Ask Pigeon
 
@@ -114,17 +116,17 @@ Local checks are the default. Optional text advisors only receive the question a
 
 <img src="docs/images/channels.en.png" width="960" alt="Two reviews return to Codex. The expanded reply shows two changed files and the next test is running below.">
 
-### Windows project selection and reply
-
-These screenshots come from an isolated Windows cloud check with sample project names. Switching between same-named projects keeps the draft and blocks sending until the recipient and folder are confirmed.
-
-<img src="docs/images/windows-project-draft.png" width="49%" alt="Windows channel keeps a draft and asks for a recipient and project"> <img src="docs/images/windows-project-reloaded.png" width="49%" alt="Windows channel shows the reply timeline for the selected project">
-
 Antigravity confirms that clearing the filters restores all 42 transactions. DeepSeek (DSH) reimports the 8 matching rows and checks that commas and quotes survive. Expand the Codex reply to inspect the files while the follow-up test runs.
 
 Use `@` to add recipients. Choose a model and reasoning effort where supported. If two projects have the same name, select the working folder before sending. When forwarding a reply, trim the excerpt before adding it to your draft.
 
-Open a task, check the reply, actual changes and tests, then choose **Mark as accepted**. You can undo acceptance. The change summary may include other people’s edits. If the original chat is closed, use **Copy retrieval command** to read the saved result in a new chat on this Mac.
+After checking the reply, changes, and tests, the lead can record acceptance or return the task for rework with `pigeon_check` or `pigeon check`. You can accept a task or undo acceptance from its More menu. The change summary may include other people’s edits. If the original chat is closed, use **Copy retrieval command** to read the saved result in a new chat on this Mac.
+
+### Windows project selection and reply
+
+These examples show two projects with the same name. Switching folders keeps the draft and blocks sending until the recipient and folder are confirmed. See the [Windows guide](docs/WINDOWS.md#从空白目录发第一单) and [test records](docs/VM-TESTS.md#wwindows).
+
+<img src="docs/images/windows-project-draft.png" width="49%" alt="Windows channel keeps a draft and asks for a recipient and project"> <img src="docs/images/windows-project-reloaded.png" width="49%" alt="Windows channel shows the reply timeline for the selected project">
 
 ## Notch panel: no window needed
 
@@ -160,20 +162,20 @@ To reduce distractions, show lights only while an agent is busy or needs you. Wh
 
 By default, before a message goes to another computer, Pigeon asks you in the notch: who is sending, to whom, and what. Hover the panel and press Return to allow or Delete to block. Anything that looks like a secret (npm tokens, GitHub tokens, API keys and so on) is flagged, and you can choose Allow masked instead. If you don't answer within 90 seconds, the message isn't sent. When an agent connected through Pigeon MCP, other than the lead, wants to forward a task, that request joins the same queue by default (each agent can be set to send directly, or not at all).
 
-Two more safeguards: a chain of messages between agents stops after a set number of hops (10 by default), so agents can't bounce work back and forth forever, and Pause all holds every outgoing message until you resume.
+A message chain allows 10 hops by default. Pause all queues new messages. Pigeon rechecks permissions when you resume. Tasks already under way may keep running.
 
 ## See every change before it's made
 
 <img src="docs/images/changes.en.png" width="860" alt="Changed files: the diff for Cursor's mcp.json, with the existing comment and server untouched and only the pigeon entry added">
 
-Enabling ACP alone leaves MCP settings untouched. For MCP setup, Pigeon shows you which file it will change and the exact lines it will add, and writes nothing until you confirm. It adds a single entry pointing at Pigeon and leaves everything else alone: comments, indentation and key order stay as they were, and removing the agent puts the file back byte for byte.
+Enabling ACP alone leaves MCP settings untouched. Pigeon shows the file and proposed changes before adding its own MCP entry. You decide whether to apply them.
 
-Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Under Changed files you can see the diff and restore it in one click; if you've edited the file yourself since, restoring takes out only Pigeon's lines. And if you stop using Pigeon, **Settings → Data** lists every file and change it left on this Mac, then clears them and quits once you confirm.
+By default, Pigeon backs up the original file in `~/.config/pigeon/changes`. Under Changed files you can see the diff and restore it in one click; if you've edited the file yourself since, restoring takes out only Pigeon's lines. And if you stop using Pigeon, **Settings → Data** lists every file and change it left on this Mac, then clears them and quits once you confirm.
 
 ## Details
 
 - **Local records.** Pigeon stores task records under `~/.config/pigeon/` by default. The client you choose receives the task and may send its contents to its model provider.
-- **Agents can't read each other's sessions by default.** Turned on, an agent gets only the last 20 messages between you and the other agent, without tool output, with anything that looks like a secret masked, and every read is logged.
+- **Reading other agents’ conversations is off by default.** If enabled, each request returns the last 20 user and assistant messages by default, up to 50. Pigeon excludes tool output, masks suspected secrets and logs each successful read.
 - **Three languages.** English, Simplified Chinese and Traditional Chinese (Taiwan). The app follows your system language, and a change in Settings applies right away, no restart needed.
 
 ## Install
@@ -181,9 +183,11 @@ Before every change, Pigeon saves the original to `~/.config/pigeon/changes`. Un
 Requires macOS 14 or later and [Node.js](https://nodejs.org) 22.15 or later. The universal build includes Apple silicon and Intel binaries. Intel has not been tested on hardware.
 
 1. Download `Pigeon-<version>.dmg` from the [releases page](https://github.com/polang233/pigeon/releases/latest) and drag Pigeon into Applications.
-2. About checks for a stable release after launch by default and only links to the release page. It never downloads or replaces the app automatically. The current public download has not been notarized by Apple. Check the release source and file digest before opening it. If you trust this copy, follow [Apple’s guidance](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**.
+2. The current public download has not been notarized by Apple. Check the release source and file digest before opening it. If you trust this copy, follow [Apple’s guidance](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**.
 3. In **Connections**, choose a local lead and a different recipient. Connect the lead via MCP or the [Claude Code plugin](docs/GUIDE.md#接入-claude-code). Only set up the tools you choose.
-4. Give the lead the verification prompt. For Codex → Cursor, have Codex check its identity with `pigeon_whoami`, call `pigeon_verify` with `{"agent":"cursor"}`, then pass the returned `band` to `pigeon_wait` **on the same MCP connection**. After reconnecting you can still read the saved reply. To verify the new connection, explicitly start another check.
+4. Give the lead the verification prompt. For Codex → Cursor, have Codex check its identity with `pigeon_whoami`, call `pigeon_verify` with `{"agent":"cursor"}`, then pass the returned `band` to `pigeon_wait` **on the same MCP connection**. After reconnecting you can still read the saved reply. To verify the new connection, explicitly start another check. Look for `verification.matched: true` to confirm success.
+
+Pigeon checks for stable releases at startup by default. On Mac, choose **Update and Restart** to download and install one. The full update process still needs testing with a real new release. See [updates and recovery](docs/GUIDE.md#更新应用).
 
 Run `node plugin/scripts/pigeon.mjs doctor` from the repository root to check the local environment. Focus on the tools you selected. If Pigeon is in Applications, you can also run the command below. Environment checks alone cannot verify a handoff.
 
@@ -191,14 +195,14 @@ Run `node plugin/scripts/pigeon.mjs doctor` from the repository root to check th
 node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs doctor
 ```
 
-Uninstalling cleanly and building from source are covered in the [guide](docs/GUIDE.md#安装和第一次派活) and the [development notes](docs/DEVELOPMENT.md), both in Chinese.
+See [uninstall instructions](docs/GUIDE.md#不用了或者想从头再来) and [building from source](docs/DEVELOPMENT.md#从源码构建) in Chinese.
 
 ## More docs
 
 These are in Chinese for now.
 
 - [Guide](docs/GUIDE.md): the CLI, cross-device setup, per-agent details, message states, limits and what isn't built yet
-- [Development](docs/DEVELOPMENT.md): building from source, tests, repository layout, regenerating these screenshots
+- [Contributing](CONTRIBUTING.md) · [Development](docs/DEVELOPMENT.md): building from source, tests, repository layout, regenerating these screenshots
 - [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Interfaces](docs/CONTRACT.md) · [UI design](docs/DESIGN.md)
 
 ## License and credits

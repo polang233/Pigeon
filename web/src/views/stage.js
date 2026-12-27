@@ -17,7 +17,7 @@ import { t, fmtNum } from '../i18n.js';
 import { svg, IC, icon, Brand, brand } from '../icons.js';
 import { $, $$, patch, part, mpart, reduce } from '../dom.js';
 import { whileVisible } from '../visible.js';
-import { AG, agentName, ST, TH, ACT, LIVE, SHORT } from '../core/labels.js';
+import { AG, agentName, ST, TH, ACT, SHORT } from '../core/labels.js';
 import { by, kids, worst, shortDev, isPaused, isYou, isLead, online } from '../core/names.js';
 import { pagesOf, stateOf, stageRoutes, nodeOf, modelOf, poseOf, pageSessions, waitingOn } from '../core/pages.js';
 import { activeRelaysOf } from '../core/channels.js';

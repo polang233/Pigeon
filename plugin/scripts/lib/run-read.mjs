@@ -1,3 +1,5 @@
+import { cleanFailure, failureText } from './failure.mjs';
+import { markRetrieved } from './reply-receipts.mjs';
 // 已关闭的对话仍可按任务号找回结果。仅取本地留存的正文和回信，不重启已有对话。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +27,10 @@ export function readRun(id) {
   if ((meta?.id || meta?.task_id) !== id) return null;
   const answer = regular(base + '.last.md'), brief = regular(base + '.brief.md');
   const { status, title, from, thread, summary, changes, chain, parent_id, reply_to, retry_of } = meta;
+  const failure = status === 'failed' && cleanFailure(meta.failure);
+  const useSummary = meta.warning === 'no_images' || ['unknown', 'timeout'].includes(failure?.code);
   return { ok: true, id, status, title, from, agent: 'codex', session: thread || '', summary, changes,
+    ...(failure && { failure, error: useSummary && summary ? summary : failureText(failure) }),
     chain, parent_id, reply_to, retry_of, body: brief.text || '', answer: answer.text || '',
     truncated: !!answer.truncated, bodyTruncated: !!brief.truncated };
 }
@@ -38,10 +43,11 @@ export function readRunCmd(args) {
     else console.error(error);
     return 1;
   }
+  if (!args.passive && (r.status === 'failed' || (r.status === 'done' && r.answer))) markRetrieved(id, r.from);
   if (args.json) console.log(JSON.stringify(r));
   else {
     console.log([id, r.title, r.status].filter(Boolean).join('  '));
-    console.log(r.answer || r.summary || '');
+    console.log(r.error || r.answer || r.summary || '');
     if (r.truncated) console.log(t('cli.read.truncated'));
   }
   return args.json || r.status === 'done' && r.answer ? 0 : r.status === 'running' ? 2 : 1;

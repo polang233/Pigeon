@@ -152,7 +152,7 @@ test('频道派活：一件一直没回，到点记成“不确定有没有发�
   const targets = [{ k: 'codex@win', agent: 'codex', dev: 'win', session: 'th-w' }, { k: 'codex@local', agent: 'codex', dev: 'local', session: 'th-1' }];
   const { results } = await s.chanSend({ targets, text: '跑一下', chan: { paths: [] } });
   assert.equal(results[0].result, 'unknown');
-  assert.equal(results[0].error, '还没回音，不确定有没有发出去');
+  assert.equal(results[0].error, '还没回音，不确定是否发出');
   assert.equal(results[1].result, 'flying');
 });
 
@@ -173,7 +173,7 @@ test('频道派活：应用回了 200 但不是 JSON，不当成交出去了', a
   r['/api/send'] = null;
   const { results } = await s.chanSend({ targets: [{ k: 'codex@local', agent: 'codex', dev: 'local', session: 'th-1' }], text: '跑一下', chan: { paths: [] } });
   assert.equal(results[0].result, 'unknown', '不知道发没发出，不叫人重发');
-  assert.equal(results[0].error, '还没回音，不确定有没有发出去');
+  assert.equal(results[0].error, '还没回音，不确定是否发出');
   r['/api/send'] = null;
   assert.equal((await s.retryTask('b-1')).result, 'unknown');
 });
@@ -203,7 +203,7 @@ test('频道派活：点了停止等待，还没回的记成不确定，不当�
   stopIt();
   const { results } = await p;
   assert.deepEqual(results.map(x => x.result), ['unknown', 'flying']);
-  assert.equal(results[0].error, '还没回音，不确定有没有发出去');
+  assert.equal(results[0].error, '还没回音，不确定是否发出');
 });
 
 test('读全文、过程：读的时候这件已经不在任务列表里了，读完不再把它建回来', async () => {
@@ -479,7 +479,7 @@ for (const [id, path, ok] of [['b-1', '/api/send', { ok: true, band: 'b-next', s
                               ['pg-run001', '/api/runs/pg-run001/resend', { ok: true, id: 'pg-another' }]]) {
   test(`任务卡 ${id}：双击、断网或返回不完整时不重复派单，需主动核对后重试`, async () => {
     const routes = BASE();
-    routes['/api/notes'].notes[0].state = 'lost';
+    routes['/api/notes'].notes[0].state = 'failed';
     routes['/api/runs'] = { runs: [{ id: 'pg-run001', title: '检查', kind: 'code', status: 'failed', started: NOW - 5000, updated: NOW, retryable: true }] };
     const req = later();
     routes[path] = () => req.p;

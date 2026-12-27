@@ -10,7 +10,7 @@ import { briefTitle } from '../core/md.js';
 import { settingsWriter } from './settings.js';
 import { magpieEnabled } from '../core/quota.js';
 import { secretsIn } from '../core/secrets.js';
-import { isCut, cutNote, by, tById, isPaused, validLead, validLeads, canLead, canTake, leadsOf, leadKeys, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
+import { isCut, cutNote, by, tById, isPaused, validLead, validLeads, canLead, canTake, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
 import { accessOf, canResumeTask, destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
 import { LOOSE, channelsOf, mentionsOf, channelParams, channelName, originOfChan } from '../core/channels.js';
 import { APP, isAcp } from '../core/labels.js';
@@ -24,7 +24,7 @@ import { lazy, t, tk } from '../i18n.js';
 // SSE（/events）不走这里
 const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/, /^\/api\/storage\/move$/];
 const SLOW = [/^\/api\/(notes|trail|runs)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
-export const waitOf = path => path === '/api/assistant/advice' ? 90000 : (LONG.some(x => x.test(path)) ? 0 : path === '/api/remote/device' || SLOW.some(x => x.test(path)) ? 70000 : 10000);
+export const waitOf = path => path === '/api/assistant/advice' ? 90000 : (LONG.some(x => x.test(path)) ? 0 : path === '/api/remote/device' || path === '/api/version/plugin/update' || SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 // 回 JSON；状态码不是 2xx、或者回的是 { ok: false } 就当失败，错误文字用接口给的 error，回的原文放在错误的 body 里
@@ -33,7 +33,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   const wait = until(waitOf(path));
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
-  if (globalThis.pigeonSnoozeToken && (body?.snoozeOk === true || (path === '/api/settings' && body && Object.hasOwn(body, 'snooze'))))
+  if (globalThis.pigeonSnoozeToken && (path.startsWith('/api/version/update/') || path === '/api/version/plugin/update' || body?.snoozeOk === true || (path === '/api/settings' && body && Object.hasOwn(body, 'snooze'))))
     headers['x-pigeon-snooze'] = globalThis.pigeonSnoozeToken;
   try {
     r = await fetch(path, { method, cache: 'no-store', ...wait, ...(body !== undefined ? { headers, body: JSON.stringify(body) } : {}) });
@@ -50,7 +50,7 @@ export async function api(path, { method = 'GET', body } = {}) {
 export async function probeLive() {
   // 显式预览即使开在应用服务上，也只用演示后端和独立的页面设置。
   const query = new URLSearchParams(globalThis.location?.search);
-  if (query.get('workspace') === '1' || query.get('fresh') === '1') return null;
+  if (query.get('workspace') === '1' || query.get('fresh') === '1' || query.get('guide') === '1') return null;
   try {
     const r = await fetch('/api/lofts', { cache: 'no-store', ...until(10000) });
     if (!r.ok) return null;
@@ -175,7 +175,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
       else if (k === 'settings' && v && typeof v === 'object' && !Array.isArray(v)) {
         raw.settings = v; raw.settingsKnown = true; hook.reapply?.();
       }
-      else if (k === 'notes') takeNotes(v?.notes);
+      else if (k === 'notes') { raw.notesKnown = true; takeNotes(v?.notes); }
       else if (k === 'runs') takeRuns(v?.runs);
       else if (k === 'queue') raw.queue = Array.isArray(v?.items) ? v.items : [];
       else if (k === 'usage') raw.usage = v && v.agents ? v : null;
@@ -192,7 +192,7 @@ export async function connectLive(lofts0, { notify = () => {}, sendWait } = {}) 
   await loadAll();
 
   return {
-    data: { ...mapLive(view()), SUB: {}, SRV: raw.settings, magpieReady: raw.settingsKnown, USAGE: raw.usage, HOOKS: null, STORAGE: raw.storage, link: true },
+    data: { ...mapLive(view()), SUB: {}, SRV: raw.settings, magpieReady: raw.settingsKnown, notesKnown: !!raw.notesKnown, USAGE: raw.usage, HOOKS: null, STORAGE: raw.storage, link: true },
     backend: ctx => createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes, takeRuns, trim, notify, sendWait }),
   };
 }
@@ -324,7 +324,9 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   }
   function applyReview(result) {
     const id = result?.id, rows = runs.has(id) ? runs : notes, cur = rows.get(id);
-    if (cur && result.ok === true) rows.set(id, { ...cur, ...taskResult(cur, { review: result.review }) });
+    if (result?.ok !== true) return;
+    if (cur) rows.set(id, { ...cur, ...taskResult(cur, { review: result.review }) });
+    else if (/^(?:b-[a-f0-9]{10}|pg-[a-z0-9]{6,24})$/.test(id)) refreshResults(id.startsWith('pg-') ? 'runs' : 'notes');
   }
   // 有的完成事件只带摘要，按需补读一次落盘的变更。多件同时收尾时合并请求。
   const pendingResults = new Map();
@@ -364,7 +366,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         if (p.source === 'codex') break; // Codex 自己的事件：对话的状态由应用算好放进 lofts 里
         // 装好插件后第一次收到 Claude Code 的 hook：连接检查里那一步自己变好，不用再点重新检查
         if (raw.setup && !raw.setup.claudePlugin?.hookReceived) recheckSoon();
-        // 插件上报的事件不能代替本机用户验收。
+        // 验收只取应用给出的独立回执。
         delete p.review;
         if (ev === 'PigeonNote' && p.band) {
           notes.set(p.band, mergeNote(notes.get(p.band) || null, p, ts)); trim(); rebuildSoon();
@@ -475,6 +477,10 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       });
     },
     checkRelease() { return api('/api/version/check', { method:'POST', body:{} }); },
+    updateRelease(action) {
+      const path = action === 'plugin' ? '/api/version/plugin/update' : '/api/version/update/' + action;
+      return api(path, { method:'POST', body:{} });
+    },
     imageTrial(action, id) {
       return api('/api/assistant/image-trial', { method:'POST', body:{ action, ...(id ? {id} : {}) } });
     },
@@ -816,6 +822,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     setRule(id, f, v) { demo.setRule(id, f, v); if (f === 'when' || f === 'kw') patchSoon('rules', rulesFn()); else bg(patch(rulesFn())); },
     addRule(to) { const r = demo.addRule(to); bg(patch(rulesFn())); return r; },
     delRule(id) { const r = demo.delRule(id); bg(patch(rulesFn())); return r; },
+    restoreRule(r, i) { demo.restoreRule(r, i); bg(patch(rulesFn())); },
     moveRule(a, b) { demo.moveRule(a, b); bg(patch(rulesFn())); },
     setLow(v) { demo.setLow(v); bg(patch(s => { at(s, ['quota']).low = v; })); },
     toggleRule2(id) { const r = st.RULES2.find(x => x.id === id), p = RULE2_PATH[id]; if (r && p) bg(patch(s => setAt(s, p, !r.on))); },
@@ -1004,15 +1011,15 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       const run = /^pg-/.test(id);
       return api(`/api/${run ? 'runs' : 'notes'}/${encodeURIComponent(id)}/stop`, { method: 'POST', body: {} }).then(r => {
         if (!r || r.ok === false) throw new Error(r?.error || t('live.api.empty'));
-        if (run) { const cur = runs.get(id); if (cur && cur.status === 'running') runs.set(id, { ...cur, status: 'stopped', summary: String(r.summary || cur.summary || ''), ended: Date.now(), updated: Date.now() }); }
+        if (run) { const cur = runs.get(id); if (cur && ['running', 'unconfirmed'].includes(cur.status)) runs.set(id, { ...cur, status: r.status ? runStatus(r.status) : 'stopped', summary: String(r.summary || cur.summary || ''), ended: Date.now(), updated: Date.now() }); }
         const detail = r.outcome === 'remote_unknown' ? t('tasks.ssh.stopUnknown') : String(r.detail || r.summary || '');
         if (!run) {
           const cur = notes.get(id);
-          if (cur) notes.set(id, mergeNote(cur, { band: id, state: task.via === 'ssh' ? r.state : 'stopped', error: detail, updated: Date.now() }, Date.now()));
+          if (cur) notes.set(id, mergeNote(cur, { band: id, state: task.via === 'ssh' ? r.state : r.outcome === 'unconfirmed' ? 'lost' : 'stopped', ...(r.outcome === 'unconfirmed' ? { stop_unconfirmed: true } : {}), error: detail, updated: Date.now() }, Date.now()));
           if (task.via === 'ssh') refreshResults('notes');
         }
         rebuild();
-        return { ok: true, detail };
+        return { ok: true, detail, ...(tById(st, id)?.unsure ? { unsure: true } : {}) };
       });
     },
     async recoverTask(id) {

@@ -35,7 +35,7 @@ for (const first of [band, run]) test(`先收到 ${first} 的回执，另一侧�
       const peer = task.id === run ? band : run;
       const result = changeOverlap(task, rows);
       assert.deepEqual([...result.overlaps], [[file.path, [peer]]]);
-      assert.match(result.notice, /修改归属不确定/);
+      assert.match(result.notice, /归属不确定/);
       assert.ok(result.notice.includes(peer));
     }
   }

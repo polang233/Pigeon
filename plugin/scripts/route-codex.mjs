@@ -22,7 +22,8 @@ if ((p.tool_name || '') === 'Bash' && /PIGEON_CONFIRM_BIN=/.test(String(p.tool_i
   process.exit(0);
 }
 
-const support = path.join(os.homedir(), 'Library/Application Support');
+const support = process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming')
+  : path.join(os.homedir(), 'Library/Application Support');
 let s = null;
 try { s = JSON.parse(fs.readFileSync(path.join(support, 'Pigeon/settings.json'), 'utf8')); } catch {}
 if (s && s.codex && s.codex.routeAll === false) process.exit(0);
@@ -33,9 +34,9 @@ const cmd = String(p.tool_input?.command || '');
 const viaPigeon = cmd.includes('pigeon.mjs');
 
 let hit = '';
-if (name === 'Bash' && !viaPigeon) {
+if ((name === 'Bash' || name === 'PowerShell') && !viaPigeon) {
   // 命令里出现独立的 codex 再跟 exec/e（派活）或 queue（送信）
-  const m = /(^|[\s;&|(`])(\S*\/)?codex\s+(exec|e|queue)(\s|$)/.exec(cmd);
+  const m = /(^|[\s;&|(`])(\S*[\\/])?codex(?:\.exe|\.cmd)?\s+(exec|e|queue)(\s|$)/.exec(cmd);
   if (m) hit = m[3] === 'queue' ? 'queue' : 'exec';
 } else if (/^mcp__codex/i.test(name)) {
   // 只拦开新任务的工具；继续已有对话（codex-reply）放行

@@ -7,7 +7,8 @@ import { connectLive } from '../src/backend/live.js';
 import { timelineOf } from '../src/core/timeline.js';
 import { createStore } from '../src/store.js';
 import { createMock } from '../src/data/mock.js';
-import { TS } from '../src/core/labels.js';
+import { TS, tsOf } from '../src/core/labels.js';
+import { canStop } from '../src/views/tasks.js';
 import { NOW } from './helpers.mjs';
 
 const ME = { loft: 'local', agent: 'claude', session: 'cl-1' };
@@ -40,6 +41,32 @@ test('派活记录：停下的记成 stopped，不算 failed；最后几步、�
   // 纸条也一样认得
   const n = mapLive({ lofts: { lofts: [] }, settings: {}, notes: [{ band: 'b-9', kind: 'send', state: 'stopped', from: ME, to: TO, created: NOW - 5000, updated: NOW - 1000, retryable: true }] }, NOW);
   assert.equal(n.T.find(x => x.id === 'b-9').state, 'stopped');
+});
+
+test('停了却查不到进程：叫无法确认，能再停、不能重发，确认后改成已停止', () => {
+  const note = (state, extra, at) => ({ band: 'b-1', kind: 'new', state, from: ME, to: TO, created: NOW, updated: at, ...extra });
+  const a = mergeNote(null, note('flying', {}, NOW), NOW);
+  const seen = mergeNote(a, note('stopped', {}, NOW + 1), NOW + 1);
+  const b = mergeNote(seen, note('lost', { stop_unconfirmed: true, error: '无法确认' }, NOW + 2), NOW + 2);
+  assert.equal(b.state, 'lost');
+  const show = (notes, runs = []) => mapLive({ lofts: { lofts: [] }, settings: {}, notes, runs }, NOW + 10).T[0];
+  const task = show([{ ...b, retryable: true }]);
+  assert.equal(tsOf(task)[0], '无法确认');
+  assert.equal(task.error, '无法确认');
+  assert.equal(task.retryable, undefined);
+  assert.equal(canStop(task), true);
+  const c = mergeNote(b, note('stopped', { error: '已经停下' }, NOW + 3), NOW + 3);
+  assert.equal(c.state, 'stopped');
+  assert.equal(c.stop_unconfirmed, undefined);
+  assert.equal(mergeNote(c, note('lost', { stop_unconfirmed: true }, NOW + 2), NOW + 4).state, 'stopped', '迟到的旧消息不改回去');
+  const plain = mergeNote(a, note('lost', {}, NOW + 1), NOW + 1);
+  assert.equal(mergeNote(plain, note('stopped', {}, NOW + 2), NOW + 2).state, 'lost', '普通的没回音不变');
+  const run = mergeRun({ id: 'pg-a1b2c3', status: 'running', started: NOW, updated: NOW }, { phase: 'end', task_id: 'pg-a1b2c3', status: 'unconfirmed', summary: '查不到' }, NOW + 1);
+  const rt = show([], [{ ...run, retryable: true }]);
+  assert.equal(tsOf(rt)[0], '无法确认');
+  assert.equal(rt.error, '查不到');
+  assert.equal(rt.retryable, undefined);
+  assert.equal(canStop(rt), true);
 });
 
 test('时间线：停下的单独一种（stop），有执行段，和失败、没回音分开', () => {

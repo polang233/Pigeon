@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { suggest } from '../src/core/route.js';
+import { suggest, wantsImage } from '../src/core/route.js';
 import { kindsIn, maskSecrets } from '../src/core/secrets.js';
 import { activeSnooze } from '../src/core/snooze.js';
-import { rulesFromWire, keyFromWire, keyToWire, mapLive, toWire } from '../src/backend/adapt.js';
+import { rulesToWire, rulesFromWire, keyFromWire, keyToWire, mapLive, toWire } from '../src/backend/adapt.js';
 
 const load = f => JSON.parse(readFileSync(new URL(`../../tests/fixtures/${f}`, import.meta.url), 'utf8'));
 const D = load('dispatch-cases.json'), SEC = load('secrets-cases.json'), LEADS = load('leads-cases.json');
@@ -64,4 +64,26 @@ test('指挥解析共用用例（网页）：与 Node/Swift 对齐别名、未�
     }));
     assert.deepEqual(got, c.expectLeads, c.name);
   }
+});
+
+test('默认生图规则只匹配图片产出，保留用户改过的规则', () => {
+  const base = stateOf({ alive: ['codex@local', 'antigravity@local'], quota: {}, confirmRemote: true });
+  for (const rule of D.imageRules) for (const c of [...D.imageCases, ...D.imageReviewCases, ...D.imageHoldoutCases]) {
+    if (c.edit?.to && rule.id === 'pigeon-image') continue;
+    const st = { ...base, RULES: rulesFromWire([{ ...rule, ...c.edit }]) };
+    assert.equal(suggest(st, c.text).rule, c.hit ? rule.id : '', c.name);
+  }
+});
+
+test('默认图片规则显示实际匹配标记，命令意图和补词可分别验证', () => {
+  const defaults = rulesFromWire(D.imageRules);
+  assert.ok(defaults.every(rule => rule.kw === '@image'));
+  const edited = rulesToWire([{ ...defaults[0], kw: '@image 贴纸' }]);
+  assert.equal(rulesFromWire(edited)[0].kw, '@image 贴纸');
+  for (const c of D.imageCases.filter(c => !c.edit)) assert.equal(wantsImage(c.text), c.hit, c.name);
+});
+
+test('独立图片回归集使用同一匹配器', () => {
+  assert.ok(D.imageHoldoutCases.length >= 15);
+  for (const c of D.imageHoldoutCases) assert.equal(wantsImage(c.text), c.hit, c.name);
 });

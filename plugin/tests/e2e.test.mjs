@@ -343,6 +343,83 @@ test('本机新开对话：--model / --effort 覆盖设置里的模型', async (
   } finally { await done(); }
 });
 
+test('Codex 退出码 0 但没交回信不算完成，停止后正常退出也记成已停止', async () => {
+  for (const mode of ['commentary', 'erroronly']) {
+    const { e, done } = await setup({ mode });
+    try {
+      const r = await pigeon(['run', '--cwd', e.root, '--json', '--', '查一下'], e.env);
+      assert.equal(r.code, 1, mode + r.stdout);
+      assert.equal(JSON.parse(r.stdout).status, 'failed');
+    } finally { await done(); }
+  }
+  const { e, done } = await setup({ mode: 'softstop' });
+  try {
+    const running = pigeon(['run', '--cwd', e.root, '--json', '--', '慢慢查'], e.env);
+    const runs = path.join(e.pigeonHome, 'runs');
+    const meta = await until(() => { try { const f = fs.readdirSync(runs).find(x => x.endsWith('.meta.json')); const m = f && JSON.parse(fs.readFileSync(path.join(runs, f))); return m?.thread && m; } catch { return null; } });
+    const stopped = await pigeon(['stop', meta.id, '--json'], e.env);
+    assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
+    assert.equal(JSON.parse((await running).stdout).status, 'stopped');
+  } finally { await done(); }
+});
+
+test('派给 Codex 时指定的模型、思考强度和权限都生效，重发和接着说沿用，写错就不派', async () => {
+  const { e, done } = await setup({ mode: 'reply', settings: { codex: { model: 'settings-model', effort: 'xhigh' } } });
+  const arg = (c, k) => c.argv[c.argv.indexOf(k) + 1];
+  const execs = () => e.calls().filter(c => c.argv[0] === 'exec');
+  try {
+    let r = await pigeon(['run', '--kind', 'code', '--cwd', e.root, '--model', 'gpt-x', '--effort', 'Medium', '--sandbox', 'read-only', '--json', '--', '查一遍'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const check = c => {
+      assert.equal(arg(c, '-m'), 'gpt-x');
+      assert.ok(c.argv.includes('model_reasoning_effort="medium"'));
+      assert.equal(arg(c, '-s'), 'read-only');
+    };
+    check(execs()[0]);
+    const id = fs.readdirSync(path.join(e.pigeonHome, 'runs')).find(f => f.endsWith('.order.json')).replace('.order.json', '');
+    for (const extra of [[], ['--background']]) {
+      const n = execs().length;
+      r = await pigeon(['resend', id, '--json', ...extra], e.env);
+      assert.equal(r.code, 0, r.stdout + r.stderr);
+      await until(() => execs().length > n);
+      check(execs().at(-1));
+    }
+    r = await pigeon(['new', '--cwd', e.root, '--title', '复审', '--sandbox', 'read-only', '只看不改'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const band = bandOf(r.stdout);
+    await until(() => e.journal().notes.find(n => n.band === band)?.state === 'home');
+    assert.equal(arg(execs().at(-1), '-s'), 'read-only');
+    // 假 Codex 不写对话库，换成库里现成的那条 exec 对话再接着说
+    const j = e.journal();
+    j.notes.find(n => n.band === band).to.session = T.never;
+    fs.writeFileSync(path.join(e.pigeonHome, 'journal.json'), JSON.stringify(j));
+    r = await pigeon(['send', '--to', T.never, '再看一遍'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    await until(() => execs().at(-1).argv.includes('resume'));
+    assert.equal(arg(execs().at(-1), '-s'), 'read-only');
+    // 设置后来改成能写，只读的复审接着说仍然只读
+    await until(() => e.journal().notes.at(-1).state === 'home');
+    fs.writeFileSync(e.settingsFile, JSON.stringify({ codex: { sandbox: 'workspace-write' } }));
+    const before = execs().length;
+    r = await pigeon(['send', '--to', T.never, '第三遍'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    await until(() => execs().length > before);
+    assert.equal(arg(execs().at(-1), '-s'), 'read-only');
+
+    const n = execs().length;
+    for (const bad of [['run', '--effort', 'huge'], ['run', '--model'], ['run', '--sandbox', 'danger-full-access'], ['new', '--sandbox', 'danger-full-access'], ['send', '--to', band, '--sandbox', 'workspace-write']]) {
+      r = await pigeon([...bad, '--json', '--', '不该派出去'], e.env);
+      assert.equal(r.code, 64, bad.join(' ') + r.stdout + r.stderr);
+    }
+    fs.writeFileSync(e.settingsFile, JSON.stringify({ codex: { sandbox: 'read-only' } }));
+    for (const cmd of ['run', 'new']) {
+      r = await pigeon([cmd, '--cwd', e.root, '--sandbox', 'workspace-write', '--', '不该放宽'], e.env);
+      assert.equal(r.code, 64, r.stdout + r.stderr);
+    }
+    assert.equal(execs().length, n);
+  } finally { await done(); }
+});
+
 test('补取回信：没回音的远程消息经中继站再等一次、读一次，取到就是回信到了，不弹放行确认', async () => {
   const lofts = { version: 1, updated: 1, lofts: [{ id: T.host, name: 'DESKTOP-TEST01', online: true, sessions: [{ id: T.remote, agent: 'codex', title: '构建', cwd: 'D:\\Work', updated: 1 }], projects: [] }] };
   const { e, app, done } = await setup({ mode: 'relay-lost', settings: { post: { relayThread: T.relay } } });
@@ -585,13 +662,28 @@ test('run：行为不变，事件改名 PigeonRun、任务 id 前缀 pg-、两�
   } finally { await done(); }
 });
 
-test('run：失败时退出码 1，摘要是错误', async () => {
+test('run：失败时退出码 1，摘要给原因和下一步', async () => {
   const { e, done } = await setup({ mode: 'fail' });
   try {
     const r = await pigeon(['run', '--kind', 'code', '--cwd', e.root, '--', '写代码'], e.env);
     assert.equal(r.code, 1);
     assert.match(r.stdout, /Codex 出错/);
-    assert.match(r.stdout, /model exploded/);
+    assert.match(r.stdout, /model exploded.*请查看任务过程/);
+    const { failure } = JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'runs', fs.readdirSync(path.join(e.pigeonHome, 'runs')).find(n => n.endsWith('.meta.json')))));
+    assert.deepEqual(failure, { code: 'unknown' });
+  } finally { await done(); }
+});
+
+test('run：最后一条失败事件即使没有换行、退出码为 0，也保留额度原因', async () => {
+  const { e, done } = await setup();
+  try {
+    const bin = path.join(e.root, 'codex-quota');
+    fs.writeFileSync(bin, '#!' + process.execPath + '\n' +
+      "if (process.argv[2] === 'login') console.log('Logged in'); else process.stdout.write(JSON.stringify({type:'turn.failed',error:{code:'usage_limit_reached'}}));",
+      { mode: 0o700 });
+    const r = await pigeon(['run', '--json', '--cwd', e.root, '--', '写摘要'], { ...e.env, PIGEON_CODEX_BIN: bin });
+    assert.equal(r.code, 1, r.stdout);
+    assert.deepEqual(JSON.parse(r.stdout).failure, { code: 'quota' });
   } finally { await done(); }
 });
 

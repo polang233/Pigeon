@@ -5,7 +5,8 @@ import Foundation
 enum ImageRoute {
     static let path = "/api/assistant/images"
     static let id = "pigeon-image"
-    static let keywords = "生图 生圖 生成图片 生成圖片 生成一张图 生成一張圖 画一张 畫一張 配图 配圖 插画 插畫 illustration wallpaper \"generate an image\" \"generate images\" \"create an image\" \"draw a picture\" \"make an image\""
+    static let keywords = Dispatch.imageIntent
+    static let legacyKeywords = "生图 生圖 生成图片 生成圖片 生成一张图 生成一張圖 画一张 畫一張 配图 配圖 插画 插畫 illustration wallpaper \"generate an image\" \"generate images\" \"create an image\" \"draw a picture\" \"make an image\""
     static var rule: [String: Any] {
         ["id": id, "when": "生成图片或插画", "kw": keywords, "to": "codex@local",
          "fb": "", "on": true, "ask": false, "mode": "must"]
@@ -27,7 +28,9 @@ enum ImageRoute {
         let matches = rules.indices.filter { rules[$0]["id"] as? String == id }
         let operation: String
         if let i = matches.first {
-            guard matches.count == 1, NSDictionary(dictionary: rule).isEqual(to: rules[i]) else { return nil }
+            var existing = rules[i]
+            existing["kw"] = Dispatch.imageRuleKeywords(existing)
+            guard matches.count == 1, NSDictionary(dictionary: rule).isEqual(to: existing) else { return nil }
             operation = "remove"
             rules.remove(at: i)
         } else {

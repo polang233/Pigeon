@@ -104,7 +104,7 @@ for await (const raw of createInterface({ input: process.stdin, crlfDelay: Infin
       send(chunk('x'.repeat(24)));
       result(id, { stopReason: 'end_turn' });
     }
-    else if (mode === 'ask') ask(id);
+    else if (mode === 'ask' || mode === 'askEmpty') ask(id);
     else if (mode === 'authPrompt') error(id, -32000);
     else if (mode === 'failed') error(id, -32603);
     else if (mode === 'cancelRpc') error(id, -32800);
@@ -121,8 +121,8 @@ for await (const raw of createInterface({ input: process.stdin, crlfDelay: Infin
       result(id, { stopReason: mode.startsWith('stop-') ? mode.slice(5) : 'end_turn' });
     }
   } else if (method === 'session/cancel') result(promptId, { stopReason: 'cancelled' });
-  else if (!method && mode === 'ask' && ++replies === 7) {
-    send(chunk('未授权'));
+  else if (!method && ['ask', 'askEmpty'].includes(mode) && ++replies === 7) {
+    if (mode === 'ask') send(chunk('未授权'));
     result(promptId, { stopReason: 'end_turn' });
   }
 }

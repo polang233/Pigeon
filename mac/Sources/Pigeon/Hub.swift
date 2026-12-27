@@ -69,6 +69,11 @@ final class Hub: @unchecked Sendable {
     var nextRecoveryAttempt = Date.distantPast
     var lastRecoveryMarkerToken = ""
 
+    /// 安装器在主程序开始监听前注入。两个运行标记在 queue 上访问。
+    var releaseUpdater: ReleaseUpdate?
+    var updateRestarting = false
+    var pluginUpdating = false
+
     // 测试里可以换掉的外部依赖
     var pluginScriptsOverride: URL?
     var opener: @Sendable ([String]) -> (Bool, String) = Hub.defaultOpener
@@ -237,10 +242,24 @@ final class Hub: @unchecked Sendable {
         }
     }
 
+    /// 在 Hub 队列上读；合并事件和活进程的任务编号，避免把同一件事数两遍。
+    func releaseActivity(now: Date = Date()) -> Int {
+        var ids = Self.aliveRunTaskIDs(allowCleanup: false) { Self.releaseRunActive($0, slot: $1, meta: $2) }
+        // 本机 run 以占位文件和进程为准，结束事件丢了也无需等 Watch 过期。
+        ids.formUnion(Self.releaseNoteIDs(watch.snapshot, now: now))
+        ids.formUnion(Self.releaseWatchedIDs(Self.readJournal()))
+        ids.formUnion(pendingSends.keys)
+        ids.formUnion(asks.items.map { $0.band.isEmpty ? $0.id : $0.band })
+        return ids.count + (storageMove.running ? 1 : 0) + (pluginUpdating ? 1 : 0)
+    }
+
     // MARK: 路由
 
     func handle(_ req: HTTPRequest, on conn: HTTPConnection, keepAlive: Bool) {
         let path = req.path
+        if updateRestarting && req.method == "POST" && !path.hasPrefix("/api/version/") {
+            return conn.respond(status: 503, keepAlive: false)
+        }
         if path == AdvisorAPI.path {
             return handleAdvice(req, conn: conn, keepAlive: keepAlive)
         }
@@ -323,9 +342,9 @@ final class Hub: @unchecked Sendable {
         case (_, _) where path.hasPrefix("/api/tasks/") && path.hasSuffix("/review"):
             guard req.method == "POST" else { return methodNotAllowed(conn, keepAlive: keepAlive) }
             let id = String(path.dropFirst("/api/tasks/".count).dropLast("/review".count))
-            let (status, body) = Self.reviewTask(id, request: req, port: port)
-            if status == 200 { broadcast(Self.envelope(type: "taskReview", key: "result", json: body)) }
-            respondStatus(conn, status, body, keepAlive: keepAlive)
+            reviewTask(id, request: req) { [weak self] status, body in
+                self?.respondStatus(conn, status, body, keepAlive: keepAlive)
+            }
         case ("POST", _) where path.hasPrefix("/api/notes/") && path.hasSuffix("/stop"):
             let band = String(path.dropFirst("/api/notes/".count).dropLast("/stop".count))
             guard Self.isBand(band) else { return respondStatus(conn, 400, Self.jsonData(["ok": false, "error": tr("send.err.badBand")]), keepAlive: keepAlive) }
@@ -422,6 +441,12 @@ final class Hub: @unchecked Sendable {
             }
         case ("POST", "/api/version/check"):
             handleReleaseCheck(req, conn: conn, keepAlive: keepAlive)
+        case ("POST", "/api/version/update/start"), ("POST", "/api/version/update/status"),
+             ("POST", "/api/version/update/cancel"), ("POST", "/api/version/plugin/update"):
+            handleReleaseUpdate(req, conn: conn, keepAlive: keepAlive)
+        case (_, "/api/version/update/start"), (_, "/api/version/update/status"),
+             (_, "/api/version/update/cancel"), (_, "/api/version/plugin/update"):
+            methodNotAllowed(conn, keepAlive: keepAlive)
         case ("GET", "/api/version"):
             respondJSON(conn, versionBody(), keepAlive: keepAlive)
         case ("GET", "/api/lang"):
@@ -648,7 +673,9 @@ final class Hub: @unchecked Sendable {
     }
 
     static func readJournal() -> [[String: Any]] {
-        readJSONObject(Paths.journalFile)?["notes"] as? [[String: Any]] ?? []
+        (readJSONObject(Paths.journalFile)?["notes"] as? [[String: Any]] ?? []).map {
+            TaskFailure.clean($0, state: $0["state"] as? String, defaultUnknown: true)
+        }
     }
 
     /// `{ "notes": [...] }`：按 updated 从新到旧，最多 100 条。文件不存在或坏了时是空列表。
@@ -666,7 +693,10 @@ final class Hub: @unchecked Sendable {
                 if removedAcp || removedClaude { notes[i]["track"] = track }
             }
         }
-        for i in notes.indices where hasOrder(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }
+        for i in notes.indices {
+            if notes[i]["state"] as? String == "lost" { notes[i]["retryable"] = nil }
+            else if hasOrder(notes[i]["band"] as? String ?? "") { notes[i]["retryable"] = true }
+        }
         // 任务记录里不放正文；回信存在 answers/ 里，带上开头一小段，页面刷新、应用重启后频道卡片上照样看得到回信
         for i in notes.indices where notes[i]["state"] as? String == "home" && (notes[i]["answer_preview"] as? String ?? "").isEmpty {
             guard let band = notes[i]["band"] as? String, isBand(band),
@@ -715,7 +745,8 @@ final class Hub: @unchecked Sendable {
     }
 
     /// 扫描数据目录的 `running/` 得到当前确实还活着的 `pigeon run` task_id（顺手清掉已经退出的残留锁文件）。
-    private static func aliveRunTaskIDs(allowCleanup: Bool = true) -> Set<String> {
+    private static func aliveRunTaskIDs(allowCleanup: Bool = true,
+                                        isActive: (Int32, URL, [String: Any]) -> Bool = { pid, _, _ in Paths.pidAlive(pid) }) -> Set<String> {
         let fm = FileManager.default
         let dir = Paths.runningDir
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
@@ -726,16 +757,26 @@ final class Hub: @unchecked Sendable {
             let pidStr = String(name[..<dot]), taskID = String(name[name.index(after: dot)...])
             guard let pid = Int32(pidStr), pid > 0, !taskID.isEmpty else { continue }
             guard let meta = readJSONObject(runs.appendingPathComponent("\(taskID).meta.json")), isLocalRun(meta) else { continue }
-            if Paths.pidAlive(pid) {
+            let slot = dir.appendingPathComponent(name)
+            if isActive(pid, slot, meta) {
                 alive.insert(taskID)
             } else if allowCleanup {
-                try? fm.removeItem(at: dir.appendingPathComponent(name))
+                try? fm.removeItem(at: slot)
             }
         }
         return alive
     }
 
-    /// `{ "runs": [...] }`：读数据目录的 `runs/*.meta.json`。本机已无占位的派活命令记为 `stopped`。
+    /// 派活命令不在了，它起的 Codex 进程组是不是还可能活着。只查不发信号；编号已被别的进程复用的不算
+    static func runGroupMayLive(_ meta: [String: Any], alive: (Int32) -> Bool = { Darwin.kill(-$0, 0) == 0 || errno == EPERM },
+                                processStart: (Int32) -> Double? = Paths.procStartTimeMs) -> Bool {
+        guard let n = (meta["pgid"] as? NSNumber)?.int64Value, let pgid = Int32(exactly: n), pgid > 1, alive(pgid) else { return false }
+        guard let start = processStart(pgid),
+              let at = ((meta["spawnedAt"] ?? meta["updated"]) as? NSNumber)?.doubleValue else { return true }
+        return start <= at + 5000
+    }
+
+    /// `{ "runs": [...] }`：读数据目录的 `runs/*.meta.json`。本机已无占位的派活命令记为 `stopped`，进程组可能还在的记为 `unconfirmed`。
     /// 历史记录里的 pgid 可能已被复用，读记录时不向进程组发信号。
     /// 留着派活原文（`runs/<编号>.order.json`）的加 `retryable: true`。
     static func runsBody() -> Data {
@@ -760,19 +801,20 @@ final class Hub: @unchecked Sendable {
                   let id = obj["id"] as? String ?? obj["task_id"] as? String, !id.isEmpty else { continue }
             obj["id"] = id
             if (obj["status"] as? String) == "running" && isLocalRun(obj) && !alive.contains(id) {
-                obj["status"] = "stopped"
+                let unsure = runGroupMayLive(obj)
+                obj["status"] = unsure ? "unconfirmed" : "stopped"
                 if (obj["ended"] as? NSNumber) == nil { obj["ended"] = nowMs }
                 obj["updated"] = nowMs
                 let curSummary = (obj["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if curSummary.isEmpty {
-                    obj["summary"] = tr("run.interrupted")
+                    obj["summary"] = tr(unsure ? "run.unconfirmed" : "run.interrupted")
                 }
                 if !moving, let fixed = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]) {
                     try? fixed.write(to: url, options: .atomic)
                 }
             }
             if hasOrder(id) { obj["retryable"] = true }
-            runs.append(obj)
+            runs.append(TaskFailure.clean(obj, state: obj["status"] as? String))
         }
         func sortTime(_ r: [String: Any]) -> Double {
             (r["updated"] as? NSNumber)?.doubleValue
@@ -837,6 +879,10 @@ final class Hub: @unchecked Sendable {
             return
         }
         conn.respond(status: 204, headers: Self.cors, keepAlive: keepAlive)
+        if codexTask == nil, payload["hook_event_name"] as? String == "PigeonReview" {
+            if let id = payload["id"] as? String { publishTaskReview(id) }
+            return
+        }
         if let codexTask {
             payload["source"] = "codex"
             payload["pigeon_task_id"] = codexTask
@@ -846,9 +892,13 @@ final class Hub: @unchecked Sendable {
             // 派活事件也走 /ev，不能据此认定 Claude 正在运行。
             lastHookAt = Date()
         }
-        // 转给网页的那几种原文本来就是插件发来的样子，直接用收到的字节
         if Self.forwardsHook(payload) {
-            broadcast(Self.envelope(type: "hook", key: "payload", json: Self.singleLine(req.body)))
+            let note = payload["hook_event_name"] as? String == "PigeonNote"
+            if note || payload["failure"] != nil {
+                payload = TaskFailure.clean(payload, state: payload[note ? "state" : "status"] as? String, defaultUnknown: note)
+                if let state = payload["state"] as? String, state == "lost" { payload["retryable"] = nil }
+            }
+            broadcast(Self.envelope(type: "hook", key: "payload", json: Self.jsonData(payload)))
         }
         if sessions.ingest(payload) { scheduleLoftsPush() }
         let alert = watch.ingest(payload, notify: notify, watching: watching)

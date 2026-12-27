@@ -99,6 +99,40 @@ test('安装、升级、修复缺失文件、保留外部快捷方式、重复�
   assert.equal(fs.readFileSync(f.shortcut, 'utf8'), 'foreign');
 });
 
+test('文件被隔离后留下空目录也能修复，自己建的空目录照样保护', () => {
+  const f = fixture();
+  f.run();
+  fs.unlinkSync(path.join(f.target, 'plugin/scripts/mcp.mjs'));
+  f.run('install', 'fixed');
+  assert.ok(fs.existsSync(path.join(f.target, 'plugin/scripts/mcp.mjs')));
+  assert.equal(f.read(), 'fixed');
+  fs.mkdirSync(path.join(f.target, 'mine'));
+  assert.throws(() => f.run(), { exit: 11 });
+});
+
+test('开始菜单在另一个盘时照常安装、卸载，中途失败能回滚', () => {
+  const f = fixture(), rename = fs.renameSync;
+  const link = p => path.basename(p) === 'Pigeon.lnk';
+  // 快捷方式和工作目录之间不能改名，同目录里可以
+  fs.renameSync = (a, b) => {
+    if (link(a) && link(b)) throw Object.assign(Error('EXDEV'), { code: 'EXDEV' });
+    return rename(a, b);
+  };
+  try {
+    f.run();
+    assert.equal(fs.readFileSync(f.shortcut, 'utf8'), 'link');
+    f.run('remove');
+    assert.ok(!fs.existsSync(f.shortcut) && !fs.existsSync(f.target));
+    const g = fixture(), tx = g.stage();
+    fs.rmSync(tx.next, { recursive: true });
+    write(path.join(tx.next, 'Pigeon.exe'), 'new'); write(tx.link, 'link');
+    assert.throws(() => replace(g.target, g.shortcut, tx, { format: 1, id: tx.id, before: null, after: digest('new'), link: sha('link') },
+      step => { if (step === 'shortcut') throw Error('injected'); }), /injected/);
+    assert.ok(!fs.existsSync(g.shortcut) && !fs.existsSync(g.target) && !fs.existsSync(g.target + '.pending'));
+    assert.deepEqual(fs.readdirSync(g.dir).filter(n => n.endsWith('.tmp')), []);
+  } finally { fs.renameSync = rename; }
+});
+
 test('刚退出时安装目录还被占着，等放开后照常升级和卸载', async () => {
   const f = fixture();
   f.run();
@@ -167,7 +201,12 @@ test('MCP 仍指向本包时拒绝卸载，升级保留入口和历史。其他�
   assert.throws(() => f.run('remove'), { exit: 12 });
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   fs.unlinkSync(file);
+  const markets = path.join(root, '.claude/plugins/known_marketplaces.json');
+  write(markets, JSON.stringify({ pigeon: { source: { source: 'directory', path: f.target }, installLocation: f.target } }));
+  assert.throws(() => f.run('remove'), e => e.exit === 12 && /marketplace remove pigeon/.test(e.message));
+  write(markets, JSON.stringify({ pigeon: { installLocation: f.target + '-other' } }));
   f.run('remove');
+  fs.unlinkSync(markets);
   assert.equal(fs.readFileSync(other, 'utf8'), foreign);
   assert.equal(fs.readFileSync(history, 'utf8'), '{"notes":[{"state":"home"}]}');
   fs.unlinkSync(other);

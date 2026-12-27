@@ -51,6 +51,11 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/node-hook.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/prompt-hint.mjs\""
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/node-hook.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/reply-hint.mjs\"",
+            "timeout": 2
           }
         ]
       }
@@ -71,6 +76,11 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/forward.sh\""
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/node-hook.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/reply-hint.mjs\"",
+            "timeout": 2
           }
         ]
       }

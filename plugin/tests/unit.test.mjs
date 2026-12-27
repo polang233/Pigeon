@@ -446,6 +446,20 @@ test('指挥解析共用用例：与 Swift 共用 tests/fixtures/leads-cases.jso
   }
 });
 
+test('数据目录占用判断：与 Swift 共用锁、临时文件和默认目录例外', async () => {
+  const { isIgnorableDataDirEntry } = await import('../scripts/lib/common.mjs');
+  const { isPigeonLockOrTemp } = await import('../scripts/lib/storage.mjs');
+  const groups = JSON.parse(fs.readFileSync(new URL('../../tests/fixtures/storage-entry-cases.json', import.meta.url)));
+  for (const group of ['lockOrTemp', 'ignored', 'defaultOnly', 'occupied']) {
+    assert.ok(groups[group].length);
+    for (const name of groups[group]) {
+      assert.equal(isPigeonLockOrTemp(name), group === 'lockOrTemp', name);
+      assert.equal(isIgnorableDataDirEntry(name), group === 'lockOrTemp' || group === 'ignored', name);
+      assert.equal(isIgnorableDataDirEntry(name, { isDefault: true }), group !== 'occupied', name);
+    }
+  }
+});
+
 test('数据目录路径校验：与 Swift 共用 tests/fixtures/storage-path-cases.json，真实路径跟随链接，并校验 .pigeon-data 标记与外接盘', async () => {
   const { validateStorageDir } = await import('../scripts/lib/common.mjs');
   const fixturePath = path.resolve(import.meta.dirname, '../../tests/fixtures/storage-path-cases.json');

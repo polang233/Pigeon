@@ -12,7 +12,7 @@ import { updateJournal, getNote, TERMINAL } from './journal.mjs';
 import { listProjects } from './codex-state.mjs';
 import { windows, replaceFile } from './windows.mjs';
 import { t } from './i18n.mjs';
-import { PROTOCOL, MARK, MAX_TEXT, encode, decode, lineReader, remoteCfg, isPeer, safeLabel, cleanStatus } from './remote.mjs';
+import { PROTOCOL, MARK, MAX_TEXT, encode, decode, lineReader, remoteCfg, localDevice, isPeer, safeLabel, cleanStatus } from './remote.mjs';
 import { agentOfArg } from './agents.mjs';
 import { maskSecrets } from './secrets.mjs';
 import { claudeCommand } from './claude.mjs';
@@ -24,7 +24,7 @@ export const CLAIM_MS = 60000; // 收下以后多久还没开始就算没启动�
 const TEXT_ONLY = ['claude', 'minimax'];
 const version = () => readJson(new URL('../../.claude-plugin/plugin.json', import.meta.url), {})?.version || '';
 const platform = () => (windows ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux');
-export const deviceName = raw => remoteCfg(raw).name || safeLabel(os.hostname().replace(/\.local$/, '')) || 'Pigeon';
+export const deviceName = raw => localDevice(raw).name;
 
 /* ---------- 入口脚本 ---------- */
 export const entryFile = () => path.join(homeDir(), '.config', 'pigeon', windows ? 'pigeon-remote.cmd' : 'pigeon-remote');
@@ -117,7 +117,9 @@ async function statusOf(note) {
   if (!note) return { ok: true, found: false };
   const { answerOf } = await import('./post.mjs');
   const home = note.state === 'home';
-  return { ...cleanStatus({ ...note, found: true, outcome: note.track?.stop_outcome, ...(home ? { answer: answerOf(note).answer || '' } : {}) }), ok: true };
+  // 给另一台的说法不变：已停止但未确认，由那边写成没确认
+  const unsure = note.stop_unconfirmed && { state: 'stopped', outcome: note.track?.stop_outcome || 'unconfirmed' };
+  return { ...cleanStatus({ ...note, found: true, outcome: note.track?.stop_outcome, ...unsure, ...(home ? { answer: answerOf(note).answer || '' } : {}) }), ok: true };
 }
 
 // 通过正在运行的应用检查，使用它找到的本机 agent 入口。

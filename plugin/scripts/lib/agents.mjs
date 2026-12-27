@@ -1,3 +1,5 @@
+import { classifyFailure } from './failure.mjs';
+import { maskSecrets } from './secrets.mjs';
 import { mcpArgs, replaceFile } from './windows.mjs';
 // 本机接收方的名称与能力。这里实现能续聊的 DeepSeek Harness（DSH）和 Antigravity，单轮接收由 claude.mjs、minimax.mjs、acp.mjs 处理。
 //
@@ -28,9 +30,6 @@ export const agentOfArg = a => {
 };
 export const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', [DSH]: 'DeepSeek Harness', [AGY]: 'Antigravity', minimax: 'MiniMax',
   ...Object.fromEntries(ACP_IDS.map(id => [id, familyOf(id).name])) };
-// Antigravity 老的三个档位（agentapi --model 认）。flash_lite 落到很旧的 gemini-3.5-flash-lite，不要当默认用；
-// 正经的选法是具体的模型 id，比如 gemini-4-neon-high（模型系列 + 思考强度），列表从它本机服务读，见 agyModels
-export const AGY_TIERS = ['flash_lite', 'flash', 'pro'];
 
 /* ---------- DSH ---------- */
 export const dshHome = () => process.env.DSH_HOME || path.join(homeDir(), '.dsh');
@@ -146,9 +145,10 @@ export function dshEvent(line) {
     const error = code === 'MISSING_CREDENTIAL'
       ? '还没配模型的 API key：打开 DeepSeek Harness，在模型页填上 key 再试'
       : `没有正常结束（${r.kind}${msg ? '：' + msg : ''}）`;
-    return { final: String(e.text || ''), session: e.sessionId || '', ...(ok ? {} : { error }) };
+    return { final: String(e.text || ''), session: e.sessionId || '', ...(ok ? {} : { error, failure: classifyFailure({ ...r, ...r.error, code: code || r.kind, message: msg }) }) };
   }
-  if (e.type === 'error') return { error: String(e.message || e.error || '出错了') };
+  if (e.type === 'error') return { error: String(e.message || e.error?.message || e.error || '出错了'),
+    failure: classifyFailure({ ...e.error, message: e.message || e.error?.message || e.error }) };
   return null;
 }
 
@@ -203,11 +203,14 @@ export function agyCliEvent(line) {
   const p = e[e.event] && typeof e[e.event] === 'object' ? e[e.event] : {};
   if (e.event === 'step_update' && p.conversation_id) return { conversation: String(p.conversation_id), step: agyStepText(p) };
   if (e.event === 'result') return { result: { conversation: String(p.conversation_id || ''), status: String(p.status || ''), response: String(p.response || ''), error: p.error ? String(p.error.message || p.error) : '',
-    totalTokens: p.status === 'SUCCESS' && !p.error && typeof p.response === 'string' ? agyTotal(p.usage) : null } };
+    ...(p.error || p.status !== 'SUCCESS' ? { failure: classifyFailure({ ...p, ...p.error, code: p.error?.code || p.status,
+      message: p.error?.message || p.error || '' }) } : {}),
+    totalTokens: p.status === 'SUCCESS'  && !p.error && typeof p.response === 'string' ? agyTotal(p.usage) : null } };
   return null;
 }
 // 错误输出里“没批准、跳过了”的说明
-export const agyDenials = stderr => String(stderr || '').split('\n').map(s => s.trim()).filter(s => /denied|not allowed|permission|requires approval|拒绝|没有权限/i.test(s)).slice(0, 5);
+export const agyDenials = stderr => String(stderr || '').split('\n').map(s => s.trim())
+  .filter(s => /permission denied|soft[- ]denied|not allowed|requires approval|approval (?:required|denied)|拒绝批准|拒絕核准|没有权限|沒有權限|权限不足|權限不足/i.test(s)).slice(0, 5);
 // 命令行里的对话（概况库里读，只读）。workspace_uris 是 file:// 开头的目录
 export function agyCliSessions({ limit = 15 } = {}) {
   const db = path.join(agyCliHome(), 'conversation_summaries.db');
@@ -285,7 +288,8 @@ function agentapi(hub, args) {
   let j = null; try { j = JSON.parse(r.stdout); } catch {}
   if (r.status === 0 && j && j.response) return { ok: true, response: j.response };
   const why = (j && j.error) || (r.error && r.error.message) || String(r.stderr || '').trim().split('\n').at(-1) || `退出码 ${r.status}`;
-  return { ok: false, error: 'agentapi 没成功：' + String(why).slice(0, 200) };
+  return { ok: false, error: 'agentapi 没成功：' + maskSecrets(why).text.slice(0, 200),
+    ...(j?.error && { failure: classifyFailure(j.error) }) };
 }
 export function agyNew(hub, { prompt, model = '', title = '' }) {
   const r = agentapi(hub, ['new-conversation', ...(model ? [`--model=${model}`] : []), ...(title ? [`--title=${title}`] : []), prompt]);
@@ -304,6 +308,8 @@ export function agyList(hub) {
   if (!j || !j.trajectorySummaries) return null;
   return Object.entries(j.trajectorySummaries).map(([id, s]) => ({
     id, title: s.annotations?.title || s.summary || 'Antigravity 对话', running: /RUNNING/.test(String(s.status || '')),
+    ...(/^(?:CASCADE_RUN_STATUS_)?(?:FAILED|ERROR)$/.test(s.status) &&
+      { failure: classifyFailure(s.error || s.status) }),
     steps: Number(s.stepCount) || 0, updated: Date.parse(s.lastModifiedTime || s.createdTime || '') || 0,
   }));
 }

@@ -7,7 +7,7 @@ import { connectLive } from '../src/backend/live.js';
 import { createStore } from '../src/store.js';
 import { createMock } from '../src/data/mock.js';
 import { t, LANGS, lang, setLang } from '../src/i18n.js';
-import { checkRelease, releaseHTML } from '../src/views/release.js';
+import { checkRelease, releaseHTML, startRelease, cancelRelease, canUpdatePlugin, updatePlugin, releaseIndicator, watchRelease } from '../src/views/release.js';
 
 const media = globalThis.matchMedia;
 globalThis.matchMedia ??= () => ({ matches: false });
@@ -17,7 +17,15 @@ if (!media) delete globalThis.matchMedia;
 const tagURL = 'https://github.com/polang233/Pigeon/releases/tag/v';
 const url = tagURL + '1.10.0';
 const hash = 'aB09'.repeat(16);
-const release = { ok: true, status: 'available', latestVersion: '1.10.0', releaseURL: url, dmgName: 'Pigeon-1.10.0.dmg', sha256: hash };
+const release = { ok: true, status: 'available', latestVersion: '1.10.0', releaseURL: url, installable: true, dmgName: 'Pigeon-1.10.0.dmg', sha256: hash };
+function nativeToken(ctx) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'pigeonSnoozeToken');
+  ctx.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'pigeonSnoozeToken', previous);
+    else delete globalThis.pigeonSnoozeToken;
+  });
+  globalThis.pigeonSnoozeToken = 'native-token';
+}
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 liveCase('关于页和刷新仅读本机版本；点击只发一次空 JSON，外链沿用应用导航代理', async ctx => {
@@ -62,7 +70,7 @@ liveCase('关于页和刷新仅读本机版本；点击只发一次空 JSON，�
   await tick();
   assert.ok(parts.includes('[data-part="release"]'));
   assert.ok(draw().includes(`href="${url}" target="_blank" rel="noopener"`));
-  assert.ok(main.innerHTML.includes(hash.toLowerCase()));
+  assert.doesNotMatch(main.innerHTML, new RegExp(hash, 'i'));
   assert.doesNotMatch(main.innerHTML, /releases\/download|\bdownload=/);
   reply = { ok: false, code: 'rate_limited', retryAfter: 60, error: 'PRIVATE' };
   click(); await tick();
@@ -78,7 +86,7 @@ function fixture(reply, mode = 'live') {
   store.checkRelease = () => reply;
   return store;
 }
-const render = store => String(releaseHTML(store.state, href => href));
+const render = store => String(releaseHTML(store.state, (href, label) => href + " " + label));
 
 test('四种比较结果分开显示，切换语言不再请求', async ctx => {
   const original = lang();
@@ -90,7 +98,8 @@ test('四种比较结果分开显示，切换语言不再请求', async ctx => {
       setLang(l);
       const text = render(store);
       assert.ok(text.includes(t('about.release.' + status, { version: '1.10.0' })));
-      assert.ok(text.includes(url) && text.includes(hash.toLowerCase()));
+      assert.ok(text.includes(url));
+      assert.doesNotMatch(text, new RegExp(hash, 'i'));
       assert.doesNotMatch(text, /\{\w+\}|disabled/);
     }
   }
@@ -148,7 +157,7 @@ test('演示不调用后端、不联网也不提供外链', async ctx => {
   const check = ctx.mock.method(store, 'checkRelease');
   assert.ok(render(store).includes(t('about.release.demo')));
   await checkRelease(store);
-  assert.ok(render(store).includes(t('about.release.example', { version: '1.2.3' })));
+  assert.ok(render(store).includes(t('about.release.available', { version: '1.1.4' })));
   assert.doesNotMatch(render(store), /https?:|href=|<details/);
   assert.equal(check.mock.callCount() + fetch.mock.callCount(), 0);
 });
@@ -185,4 +194,147 @@ test('自动检查更新默认开启，每次启动只查一次，有新版才�
   scheduleAutoCheck(make({ updates: { autoCheck: false } }), { delay: 0 });
   await tick(); await tick();
   assert.equal(calls, 2);
+});
+
+test('Mac 由能力与原生页面令牌共同决定更新按钮，Windows 继续检查', async ctx => {
+  const store = fixture(release);
+  await checkRelease(store);
+  store.state.SETUP = { capabilities: { versionCheck: true } };
+  assert.doesNotMatch(render(store), /install-release/);
+  store.state.SETUP.capabilities.versionInstall = true;
+  assert.doesNotMatch(render(store), /install-release/);
+  nativeToken(ctx);
+  assert.match(render(store), /class="btn sm" data-action="install-release"/);
+  assert.ok(render(store).includes(t('about.release.notes')));
+  assert.equal(releaseIndicator(store.state), t('about.release.nav'));
+
+  const count = { start: 0 };
+  store.updateRelease = async action => {
+    count[action] = (count[action] || 0) + 1;
+    return { ok: true, update: action === 'start' ? { phase: 'waiting', count: 2, version: '1.10.0' } :
+      { phase: 'available', version: '1.10.0' } };
+  };
+  await Promise.all([startRelease(store), startRelease(store)]);
+  assert.equal(count.start, 1);
+  assert.ok(render(store).includes(t('about.release.waiting', { n: 2 })));
+  assert.match(render(store), /cancel-release/);
+  await cancelRelease(store);
+  assert.equal(count.cancel, 1);
+  assert.match(render(store), /install-release/);
+
+  for (const code of [undefined, 'location']) {
+    store.checkRelease = () => ({ ...release, installable: false, installBlock: code });
+    await checkRelease(store);
+    assert.doesNotMatch(render(store), /install-release/);
+    assert.ok(render(store).includes(t('about.release.error.' + (code || 'asset'))));
+    assert.ok(render(store).includes(url));
+  }
+});
+
+test('原生安装请求携带令牌，提交空对象，普通检查没有安装令牌', async ctx => {
+  nativeToken(ctx);
+  const sent = [];
+  ctx.mock.method(globalThis, 'fetch', async (path, opts) => {
+    sent.push([path, opts.method, opts.body, opts.headers['x-pigeon-snooze']]);
+    return { ok: true, json: async () => ({ ok: true }) };
+  });
+  const { api } = await import('../src/backend/live.js');
+  await api('/api/version/check', { method: 'POST', body: {} });
+  for (const action of ['status', 'start', 'cancel']) {
+    await api('/api/version/update/' + action, { method: 'POST', body: {} });
+  }
+  await api('/api/version/plugin/update', { method: 'POST', body: {} });
+  assert.deepEqual(sent, [
+    ['/api/version/check', 'POST', '{}', undefined],
+    ['/api/version/update/status', 'POST', '{}', 'native-token'],
+    ['/api/version/update/start', 'POST', '{}', 'native-token'],
+    ['/api/version/update/cancel', 'POST', '{}', 'native-token'],
+    ['/api/version/plugin/update', 'POST', '{}', 'native-token'],
+  ]);
+});
+
+test('重启结果仅提示一次，插件版本确实较旧时才有手动更新按钮', async ctx => {
+  nativeToken(ctx);
+  const store = fixture(release);
+  store.state.SETUP = { capabilities: { versionInstall: true, claudePluginUpdate: true } };
+  store.state.VERSION = { app: '1.10.0', plugin: '1.10.0', claudeUserPlugin: '1.9.0' };
+  const sent = [], shown = [];
+  store.updateRelease = async action => {
+    sent.push(action);
+    return action === 'status' ? { update: { phase: 'idle' }, installedVersion: '1.10.0' } : { ok: true };
+  };
+  store.loadVersion = async () => { store.state.VERSION.claudeUserPlugin = '1.10.0'; };
+  watchRelease(store, msg => shown.push(msg));
+  store.emit('SETUP'); await tick();
+  assert.deepEqual(sent, ['status']);
+  assert.deepEqual(shown, [t('about.release.updated', { version: '1.10.0' })]);
+  assert.equal(canUpdatePlugin(store.state), true);
+  assert.match(render(store), /update-release-plugin/);
+  await updatePlugin(store);
+  assert.deepEqual(sent, ['status', 'plugin']);
+  assert.equal(canUpdatePlugin(store.state), false);
+  assert.ok(render(store).includes(t('about.release.plugin.done')));
+});
+
+test('新版第一次确认失败会接着问，直到确认成功', async ctx => {
+  nativeToken(ctx);
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = fixture(release);
+  store.state.SETUP = { capabilities: { versionInstall: true } };
+  const shown = [];
+  let n = 0;
+  store.updateRelease = async () => {
+    if (++n < 3) throw Error('暂时连不上');
+    return n === 3 ? { update: { phase: 'restarting', version: '1.10.0' }, installedVersion: '' } : { update: { phase: 'idle' }, installedVersion: '1.10.0' };
+  };
+  watchRelease(store, msg => shown.push(msg));
+  store.emit('SETUP');
+  for (let i = 0; i < 6; i++) { await tick(); await tick(); ctx.mock.timers.tick(1000); }
+  assert.equal(n, 4);
+  assert.deepEqual(shown, [t('about.release.updated', { version: '1.10.0' })]);
+});
+
+test('演示可取消等待、显示进度、失败后重试并模拟重启', async ctx => {
+  const store = fixture(release, 'demo');
+  const fetch = ctx.mock.method(globalThis, 'fetch', () => { throw Error('演示联网'); });
+  await checkRelease(store);
+  let complete = Promise.withResolvers();
+  const waiting = startRelease(store, { delay: () => complete.promise });
+  await cancelRelease(store);
+  complete.resolve();
+  await waiting;
+  assert.equal(store.state.ui.set.release.status, 'available');
+  const phases = [];
+  const delay = async () => {
+    phases.push(store.state.ui.set.release.status);
+    if (phases.at(-1) === 'downloading') assert.match(render(store), /<progress.*\svalue=/s);
+  };
+  await startRelease(store, { delay, fail: true });
+  assert.ok(render(store).includes(t('about.release.error.signature')));
+  assert.ok(render(store).includes(t('about.release.retry')));
+  await startRelease(store, { delay });
+  assert.deepEqual([...new Set(phases)], ['waiting', 'downloading', 'installing', 'restarting']);
+  assert.ok(render(store).includes(t('about.release.updated', { version: '1.1.4' })));
+  assert.match(render(store), /update-release-plugin/);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('Gatekeeper 拒绝时主按钮打开本次发布页，拒绝状态不再发送安装请求', async ctx => {
+  nativeToken(ctx);
+  const store = fixture(release);
+  store.state.SETUP = { capabilities: { versionInstall: true } };
+  await checkRelease(store);
+  const requests = [];
+  store.updateRelease = async action => {
+    requests.push(action);
+    return { ok: true, update: { phase: 'failed', version: '1.10.0', code: 'gatekeeper' } };
+  };
+  await startRelease(store);
+  const links = [];
+  const text = String(releaseHTML(store.state, (href, label, primary) => { links.push([href, label, primary]); }));
+  assert.ok(text.includes(t('about.release.error.gatekeeper')));
+  assert.deepEqual(links, [[url, t('about.release.openPage'), true]]);
+  assert.doesNotMatch(text, /install-release/);
+  await startRelease(store);
+  assert.deepEqual(requests, ['start']);
 });

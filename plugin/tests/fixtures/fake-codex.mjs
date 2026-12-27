@@ -119,6 +119,12 @@ if (cmd === 'queue') {
   fs.appendFileSync(file, turn(thread, 't-resume-' + Date.now(), prompt, [], answer).replace(/"turn_trigger":"queue"/g, '"turn_trigger":"exec"'));
   for (const o of [{ type: 'thread.started', thread_id: thread }, { type: 'item.completed', item: { type: 'agent_message', text: answer } }, { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 2 } }]) console.log(JSON.stringify(o));
   process.exit(0);
+} else if (cmd === 'exec' && ['commentary', 'erroronly', 'softstop'].includes(mode)) {
+  // 只说了过程、没有回信就退出 0；softstop 一直等，收到停止信号后正常退出
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: '0199dddd-0000-7000-8000-000000000001' }));
+  console.log(JSON.stringify(mode === 'erroronly' ? { type: 'error', message: 'stream disconnected' }
+    : { type: 'item.completed', item: { type: 'agent_message', phase: 'commentary', text: '还在查' } }));
+  if (mode === 'softstop') { process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000); }
 } else if (cmd === 'exec' && mode === 'hang') {
   // 一直不结束的活：起一个孙进程（像 vite 那样占着不走，pid 写进 $FAKE_CODEX_GRANDCHILD），报几步动作，然后挂着等被停
   const { spawn } = await import('node:child_process');

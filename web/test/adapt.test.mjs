@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mapLive, mergeNote, mergeRun, ruleHits, rulesToWire, rulesFromWire, keyFromWire, keyToWire, rules2Of, dispatchBody, canMove, sendResult } from '../src/backend/adapt.js';
+import { locale } from '../src/i18n.js';
 import { pagesOf } from '../src/core/pages.js';
 import { settingsWriter, diff } from '../src/backend/settings.js';
 import { targets, promptText } from '../src/core/route.js';
@@ -471,4 +472,31 @@ test('ALL_LEADS 与 leads 严格优先：格式不对时不退回旧 lead；不�
   assert.deepEqual(stMix.ALL_LEADS[0], { agent: 'claude', dev: 'local', place: 'desktop', online: true });
   assert.deepEqual(stMix.ALL_LEADS[1], { agent: 'codex', dev: 'remote-control:env_hidden', online: false });
   assert.deepEqual(stMix.ALL_LEADS[2], { agent: 'cursor', dev: 'gone-mac', online: false });
+});
+
+test('任务快照与增量区分明确失败和未确认结果，保留重置时间', () => {
+  const r = raw(), source = { ...r.notes[0], state: 'flying', retryable: true, updated: NOW };
+  const failure = { code: 'quota', resetsAt: NOW + 60000 };
+  const failed = mergeNote(source, { band: source.band, state: 'failed', failure: { ...failure, private: 'discard' }, updated: NOW + 1000 });
+  const lost = { ...source, band: 'b-lost', state: 'lost', error: '原始说明' };
+  r.notes = [failed, lost];
+  const tasks = mapLive(r, NOW + 1000).T;
+  const a = tasks.find(t => t.id === source.band), b = tasks.find(t => t.id === lost.band);
+  assert.equal(a.state, 'failed');
+  assert.deepEqual(a.failure, failure);
+  const date = new Intl.DateTimeFormat(locale(), { dateStyle: 'short', timeStyle: 'short' }).format(failure.resetsAt);
+  assert.ok(a.error.includes(date), a.error);
+  assert.equal(a.retryable, true);
+  assert.equal(b.state, 'lost');
+  assert.equal(b.failure, undefined);
+  assert.equal(b.retryable, undefined);
+});
+
+test('网页保留未知失败诊断与超时的进度摘要', () => {
+  const r = raw(), n = r.notes[0];
+  r.notes = [{ ...n, state: 'failed', failure: { code: 'unknown' }, error: '接收方返回了不支持的结果。请查看日志。' }];
+  r.runs = [{ id: 'pg-timeout', status: 'failed', failure: { code: 'timeout' }, summary: '执行超时。最后在做 npm run dev。', started: NOW - 1000, ended: NOW }];
+  const st = mapLive(r, NOW);
+  assert.match(st.T.find(t => t.id === n.band).error, /不支持的结果/);
+  assert.match(st.T.find(t => t.id === 'pg-timeout').error, /npm run dev/);
 });

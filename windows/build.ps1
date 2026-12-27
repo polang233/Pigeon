@@ -25,6 +25,11 @@ Get-ChildItem $sdk -File -Filter "*LICENSE*" | ForEach-Object { Copy-Item $_.Ful
 Copy-Item "$root\plugin\scripts","$root\plugin\i18n" "$app\plugin" -Recurse
 New-Item -ItemType Directory -Path "$app\plugin\.claude-plugin" | Out-Null
 Copy-Item "$root\plugin\.claude-plugin\plugin.json" "$app\plugin\.claude-plugin"
+# Claude Code 从安装目录添加插件。hooks 用 Windows 专用的一份，不依赖 .sh
+Copy-Item "$root\plugin\skills" "$app\plugin" -Recurse
+New-Item -ItemType Directory -Path "$app\plugin\hooks","$app\.claude-plugin" | Out-Null
+Copy-Item "$PSScriptRoot\hooks.json" "$app\plugin\hooks\hooks.json"
+Copy-Item "$root\.claude-plugin\marketplace.json" "$app\.claude-plugin"
 Copy-Item "$PSScriptRoot\advice.mjs","$PSScriptRoot\agy.mjs","$PSScriptRoot\release.mjs","$PSScriptRoot\server.mjs","$PSScriptRoot\magpie.mjs","$PSScriptRoot\maintenance.mjs" "$app\windows"
 foreach ($item in (Get-ChildItem "$root\web" -Recurse -File)) {
   $relative = $item.FullName.Substring($root.Length + 1)

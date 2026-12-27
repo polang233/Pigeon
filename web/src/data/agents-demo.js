@@ -24,7 +24,7 @@ export const CATALOG = [
     places: [{ id: 'config', label: 'Codex 应用和 codex 命令行（共用这一份）', kind: 'toml', surface: 'both', file: '~/.codex/config.toml', restart: '在 Codex 里新开一个对话' }] },
   { id: 'deepseek', name: 'DeepSeek Harness', short: 'DSH', color: '#6f8dff', letter: 'D', receive: 'cli',
     blurb: 'DeepSeek 的编程 agent。Pigeon 用它自带的命令行在后台跑活、取回回信，启动时自动带上 Pigeon MCP，不用改它的配置。',
-    places: [{ id: 'mcp', label: 'DeepSeek Harness 桌面应用的 MCP（可选）', kind: 'manual', surface: 'desktop', optional: true, how: 'Pigeon 派给它的活会自动带上 Pigeon MCP，不用手动加。只有想让你自己在 DeepSeek Harness 桌面应用里开的对话也能往外派活，才需要在它的 MCP 设置里加一个命令行服务，命令填下面这条。' }] },
+    places: [{ id: 'mcp', label: 'DeepSeek Harness 桌面应用的 MCP（可选）', kind: 'manual', surface: 'desktop', optional: true, how: 'Pigeon 派给它的活会自动带上 MCP。要让你在 DeepSeek Harness 桌面应用里开的对话也能派活，在它的 MCP 设置里加一个命令行服务，命令填下面这条。' }] },
   { id: 'antigravity', name: 'Antigravity', short: 'AGY', color: '#8ab4f8', letter: 'A', receive: 'cli',
     blurb: 'Google 的编程 agent。Pigeon 经它的命令行 agy 或应用派活；接上 MCP 后它也能往外派活。',
     places: [{ id: 'config', label: 'Antigravity 应用', kind: 'json', surface: 'desktop', file: '~/.gemini/config/mcp_config.json', restart: '在 Antigravity 里新开一个对话' }] },
@@ -38,7 +38,7 @@ export const CATALOG = [
     blurb: 'Gemini CLI 经 MCP 派活，也可启用 ACP 在本机接活。',
     places: [{ id: 'config', label: 'Gemini CLI', kind: 'json', surface: 'cli', file: '~/.gemini/settings.json', restart: '重新打开 gemini' }, acpPlace()] },
   { id: 'windsurf', name: 'Windsurf', short: 'Windsurf', color: '#2fb8a3', letter: 'W', receive: 'none',
-    blurb: '编辑器里的 agent（Cascade）。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
+    blurb: 'Windsurf 编辑器里的 agent（Cascade）。接上 MCP 后能当指挥、往外派活，不接活。',
     places: [{ id: 'config', label: 'Windsurf', kind: 'json', surface: 'desktop', file: '~/.codeium/windsurf/mcp_config.json', restart: '在 Windsurf 的 MCP 面板里点刷新' }] },
   { id: 'copilot', name: 'GitHub Copilot', short: 'Copilot', color: '#a371f7', letter: 'Co', receive: 'acp',
     blurb: 'VS Code 和 Copilot CLI 可分别配置 MCP 派活，共用派活和读取权限。要在本机接活，请单独启用 Copilot CLI 的 ACP。',
@@ -113,30 +113,33 @@ export function demoAfter(f, p, before) {
 const H = 3600e3;
 // 演示里本来就添加了的几家（和 mock.js 的接入一致）、几笔改动
 // fresh：全新安装（演示的 ?fresh=1），只装了 Claude Code 和 Codex，两家是刚自动加上的，还没往别的应用的配置里写过东西
-export function demoAgents(now = Date.now(), { fresh = false, grok = false } = {}) {
-  const added = fresh ? { claude: ['plugin'], codex: [] } : { claude: ['plugin'], codex: ['config'], deepseek: [], antigravity: ['config'], cursor: ['config'] };
-  const seen = fresh ? {} : {
+export function demoAgents(now = Date.now(), { fresh = false, grok = false, guide = false } = {}) {
+  const added = guide ? {} : fresh ? { claude: ['plugin'], codex: [] } : { claude: ['plugin'], codex: ['config'], deepseek: [], antigravity: ['config'], cursor: ['config'] };
+  const seen = fresh || guide ? {} : {
     codex: { at: now - 0.3 * H, clientName: 'codex-mcp-client', clientVersion: '0.98.0', place: 'config' },
     antigravity: { at: now - 4 * H, clientName: 'antigravity-mcp', clientVersion: '1.4.0', place: 'config' },
     cursor: { at: now - 26 * H, clientName: 'cursor-vscode', clientVersion: '2.1.4', place: 'config' },
   };
+  const detectedList = guide ? ['claude', 'codex', 'cursor', 'deepseek', 'antigravity']
+    : fresh ? ['claude', 'codex']
+    : ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini', 'opencode', 'cline', 'qwen', 'kilo', 'minimax'];
   return {
     wrapper: WRAPPER,
     agents: CATALOG.map(f => ({
-      ...f, detected: f.id === 'cursor' && grok || (fresh ? ['claude', 'codex'] : ['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'copilot', 'gemini', 'opencode', 'cline', 'qwen', 'kilo', 'minimax']).includes(f.id),
-      ...(f.id === 'claude' ? { claudeCode: { enabled: false, available: true, login: 'unknown', source: 'cli' } } : {}),
+      ...f, detected: (f.id === 'cursor' && grok) || detectedList.includes(f.id),
+      ...(f.id === 'claude' ? { claudeCode: { enabled: false, available: true, login: guide ? 'ok' : 'unknown', source: 'cli' } } : {}),
       // 示例里有 VS Code、没装 Copilot CLI。找得到编辑器不能说明能接活。
       ...(f.receive === 'acp' ? { acp: { enabled: !!added[f.id]?.includes('acp'),
-        available: !fresh && f.id !== 'copilot' && !(f.id === 'cursor' && grok), command: ACP_COMMANDS[f.id],
+        available: !fresh && !guide && f.id !== 'copilot' && !(f.id === 'cursor' && grok), command: ACP_COMMANDS[f.id],
         ...(['cline', 'qwen', 'kilo'].includes(f.id) ? { analysisMode: f.id === 'kilo' ? 'ask' : 'plan' } : {}) } } : {}),
-      ...(f.receive === 'text' && !fresh ? { login: 'ok' } : {}),
+      ...(f.receive === 'text' && !fresh && !guide ? { login: 'ok' } : {}),
       added: added[f.id] ? { at: now - (fresh ? 0.1 : 72) * H, places: added[f.id], by: 'migrated' } : null,
-      prefs: { send: !fresh && f.id === 'cursor' ? 'yes' : 'ask', read: !fresh && f.id === 'codex' ? 'masked' : 'off' },
+      prefs: { send: !fresh && !guide && f.id === 'cursor' ? 'yes' : 'ask', read: !fresh && !guide && f.id === 'codex' ? 'masked' : 'off' },
       seen: seen[f.id] || null,
       status: Object.fromEntries(f.places.map(p => [p.id, p.id === GROK_ACP_PLACE ? { kind: 'manual', detected: grok, available: grok }
         : p.kind === 'manual' ? { kind: 'manual' } : { kind: p.kind, file: p.file,
-          ...(f.id === 'copilot' ? { detected: !fresh && p.id === 'config' } : {}),
-          ...(f.id === 'cline' && p.id === 'cli-config' ? { detected: !fresh } : {}), present: (added[f.id] || []).includes(p.id) }])),
+          ...(f.id === 'copilot' ? { detected: !fresh && !guide && p.id === 'config' } : {}),
+          ...(f.id === 'cline' && p.id === 'cli-config' ? { detected: !fresh && !guide } : {}), present: (added[f.id] || []).includes(p.id) }])),
     })),
     custom: [],
     other: { id: 'other', get name() { return catText('agents.other.name', '别的支持 MCP 的客户端'); } },

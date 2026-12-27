@@ -1,0 +1,26 @@
+[
+  {
+    "name": "坏项丢掉，重复只取首次，数字 0 不是关闭",
+    "input": [
+      null, "codex", {}, {"a":"you"}, {"a":"unknown"},
+      {"a":"deepseek","on":false,"c":"#AAbbCC"},
+      {"a":"deepseek","on":true,"c":"#123456"},
+      {"a":"codex","on":0,"c":"#+abcde"},
+      {"a":"claude","c":"#123456\n"},
+      {"a":"antigravity","on":"false","c":123456}
+    ],
+    "expected": [
+      {"a":"deepseek","on":false,"c":"#aabbcc"},
+      {"a":"codex","on":true}, {"a":"claude","on":true},
+      {"a":"antigravity","on":true}, {"a":"cursor","on":true}
+    ]
+  },
+  {
+    "name": "颜色保留前导零，未指定的按默认顺序补全",
+    "input": [{"a":"cursor","on":null,"c":"#0000AF"}, {"a":"claude","on":false}],
+    "expected": [
+      {"a":"cursor","on":true,"c":"#0000af"}, {"a":"claude","on":false},
+      {"a":"codex","on":true}, {"a":"deepseek","on":true}, {"a":"antigravity","on":true}
+    ]
+  }
+]

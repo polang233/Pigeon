@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFile, spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -81,6 +81,25 @@ test('回环服务、静态资源、拒绝异源和 SSE 重连', async () => {
   assert.equal((await request('/api/settings', { storage: { dataDir: tmp } }, 'PATCH')).status, 409);
 });
 
+test('分派接口与其他端使用相同的默认图片规则用例', async () => {
+  const d = JSON.parse(fs.readFileSync(path.join(repo, 'tests/fixtures/dispatch-cases.json')));
+  await api('/api/dispatch', { text: '', alive: ['codex@local', 'antigravity@local'], quota: {} }, 'PUT');
+  try {
+    for (const rule of d.imageRules) {
+      await api('/api/settings', { dispatch: { rules: [rule] } }, 'PATCH');
+      for (const c of [...d.imageCases, ...d.imageReviewCases, ...d.imageHoldoutCases].filter(c => !c.edit)) {
+        const got = await api('/api/dispatch/suggest', { text: c.text });
+        assert.equal(got.rule, c.hit ? rule.id : '', c.name);
+      }
+    }
+    await api('/api/settings', { dispatch: { rules: [{ ...d.imageRules[0], kw: '@image 贴纸' }] } }, 'PATCH');
+    for (const c of d.imageCases.filter(c => c.edit?.kw === '@image 贴纸')) {
+      const got = await api('/api/dispatch/suggest', { text: c.text });
+      assert.equal(got.rule, c.hit ? 'seed-image' : '', c.name);
+    }
+  } finally { await api('/api/settings', { dispatch: { rules: [] } }, 'PATCH'); }
+});
+
 test('记录正被别的进程读着时，保存会等一下再试，不丢任务', async () => {
   const denied = code => Object.assign(new Error(code), { code });
   let n = 0;
@@ -91,6 +110,12 @@ test('记录正被别的进程读着时，保存会等一下再试，不丢任�
     assert.throws(() => replaceFile('a', 'b', { retry, limit, rename: () => { n++; throw denied(code); } }), { code });
     assert.equal(n, 1);
   }
+  // 一直抢不到就换工具来做；工具也不行，到时限照原样报错
+  let forced = 0;
+  const busy = () => { throw denied('EPERM'); };
+  replaceFile('a', 'b', { retry: true, rename: busy, forceAfter: 20, force: () => ++forced === 2 });
+  assert.equal(forced, 2);
+  assert.throws(() => replaceFile('a', 'b', { retry: true, rename: busy, limit: 60, forceAfter: 20, force: () => false }), { code: 'EPERM' });
   const result = await stress(4000, tmp, base);
   assert.deepEqual(result.errors, {});
   assert.ok(result.writes > 5 && result.reads > 20);
@@ -208,9 +233,11 @@ test('新 ACP 家族的 npm 入口与 Windows 服务路由', async () => {
       const reply = await api('/api/send', { text: 'Windows 服务分析', cwd: tmp, to: { loft: 'local', agent } });
       assert.ok(reply.ok, reply.error);
       const note = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === reply.band &&
-        ['home', 'lost', 'refused'].includes(n.state)));
+        ['home', 'lost', 'failed', 'refused'].includes(n.state)));
       assert.equal(note.state, 'home', note.error);
-      assert.equal((await api('/api/notes/' + note.band)).answer, '未授权');
+      const full = await api('/api/notes/' + note.band);
+      assert.match(full.answer, /^未授权\n\n/);
+      assert.equal(full.failure, undefined);
     } finally {
       await action('remove');
     }
@@ -226,6 +253,15 @@ test('经 npm 安装的 mmx 能找到，入口脚本交给 Node', () => {
   const found = findCommand('mmx', [], [root]);
   assert.deepEqual(found, { command: process.execPath, args: [fs.realpathSync(script)] });
   assert.deepEqual(viaNode(found.args[0], ['auth']), win ? [process.execPath, [found.args[0], 'auth']] : [found.args[0], ['auth']]);
+});
+
+test('经官方 npm 命令装的 Claude Code 能找到，用包里的 claude.exe', () => {
+  const root = path.join(tmp, 'claude 前缀'), pkg = path.join(root, 'node_modules/@anthropic-ai/claude-code'), exe = path.join(pkg, 'bin/claude.exe');
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-code', bin: { claude: 'bin/claude.exe' } }));
+  fs.writeFileSync(exe, '');
+  fs.writeFileSync(path.join(root, 'claude.cmd'), '@exit /b 77');
+  assert.deepEqual(findCommand('claude', [], [root]), { command: fs.realpathSync(exe), args: [] });
 });
 
 test('DSH 的 npm 入口交给 Node 启动，agy 认官方目录和 PATH，网络与相对目录跳过', t => {
@@ -297,14 +333,15 @@ test('识别 npm 启动器，实际派发给模拟 Copilot，收件、全文与�
   const text = '中文 & | %PATH% "原文"';
   const result = await api('/api/send', { text, cwd: tmp, to: { loft: 'local', agent: 'copilot' } });
   assert.ok(result.ok, result.error);
-  const row = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === result.band && ['home','lost','refused'].includes(n.state)));
-  assert.equal(row.state, 'home', row.error);
+  const row = await eventually(async () => (await api('/api/notes')).notes.find(n => n.band === result.band && ['home', 'failed'].includes(n.state)));
+  assert.equal(row.state, 'home');
   const detail = await api('/api/notes/' + row.band);
   assert.equal(detail.body, text);
-  assert.equal(detail.answer, '未授权');
+  assert.match(detail.answer, /^未授权\n\n/);
+  assert.equal(detail.failure, undefined);
   // 对话频道里新开的活和它的重发，都带着频道的对话
   const chan = { loft: 'local', agent: 'codex', session: '01900000-0000-7000-8000-00000000abcd', root: '01900000-0000-7000-8000-00000000dcba' };
-  const done = band => eventually(async () => (await api('/api/notes')).notes.find(n => n.band === band && ['home', 'lost', 'refused'].includes(n.state)));
+  const done = band => eventually(async () => (await api('/api/notes')).notes.find(n => n.band === band && ['home', 'lost', 'failed', 'refused'].includes(n.state)));
   const fresh = await api('/api/send', { text: '新开', cwd: tmp, to: { loft: 'local', agent: 'copilot' }, origin: chan });
   assert.ok(fresh.ok, fresh.error);
   const again = await api('/api/send', { retry_of: (await done(fresh.band)).band });
@@ -678,4 +715,117 @@ class Claude { static int Main(string[] args) {
   assert.equal(q.project, proj);
   assert.equal((await api('/api/queue/' + q.id, { action: 'release' })).action, 'release');
   assert.equal((await (await asking).json()).action, 'release');
+});
+
+test('验收：CLI 到 SSE 和快照，用户结论优先于并发的指挥写入', async () => {
+  const { pigeonDir, runsDir } = await mod('plugin/scripts/lib/common.mjs');
+  const { addNote } = await mod('plugin/scripts/lib/journal.mjs');
+  const band = 'b-00000ae501', runId = 'pg-review01';
+  const session = '0199cccc-3333-7000-8000-000000000003';
+  const from = { loft: 'local', agent: 'codex', session };
+  const to = { loft: 'local', agent: 'claude', session: 'receiver' };
+  const now = Date.now();
+  await api('/api/settings', { leads: [{ loft: 'local', agent: 'codex' }] }, 'PATCH');
+  await addNote({ band, from, to, state: 'home', updated: now, answer_preview: '已交回' });
+  fs.mkdirSync(runsDir(), { recursive: true });
+  fs.writeFileSync(path.join(runsDir(), runId + '.meta.json'),
+    JSON.stringify({ id: runId, from, status: 'done', updated: now, summary: '已交回' }));
+  const origin = { origin: addr };
+  const route = id => '/api/tasks/' + id + '/review';
+  const cli = (id, ...args) => new Promise((resolve, reject) => {
+    execFile(process.execPath, [path.join(base, 'plugin/scripts/pigeon.mjs'), 'check', id, ...args, '--json'],
+      { env: { ...process.env, CODEX_THREAD_ID: session }, windowsHide: true, timeout: 8000 }, (err, out) => {
+        try { resolve(JSON.parse(out)); } catch { reject(err || Error(out)); }
+      });
+  });
+  const stream = (await fetch(addr + '/events', { signal: AbortSignal.timeout(8000) })).body.getReader();
+  const decoder = new TextDecoder();
+  const event = async id => {
+    let buf = '';
+    for (;;) {
+      const { done, value } = await stream.read();
+      assert.ok(!done, 'SSE closed before review update');
+      buf += decoder.decode(value, { stream: true });
+      let end;
+      while ((end = buf.indexOf('\n\n')) >= 0) {
+        const line = buf.slice(0, end);
+        buf = buf.slice(end + 2);
+        if (!line.startsWith('data: ')) continue;
+        const msg = JSON.parse(line.slice(6));
+        if (msg.type === 'taskReview' && msg.result?.id === id) return msg.result.review;
+      }
+    }
+  };
+  try {
+    const sent = await cli(band, '--redo', '补测试');
+    assert.equal(sent.review.reason, '补测试');
+    assert.deepEqual(await event(band), sent.review);
+    const note = async () => (await api('/api/notes')).notes.find(n => n.band === band);
+    assert.deepEqual((await note()).review, sent.review);
+    assert.equal((await request(route(band), { accepted: false })).status, 403);
+    const [manual] = await Promise.all([
+      api(route(band), { accepted: false }, 'POST', origin),
+      cli(band, '--ok'),
+    ]);
+    assert.deepEqual([manual.review.by, manual.review.accepted, manual.review.reason], ['user', false, undefined]);
+    assert.deepEqual((await note()).review, manual.review);
+    assert.equal((await cli(band, '--ok')).code, 'user_review');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pigeonDir(), 'bodies', band + '.review.json'))).by, 'user');
+
+    const accepted = await cli(runId, '--ok');
+    assert.deepEqual(await event(runId), accepted.review);
+    assert.deepEqual((await api('/api/runs')).runs.find(r => r.id === runId).review, accepted.review);
+    const undo = await api(route(runId), { accepted: false }, 'POST', origin);
+    assert.equal(undo.review.by, 'user');
+    assert.equal(undo.review.accepted, false);
+  } finally { await stream.cancel(); }
+});
+
+test('Claude Code 当指挥：给出两条命令要用的目录，收到 hook 才算连上，选为指挥后不再要求重连', async t => {
+  const before = await api('/api/setup');
+  assert.deepEqual(before.claudePlugin, { installed: false, hookReceived: false });
+  assert.ok(before.marketplacePath && before.pigeonScript.endsWith('pigeon.mjs'));
+  const market = JSON.parse(fs.readFileSync(path.join(base, '.claude-plugin/marketplace.json')));
+  const plugin = path.join(base, market.plugins[0].source);
+  for (const f of ['.claude-plugin/plugin.json', 'skills/pigeon-post/SKILL.md', 'skills/codex-delegation/SKILL.md', 'hooks/hooks.json'])
+    assert.ok(fs.existsSync(path.join(plugin, f)), f);
+  // 源码目录里检查 Windows 专用的一份，安装包里它就是正式的 hooks.json
+  const { hooks } = JSON.parse(fs.readFileSync(process.env.PIGEON_TEST_APP ? path.join(plugin, 'hooks/hooks.json') : path.join(repo, 'windows/hooks.json')));
+  const run = (event, name, input, env = {}) => new Promise((resolve, reject) => {
+    const command = hooks[event].flatMap(h => h.hooks).find(h => h.command.includes('/' + name + '.mjs')).command;
+    const [, script] = command.match(/^node "\$\{CLAUDE_PLUGIN_ROOT\}\/(scripts\/[\w-]+\.mjs)"$/);
+    const child = execFile(process.execPath, [path.join(plugin, script)], { env: { ...process.env, ...env } },
+      (e, out) => e ? reject(e) : resolve(out));
+    child.stdin.end(JSON.stringify(input));
+  });
+  assert.match(await run('PreToolUse', 'route-codex', { tool_name: 'PowerShell', tool_input: { command: 'codex.exe exec hi' } }), /"deny"/);
+  assert.equal(await run('Stop', 'reply-hint', { hook_event_name: 'Stop', session_id: 'x' }), '');
+
+  await run('UserPromptSubmit', 'forward', { hook_event_name: 'UserPromptSubmit', prompt: '不外传' }, { PIGEON_PORT: String(host.server.address().port) });
+  assert.equal((await api('/api/setup')).claudePlugin.hookReceived, true);
+
+  const registry = path.join(tmp, '.claude/plugins/installed_plugins.json');
+  fs.mkdirSync(path.dirname(registry), { recursive: true });
+  fs.writeFileSync(registry, JSON.stringify({ plugins: { 'pigeon@pigeon': [{ version: '1' }] } }));
+  t.after(() => fs.rmSync(path.join(tmp, '.claude'), { recursive: true, force: true }));
+  assert.equal((await api('/api/setup')).claudePlugin.installed, true);
+  assert.ok((await api('/api/agents/add', { agent: 'claude', places: ['plugin'] })).ok);
+  await api('/api/settings', { leads: [{ agent: 'claude', loft: 'local' }] }, 'PATCH');
+  assert.ok((await api('/api/agents')).leads.some(l => l.agent === 'claude'));
+});
+
+test('用户名带空格时插件目录写成 ~/ 开头；插件单独存放时用安装目录里的作业程序', async () => {
+  const { marketplacePath } = await mod('windows/server.mjs');
+  const { jobRunner } = await mod('plugin/scripts/lib/windows.mjs');
+  const home = path.join(tmp, 'John Smith'), dir = path.join(home, 'Programs/Pigeon');
+  fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true });
+  assert.equal(marketplacePath(dir, home), '');
+  fs.writeFileSync(path.join(dir, '.claude-plugin/marketplace.json'), '{}');
+  assert.equal(marketplacePath(dir, home), '~/Programs/Pigeon');
+  const beside = path.join(tmp, 'cache/Pigeon.Job.exe'), installed = path.join(process.env.LOCALAPPDATA, 'Programs/Pigeon/Pigeon.Job.exe');
+  assert.equal(jobRunner(beside), beside);
+  fs.mkdirSync(path.dirname(installed), { recursive: true });
+  fs.writeFileSync(installed, '');
+  assert.equal(jobRunner(beside), installed);
+  fs.rmSync(path.join(process.env.LOCALAPPDATA, 'Programs'), { recursive: true });
 });

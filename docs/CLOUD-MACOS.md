@@ -12,7 +12,7 @@
 
 ## 运行
 
-在含有 `tools/verify-macos.sh` 的 Pigeon 源码根目录运行。可以使用已连接仓库的工作区，也可以在空白 Mac VM 上使用解压后的干净源码归档（含 `mac/`、`web/`、`plugin/`、`tests/`、`tools/` 和 `.claude-plugin/`）。脚本使用镜像已有的原生 arm64 Node.js 22.15+ 和 Xcode。源码到位后，验证只需 `127.0.0.1` 回环网络。Swift 包依赖来自仓库，应用使用本地 ad-hoc 签名。Pigeon、模型和 MCP 都无需账号、API key 或额外工具。Grok Build 启动 VM 本身仍遵循平台的联网要求。 [云端 Mac 镜像与网络要求](https://docs.grok.com/build/agents-window/cloud-agent/macos#secrets-and-network)
+在含有 `tools/verify-macos.sh` 的 Pigeon 源码根目录运行。可以使用已连接仓库的工作区，也可以在空白 Mac VM 上使用解压后的干净源码归档（含 `mac/`、`web/`、`plugin/`、`windows/`、`tests/`、`tools/` 和 `.claude-plugin/`）。脚本使用镜像已有的原生 arm64 Node.js 22.15+ 和 Xcode。源码到位后，验证只需 `127.0.0.1` 回环网络。Swift 包依赖来自仓库，应用使用本地 ad-hoc 签名。Pigeon、模型和 MCP 都无需账号、API key 或额外工具。Grok Build 启动 VM 本身仍遵循平台的联网要求。 [云端 Mac 镜像与网络要求](https://docs.grok.com/build/agents-window/cloud-agent/macos#secrets-and-network)
 
 ```bash
 /bin/bash -p tools/verify-macos.sh

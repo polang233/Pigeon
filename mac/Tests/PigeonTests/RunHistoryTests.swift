@@ -35,4 +35,13 @@ extension HubHTTPTests {
             #expect(try json(Data(contentsOf: file(id)))["status"] as? String == "stopped")
         }
     }
+
+    @Test func runGroupIsUnsureUnlessGoneOrReused() {
+        let meta: [String: Any] = ["pgid": 4321, "spawnedAt": 100_000]
+        #expect(Hub.runGroupMayLive(meta, alive: { _ in true }, processStart: { _ in 100_000 }))
+        #expect(Hub.runGroupMayLive(meta, alive: { _ in true }, processStart: { _ in nil }), "查不到启动时间，不能说已停止")
+        #expect(!Hub.runGroupMayLive(meta, alive: { _ in true }, processStart: { _ in 200_000 }), "编号被别的进程复用")
+        #expect(!Hub.runGroupMayLive(meta, alive: { _ in false }, processStart: { _ in 100_000 }))
+        #expect(!Hub.runGroupMayLive([:], alive: { _ in true }, processStart: { _ in nil }))
+    }
 }

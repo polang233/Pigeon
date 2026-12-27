@@ -15,7 +15,6 @@ export const esc = v => String(v).replace(/[&<>"']/g, c => ESC[c]);
 
 // 可信的标记，原样输出
 export const raw = s => (s instanceof Raw ? s : new Raw(s == null ? '' : String(s)));
-export const isRaw = v => v instanceof Raw;
 
 // 属性里的布尔值
 export const bool = v => (v ? 'true' : 'false');

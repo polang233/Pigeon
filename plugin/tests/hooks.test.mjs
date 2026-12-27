@@ -83,3 +83,12 @@ test('prompt-hint：读取自定义 storage.dataDir 里的 dispatch.json', () =>
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /自定义目录规则：画图交给 Codex（本机）/);
 });
+
+test('默认图片规则和网页、Hub 读同一组分派用例', async () => {
+  const { hitsRule } = await import('../scripts/lib/hint.mjs');
+  const d = JSON.parse(fs.readFileSync(new URL('../../tests/fixtures/dispatch-cases.json', import.meta.url)));
+  for (const rule of d.imageRules) for (const c of [...d.imageCases, ...d.imageReviewCases, ...d.imageHoldoutCases]) {
+    if (c.edit?.to && rule.id === 'pigeon-image') continue;
+    assert.equal(hitsRule({ ...rule, ...c.edit }, c.text), c.hit, c.name);
+  }
+});

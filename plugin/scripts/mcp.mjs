@@ -9,7 +9,6 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { isRunId } from './lib/proc.mjs';
-import { replaceFile } from './lib/windows.mjs';
 import { readRun } from './lib/run-read.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -17,10 +16,10 @@ import { fileURLToPath } from 'node:url';
 import {
   pigeonDir, codexHome, isBand, parseArgs, loadSettings, readJson, normalizeAgentName,
   leadsFromSettings, isLeadAgent, dispatchPermission, disabledAgent, ensureDataDir, readMovingMarker, recoverInterruptedMoveSync,
-  isEntryScript, pigeonPathOverrides, isPeer,
+  isEntryScript, pigeonPathOverrides, isPeer, replaceTextFile, withLockSync,
 } from './lib/common.mjs';
 import { dispatchReceipt, readReceipt } from './lib/receipt.mjs';
-import { getNote, recent, STATE_ZH } from './lib/journal.mjs';
+import { getNote, recent, STATE_ZH, stateLabel } from './lib/journal.mjs';
 import { relayIds } from './lib/relays.mjs';
 import { buildLofts } from './lib/lofts.mjs';
 import { agyModelsCached } from './lib/agents.mjs';
@@ -31,10 +30,11 @@ import { DELIVERABLES } from './lib/handoff.mjs';
 import { familyOf, familyFromClientName } from './lib/catalog.mjs';
 import { readConversation, logRead } from './lib/convo.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
-import { callerOf } from './lib/origin.mjs';
+import { callerOf, NO_SESSION } from './lib/origin.mjs';
 import { smartDispatch } from './lib/smart-dispatch.mjs';
 import { CHECK_RECONNECT, dispatchCheckPermission, mcpCheckNeedsReconnect } from './lib/verification.mjs';
 import { peerDevices } from './lib/remote.mjs';
+import { reviewReason } from './lib/task-review.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PIGEON_SCRIPT = path.join(HERE, 'pigeon.mjs');
@@ -51,7 +51,6 @@ export function agentLabel(id, raw = {}) {
   if (id === 'you') return 'Pigeon';
   return familyOf(id)?.name || raw?.agents?.[id]?.name || id;
 }
-const seenFile = () => path.join(pigeonDir(), 'mcp-seen.json');
 // 记一笔握手：接入页“试一下”看最近一次是什么时候、哪个客户端
 // 搬家或恢复期间不阻塞 MCP 握手，记不上就直接跳过，避免客户端握手超时
 export function recordSeen(key, info) {
@@ -64,11 +63,13 @@ export function recordSeen(key, info) {
     }
     const dir = ensureDataDir(pigeonDir());
     const f = path.join(dir, 'mcp-seen.json');
-    const cur = readJson(f, {}) || {};
-    cur[key] = { ...(cur[key] || {}), ...info };
-    const tmp = `${f}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(cur, null, 2), { mode: 0o600 });
-    replaceFile(tmp, f);
+    // 几家客户端常常同时连上，锁里重读再写，免得互相盖掉。最多等约半秒，不耽误握手
+    withLockSync(f, () => {
+      const cur = readJson(f, {}) || {};
+      cur[key] = { ...(cur[key] || {}), ...info };
+      const tmp = `${f}.${process.pid}.tmp`;
+      replaceTextFile(f, tmp, JSON.stringify(cur, null, 2));
+    }, { tries: 20 });
   } catch (e) {
     process.stderr.write(`Pigeon 记录 MCP 握手失败（${key}）：${e?.message || e}\n`);
   }
@@ -193,6 +194,7 @@ export function buildInstructions(who, raw = {}) {
       + (read ? '可读脱敏对话。' : '无权读别家对话。'),
     send !== 'no' && '用户指示优先。考虑分工时先用 pigeon_rules(prompt) 查当前任务，按需用 pigeon_agents 查接收方。新开用 pigeon_new，续聊用 pigeon_send。写清目标、范围、验收，理由放 reason。转达原话照录，勿附聊天记录。',
     send !== 'no' && '仅分派子任务时把收到的任务编号（b-… 或 pg-…）填入 parent_id，与 reply_to 互斥。用 pigeon_wait 等 b-…，只采信 outcome=answered 的 answer，勿自行重发。',
+    isLeadOf(raw, who) && !NO_SESSION.includes(who.agent) && '自己的任务回信核对完，用 pigeon_check 记一次结论（首单验证除外）。',
     '接活后在原任务本轮最终回复中交回结果，不另发消息。',
   ].filter(Boolean).join('\n');
 }
@@ -254,7 +256,7 @@ export const TOOLS = [
         project: { type: 'string', description: '别的电脑上新开对话的项目：id、名字或路径' },
         model: { type: 'string', description: '模型，Claude Code、DSH 和 ACP 不支持' },
         effort: { type: 'string', description: '思考强度，仅 Codex、Antigravity' },
-        sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: '只对 dsh、claude：read-only 只读（复审用，claude 默认）。claude 改文件用 workspace-write，用户每次确认' },
+        sandbox: { type: 'string', enum: ['read-only', 'workspace-write'], description: '本机 codex、dsh、claude：read-only 只读（复审用，claude 默认）。claude 改文件用 workspace-write，用户每次确认' },
         reason: { type: 'string', description: '给用户看的一句理由' },
         wait: { type: 'boolean', description: '等到回信再返回（默认 false，之后用 pigeon_wait）' },
         timeout_min: { type: 'number', description: 'wait=true 时最多等几分钟' },
@@ -304,6 +306,14 @@ export const TOOLS = [
         band: { type: 'string', description: '任务编号，形如 b-3f9a02c1d7 或 pg-…' },
         full: { type: 'boolean', description: '手动查看原文、过程等 details，不能当作回信' },
       },
+    },
+  },
+  {
+    name: 'pigeon_check',
+    description: '指挥核对自己派出任务的回信后记一次结论。ok=false 时附一句退回原因。首单验证除外。',
+    inputSchema: {
+      type: 'object', required: ['band', 'ok'],
+      properties: { band: { type: 'string' }, ok: { type: 'boolean' }, reason: { type: 'string' } },
     },
   },
   {
@@ -715,6 +725,19 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
         return readResult(band);
       }
 
+      case 'pigeon_check': {
+        const band = typeof args.band === 'string' ? args.band.trim() : '';
+        const reason = reviewReason(args.reason);
+        if ((!isBand(band) && !isRunId(band)) || typeof args.ok !== 'boolean' || (!args.ok && !reason))
+          return toolText({ ok: false, code: 'usage', error: '请填写任务编号和布尔值 ok，退回时附一句原因。' }, true);
+        if (probe || who.from !== 'config' || !who.agent)
+          return toolText({ ok: false, code: 'identity', error: '无法确认指挥的发件身份。请用原发件会话和 Pigeon 已配置的接入，或请用户在任务详情验收。' }, true);
+        const r = await run(['check', band, args.ok ? '--ok' : `--redo=${reason}`, '--json'],
+          { client: activeClient, caller, timeoutMs: 15000 });
+        const result = cliJson(r.stdout) || { ok: false, id: band, error: '未收到验收保存结果，请查看原任务。' };
+        return toolText(result, !result.ok);
+      }
+
       case 'pigeon_stop': {
         const band = typeof args.band === 'string' ? args.band.trim() : '';
         const raw = await settingsRaw(), note = isBand(band) && getNote(band);
@@ -733,7 +756,7 @@ export function createMcpHandler({ client: configuredClient = '', place = '', pr
           band: x.band,
           chain: x.chain, parent_id: x.parent_id, reply_to: x.reply_to, retry_of: x.retry_of,
           state: x.state,
-          stateLabel: STATE_ZH[x.state] || x.state,
+          stateLabel: stateLabel(x),
           kind: x.kind,
           via: x.via,
           from: { ...x.from, origin: undefined },

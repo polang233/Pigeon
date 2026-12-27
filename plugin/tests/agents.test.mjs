@@ -8,11 +8,16 @@ import http from 'node:http';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { makeEnv, fakeApp, pigeon, until } from './helpers.mjs';
-import { dshEvent, readZstdFrames, dshSessions, agyAnswer, agyWaiting, agentOfArg, dshArgs, agySlug, dshPatchYaml, dshHasOwnPigeonMcp } from '../scripts/lib/agents.mjs';
+import { dshEvent, readZstdFrames, dshSessions, agyAnswer, agyDenials, agyWaiting, agentOfArg, dshArgs, agySlug, dshPatchYaml, dshHasOwnPigeonMcp } from '../scripts/lib/agents.mjs';
 
 const zst = typeof zlib.zstdCompressSync === 'function';
 const frames = lines => Buffer.concat(lines.map(l => zlib.zstdCompressSync(Buffer.from(JSON.stringify(l) + '\n'))));
 const bandOf = s => (/b-[0-9a-f]{10}/.exec(s) || [])[0];
+
+test('Antigravity 只把明确跳过或拒绝的操作计为权限失败', () => {
+  const denied = 'Permission denied: this action requires approval (soft-denied in print mode)';
+  assert.deepEqual(agyDenials('Using permission mode request-review\n' + denied), [denied]);
+});
 
 test('dsh 的事件：对话编号、正文、最终回复；没正常结束的带原因', () => {
   assert.deepEqual(dshEvent('{"type":"session","sessionId":"session-1","cwd":"/x"}'), { session: 'session-1' });
@@ -89,6 +94,33 @@ for (const o of out) console.log(JSON.stringify(o));
   return f;
 }
 
+test('DSH 最后一行没有换行时失败照样记成失败，过程里的密钥打码、没做完的步骤不再转圈', async () => {
+  const e = makeEnv(), app = await fakeApp(); e.env.PIGEON_PORT = String(app.port);
+  try {
+    const bin = path.join(e.root, 'fail-dsh.mjs'), key = 'sk-' + 'a1B2'.repeat(8);
+    fs.writeFileSync(bin, `#!/usr/bin/env node
+import fs from 'node:fs';
+fs.readFileSync(0);
+const out = [{ type: 'session', sessionId: 'session-fake-0002' }, { type: 'text', text: '还在查' },
+  { type: 'tool_call', callId: 'c1', tool: 'read', input: { file_path: '/a.js' } }, { type: 'error', message: 'bad key ${key}' },
+  { type: 'final', sessionId: 'session-fake-0002', reason: { kind: 'failed', message: 'quota exceeded' }, text: '' }];
+process.stdout.write(out.map(x => JSON.stringify(x)).join('\\n'));
+`, { mode: 0o755 });
+    Object.assign(e.env, { PIGEON_DSH_BIN: bin, DSH_HOME: path.join(e.root, 'dsh') });
+    const band = bandOf((await pigeon(['new', '--agent', 'dsh', '--cwd', e.root, '--title', 't', '查一下'], e.env)).stdout);
+    const n = await until(() => e.journal().notes.find(x => x.band === band && ['home', 'failed'].includes(x.state)));
+    assert.equal(n.state, 'failed');
+    assert.equal(n.failure.code, 'quota');
+    const file = path.join(e.pigeonHome, 'trails', band + '.jsonl');
+    assert.ok(!fs.readFileSync(file, 'utf8').includes(key));
+    // 以前存下的没打过码，读的时候也要遮住
+    fs.appendFileSync(file, JSON.stringify({ type: 'error', message: 'old ' + key }) + '\n');
+    const r = await pigeon(['trail', band, '--json'], e.env);
+    assert.ok(!r.stdout.includes(key));
+    assert.ok(JSON.parse(r.stdout.trim().split('\n').at(-1)).steps.every(x => x.s !== 'run'));
+  } finally { app.close(); e.cleanup(); }
+});
+
 // Pigeon 起 DSH 时带的补丁：往 headless 档案的服务列表里插一个 mcp-pigeon
 const DSH_PATCH = wrapper => `- insert:
     - id: mcp-pigeon
@@ -153,7 +185,7 @@ test('DSH 往外派活的开关关掉时不带 --patch，也不生成补丁', as
     // pigeon agents deepseek 如实说：没带
     const show = await pigeon(['agents', 'deepseek', '--json'], e.env);
     const tr = JSON.parse(show.stdout).transport;
-    assert.match(tr.outbound, /已在设置里关掉/);
+    assert.match(tr.outbound, /已关闭，只接活/);
     assert.match(tr.inbound, /headless 档案/);
   } finally { await app.close(); e.cleanup(); }
 });
@@ -365,7 +397,7 @@ if (process.env.FAKE_AGY_DENY) console.error('Permission denied: run_command "rm
 const out = [{ event: 'init', init: { cwd: process.cwd(), permission_mode: 'request-review', model: opt('--model') } },
   { event: 'step_update', step_update: { conversation_id: id, step_index: 0, state: 'DONE', step_type: 'user_input' } },
   { event: 'step_update', step_update: { conversation_id: id, step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'write_file', tool_info: { name: 'write_file', parameters: { Path: '/tmp/x/sfx/hit.wav' } } } },
-  { event: 'result', result: { conversation_id: id, status: process.env.FAKE_AGY_STATUS || 'SUCCESS', response: '收到：' + msg, num_turns: 1 } }];
+  { event: 'result', result: { conversation_id: id, status: process.env.FAKE_AGY_STATUS || 'SUCCESS', response: process.env.FAKE_AGY_DENY === 'empty' ? '' : '收到：' + msg, num_turns: 1 } }];
 for (const o of out) { console.log(JSON.stringify(o)); if (o.event === 'step_update') await new Promise(r => setTimeout(r, Number(process.env.FAKE_AGY_STEP_MS) || 0)); }
 `, { mode: 0o755 });
   return f;
@@ -401,8 +433,9 @@ test('装了 agy 就经命令行：新开、接着说、模型 + 强度拼成 id
     r = await pigeon(['read', band, '--json'], e.env);
     const full = JSON.parse(r.stdout.trim().split('\n').at(-1));
     assert.equal(full.state, 'home');
+    assert.equal(full.failure, undefined);
     assert.equal(full.body, '听一下 a.wav');
-    assert.match(full.answer, /^收到：听一下 a.wav/);
+    assert.match(full.answer, /^收到：听一下 a.wav[\s\S]*被跳过了/);
     // 过程：另存的输出里没有开头那行 init；读出来是写了哪个文件
     const tee = fs.readFileSync(path.join(e.env.PIGEON_HOME, 'trails', band + '.jsonl'), 'utf8');
     assert.ok(!tee.includes('"init"') && tee.includes('step_update'));
@@ -423,8 +456,13 @@ test('装了 agy 就经命令行：新开、接着说、模型 + 强度拼成 id
     // 没正常结束：状态不是 SUCCESS 记成没回音
     r = await pigeon(['new', '--agent', 'antigravity', '--cwd', e.root, 'hi'], { ...e.env, FAKE_AGY_STATUS: 'ERROR' });
     band = bandOf(r.stdout);
-    await until(() => e.journal().notes.find(n => n.band === band)?.state === 'lost');
-    assert.match(e.journal().notes.find(x => x.band === band).error, /没有正常结束/);
+    const failed = await until(() => e.journal().notes.find(n => n.band === band && n.state === 'failed'));
+    assert.deepEqual(failed.failure, { code: 'unknown' });
+    r = await pigeon(['new', '--agent', 'antigravity', '--cwd', e.root, '空回信'], { ...e.env, FAKE_AGY_DENY: 'empty' });
+    band = bandOf(r.stdout);
+    const empty = await until(() => e.journal().notes.find(n => n.band === band && ['failed', 'home'].includes(n.state)));
+    assert.equal(empty.state, 'failed');
+    assert.deepEqual(empty.failure, { code: 'permission' });
     // 设置选了“经 Antigravity 应用”：走 agentapi
     fs.writeFileSync(e.settingsFile, JSON.stringify({ agents: { antigravity: { via: 'app' } } }));
     r = await pigeon(['new', '--agent', 'antigravity', 'hi'], e.env);

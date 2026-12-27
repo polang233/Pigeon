@@ -290,20 +290,22 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(NotchBar.list(from: []) == defaults)
     }
 
-    @Test func 坏项跳过_重复只留第一次_没写到的补在后面() throws {
-        let raw = try JSONSerialization.jsonObject(with: Data("""
-        [null, "codex", {}, {"a":"you"}, {"a":"unknown"},
-         {"a":"deepseek","on":false,"c":"#AAbbCC"},
-         {"a":"deepseek","on":true,"c":"#123456"},
-         {"a":"codex","on":0,"c":"#+abcde"},
-         {"a":"claude","c":"#123456\\n"},
-         {"a":"antigravity","on":"false","c":123456}]
-        """.utf8))
-        #expect(NotchBar.list(from: raw) == [
-            NotchBar(agent: .deepseek, on: false, hex: 0xaabbcc),
-            NotchBar(agent: .codex), NotchBar(agent: .claude),
-            NotchBar(agent: .antigravity), NotchBar(agent: .cursor),
-        ])
+    @Test func 横条设置与网页共用用例() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("tests/fixtures/notch-bars-cases.json")
+        let cases = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        #expect(cases.count >= 2)
+        for item in cases {
+            let name = try #require(item["name"] as? String)
+            let bars = NotchBar.list(from: item["input"]).map { bar in
+                var row: [String: Any] = ["a": bar.agent.rawValue, "on": bar.on]
+                if let hex = bar.hex { row["c"] = String(format: "#%06x", hex) }
+                return row
+            }
+            #expect(bars as NSArray == item["expected"] as? NSArray, "\(name)")
+        }
         #expect(NotchBar.list(from: [["a": "antigravity", "on": NSNull()]])[0].on)
     }
 

@@ -1,0 +1,17 @@
+{
+  "lockOrTemp": [
+    "journal.json.lock", "lofts.json.lock", "running.lock", "running.lock.7", "mcp-seen.json.lock",
+    "lofts.json.lock.old", "journal.json.17.tmp", "lofts.json.17.1234.tmp",
+    "mcp-seen.json.42.tmp", ".pigeon-data.17.1234.tmp", ".pigeon-moved.9.42.tmp"
+  ],
+  "ignored": [".DS_Store", ".pigeon-moved"],
+  "defaultOnly": [
+    "pigeon-mcp", "codex-hook.sh", "pigeon-remote", "pigeon-remote.cmd",
+    "dsh-mcp.patch.yml", ".pigeon-moving.json", ".pigeon-moving.json.1.2.tmp",
+    ".pigeon-moving-abc123.log"
+  ],
+  "occupied": [
+    "journal.json", "journal.json.notes.tmp", "lofts.json.1.2.3.tmp", ".pigeon-data.17.tmp",
+    "mcp-seen.json.tmp", "running.locked", "pigeon-remote.bak", ".pigeon-moving-.log", "notes"
+  ]
+}

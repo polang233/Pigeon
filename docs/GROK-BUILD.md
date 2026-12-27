@@ -24,12 +24,12 @@ pigeon agents add cursor --places grok-acp
 pigeon agents test cursor --places grok-acp
 ```
 
-新版自测只检查 ACP 初始化和缓存认证。关闭新版接活用 `pigeon agents remove cursor --places grok-acp`。正式版 MCP 接入仍用 `--places config`。
+新版自测检查 ACP 初始化返回的认证方式是否包含可用的 `cached_token` 选项。它不执行登录检查或认证，也不发送任务。关闭新版接活用 `pigeon agents remove cursor --places grok-acp`。正式版 MCP 接入仍用 `--places config`。
 
 ### 版本、认证与权限
 
 - 桌面包里的 `grok-build` 是桌面启动器。统一终端 CLI 的 `grok` 来自单独安装，旧 `xai-grok-shell` 也有 `agent stdio`。Pigeon 筛选 `$GROK_HOME/downloads`（默认 `~/.grok/downloads`）下官方 `agent-host-2.x` 布局的 `grok` 链接，再以 `--no-auto-update --version` 核对版本和文件名。只有一个候选通过时才接入。官方安装器生成的 `cursor-agent` 别名按其实际目标识别。 [官方安装说明](https://docs.grok.com/build/agents-window/help/getting-started/install) · [统一 CLI 版本识别](https://docs.grok.com/build/whats-new) · [统一 CLI 安装器](https://x.ai/cli/unified/install.sh)
-- 新版 CLI 以 `--no-auto-update --permission-mode default --no-subagents agent --no-leader --model grok-4.7 stdio` 启动。接入列表只检查入口。启用、自测和使用时通过 `grok --no-auto-update whoami --format json` 核对当前登录与令牌状态标记，Pigeon 不打开凭据文件，也不记录身份信息。子进程使用精简环境，禁用 API 密钥认证。每个进程以 `initialize` 开始，再用 `cached_token` 和 `_meta.headless: true` 执行 `authenticate`。凭证值由 CLI 自己使用。自定义计费、端点、模型覆盖和检测到的受管文件会让 Pigeon 停下。 [Headless 与 ACP](https://docs.grok.com/build/cli/headless-scripting) · [认证与凭证优先级](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md) · [ACP 运行参数](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md)
+- 新版 CLI 以 `--no-auto-update --permission-mode default --no-subagents agent --no-leader --model grok-4.7 stdio` 启动。接入列表只检查入口。启用和实际接活时通过 `grok --no-auto-update whoami --format json` 核对当前登录与令牌状态标记，Pigeon 不打开凭据文件，也不记录身份信息。子进程使用精简环境，禁用 API 密钥认证。实际接活时以 `initialize` 开始，再用 `cached_token` 和 `_meta.headless: true` 执行 `authenticate`。凭证值由 CLI 自己使用。自定义计费、端点、模型覆盖和检测到的受管文件会让 Pigeon 停下。 [Headless 与 ACP](https://docs.grok.com/build/cli/headless-scripting) · [认证与凭证优先级](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md) · [ACP 运行参数](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md)
 - 认证成功后只建一个会话。确认第一方模型与返回的速度档后才发正文。Pigeon 拒绝收到的 ACP 权限请求，Grok 已有的工具允许规则仍由 CLI 执行。子进程配置请求零次推理重试。遇到认证、额度或模型错误时，Pigeon 结束这轮，不自动重发，也不回退到其他模型、API 密钥或云端。模型推理使用 Grok 服务，本机 stdio 路由与云端任务入口分开。 [推理重试设置](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/26-config-reference.md) · [Grok 权限规则](https://docs.grok.com/build/features/permissions) · [云端会话入口](https://docs.grok.com/build/features/cloud-send)
 
 ## 能在 Grok Build 里用 Magpie 的其他模型吗
@@ -45,7 +45,7 @@ pigeon agents test cursor --places grok-acp
 
 ### 本机终端用自定义模型
 
-在「频道 → Pigeon → Grok Build」展开「在本机 Grok CLI 用 Magpie 模型」，选择本机 Magpie 列出的模型，预览并复制配置片段。这里复用「设置 → 连接」已经允许读取的模型列表。关闭 Magpie 会清空列表。片段只含模型 ID、本机端口和密钥变量名，不会安装 CLI、写入文件或请求模型。
+在「频道 → Pigeon → Grok Build」展开「在本机 Grok CLI 用 Magpie 模型」，选择本机 Magpie 列出的模型，预览并复制配置片段。这里复用「设置 → Magpie」已经允许读取的模型列表。关闭 Magpie 会清空列表。片段只含模型 ID、本机端口和密钥变量名，不会安装 CLI、写入文件或请求模型。
 
 如需单独试用，给这个终端会话使用独立的 `GROK_HOME`，保留原来的官方 CLI 登录目录。下面是放在该目录 `config.toml` 中的示例。模型名按 Magpie 的模型列表原样填写，端口用本机 Magpie 显示的值，密钥通过该进程的环境变量提供。不要把真实密钥写进项目。
 

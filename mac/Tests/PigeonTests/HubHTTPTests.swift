@@ -19,6 +19,30 @@ import Testing
         json(try await c.get("/api/queue").1)["items"] as? [[String: Any]] ?? []
     }
 
+    @Test(.enabled(if: TestEnv.hasNode)) func readsFailedAndLostTasks() async throws {
+        let hub = try await startHub()
+        defer { hub.stop() }
+        let c = Client(port: hub.port)
+        let now = Int64(Date().timeIntervalSince1970 * 1000), reset = now + 60000
+        let party = ["loft": "local", "agent": "codex", "session": ""]
+        let bad = "b-0100000001", lost = "b-0100000002"
+        let base: [String: Any] = ["kind": "new", "via": "queue", "from": party, "to": party, "created": now, "updated": now]
+        let rows = [base.merging(["band": bad, "state": "failed", "failure": ["code": "quota", "resetsAt": reset, "raw": "discard"]]) { _, v in v },
+                    base.merging(["band": lost, "state": "lost", "retryable": true]) { _, v in v }]
+        try FileManager.default.createDirectory(at: Paths.dataDir, withIntermediateDirectories: true)
+        try jsonBytes(["notes": rows]).write(to: Paths.journalFile)
+        let notes = json(try await c.get("/api/notes").1)["notes"] as? [[String: Any]] ?? []
+        let failed = try #require(notes.first { $0["band"] as? String == bad })
+        let failure = try #require(failed["failure"] as? [String: Any])
+        #expect(failed["state"] as? String == "failed")
+        #expect(failure["code"] as? String == "quota" && failure["resetsAt"] as? Int64 == reset && failure["raw"] == nil)
+        let unresolved = try #require(notes.first { $0["band"] as? String == lost })
+        #expect(unresolved["state"] as? String == "lost" && unresolved["retryable"] == nil && unresolved["failure"] == nil)
+        let (status, full) = try await c.get("/api/notes/\(bad)")
+        #expect(status == 200)
+        #expect((json(full)["failure"] as? [String: Any])?["resetsAt"] as? Int64 == reset)
+    }
+
     @Test func askHoldsThenResolves() async throws {
         let hub = try await startHub()
         defer { hub.stop() }

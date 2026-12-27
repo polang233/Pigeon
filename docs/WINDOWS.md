@@ -17,6 +17,12 @@ Windows x64 宿主复用 `web/`、Node 插件和[回环接口](CONTRACT.md)。�
 
 Magpie 默认只读。使用文字顾问时，需分别开启顾问和 Magpie 选项，经预览确认后再发送。端口以服务进程读取的本机配置为准。默认启动后自动查询一次 GitHub 最新正式版（设置的「关于」里可关），有新版只提示，不会下载或安装。
 
+## 用 Claude Code 当指挥
+
+在引导或「接入」里复制两条命令，到 Claude Code 里一次运行一条：先 `/plugin marketplace add <安装目录>`，再 `/plugin install pigeon@pigeon`，然后新开一个对话。Pigeon 收到插件的首个 `SessionStart` 或 `UserPromptSubmit` 事件就算连上。
+
+Windows 安装包带的是[专用 hooks](../windows/hooks.json)，直接用 `node` 启动，有没有 Git Bash 都能跑，所以 `node` 要在 PATH 里。插件从安装目录读取，卸载 Pigeon 前先在 Claude Code 里运行 `/plugin uninstall pigeon@pigeon` 和 `/plugin marketplace remove pigeon`，否则安装器会停下并提示。
+
 ## 升级、修复和卸载
 
 **再次打开新版安装包默认升级或修复。** 先结束正在执行和排队的任务，再从托盘退出。只有明确传入 `--remove` 才会卸载。以下命令都可加 `--silent` 跳过对话框，静默安装后不会自动启动。
@@ -50,17 +56,17 @@ Magpie 默认只读。使用文字顾问时，需分别开启顾问和 Magpie �
 ## 构建和复验
 
 在源码根目录用 Windows PowerShell 运行以下命令。
-
+在源码根目录用 Windows PowerShell 构建，再把这次生成的安装包路径交给验收脚本。省略 `-SetupPath` 会重新构建。
 ```powershell
-.\windows\build.ps1
-.\windows\verify.ps1
+$setup = .\windows\build.ps1 | Select-Object -Last 1
+.\windows\verify.ps1 -SetupPath $setup
 ```
 
 [构建脚本](../windows/build.ps1)使用系统 Framework64 编译器，从 NuGet 获取 WebView2 SDK 1.0.3537.50 并核对 SHA256。两个脚本都可用 `-SdkPackage` 指定已下载的 nupkg。每次在 `.local\windows\` 的独立目录生成安装包，构建脚本最后一行输出路径。
 
 [验收脚本](../windows/verify.ps1)隔离用户目录、命令入口和回环端口，构建后静默安装，再从已安装的目录加载[服务](../windows/server.mjs)执行[集成测试](../windows/test.mjs)。窗口验收要求网页已进入应用模式，且页面控制器已加载。脚本模拟标题栏关闭、确认回环仍响应，再强制结束这次的宿主，核对服务退出和重启后的设置恢复。最后卸载，保留构建目录以便诊断。
 
-传入 `-SetupPath` 可直接测试已有安装包，不会重新编译。也可以传 `-PreviousSetupPath` 指向旧安装包，在临时目录先装旧包，再升级。脚本只运行 SHA256 在表内的旧包：原始旧预览版和已发布的正式版（目前是 1.0.0、1.0.1、1.1.0、1.1.1 和 1.1.2）。旧包是正式版时，脚本先启动旧版写入设置，确认新安装包拒绝升级运行中的旧版；退出后再写入任务记录和 MCP 配置，升级后核对安装目录与新包内容逐文件一致、清单可信、版本号来自新包，设置、记录、MCP 配置和快捷方式不变，新宿主能读到旧设置，最后照常跑完全部维护和卸载验收。[工作流](../.github/workflows/windows.yml)每次都从 Release 下载上一个正式版，核对固定的 SHA256 后跑这一轮。发布新正式版后把它的 SHA256 加进脚本的表，并更新工作流里的下载地址和摘要。脚本还会测试修改文件、额外文件、活动任务和未撤销的 MCP 阻止维护，验证被迫中断后恢复、第三方配置和个人文件保留。[维护测试](../windows/maintenance.test.mjs)使用独立子进程模拟备份、切换、快捷方式写入三个断点，故障注入只在测试目录生效。
+传入 `-SetupPath` 可直接测试已有安装包，不会重新编译。也可以传 `-PreviousSetupPath` 指向旧安装包，在临时目录先装旧包，再升级。旧包必须命中[验收脚本](../windows/verify.ps1)中的 SHA256 清单。旧包是正式版时，脚本先启动旧版写入设置，确认新安装包拒绝升级运行中的旧版；退出后再写入任务记录和 MCP 配置，升级后核对安装目录与新包内容逐文件一致、清单可信、版本号来自新包，设置、记录、MCP 配置和快捷方式不变，新宿主能读到旧设置，最后照常跑完全部维护和卸载验收。[工作流](../.github/workflows/windows.yml)从 Release 下载工作流指定的旧版，核对固定的 SHA256 后跑这一轮。发布新正式版后把它的 SHA256 加进脚本的表，并更新工作流里的下载地址和摘要。脚本还会测试修改文件、额外文件、活动任务和未撤销的 MCP 阻止维护，验证被迫中断后恢复、第三方配置和个人文件保留。[维护测试](../windows/maintenance.test.mjs)使用独立子进程模拟备份、切换、快捷方式写入三个断点，故障注入只在测试目录生效。
 
 没有图形桌面时 `-NoWindow` 只验安装、服务和卸载。使用微软签名的固定版运行时可在测试进程内设置 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`，指向 `msedgewebview2.exe` 所在目录。不要用真实账号目录、登录凭据或正式服务端口做测试。
 
@@ -76,7 +82,7 @@ Magpie 默认只读。使用文字顾问时，需分别开启顾问和 Magpie �
 | Magpie | [只读代理](../windows/magpie.mjs)限制三个接口、端口、响应大小和超时，屏蔽敏感字段。关闭集成时拒绝读取。 |
 | 反重力额度 | [agy 读取](../windows/agy.mjs)运行 `agy usage --json`，只返回两组额度和重置时间，不带账号和原始报错。 |
 
-每个安装包都在 GitHub Actions 的 Windows 机器上自动验收全新安装、从上一个正式版升级、服务测试、WebView2 应用模式、托盘、重启和卸载。目录选择器、顾问接口和续聊还没有在 Windows 实机上单独验收。官方 Codex CLI 0.179.0 已能读取 MCP 配置，Copilot CLI 1.0.129 已完成无登录 ACP v1 初始化。同连接随机口令往返使用测试替身，真实账号推理、Claude 浏览器授权、真实 Magpie、跨电脑和 WSL 仍需分别验证。当前 Windows 版未提供开机启动、自动下载安装新版、原生 hook 安装和完整的数据迁移界面。
+每个安装包都在 GitHub Actions 的 Windows 机器上自动验收全新安装、从指定的旧版升级、服务测试、WebView2 应用模式、托盘、重启和卸载。目录选择器、顾问接口和续聊还没有在 Windows 实机上单独验收。官方 Codex CLI 0.179.0 已能读取 MCP 配置，Copilot CLI 1.0.129 已完成无登录 ACP v1 初始化。同连接随机口令往返使用测试替身，真实账号推理、Claude 浏览器授权、真实 Magpie、跨电脑和 WSL 仍需分别验证。当前 Windows 版未提供开机启动、自动下载安装新版、原生 hook 安装和完整的数据迁移界面。
 
 ## 为什么先沿用现有架构
 
@@ -94,8 +100,8 @@ Mac 主窗口用 `WKScriptMessageHandlerWithReply` 发起单一登录操作。Wi
 
 ## 各条接入路径要分开验
 
-- **本机派活。** MCP 让指挥调用 Pigeon，[ACP](../plugin/scripts/lib/acp.mjs)让 Cursor、Gemini CLI、Copilot CLI、OpenCode 在本机接收新任务，沿用各自的登录和项目权限，拒绝额外授权请求。OpenCode 在显式开启后支持按已完成的根任务编号续聊。Claude Code 插件负责派活，[命令行收件](../plugin/scripts/lib/claude.mjs)另行启用，用 `auth status --json` 和 `-p` 验证单轮文字。Windows 需独立发现可信的 `claude.exe` 并实测登录，不能沿用 Mac 桌面版附带路径。[DSH、Antigravity](../plugin/scripts/lib/agents.mjs) 分别核对 `dsh headless` 的 MCP 补丁、`agy` 与应用接口。[MiniMax](../plugin/scripts/lib/login.mjs) 用 `mmx auth status` 检查登录，接活仅限单次文本。
-- **Codex 与跨电脑。** Windows 当前的 `/api/setup` 检查本机能否找到 Codex，登录状态尚未确认时显示待核实。[Mac 登录检查](../mac/Sources/Pigeon/CodexLogin.swift)使用环境变量中的非空密钥信号或 `codex login status` 的明确结果，保留的配置目录和认证文件无法单独证明当前登录状态。这些信号不能证明桌面中继可用。[中继](../plugin/scripts/lib/post.mjs)还依赖桌面进程检测、[sqlite3 只读会话](../plugin/scripts/lib/codex-state.mjs)、`codex queue` 和[中继对话里的远程工具](../plugin/scripts/lib/relay.mjs)，每次转发要跑一轮模型。现有路径只通远端 Codex。远端其他 CLI、SSH、经 magpie 派活都未实现。
+- **本机派活。** [ACP 接收方与命令](GUIDE.md#通过-acp-接活)按入口独立测试。Claude Code 的插件派活和[命令行收件](GUIDE.md#接入-claude-code)分别启用。Windows 使用独立的 `claude.exe`，也会查找官方 npm 包内的程序。DSH 复核 `dsh headless` 的 MCP 补丁，反重力只测 `agy`。MiniMax 用 `mmx auth status` 检查登录，接活限单次文字。
+- **Codex 与跨电脑。** Windows 当前的 `/api/setup` 检查本机能否找到 Codex，登录状态尚未确认时显示待核实。[Mac 登录检查](../mac/Sources/Pigeon/CodexLogin.swift)使用环境变量中的非空密钥信号或 `codex login status` 的明确结果，保留的配置目录和认证文件无法单独证明当前登录状态。这些信号不能证明桌面中继可用。Windows 接入页提供 [SSH 派活](GUIDE.md#跨电脑ssh-派活)，隐藏 Codex 应用内中继入口。Mac 的[中继](../plugin/scripts/lib/post.mjs)还依赖桌面进程检测、[sqlite3 只读会话](../plugin/scripts/lib/codex-state.mjs)、`codex queue` 和[中继对话里的远程工具](../plugin/scripts/lib/relay.mjs)，每次转发要跑一轮模型。经中继只能派给远端的 Codex。SSH 在 Windows 上还没用两台真机试过。经 magpie 派活未实现。
 - **本机 Magpie。** [Windows 只读接口](../windows/magpie.mjs)与 [Mac 只读接口](../mac/Sources/Pigeon/Magpie.swift)读取 `/api/hello`、`/v1/models` 和 `/v1/magpie/quotas?kept=1`，按白名单返回并遮盖邮箱。端口先看 `MAGPIE_PORT`，再读[官方配置](https://usemagpie.ai/docs/integrate)的 `port`，最后用 3425。Windows 默认在用户目录下的 `.config/magpie/settings.json`，设置了 `XDG_CONFIG_HOME` 则从该目录下找。能读额度不代表 CLI 已登录。
 
 ## 正式版前的复验清单

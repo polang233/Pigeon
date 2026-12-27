@@ -16,6 +16,7 @@ import { AGY_TOOL } from './agents.mjs';
 import { readFrom, findRollout, parseLines } from './rollout.mjs';
 import { getThread } from './codex-state.mjs';
 import { t as tr } from './i18n.mjs';
+import { maskSecrets } from './secrets.mjs';
 
 export const trailsDir = () => path.join(pigeonDir(), 'trails');
 const TEE_MAX = 4 * 1024 * 1024; // 一件最多另存 4 MB，再多的不存了（回信另有一份）
@@ -47,6 +48,7 @@ export function trailTee(band, { skip = () => false } = {}) {
     line(l) {
       if (off || !l.trim() || skip(l)) return;
       if (bytes + l.length > TEE_MAX) return;
+      l = maskSecrets(l).text; // 报错和命令输出里可能带着密钥
       open(); if (fd == null) return;
       try { fs.writeSync(fd, l + '\n'); bytes += l.length + 1; } catch (e) {
         off = true;
@@ -70,7 +72,8 @@ function steps() {
     list,
   };
 }
-const done = list => list.map(s => ({ ...s, text: clip(s.text, TEXT_MAX), ...(s.out ? { out: clip(s.out, OUT_MAX) } : {}) })).filter(s => s.text.trim());
+// 以前存下的过程没打过码，读的时候再过一遍。先打码再截断，免得截掉一半认不出来
+const done = list => list.map(s => ({ ...s, text: clip(maskSecrets(s.text).text, TEXT_MAX), ...(s.out ? { out: clip(maskSecrets(s.out).text, OUT_MAX) } : {}) })).filter(s => s.text.trim());
 
 /* ---------- Antigravity 命令行 ---------- */
 // step_update：同一个 step_index 的话一段段送来（text_delta），拼成一步；工具一步有 ACTIVE → DONE / ERROR
@@ -229,7 +232,7 @@ function settle(list, end) {
 /* ---------- 合起来 ---------- */
 const tail = list => ({ steps: list.slice(-KEEP), total: list.length });
 // 一件任务的过程。返回 { source, steps, total, note? }：source 说是从哪读的；读不到过程时 note 说为什么
-const ENDED = { home: 'ok', lost: 'err', refused: 'err', stopped: 'err' };
+const ENDED = { home: 'ok', lost: 'err', refused: 'err', stopped: 'err', failed: 'err' };
 // 还没输出过程时说什么：还没发出去的、在排队的、刚起来的、已经结束却没有记录的（多半是记录过程以前派的）
 const noTrailYet = note => note.state === 'asking' ? '还没放行，没开始'
   : note.state === 'refused' ? '没发出去，没有过程'

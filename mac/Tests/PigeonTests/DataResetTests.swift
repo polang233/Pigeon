@@ -126,6 +126,10 @@ extension HubHTTPTests {
         try Data("bad".utf8).write(to: custom.appendingPathComponent("journal.json.bad-1"))
         try Data("hi".utf8).write(to: custom.appendingPathComponent("bodies/b-1.md"))
         try Data("mine".utf8).write(to: custom.appendingPathComponent("my-notes.txt"))
+        // 名字像临时文件，其实是用户自己的
+        for name in ["journal.json.notes.tmp", ".DS_Store", "journal.json.17.tmp"] {
+            try Data("x".utf8).write(to: custom.appendingPathComponent(name))
+        }
 
         // 缺少 .pigeon-data 标记时什么都不删
         #expect(DataReset.customDataTargets(custom).isEmpty)
@@ -142,6 +146,9 @@ extension HubHTTPTests {
         #expect(names.contains("bodies"))
         #expect(names.contains("outputs"), "Pigeon 自己留的派活产出也算 Pigeon 的数据，可以清")
         #expect(!names.contains("my-notes.txt"))
+        #expect(!names.contains("journal.json.notes.tmp"))
+        #expect(!names.contains(".DS_Store"))
+        #expect(names.contains("journal.json.17.tmp"))
         #expect(!targets.contains { $0.standardizedFileURL == custom.standardizedFileURL })
     }
 }

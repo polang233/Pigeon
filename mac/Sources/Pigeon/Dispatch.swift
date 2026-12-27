@@ -211,6 +211,110 @@ enum Dispatch {
         return keywords(kw).contains { t.contains($0) }
     }
 
+    // 与 Web、插件共用图片分派用例。标记和自定义关键词并列匹配。
+    static let imageIntent = "@image"
+    private static let previousImageKeywords = #"生图 生圖 改图 改圖 抠图 摳圖 生成图片 生成圖片 绘制插画 繪製插畫 制作图标 製作圖示 "generate an image" "create a logo" "edit this image""#
+    private static let oldSeedImage = "画图 画一张 画个 图片 插画 插图 配图 头图 图标 头像 海报 壁纸 封面 贴图 素材 像素图 抠图 去背景 logo icon image illustration sprite"
+
+    static func matches(_ text: String, _ rule: Rule) -> Bool {
+        let body = text.lowercased()
+        return keywords(rule.kw).contains { word in
+            if word == imageIntent && ["seed-image", ImageRoute.id].contains(rule.id) {
+                return ImageIntent.matches(text)
+            }
+            return body.contains(word)
+        }
+    }
+
+    static func imageRuleKeywords(_ r: [String: Any]) -> String {
+        let kw = r["kw"] as? String ?? ""
+        let id = r["id"] as? String ?? ""
+        if ["seed-image", ImageRoute.id].contains(id), kw == previousImageKeywords { return imageIntent }
+        guard Set(r.keys) == ["id", "when", "kw", "to", "fb", "ask", "on", "mode"],
+              r["to"] as? String == "codex@local", r["fb"] as? String == "", r["ask"] as? Bool == false,
+              let on = r["on"] as? Bool, r["mode"] as? String == "must" else { return kw }
+        if id == "seed-image", r["when"] as? String == "生图、改图（插画、图标、头图、像素图、抠图）",
+           [oldSeedImage, oldSeedImage.replacingOccurrences(of: "画图 画一张 画个", with: "画")].contains(kw) {
+            return imageIntent
+        }
+        if id == ImageRoute.id, r["when"] as? String == "生成图片或插画", kw == ImageRoute.legacyKeywords, on {
+            return imageIntent
+        }
+        return kw
+    }
+
+    private enum ImageIntent {
+        static let zhActions = words("重新生成 重绘 重繪 重画 重畫 绘制 繪製 绘製 繪制 生成 制作 製作 设计 設計 修改 编辑 編輯 替换 替換 更换 更換 裁剪 画 畫 做 出 换 換")
+        static let zhObjects = words("场景背景 場景背景 背景图 背景圖 像素图 像素圖 像素画 像素畫 插画 插畫 插图 插圖 配图 配圖 图片 圖片 图像 圖像 图标 圖標 圖示 头像 頭像 海报 海報 横幅 橫幅 壁纸 壁紙 封面 贴图 貼圖 头图 頭圖 立绘 立繪 照片 背景 图 圖")
+        static let zhSoftware = words("上传 上傳 下载 下載 列表 接口 介面 组件 組件 元件 按钮 按鈕 字段 欄位 功能 样式 樣式 路径 路徑 文件名 檔名 加载 載入 处理器 處理器 开关 開關 模块 模組 渲染器 配置 管理器 预览器 預覽器 接入 流程 文案 教程 文件 檔案 清单 清單")
+        static let enActions = words("generate create draw design make produce edit retouch crop redesign replace paint render")
+        static let enObjects = words("image picture logo icon illustration sprite poster wallpaper banner portrait background drawing avatar cover thumbnail favicon")
+        static let enSoftware = words("upload download list loader button form handler component field style path api pipeline tests file-name filename previewer renderer setting settings config gallery export cache")
+        static let zhRequest = #"^(?:请帮我|請幫我|麻烦你|麻煩你|我想让你|我想讓你|我需要你|请你|請你|帮我|幫我|给我|給我|替我|现在开始|現在開始|麻烦|麻煩|请|請|现在|現在|开始|開始|重新|再|先|直接)\s*"#
+        static let agent = #"^(?:用|交给|交給|让|讓)\s*(?:(?:codex|claude(?: code)?|antigravity|agy|minimax|cursor|deepseek|dsh)(?![a-z0-9_])|反重力)\s*"#
+        static let title = #"^(?:任务|任務|要求|目标|目標|task|request)(?:\s*:\s*|\s+)"#
+        static let nonImage = #"流程[图圖]|(?<![a-z0-9_])er\s*[图圖]|架[构構][图圖]|路[线線][图圖]|思[维維][导導][图圖]|[计計][划畫][图圖]|(?:mermaid|graphviz|plantuml|svg|css)(?![a-z0-9_])"#
+        static let editZH = #"^\s*(?:(?:的\s*)?(?:背景(?:颜色|顏色)?|色调|色調|颜色|顏色|亮度|尺寸|比例|对比度|對比度|饱和度|飽和度|透明度)\s*)?(?:改成|修成|換成|换成|更换|更換|替换|替換|换一|換一|去[掉除]|[抠摳][图圖]|裁剪|调色|調色|修[图圖])"#
+        static let directZH = #"^(?:生[图圖]|改[图圖]|[抠摳][图圖]|去背景|去背|配[图圖])(?:\s*$|\s*:|\s*(?:一下|一[张張幅]|用|要|风格|風格|尺寸|参考|參考))"#
+        static let assetZH = zhObjects.joined(separator: "|") + #"|(?<![a-z0-9_])(?:logos?|icons?|pictures?|images?)(?![a-z0-9_])"#
+        static let assetEN = #"(?<![a-z0-9_])(?:"# + enObjects.joined(separator: "|") + #")s?(?![a-z0-9_])"#
+        static let contextZH = #"^[给給为為].{1,18}?(?=(?:"# + zhActions.joined(separator: "|") + #"|配[图圖]))"#
+
+        static func words(_ value: String) -> [String] { value.split(separator: " ").map(String.init) }
+        static func without(_ pattern: String, in value: String) -> String {
+            value.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        static func has(_ pattern: String, in value: String) -> Bool {
+            value.range(of: pattern, options: .regularExpression) != nil
+        }
+        static func softwareObject(_ tail: String, _ words: [String]) -> Bool {
+            let next = without(#"^\s*(?:的\s*)?"#, in: tail)
+            return words.contains(where: next.hasPrefix)
+        }
+
+        static func chinese(_ value: String) -> Bool {
+            let text = without(contextZH, in: value)
+            if has(directZH, in: text) { return true }
+            if let action = zhActions.first(where: text.hasPrefix) {
+                let subject = text.dropFirst(action.count).trimmingCharacters(in: .whitespaces)
+                if let range = subject.range(of: assetZH, options: .regularExpression, range: subject.startIndex..<subject.index(subject.startIndex, offsetBy: min(38, subject.count))) {
+                    let tail = String(subject[range.upperBound...])
+                    if softwareObject(tail, zhSoftware) || softwareObject(tail, enSoftware) { return false }
+                    if !["图", "圖"].contains(String(subject[range])) ||
+                        has(#"^\s*(?:$|用|要|作[为為]|格式|尺寸|png\b)"#, in: tail) { return true }
+                }
+                return has(#"^[画畫]|^[绘繪][制製]"#, in: action) &&
+                    has(#"^(?:[一两兩几幾]|\d+)[只隻朵匹条條棵座艘]\S"#, in: subject) &&
+                    !zhSoftware.contains(where: subject.contains)
+            }
+            let target = without(#"^(?:把|将|將|这[张張]|這[张張])\s*"#, in: text)
+            guard let range = target.range(of: assetZH, options: .regularExpression, range: target.startIndex..<target.index(target.startIndex, offsetBy: min(38, target.count))),
+                  range.lowerBound == target.startIndex || target != text else { return false }
+            let tail = String(target[range.upperBound...])
+            return !softwareObject(tail, zhSoftware) && has(editZH, in: String(tail.prefix(24)))
+        }
+
+        static func english(_ text: String) -> Bool {
+            let request = without(#"^(?:(?:please|can you|could you|help me|i need you to)\s+)+"#, in: text)
+            guard let action = enActions.first(where: { request.hasPrefix($0 + " ") }) else { return false }
+            let subject = without(#"^(?:me|us)\s+"#, in: request.dropFirst(action.count).trimmingCharacters(in: .whitespaces))
+            guard let range = subject.range(of: assetEN, options: .regularExpression, range: subject.startIndex..<subject.index(subject.startIndex, offsetBy: min(76, subject.count))) else { return false }
+            let prefix = subject[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+            if !prefix.isEmpty && !has(#"^(?:a|an|the|this|these|some|one|two|three|four|five|six|seven|eight|nine|ten|\d+)(?:\s+(?!(?:on|about|for|in|of|with)\s)[a-z-]+){0,4}$"#, in: prefix) { return false }
+            let tail = String(subject[range.upperBound...])
+            return !softwareObject(tail, enSoftware) && !has(#"^[-.][a-z0-9]"#, in: tail)
+        }
+
+        static func matches(_ text: String) -> Bool {
+            let normalized = text.precomposedStringWithCompatibilityMapping.lowercased()
+            return normalized.components(separatedBy: CharacterSet(charactersIn: "，。；！？,;!?\n")).contains { part in
+                var s = without(title, in: without(#"^[\s"'“”‘’「」『』#>*-]+|[\s"'“”‘’「」『』]+$"#, in: part))
+                for _ in 0..<5 { s = without(agent, in: without(zhRequest, in: s)) }
+                return !s.isEmpty && !has(nonImage, in: s) && (chinese(s) || english(s))
+            }
+        }
+    }
+
     static func isLocal(_ key: String) -> Bool {
         guard let at = key.firstIndex(of: "@") else { return true }
         return key[key.index(after: at)...] == "local"
@@ -244,7 +348,7 @@ enum Dispatch {
             key != selfKey && splitKey(key).map { ctx.snoozed.contains($0.agent) } == true
         }
         var result = Suggestion(), target = ""
-        for rule in ctx.rules where rule.on && matches(text, rule.kw) && isAlive(rule.to) {
+        for rule in ctx.rules where rule.on && matches(text, rule) && isAlive(rule.to) {
             result.rule = rule.id
             result.suggested = rule.to
             target = rule.to
@@ -267,6 +371,7 @@ enum Dispatch {
                 result.kind = to == target ? "rule" : result.suggested.isEmpty || to == result.suggested ? "snooze" : "override"
             } else if to == result.suggested { result.kind = result.fb ? "quota" : "rule" }
             else { result.kind = "override" }
+            if from == "you", result.kind == "override" { result.kind = "lead" }
         }
         return result
     }
@@ -364,7 +469,7 @@ enum Dispatch {
     static func rules(from settings: [String: Any]) -> [Rule] {
         let list = (settings["dispatch"] as? [String: Any])?["rules"] as? [[String: Any]] ?? []
         return list.map { r in
-            Rule(id: r["id"] as? String ?? "", when: r["when"] as? String ?? "", kw: r["kw"] as? String ?? "",
+            Rule(id: r["id"] as? String ?? "", when: r["when"] as? String ?? "", kw: imageRuleKeywords(r),
                  to: r["to"] as? String ?? "", fb: r["fb"] as? String ?? "",
                  ask: r["ask"] as? Bool ?? false, on: r["on"] as? Bool ?? true,
                  mode: r["mode"] as? String ?? "suggest")

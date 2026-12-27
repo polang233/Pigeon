@@ -38,6 +38,11 @@
           {
             "type": "command",
             "command": "<仓库目录>/plugin/scripts/forward.sh"
+          },
+          {
+            "type": "command",
+            "command": "\"<仓库目录>/plugin/scripts/node-hook.sh\" \"<仓库目录>/plugin/scripts/reply-hint.mjs\"",
+            "timeout": 2
           }
         ]
       }
@@ -58,6 +63,11 @@
           {
             "type": "command",
             "command": "<仓库目录>/plugin/scripts/forward.sh"
+          },
+          {
+            "type": "command",
+            "command": "\"<仓库目录>/plugin/scripts/node-hook.sh\" \"<仓库目录>/plugin/scripts/reply-hint.mjs\"",
+            "timeout": 2
           }
         ]
       }

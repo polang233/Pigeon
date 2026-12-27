@@ -48,6 +48,8 @@ export const TS = lazy({
   failed: [tk('task.failed'), 'var(--wait)'], // 经 pigeon run 交给 Codex 的活跑失败了（契约里纸条没有这个状态，只有派活记录有）
   stopped: [tk('task.stopped'), 'var(--mut)'], // 有人让它停下的（pigeon stop、这里点的停止）：不是失败，用灰色，不用失败的橙色
 });
+// 点过停止、却查不到进程停没停（task.unsure）：不说已停止，也不说没回音
+export const tsOf = task => (task.unsure ? [t('task.unconfirmed'), 'var(--wait)'] : TS[task.state]);
 // 还没结束、能停下的（排队、进行中、已送达）
 export const STOPPABLE = ['queued', 'flying', 'delivered'];
 // 还在路上的（连线上有鸽子在走）

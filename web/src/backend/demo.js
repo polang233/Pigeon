@@ -12,7 +12,7 @@ import { rankDispatch, readOnlyReceiver, stayLocal, taskTypes } from '../core/sm
 import { kindsIn, maskSecrets } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
 import { IMAGE_ID, IMAGE_WORDS, intentOf } from '../core/assistant.js';
-import { setAt, agentsFromWire, fromWire, toWire, mcpPresent, acpConn, claudeConn, sshConnections } from './adapt.js';
+import { setAt, agentsFromWire, toWire, mcpPresent, acpConn, claudeConn, sshConnections } from './adapt.js';
 import { demoSshLoft } from '../data/ssh-demo.js';
 import { CATALOG, FILES, WRAPPER, demoAfter, demoAgents, demoChanges } from '../data/agents-demo.js';
 import { outputsKeep, baseOf } from '../core/outputs.js';
@@ -31,6 +31,7 @@ function setText(row, field, key, vars) {
 export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m }) {
   let seq = 0;
   const fresh = !!st.DEMO?.fresh; // ?fresh=1：全新安装，只有 Claude Code 和 Codex，还没改过别的应用的文件
+  const guide = !!st.DEMO?.guide; // ?guide=1：引导预览
   const grok = st.DEMO?.grok === true || new URLSearchParams(globalThis.location?.search).get('grok') === '1';
   // 应用模式也借用这个后端的规则编辑方法，示例变更只填给演示里的两件任务。
   if (st.mode === 'demo') {
@@ -47,7 +48,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       files: art.out.copied.map(path => ({ path: `.local/generated/${baseOf(path)}`, kind: 'added', preexisting: false })) };
     if (audit) audit.changes = { state: 'ok', files: [], concurrent: [], truncated: false };
   }
-  const ag = { wire: null, chg: fresh ? [] : demoChanges(clock()) }; // 演示里的 agent 列表和改过的文件
+  const ag = { wire: null, chg: fresh || guide ? [] : demoChanges(clock()) }; // 演示里的 agent 列表和改过的文件
   const DEMO_HOME = '/Users/you';
   const FORBIDDEN_HOME_DIRS = new Set(['desktop', 'documents', 'downloads', 'pictures', 'movies', 'music', 'library', 'applications', 'public', 'sites']);
   const FORBIDDEN_HOME_TREES = ['.codex', '.claude', '.cursor', '.gemini', 'library/application support/pigeon'];
@@ -437,7 +438,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const to = by(st, task.to), outcome = outcomes[task.state];
         if (!outcome || to?.dev !== st.home || task.kind === '回信' || task.verification) return [];
         const types = task.out?.files?.length ? ['imageMake'] : taskTypes(task.body || task.title);
-        return [{ agent: toWire(to.agent), outcome, types, at: task.ended ?? task.created ?? st.DEMO.at, accepted: task.review?.accepted }];
+        return [{ agent: toWire(to.agent), conversation: to.id, outcome, types, at: task.ended ?? task.created ?? st.DEMO.at, review: task.review }];
       });
       return rankDispatch(text, candidates, records, now, st.LOW);
     },
@@ -477,7 +478,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     /* ---------- 接入 agent（演示）：在页面上模拟添加、移除、试一下和改过的文件，不碰任何文件 ---------- */
     reloadAgents() {
-      ag.wire ??= demoAgents(clock(), { fresh, grok });
+      ag.wire ??= demoAgents(clock(), { fresh, grok, guide });
       for (const w of ag.wire.agents) {
         if (w.claudeCode) {
           const enabled = !!w.added?.places.includes('cli');
@@ -487,7 +488,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
           w.acp.enabled = !!w.added?.places.includes('acp');
           if (w.id === 'cursor') {
             const selected = w.acp.enabled && w.added?.acpProvider === GROK_ACP_PROVIDER;
-            const available = selected ? w.status[GROK_ACP_PLACE].available : !fresh && !grok;
+            const available = selected ? w.status[GROK_ACP_PLACE].available : !fresh && !guide && !grok;
             w.acp = { enabled: w.acp.enabled, available, command: selected ? 'grok agent stdio' : ACP_COMMANDS.cursor,
               ...(selected ? { provider: GROK_ACP_PROVIDER } : {}) };
           }
@@ -516,6 +517,10 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
           c.out = ok ? 'yes' : 'nope';
           if (f.receive === 'none') c.inn = 'nope';
           if (f.receive !== 'none') c.how = [...c.how.filter(h => h !== 'mcp'), ...(ok ? ['mcp'] : [])];
+        }
+        if (f.added && f.a === 'dsh' && f.seen?.from === 'config') {
+          const c = home.find(x => x.a === 'dsh');
+          c.out = 'yes'; c.how = [...new Set([...c.how, 'mcp'])];
         }
         if (!f.added && i >= 0) home.splice(i, 1);
       }
@@ -550,7 +555,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     },
     addAgent(body) {
       const p = be.planAgent(body); if (!p.ok) return p;
-      ag.wire ??= demoAgents(clock(), { fresh, grok });
+      ag.wire ??= demoAgents(clock(), { fresh, grok, guide });
+      const changes = {};
       const now = clock(), places = [...p.files.map(x => x.place), ...p.manual.map(x => x.id)];
       const grokSelected = places.includes(GROK_ACP_PLACE);
       const storedPlaces = places.map(id => id === GROK_ACP_PLACE ? 'acp' : id);
@@ -562,16 +568,18 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
           || w.added?.acpProvider !== provider;
         w.added = w.added ? { ...w.added, ...(changed ? { changedAt: now } : {}), places: [...new Set([...w.added.places, ...storedPlaces])] }
           : { at: now, places: storedPlaces, by: 'app' };
+        // 演示里当作用户已经在 DeepSeek Harness 里加好 MCP 并新开过对话
+        if (p.agent === 'deepseek' && places.includes('mcp')) { w.seen = { from: 'config', at: now, place: 'mcp' }; }
         if (provider) w.added.acpProvider = provider;
         else delete w.added.acpProvider;
         if (w.receive !== 'text' && ((!w.acp && !w.claudeCode) || p.files.length)) w.prefs = { ...w.prefs, ...(body.send ? { send: body.send } : {}), ...(body.read ? { read: body.read } : {}) };
-        for (const fp of p.files.filter(fp => !fp.same)) { w.status[fp.place] = { ...w.status[fp.place], present: true }; ag.chg.unshift({ id: `demo-${++seq}`, at: now, file: fp.file, get why() { return t('demo.chg.add', { name: p.name, place: catText(`agents.${p.agent}.place.${fp.place}`, fp.label) }); }, agent: p.agent, op: 'add', effect: 'add', now: 'same', beforeText: fp.before, afterText: fp.after }); }
+        for (const fp of p.files.filter(fp => !fp.same)) { w.status[fp.place] = { ...w.status[fp.place], present: true }; changes[fp.place] = `demo-${++seq}`; ag.chg.unshift({ id: changes[fp.place], at: now, file: fp.file, get why() { return t('demo.chg.add', { name: p.name, place: catText(`agents.${p.agent}.place.${fp.place}`, fp.label) }); }, agent: p.agent, op: 'add', effect: 'add', now: 'same', beforeText: fp.before, afterText: fp.after }); }
       }
       be.reloadAgents(); if (st.CHG) be.loadChanges();
-      return { ok: true, agent: p.agent, results: p.files.map(x => ({ place: x.place, file: x.file, ok: true, changed: !x.same })), manual: p.manual };
+      return { ok: true, agent: p.agent, results: p.files.map(x => ({ place: x.place, file: x.file, ok: true, changed: !x.same, change: changes[x.place] || '' })), manual: p.manual };
     },
     removeAgent({ agent, places = [] }) {
-      ag.wire ??= demoAgents(clock(), { fresh, grok });
+      ag.wire ??= demoAgents(clock(), { fresh, grok, guide });
       const c = ag.wire.custom.findIndex(x => x.id === agent);
       if (c >= 0) {
         ag.wire.custom.splice(c, 1);
@@ -635,9 +643,26 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       }
       return { ok: true, agent, tools: ['pigeon_whoami', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_stop', 'pigeon_conversation', 'pigeon_log', 'pigeon_models'], seen: w?.seen || null };
     },
+    // 演示里模拟把缺命令或没登录的 agent 准备好
+    demoFixAgent(a) {
+      if (st.mode !== 'demo') return;
+      ag.wire ??= demoAgents(clock(), { fresh, grok, guide });
+      const wid = toWire(a);
+      const w = ag.wire.agents.find(x => x.id === wid);
+      if (w) {
+        w.detected = true;
+        if (w.acp) w.acp.available = true;
+        if (w.claudeCode) { w.claudeCode.available = true; w.claudeCode.login = 'ok'; }
+        if (w.receive === 'text') w.login = 'ok';
+      }
+      if (a === 'antigravity') st.AGY_CLI = true;
+      if (a === 'codex' && st.SETUP) st.SETUP.codex = { ...st.SETUP.codex, found: true, loggedIn: true, via: 'authFile' };
+      be.reloadAgents();
+      emit('SETUP');
+    },
     setAgentPref(id, k, v) {
       if (id === 'minimax' || id === 'opencode') return null;
-      ag.wire ??= demoAgents(clock(), { fresh, grok });
+      ag.wire ??= demoAgents(clock(), { fresh, grok, guide });
       const w = [...ag.wire.agents, ...ag.wire.custom].find(x => x.id === id); if (w) w.prefs = { ...w.prefs, [k]: v };
       be.reloadAgents(); return null;
     },
@@ -692,7 +717,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     reviewTask(id, accepted) {
       const task = tById(st, id);
       if (!task || task.state !== 'home' || !task.reply?.trim()) return null;
-      task.review = { accepted, updated: clock() };
+      task.review = { accepted, by: 'user', updated: Math.max(clock(), (task.review?.updated || 0) + 1) };
       emit('T');
       return { ok: true, id, review: task.review };
     },
@@ -814,6 +839,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       return r;
     },
     delRule(id) { const i = st.RULES.findIndex(r => r.id === id); const [r] = st.RULES.splice(i, 1); ui.route.hit = -1; emit('RULES', 'ui.route.hit'); return r; },
+    restoreRule(r, i) { if (st.RULES.some(x => x.id === r.id)) return; st.RULES.splice(Math.min(i, st.RULES.length), 0, r); ui.route.hit = -1; emit('RULES', 'ui.route.hit'); },
     moveRule(from, to) { st.RULES.splice(to, 0, st.RULES.splice(from, 1)[0]); emit('RULES'); },
     setLow(v) { st.LOW = v; emit('RULES'); },
     toggleRule2(id) { const r = st.RULES2.find(x => x.id === id); r.on = !r.on; emit('RULES2'); },
@@ -847,10 +873,10 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 
     // 停下一件还没结束的活（演示：只改状态，说一句做到哪了）
     stopTask(id) {
-      const o = tById(st, id); if (!o || !(['queued', 'flying', 'delivered'].includes(o.state) || o.via === 'ssh' && o.state === 'lost')) return null;
+      const o = tById(st, id); if (!o || !(['queued', 'flying', 'delivered'].includes(o.state) || o.unsure || o.via === 'ssh' && o.state === 'lost')) return null;
       sshPending.delete(id);
       if (o.via === 'ssh') { st.Q = st.Q.filter(q => q.band !== id); m.clampQueue(); }
-      o.state = 'stopped'; o.ended = clock(); delete o.doing; delete o.paused;
+      o.state = 'stopped'; o.ended = clock(); delete o.unsure; delete o.doing; delete o.paused;
       setText(o, 'error', 'demo.task.stopped');
       const to = by(st, o.to);
       if (to && to.state === 'run') { to.state = 'idle'; delete to.activity; setText(to, 'note', 'state.idle'); }

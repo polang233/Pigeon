@@ -66,9 +66,14 @@ private final class ReleaseStub: URLProtocol, @unchecked Sendable {
         #expect(count.withLock { $0 } == 0)
         let result = await service.check(currentVersion: "1.9.197")
         #expect(count.withLock { $0 } == 1)
+        let candidate = try? await service.installCandidate(currentVersion: "1.9.197")
+        #expect(candidate?.version == "1.10.0")
+        #expect(candidate?.url.absoluteString == dmg["browser_download_url"] as? String)
+        #expect(candidate?.sha256 == hash.lowercased())
+        #expect(count.withLock { $0 } == 1)
         #expect(Hub.jsonData(result) == Hub.jsonData([
             "ok": true, "status": "available", "latestVersion": "1.10.0", "releaseURL": "\(root)/tag/v1.10.0",
-            "dmgName": "Pigeon-1.10.0.dmg", "sha256": hash.lowercased(),
+            "installable": true,
         ]))
     }
 
@@ -79,7 +84,7 @@ private final class ReleaseStub: URLProtocol, @unchecked Sendable {
             let result = await check(data, current: current)
             #expect(result["status"] as? String == expected)
             #expect(result["releaseURL"] as? String == "https://github.com/polang233/Pigeon/releases/tag/v1.10.0")
-            #expect(result["dmgName"] == nil && result["sha256"] == nil)
+            #expect(result["installable"] == nil && result["sha256"] == nil)
         }
     }
 
@@ -104,12 +109,21 @@ private final class ReleaseStub: URLProtocol, @unchecked Sendable {
     }
 
     @Test func oldAndUntrustedAssets() async {
+        for url in ["http://github.com/polang233/Pigeon/releases/download/v1.10.0/Pigeon-1.10.0.dmg",
+                    "\(root)/download/v1.10.0/Pigeon-1.10.0.dmg?x=1",
+                    "\(root)/download/v1.10.0/Pigeon-1.10.0.dmg#x",
+                    "\(root)/download/v1.10.0/./Pigeon-1.10.0.dmg",
+                    "\(root)/download/v1.10.0/Pigeon-1.9.0.dmg"] {
+            var asset = dmg
+            asset["browser_download_url"] = url
+            let result = await check(release(assets: [asset]))
+            #expect(result["installable"] == nil)
+        }
         for digest: Any? in [nil, NSNull(), "md5:\(hash)", "sha256:a", "sha256:\(hash)!", "sha256:" + String(repeating: "z", count: 64)] {
             var asset = dmg
             asset["digest"] = digest
             let result = await check(release(assets: [asset]))
-            #expect(result["dmgName"] as? String == "Pigeon-1.10.0.dmg")
-            #expect(result["sha256"] == nil)
+            #expect(result["installable"] == nil && result["sha256"] == nil)
         }
         var sets = [[dmg, dmg]]
         for (key, value) in [("name", "Pigeon-1.9.0.dmg"), ("state", "starter"), ("browser_download_url", "https://evil.example")] {
@@ -120,7 +134,7 @@ private final class ReleaseStub: URLProtocol, @unchecked Sendable {
         for assets in sets {
             let result = await check(release(assets: assets))
             #expect(result["status"] as? String == "available")
-            #expect(result["dmgName"] == nil && result["sha256"] == nil)
+            #expect(result["installable"] == nil && result["sha256"] == nil)
         }
     }
 

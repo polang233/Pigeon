@@ -28,7 +28,7 @@ const envFor = async (t, settings = { leads: [cl] }, ask = 'release') => {
     const r = await pigeon(['new', '--agent', agent, '--json', '--cwd', e.root, ...args, '--', '整理内容'], { ...e.env, ...env });
     return JSON.parse(r.stdout);
   };
-  const wait = band => until(() => e.journal().notes.find(n => n.band === band && ['home', 'lost', 'refused'].includes(n.state)));
+  const wait = band => until(() => e.journal().notes.find(n => n.band === band && ['home', 'lost', 'failed', 'refused'].includes(n.state)));
   return { ...e, app, fake, send, wait };
 };
 
@@ -148,7 +148,9 @@ test('MiniMax 缺少命令、没有正文、命令出错时不报成功，也不
   assert.equal(mmxAnswer({error:{}, content:[{type:'text', text:'PRIVATE'}]}), '');
   e.env.PIGEON_MMX_BIN = e.fake('mmx', "console.error('PRIVATE'); process.exit(3);");
   const b = await e.send('minimax');
-  assert.equal((await e.wait(b.band)).state, 'lost');
+  const failed = await e.wait(b.band);
+  assert.equal(failed.state, 'failed');
+  assert.deepEqual(failed.failure, { code: 'auth' });
   assert.doesNotMatch(JSON.stringify(e.journal()) + JSON.stringify(e.app.events), /PRIVATE/);
 });
 

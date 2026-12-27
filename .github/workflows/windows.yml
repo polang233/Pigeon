@@ -7,7 +7,7 @@ on:
   push:
     tags: ['v*']
   pull_request:
-    paths: ['windows/**', 'web/**', 'plugin/**', '.github/workflows/windows.yml']
+    paths: ['windows/**', 'web/**', 'plugin/**', 'tests/fixtures/dispatch-cases.json', '.github/workflows/windows.yml']
 
 permissions:
   contents: read
