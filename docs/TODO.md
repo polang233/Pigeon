@@ -82,7 +82,7 @@
 
 - **刘海和本机服务之间还在传 JSON。** `NotchBridge` 把本机服务的数据先编成 JSON 再解出来喂给刘海，刘海和应用在同一个进程里，可以直接用 Swift 类型；`CONTRACT.md` 里的接口也可以改写成 JSON Schema，几处实现（Swift、网页、插件）照它校验。两件都要动不少代码，先记着。
 - **发给 Codex 的落款和中继指令还是旧词。** 落款是"（Pigeon 纸条 b-…，来自…）"，中继指令里也有。要先在真的 Codex 上试过，再改成新词。
-- **拦直接调 Codex 的 hook 会误判。** `route-codex.mjs` 在整条 Bash 命令里找 `codex exec`，heredoc 或注释里写到这几个字也会被拦下。要只看真正执行的命令。
+- **拦直接调 Codex 的 hook 仍按整串匹配。** 现在只放行单行 `echo` 参数、`git commit -m` 和行尾注释这几种误伤。heredoc、重定向、管道和包装命令里写到 `codex exec` 仍会拦下。`bash -c "codex exec"`、`eval`、以及 `codex` 全局选项后面再跟 `exec` 的，目前仍拦不住，后续再补。这不是完整的安全边界。
   （注：`pigeon run` 持久化与开机重读已通过数据目录的 `runs/*.meta.json` + `GET /api/runs` 实现，孤儿 `running` 状态会按 `running/` 修正为中断。）
 - **Codex 应用的列表不列 Pigeon 派的活。** `codex exec` 开的对话在 Codex 里只能靠 `codex://` 链接打开，跑着的时候只能看、不能接着说。要真的出现在列表里，得改成经 Codex 应用新开对话。本机 `pigeon new` 也走 `codex exec`。
 - **子代理对上是猜的。** Claude Code 子代理的工具事件只带 `agent_id`，现在按"最早一个还没认领的子代理"来对。同时跑几个子代理时可能对错。

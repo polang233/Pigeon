@@ -33,9 +33,83 @@ test('route-codex：放行走 pigeon.mjs 的命令，以及无关命令', () => 
   assert.equal(route('node /x/plugin/scripts/pigeon.mjs run --kind image -- codex exec 画图'), null);
   assert.equal(route('codex --version'), null);
   assert.equal(route('codex login status'), null);
+  assert.equal(route('codex "please exec this"'), null);
+  assert.equal(route('ls codex -la e'), null);
+  assert.equal(route('codex --version; echo e'), null);
   assert.equal(route('echo executable'), null);
+  assert.equal(route('grep -n "codex exec"'), null);
   assert.equal(runHook('route-codex.mjs', { tool_name: 'mcp__codex__codex-reply', tool_input: {} }), '');
   assert.match(runHook('route-codex.mjs', { tool_name: 'mcp__codex__codex', tool_input: {} }), /deny/);
+});
+
+test('route-codex：只放行单行 echo、git commit -m 和行尾注释这几种误伤', () => {
+  assert.equal(route('echo codex exec hi'), null);
+  assert.equal(route('echo "please run codex exec later"'), null);
+  assert.equal(route('git commit -m "route codex exec via pigeon"'), null);
+  assert.equal(route('git commit --message "route codex exec via pigeon"'), null);
+  assert.equal(route('ls # codex exec later'), null);
+  assert.equal(route('echo hello # codex exec later'), null);
+  assert.equal(route('"" echo codex exec hi').permissionDecision, 'deny');
+});
+
+test('route-codex：旧规则命中且不是上述窄例外时一律拦下', () => {
+  for (const cmd of [
+    'codex exec hi',
+    'cd proj && codex exec hi',
+    'echo codex exec >> notes.md',
+    'cat <<EOF\ncodex exec hi\nEOF',
+    "cat <<'EOF'\nplease run codex exec later\nEOF",
+    'cd proj && echo codex exec',
+    'env FOO=1 codex exec hi',
+    'sudo codex exec hi',
+    'npx codex exec hi',
+    'command codex exec hi',
+    'exec codex exec hi',
+    'timeout 10 codex exec hi',
+    'nohup codex exec hi',
+    'VAR=x codex exec hi',
+    '/usr/bin/codex exec hi',
+    '(codex exec hi)',
+    'echo $(codex exec hi)',
+    'echo `codex exec hi`',
+    'echo hi\ncodex exec hi',
+    'true | codex exec hi',
+    'if true; then codex exec hi; fi',
+    'bash <<EOF\ncodex exec hi\nEOF',
+    'cat <<EOF | bash\ncodex exec hi\nEOF',
+    'echo codex exec hi | sh',
+    'echo codex exec hi | bash',
+    'printf " codex exec hi" | sh',
+    'echo codex exec hi | cat | bash',
+    'echo codex exec hi | sudo bash',
+    'echo codex exec hi |& bash',
+    'echo codex exec hi | xargs -I{} sh -c {}',
+    'echo codex exec hi > >(sh)',
+    'tee >(bash) <<EOF\ncodex exec hi\nEOF',
+    'cat <<EOF > >(bash)\ncodex exec hi\nEOF',
+    'cat <<EOF | xargs sh -c\ncodex exec hi\nEOF',
+    'cat <<EOF | python3\ncodex exec hi\nEOF',
+    'git bisect run codex exec hi',
+    'git submodule foreach codex exec hi',
+    'git rebase -x " codex exec hi" HEAD~1',
+    'git -c alias.x="! codex exec hi" x',
+    'git -c core.pager=" codex exec hi" log',
+    'rg --pre codex exec foo',
+    'echo codex exec hi | while read l; do $l; done',
+    'echo codex exec hi | cat | while read l; do $l; done',
+    'while read l; do $l; done <<EOF\ncodex exec hi\nEOF',
+    'cat <<EOF | while read l; do $l; done\ncodex exec hi\nEOF',
+    'echo "$(echo \'#\'; codex exec hi)"',
+    'echo "$(echo codex exec hi | fish)"',
+    'echo x > "$(codex exec hi)"',
+    'cat <<\\EOF\nnotes\nEOF\ncodex exec hi',
+    'env -a echo codex exec hi',
+    'exec -la echo codex exec hi',
+    'GIT_EDITOR=" codex exec hi" git commit -m x -e',
+    'echo codex exec hi | ./cat',
+    'A=# codex exec hi',
+    'env A=b#c codex exec hi',
+  ]) assert.equal(route(cmd).permissionDecision, 'deny', cmd);
 });
 
 test('route-codex：命令里想换掉确认程序的一律拦下，关掉统一走包装层也拦；只是提到名字不拦', () => {
