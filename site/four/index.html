@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pigeon：喊一声，几家 AI 来帮忙</title>
+<meta name="description" content="开源桌面小工具。在 Claude Code 里说一句，Pigeon 就叫 Codex、DeepSeek 等别家 AI 帮忙，做完送回原对话。">
+<meta name="theme-color" content="#a4d2ee">
+<link rel="canonical" href="https://pigeonai.dev/">
+<link rel="alternate" hreflang="zh-CN" href="https://pigeonai.dev/">
+<link rel="alternate" hreflang="en" href="https://pigeonai.dev/en/">
+<link rel="alternate" hreflang="x-default" href="https://pigeonai.dev/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Pigeon">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:url" content="https://pigeonai.dev/">
+<meta property="og:title" content="Pigeon：喊一声，几家 AI 来帮忙">
+<meta property="og:description" content="开源桌面小工具。在 Claude Code 里说一句，Pigeon 就叫 Codex、DeepSeek 等别家 AI 帮忙，做完送回原对话。">
+<meta property="og:image" content="https://pigeonai.dev/og-zh.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Pigeon 官网首屏：在 Claude Code 里喊一声，Codex、Antigravity 和 DeepSeek 一起帮忙">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Pigeon：喊一声，几家 AI 来帮忙">
+<meta name="twitter:description" content="开源桌面小工具。在 Claude Code 里说一句，Pigeon 就叫 Codex、DeepSeek 等别家 AI 帮忙，做完送回原对话。">
+<meta name="twitter:image" content="https://pigeonai.dev/og-zh.png">
+<meta name="twitter:image:alt" content="Pigeon 官网首屏：在 Claude Code 里喊一声，Codex、Antigravity 和 DeepSeek 一起帮忙">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "name": "Pigeon",
+      "alternateName": "信鸽",
+      "url": "https://pigeonai.dev/",
+      "inLanguage": "zh-CN",
+      "description": "开源桌面小工具。在 Claude Code 里说一句，Pigeon 就叫 Codex、DeepSeek 等别家 AI 帮忙，做完送回原对话。"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Pigeon",
+      "alternateName": "信鸽",
+      "url": "https://pigeonai.dev/",
+      "image": "https://pigeonai.dev/og-zh.png",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS 14+, Windows x64 (Preview)",
+      "softwareRequirements": "Node.js 22.15+",
+      "license": "https://github.com/polang233/Pigeon/blob/main/LICENSE",
+      "codeRepository": "https://github.com/polang233/Pigeon",
+      "downloadUrl": "https://github.com/polang233/Pigeon/releases/latest",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "description": "免费开源（MIT 许可）的多 Agent 协作桌面工具，支持 macOS 14+ 和 Windows 预览版。"
+    }
+  ]
+}
+</script>
+<script>
+  // 有脚本才变成横向翻页；主脚本没起来就退回普通长页
+  document.documentElement.classList.add('js')
+  setTimeout(function () { if (!window.pigeonReady) document.documentElement.classList.remove('js') }, 5000)
+</script>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+
+<header>
+  <a class="logo" href="#1" aria-label="Pigeon 首页"><img src="/src/assets/logo.svg" alt="" width="40" height="40"><span>Pigeon</span></a>
+  <nav class="notch" aria-label="翻页">
+    <a href="#1"><span>叫人</span></a>
+    <a href="#2"><span>说一句</span></a>
+    <a href="#3"><span>送回来</span></a>
+    <a href="#4"><span>看进度</span></a>
+    <a href="#5"><span>下载</span></a>
+  </nav>
+  <div class="tools">
+  <a class="lang" href="./en/" hreflang="en" aria-label="English version"><span class="now">中</span><span lang="en">EN</span></a>
+  <a class="source" href="https://github.com/polang233/pigeon" aria-label="在 GitHub 看源码"><svg class="gh" viewBox="0 0 14 14" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M5 0h4v1H5zM3 1h8v1H3zM2 2h10v1H2zM1 3h2v1H1zM5 3h4v1H5zM11 3h2v1H11zM1 4h2v1H1zM11 4h2v1H11zM0 5h3v1H0zM11 5h3v1H11zM0 6h3v1H0zM11 6h3v1H11zM0 7h3v1H0zM11 7h3v1H11zM0 8h3v1H0zM11 8h3v1H11zM0 9h4v1H0zM10 9h4v1H10zM1 10h1v1H1zM3 10h2v1H3zM9 10h4v1H9zM2 11h1v1H2zM9 11h3v1H9zM2 12h3v1H2zM9 12h2v1H9zM4 13h1v1H4zM9 13h1v1H9z"/></svg><span>GitHub</span></a>
+  </div>
+</header>
+
+<main>
+
+<section class="page p1" id="1" aria-labelledby="h1" data-name="叫人">
+  <h1 id="h1" tabindex="-1"><span>喊一声，</span><span>几家 AI </span><span>来帮忙。</span></h1>
+  <!-- 指挥台窗口：指挥站在窗外，线从身边连进窗里，信鸽沿线送活 -->
+  <div class="scene">
+    <button type="button" class="far f1" data-agent="cursor" aria-label="让 Cursor 当指挥"><div class="hover"><img class="bird" src="/src/assets/cursor-carry.svg" alt=""><img class="who" src="/src/assets/icon-cursor.svg" alt=""><span>Cursor</span></div></button>
+    <button type="button" class="far f2" data-agent="gemini" aria-label="让 Gemini 当指挥"><div class="hover"><img class="bird" src="/src/assets/gemini-carry.svg" alt=""><img class="who" src="/src/assets/icon-gemini.svg" alt=""><span>Gemini</span></div></button>
+    <button type="button" class="far f3" data-agent="copilot" aria-label="让 Copilot 当指挥"><div class="hover"><img class="bird" src="/src/assets/copilot-carry.svg" alt=""><img class="who" src="/src/assets/icon-copilot.svg" alt=""><span>Copilot</span></div></button>
+    <button type="button" class="far f4" data-agent="cline" aria-label="让 Cline 当指挥"><div class="hover"><img class="bird" src="/src/assets/cline-carry.svg" alt=""><img class="who" src="/src/assets/icon-cline.svg" alt=""><span>Cline</span></div></button>
+    <button type="button" class="far f5" data-agent="opencode" aria-label="让 OpenCode 当指挥"><div class="hover"><img class="bird" src="/src/assets/opencode-carry.svg" alt=""><img class="who" src="/src/assets/icon-opencode.svg" alt=""><span>OpenCode</span></div></button>
+    <button type="button" class="far f6" data-agent="minimax" aria-label="让 MiniMax 当指挥"><div class="hover"><img class="bird" src="/src/assets/minimax-carry.svg" alt=""><img class="who" src="/src/assets/icon-minimax.svg" alt=""><span>MiniMax</span></div></button>
+    <button type="button" class="far f7" aria-label="还有更多 AI 在路上"><div class="hover"><img class="bird" src="/src/assets/more-carry.svg" alt=""><span>更多在路上</span></div></button>
+    <div class="win desk">
+      <div class="bar"><i></i><i></i><i></i><b>指挥台</b><em>3 进行中</em><a class="send" href="#2">派活</a></div>
+      <div class="room">
+        <div class="stage">
+          <button type="button" class="node" data-agent="codex" aria-label="让 Codex 当指挥"><i class="tile"><img class="who" src="/src/assets/icon-codex.svg" alt=""><i class="perch"><img class="rest" src="/src/assets/codex-rest.svg" alt=""><img class="fly" src="/src/assets/codex-carry.svg" alt=""></i></i><span class="tag"><span class="name">Codex</span><small>画主图</small></span></button>
+          <button type="button" class="node" data-agent="antigravity" aria-label="让 Antigravity 当指挥"><i class="tile"><img class="who" src="/src/assets/icon-antigravity.svg" alt=""><i class="perch"><img class="rest" src="/src/assets/antigravity-rest.svg" alt=""><img class="fly" src="/src/assets/antigravity-carry.svg" alt=""></i></i><span class="tag"><span class="name">Antigravity</span><small>写文案</small></span></button>
+          <button type="button" class="node" data-agent="dsh" aria-label="让 DeepSeek 当指挥"><i class="tile"><img class="who" src="/src/assets/icon-dsh.svg" alt=""><i class="perch"><img class="rest" src="/src/assets/dsh-rest.svg" alt=""><img class="fly" src="/src/assets/dsh-carry.svg" alt=""></i></i><span class="tag"><span class="name">DeepSeek</span><small>搭页面</small></span></button>
+        </div>
+        <div class="trail"><p class="trail-title">协作时间线</p><strong>晨屿咖啡新品页</strong><ol><li data-agent="codex"><p><b class="from">Claude</b> → <b class="to">Codex</b><time>10:38</time></p><p>画主图</p></li><li data-agent="antigravity"><p><b class="from">Claude</b> → <b class="to">Antigravity</b><time>10:39</time></p><p>写文案</p></li><li data-agent="dsh"><p><b class="from">Claude</b> → <b class="to">DeepSeek</b><time>10:40</time></p><p>搭页面</p></li></ol></div>
+      </div>
+    </div>
+    <svg class="wires" fill="none" aria-hidden="true"></svg>
+    <div class="mail" aria-hidden="true"></div>
+    <p class="hint">点谁，谁来当指挥。<br>拖进窗口，换它干活。</p>
+    <div class="caller" aria-hidden="true">
+      <div class="boss"><img class="body" src="/src/assets/boss-claude.svg" alt=""><img class="hat" src="/src/assets/hat.svg" alt=""></div>
+      <p class="shout">帮个忙！</p>
+    </div>
+  </div>
+  <div class="ledge">
+    <p>在 <b class="where">Claude Code</b> 里说一句，Pigeon 就叫别家 AI 来做，做完送回来。</p>
+    <a class="tube" href="https://github.com/polang233/pigeon/releases/latest"><svg viewBox="0 0 11 11" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M4 0h3v4H4zM2 4h7v1H2zM3 5h5v1H3zM4 6h3v1H4zM5 7h1v1H5zM0 8h1v3H0zM10 8h1v3h-1zM1 10h9v1H1z"/></svg>下载 macOS 版</a>
+  </div>
+</section>
+
+<section class="page p2" id="2" aria-labelledby="h2" data-name="说一句">
+  <h2 id="h2" tabindex="-1"><span>说一句，</span><span>活就派</span><span>出去了。</span></h2>
+  <div class="chat win" data-step="4">
+    <div class="perches" aria-hidden="true"><div class="perch leave"><img class="rest" src="/src/assets/codex-rest.svg" alt=""><img class="fly" src="/src/assets/codex-fly.svg" alt=""></div><div class="perch leave"><img class="rest" src="/src/assets/antigravity-rest.svg" alt=""><img class="fly" src="/src/assets/antigravity-fly.svg" alt=""></div><div class="perch leave"><img class="rest" src="/src/assets/dsh-rest.svg" alt=""><img class="fly" src="/src/assets/dsh-fly.svg" alt=""></div></div>
+    <div class="bar"><i></i><i></i><i></i><b>Claude Code</b></div>
+    <div class="log">
+      <div class="hello" aria-hidden="true"><img src="/src/assets/icon-claude.svg" alt="">今天做点什么？</div>
+      <p class="me">给「晨屿咖啡」做个新品页，主图让 Codex 画，文案让 Antigravity 写，页面让 DeepSeek 搭。</p>
+      <div class="bot">
+        <img src="/src/assets/icon-claude.svg" alt="Claude：">
+        <div><p>好，分给三家，做完我来拼。</p>
+          <ul><li><img src="/src/assets/icon-codex.svg" alt=""><b>Codex</b>画主图<i>已派出</i></li><li><img src="/src/assets/icon-antigravity.svg" alt=""><b>Antigravity</b>写文案<i>已派出</i></li><li><img src="/src/assets/icon-dsh.svg" alt=""><b>DeepSeek</b>搭页面<i>已派出</i></li></ul>
+        </div>
+      </div>
+    </div>
+    <div class="composer" aria-hidden="true"><p><span class="typed"></span><span class="ph">再说点什么…</span></p><b><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16V4M5 9l5-5 5 5"/></svg></b></div>
+  </div>
+</section>
+
+<section class="page p3" id="3" aria-labelledby="h3" data-name="送回来">
+  <div class="head">
+    <h2 id="h3" tabindex="-1"><span>分头做，</span><span>送回来拼好。</span></h2>
+    <button type="button" class="join" hidden>拆开看</button>
+  </div>
+  <div class="work">
+    <div class="piece frame">
+      <div class="cafe-nav"><strong>晨屿咖啡</strong><span>豆子</span><span>门店</span><span>订阅</span></div>
+      <i></i><i></i><i></i>
+    </div>
+    <picture class="piece photo"><source srcset="/src/assets/hero.avif" type="image/avif"><img src="/src/assets/hero.jpg" alt="海面上一只冒着热气的陶杯" width="1920" height="1080"></picture>
+    <div class="piece words"><strong>把清晨，<br>泡成一座岛。</strong><span>尝一杯</span></div>
+    <div class="perch b1"><span>Codex 画主图</span><img class="rest" src="/src/assets/codex-rest.svg" alt=""><img class="fly" src="/src/assets/codex-carry.svg" alt=""></div>
+    <div class="perch b2"><span>Antigravity 写文案</span><img class="rest" src="/src/assets/antigravity-rest.svg" alt=""><img class="fly" src="/src/assets/antigravity-carry.svg" alt=""></div>
+    <div class="perch b3"><span>DeepSeek 搭页面</span><img class="rest" src="/src/assets/dsh-rest.svg" alt=""><img class="fly" src="/src/assets/dsh-carry.svg" alt=""></div>
+  </div>
+</section>
+
+<section class="page p4" id="4" aria-labelledby="h4" data-name="看进度">
+  <div class="sight">
+    <h2 id="h4" tabindex="-1"><span>抬头就知道</span><span>做到哪了。</span></h2>
+    <div class="panel">
+      <figure><img decoding="sync" src="/src/assets/notch-0.png" width="1320" height="942" alt="Pigeon 刘海界面：Codex、Antigravity、DeepSeek 三家都在干活。"></figure>
+      <figure><img decoding="sync" src="/src/assets/notch-1.png" width="1320" height="942" alt="Pigeon 刘海界面：Codex 和 Antigravity 刚完成，DeepSeek 还在干活。"></figure>
+      <figure class="now"><img decoding="sync" src="/src/assets/notch-2.png" width="1320" height="942" alt="Pigeon 刘海界面：三家都刚完成。"></figure>
+    </div>
+    <p>谁接的、几时交回，<br>频道里一条条都连着。</p>
+  </div>
+  <div class="channel">
+    <div class="graph">
+      <svg class="ghost" viewBox="0 0 1000 200" preserveAspectRatio="none" fill="none" aria-hidden="true"><path class="g-t" d="M0 100H1000"/><path class="g-a" d="M200 100C220.4 100 213.6 20 234 20H426C446.4 20 439.6 100 460 100"/><path class="g-c" d="M50 100C70.4 100 63.6 180 84 180H466C486.4 180 479.6 100 500 100"/><path class="g-d" d="M540 100C560.4 100 553.6 180 574 180H916C936.4 180 929.6 100 950 100"/></svg><svg class="live" viewBox="0 0 1000 200" preserveAspectRatio="none" fill="none" aria-hidden="true"><path class="g-t" d="M0 100H1000"/><path class="g-a" d="M200 100C220.4 100 213.6 20 234 20H426C446.4 20 439.6 100 460 100"/><path class="g-c" d="M50 100C70.4 100 63.6 180 84 180H466C486.4 180 479.6 100 500 100"/><path class="g-d" d="M540 100C560.4 100 553.6 180 574 180H916C936.4 180 929.6 100 950 100"/></svg>
+      <div class="job j-a" data-from=".2" data-to=".46"><img src="/src/assets/icon-antigravity.svg" alt=""><b>写文案</b><i>0:48 交回</i></div>
+      <div class="job j-c" data-from=".05" data-to=".5"><img src="/src/assets/icon-codex.svg" alt=""><b>画主图</b><i>1:52 交回</i></div>
+      <div class="job j-d" data-from=".54" data-to=".95"><img src="/src/assets/icon-dsh.svg" alt=""><b>搭页面</b><i>2:36 交回</i></div>
+      <img class="trunk" src="/src/assets/icon-claude.svg" alt="">
+      <div class="head-bird" aria-hidden="true"><img src="/src/assets/ink-rest.svg" alt=""><time>10:42</time></div>
+      <input class="scrub" type="range" min="0" max="1000" value="1000" aria-label="拖动看进度" hidden>
+    </div>
+  </div>
+</section>
+
+<section class="page p5" id="5" aria-labelledby="h5" data-name="下载">
+  <div class="post" aria-hidden="true">
+    <div class="stamp"><div><img src="/src/assets/logo.svg" alt=""><b>PIGEON</b></div></div>
+    <svg class="mark" viewBox="0 0 100 48" fill="none" stroke="currentColor" stroke-width="2" shape-rendering="crispEdges"><path d="M16 3h16M10 5h6M32 5h6M7 8h4M37 8h4M5 11v5M43 11v5M3 16v16M45 16v16M5 32v5M43 32v5M7 40h4M37 40h4M10 43h6M32 43h6M16 45h16"/><path d="M48 12h6v-2h6v2h6v2h6v-2h6v-2h6v2h6v2h6v-2h6"/><path d="M48 20h6v-2h6v2h6v2h6v-2h6v-2h6v2h6v2h6v-2h6"/><path d="M48 28h6v-2h6v2h6v2h6v-2h6v-2h6v2h6v2h6v-2h6"/><path d="M48 36h6v-2h6v2h6v2h6v-2h6v-2h6v2h6v2h6v-2h6"/><path d="M10 16h28M10 32h28" stroke-width="1.4"/><text x="24" y="28.2" text-anchor="middle" fill="currentColor" stroke="none">已送达</text></svg>
+  </div>
+  <div class="take">
+    <h2 id="h5" tabindex="-1"><span>下载 Pigeon，</span><span>喊一声试试。</span></h2>
+    <a class="tube" href="https://github.com/polang233/pigeon/releases/latest"><svg viewBox="0 0 11 11" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M4 0h3v4H4zM2 4h7v1H2zM3 5h5v1H3zM4 6h3v1H4zM5 7h1v1H5zM0 8h1v3H0zM10 8h1v3h-1zM1 10h9v1H1z"/></svg>下载 macOS 版</a>
+    <p class="links"><a href="https://github.com/polang233/pigeon/blob/main/docs/WINDOWS.md">Windows 预览版</a><a href="https://github.com/polang233/pigeon"><svg class="gh" viewBox="0 0 14 14" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M5 0h4v1H5zM3 1h8v1H3zM2 2h10v1H2zM1 3h2v1H1zM5 3h4v1H5zM11 3h2v1H11zM1 4h2v1H1zM11 4h2v1H11zM0 5h3v1H0zM11 5h3v1H11zM0 6h3v1H0zM11 6h3v1H11zM0 7h3v1H0zM11 7h3v1H11zM0 8h3v1H0zM11 8h3v1H11zM0 9h4v1H0zM10 9h4v1H10zM1 10h1v1H1zM3 10h2v1H3zM9 10h4v1H9zM2 11h1v1H2zM9 11h3v1H9zM2 12h3v1H2zM9 12h2v1H9zM4 13h1v1H4zM9 13h1v1H9z"/></svg>源码</a></p>
+    <p class="need">免费开源，MIT 许可。<br>需要 macOS 14+ 和 Node.js 22.15+</p>
+  </div>
+  <ul class="roost" aria-label="能接的 AI">
+    <li style="--i:0"><i class="perch"><img class="rest" src="/src/assets/claude-rest.svg" alt=""><img class="fly" src="/src/assets/claude-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-claude.svg" alt=""><span>Claude Code</span></li>
+    <li style="--i:1"><i class="perch"><img class="rest" src="/src/assets/codex-rest.svg" alt=""><img class="fly" src="/src/assets/codex-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-codex.svg" alt=""><span>Codex</span></li>
+    <li style="--i:2"><i class="perch"><img class="rest" src="/src/assets/antigravity-rest.svg" alt=""><img class="fly" src="/src/assets/antigravity-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-antigravity.svg" alt=""><span>Antigravity</span></li>
+    <li style="--i:3"><i class="perch"><img class="rest" src="/src/assets/dsh-rest.svg" alt=""><img class="fly" src="/src/assets/dsh-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-dsh.svg" alt=""><span>DeepSeek</span></li>
+    <li style="--i:4"><i class="perch"><img class="rest" src="/src/assets/cursor-rest.svg" alt=""><img class="fly" src="/src/assets/cursor-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-cursor.svg" alt=""><span>Cursor</span></li>
+    <li style="--i:5"><i class="perch"><img class="rest" src="/src/assets/gemini-rest.svg" alt=""><img class="fly" src="/src/assets/gemini-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-gemini.svg" alt=""><span>Gemini</span></li>
+    <li style="--i:6"><i class="perch"><img class="rest" src="/src/assets/copilot-rest.svg" alt=""><img class="fly" src="/src/assets/copilot-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-copilot.svg" alt=""><span>Copilot</span></li>
+    <li style="--i:7"><i class="perch"><img class="rest" src="/src/assets/cline-rest.svg" alt=""><img class="fly" src="/src/assets/cline-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-cline.svg" alt=""><span>Cline</span></li>
+    <li style="--i:8"><i class="perch"><img class="rest" src="/src/assets/opencode-rest.svg" alt=""><img class="fly" src="/src/assets/opencode-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-opencode.svg" alt=""><span>OpenCode</span></li>
+    <li style="--i:9"><i class="perch"><img class="rest" src="/src/assets/minimax-rest.svg" alt=""><img class="fly" src="/src/assets/minimax-carry.svg" alt=""></i><img class="who" src="/src/assets/icon-minimax.svg" alt=""><span>MiniMax</span></li>
+    <li class="more" style="--i:10"><i class="perch"><img class="fly" src="/src/assets/more-carry.svg" alt=""></i><svg class="who" viewBox="0 0 16 16" fill="#7d828b" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 7h3v3H1zM6 7h3v3H6zM11 7h3v3h-3z"/></svg><span>更多在路上</span></li>
+  </ul>
+</section>
+
+</main>
+
+<a class="next" href="#2" draggable="false"><span class="bird" aria-hidden="true"><img class="rest" src="/src/assets/ink-rest.svg" alt="" draggable="false"><img class="fly" src="/src/assets/ink-carry.svg" alt="" draggable="false"></span><span class="to">说一句</span></a>
+<canvas class="sky" aria-hidden="true"></canvas>
+<p class="sr" role="status"></p>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

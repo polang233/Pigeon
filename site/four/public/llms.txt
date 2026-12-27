@@ -1,0 +1,16 @@
+# Pigeon
+
+> Free, open-source (MIT) desktop app for coordinating multiple coding agents while keeping each agent in its own app.
+
+## Overview
+- Lead from Claude Code, Codex, Antigravity, DeepSeek Harness, Cursor, Gemini CLI, GitHub Copilot, Cline CLI, Qwen Code, or Kilo Code CLI, and delegate tasks to other local or remote agents via MCP / ACP.
+- Results return to the original conversation with a shared task timeline, notch/menu-bar progress monitor, and human-in-the-loop approval before cross-device or forwarded dispatches.
+- Requirements: macOS 14+ (universal Apple silicon / Intel build) and Node.js 22.15+. Windows x64 preview is also available.
+- License: MIT (free and open source).
+
+## Links
+- Website (Chinese): https://pigeonai.dev/
+- Website (English): https://pigeonai.dev/en/
+- GitHub Repository: https://github.com/polang233/Pigeon
+- Latest Release (macOS DMG): https://github.com/polang233/Pigeon/releases/latest
+- Windows Preview Guide: https://github.com/polang233/Pigeon/blob/main/docs/WINDOWS.md

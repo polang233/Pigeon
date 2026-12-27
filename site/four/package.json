@@ -1,0 +1,20 @@
+{
+  "name": "pigeon-site-four",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "en": "node scripts/en.mjs",
+    "dev": "npm run en && vite",
+    "assets": "npm run en && node scripts/assets.mjs",
+    "build": "npm run en && tsc && vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && npx --yes wrangler deploy"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6",
+    "subset-font": "^2.10.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

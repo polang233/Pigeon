@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://pigeonai.dev/"><b>官网</b></a>
+  ·
   <a href="https://github.com/polang233/pigeon/releases/latest"><b>下载 macOS 版</b></a>
   ·
   <a href="docs/WINDOWS.md">Windows 版（预览）</a>

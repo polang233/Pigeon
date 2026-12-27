@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://pigeonai.dev/en/"><b>Website</b></a>
+  ·
   <a href="https://github.com/polang233/pigeon/releases/latest"><b>Download for macOS</b></a>
   ·
   <a href="docs/WINDOWS.md">Windows guide (Chinese)</a>
