@@ -168,7 +168,7 @@ test('OpenCode 接入详情独立控制续聊，自测只报告握手，演示�
   };
   const render = () => String(placesHTML(family(st, agent)));
   assert.match(render(), /aria-checked="false"[^>]+ag-opencode-resume/);
-  assert.match(render(), /仅限本机同一项目.*加载仍可能失败.*绝不另开/);
+  assert.match(render(), /只限本机同一项目.*加载失败不另开/);
   assert.doesNotMatch(String(placesHTML(family(st, 'cursor'))), /ag-opencode-resume/);
   row(st, agent).on = false;
   toggle(false);
@@ -191,7 +191,7 @@ test('OpenCode 接入详情独立控制续聊，自测只报告握手，演示�
   ]) {
     const rows = await probe(result);
     assert.match(rows, expected);
-    assert.match(rows, /未尝试加载对话/);
+    assert.match(rows, /自测只检查握手/);
     assert.doesNotMatch(rows, /仅支持 ACP 单轮|不能续聊/);
     assert.equal(row(st, agent).singleTurn, true);
   }

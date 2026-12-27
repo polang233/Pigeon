@@ -10,7 +10,6 @@ export const INTENTS = ['diagnose', 'image', 'connect', 'verify', 'grok', 'deleg
 export const ADVISORS = ['claude', 'minimax'];
 export const IMAGE_ID = 'pigeon-image';
 export const IMAGE_WORDS = '生图 生圖 生成图片 生成圖片 生成一张图 生成一張圖 画一张 畫一張 配图 配圖 插画 插畫 illustration wallpaper "generate an image" "generate images" "create an image" "draw a picture" "make an image"';
-export const CHECKS = ['node','claude','lead','codex','image','verify'];
 export const DESTS = ['codex','antigravity','cursor','gemini','copilot','opencode','cline','qwen','kilo','claude','minimax','dsh'];
 export const family = (st, a) => st.AGS?.list?.find(f => f.a === a);
 const conn = (st, a) => st.CONN?.[st.home]?.find(c => c.a === a);

@@ -6,14 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  homeDir, entryDir, pigeonDir, tmpDir, storageConfig, validateStorageDir, dataDirState,
+  entryDir, pigeonDir, tmpDir, storageConfig, validateStorageDir, dataDirState,
   defaultDataDir, activeDefaultDir, legacyDefaultDir, legacyDirState, defaultDirOccupied, usesLegacyDefault, sameDirPath, codexHome,
   readSettingsFile, readJson, patchSettings, withLock, withLockSync, LockBusy, pidAlive, CODEX_DEFAULTS, outputsConfig,
   DATA_MARKER_FILE, MOVED_MARKER_FILE, MOVING_MARKER_FILE, DSH_PATCH_FILE, ENTRY_SCRIPTS,
   movingMarkerFile, readMovingMarker,
   recoverInterruptedMoveSync, writeDataMarker, writeMovedMarker, removeMovedMarker,
   hasDataMarker, isLegacyDefaultDataDir, localHostname, procStartTimeMs,
-  removeMovingMarkerIfToken, request, PIGEON_ENTRIES, isPigeonBackupFile,
+  removeMovingMarkerIfToken, request, PIGEON_ENTRIES, isPigeonBackupFile, isPigeonLockOrTemp, pruneEmptyDirs,
   readMovingLog, collectManifestFiles, cleanDeadLocksInDir,
   checkVolumeMounted, volumeUnmountedMessage,
   isForwardingStub, writeForwardingStub, warnMigrateOnce, setSelfMoveBypass, setDefaultMigrateConfigHook,
@@ -24,17 +24,7 @@ import { writeTracked, realOf } from './ledger.mjs';
 import { replaceFile } from './windows.mjs';
 import { t, catText } from './i18n.mjs';
 
-export { PIGEON_ENTRIES, isPigeonBackupFile };
-
-// Pigeon 留在数据目录里的锁与原子写临时文件（清理时顺带删，搬家收尾时清掉残留）
-export const isPigeonLockOrTemp = name => {
-  const s = String(name || '');
-  if (s === 'journal.json.lock' || s === 'lofts.json.lock' || s === 'running.lock') return true;
-  if (/^(journal\.json|lofts\.json|running)\.lock\./.test(s)) return true;
-  if (/^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$/.test(s)) return true;
-  if (/^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$/.test(s)) return true;
-  return false;
-};
+export { PIGEON_ENTRIES, isPigeonBackupFile, isPigeonLockOrTemp };
 
 // 自定义目录下 reset 清理时允许删的固定条目（含运行中锁、标记文件、各类锁、DSH 补丁）；永远不整个删掉用户指定的目录
 export const PIGEON_CUSTOM_RESET_ENTRIES = [
@@ -411,16 +401,6 @@ function defaultMoveFile(src, dst, mode) {
       fs.unlinkSync(src);
     }
   }
-}
-
-function pruneEmptyDirs(dir) {
-  let st;
-  try { st = fs.lstatSync(dir); } catch { return; }
-  if (!st.isDirectory() || st.isSymbolicLink()) return;
-  for (const name of fs.readdirSync(dir)) pruneEmptyDirs(path.join(dir, name));
-  try {
-    if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-  } catch {}
 }
 
 function rollbackMovedDetailed(allPairs, movedPairs, moveFile) {

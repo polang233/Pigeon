@@ -5,6 +5,7 @@ import { t, tk, lazy } from '../i18n.js';
 import { icon, Brand } from '../icons.js';
 import { $, patch } from '../dom.js';
 import { setupStatus } from '../core/setup.js';
+import { openAbout, releaseIndicator } from './release.js';
 
 // 频道页的 id 沿用 tasks（刘海、应用菜单都按这个名字翻页），图标换成聊天气泡
 export const NAV = lazy([['stage', tk('nav.stage')], ['tasks', tk('nav.tasks')], ['route', tk('nav.route')], ['conn', tk('nav.conn')]]);
@@ -58,7 +59,8 @@ export function mountNav(store) {
   const draw = () => {
     const left = setupStatus(st).pending;
     const aria = (v, l) => (v === 'tasks' && st.Q.length ? t('nav.tasks.waiting', { name: l, n: st.Q.length }) : v === 'conn' && left ? t('nav.conn.pending', { name: l, n: left }) : l);
-    patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${aria(v, l)}" ${st.ui.view === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}${v === 'conn' && left ? html`<i class="ndot" aria-hidden="true"></i>` : ''}</button>`)}`);
+    const active = st.ui.guide?.open ? '' : st.ui.view;
+    patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${aria(v, l)}" ${active === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}${v === 'conn' && left ? html`<i class="ndot" aria-hidden="true"></i>` : ''}</button>`)}`);
     move();
   };
   const foot = () => {
@@ -72,9 +74,26 @@ export function mountNav(store) {
     patch(p, html`<i class="fdot" aria-hidden="true"></i><span>${short}</span>`);
     p.classList.toggle('warn', st.mode === 'live' && st.link === false);
   };
-  store.on(['ui.view', 'Q', 'lang', 'SETUP', 'DEV', 'lead'], draw);
+  store.on(['ui.view', 'ui.guide', 'Q', 'lang', 'SETUP', 'DEV', 'lead'], draw);
   // 窗口变窄时侧栏只剩图标，按钮大小变了，滑块跟着重新量
   addEventListener('resize', move);
   store.on(['SUB', 'link', 'lang'], foot);
-  draw(); foot();
+  let update;
+  const drawUpdate = () => {
+    const label = releaseIndicator(st);
+    if (!label) { update?.remove(); update = null; return; }
+    if (!update) {
+      update = document.createElement('button');
+      update.type = 'button';
+      update.className = 'ghost sm setbtn';
+      update.dataset.tipSide = 'right';
+      update.addEventListener('click', () => openAbout(store));
+      $('#side-note').before(update);
+    }
+    update.dataset.tipHidden = label;
+    update.setAttribute('aria-label', label);
+    patch(update, html`${icon('ext')}<span>${label}</span><i class="ndot" aria-hidden="true"></i>`);
+  };
+  store.on(['ui.set.release', 'lang'], drawUpdate);
+  draw(); foot(); drawUpdate();
 }

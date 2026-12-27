@@ -19,6 +19,7 @@ test('三份词表：键完全一样，每句的占位 {名字} 一样，没有�
 function* files(dir, ext) {
   for (const f of readdirSync(dir)) {
     const p = join(dir, f);
+    if (p === join(ROOT, 'web/art/local')) continue;
     if (statSync(p).isDirectory()) { if (!['.build', 'Tests', 'test', 'node_modules'].includes(f)) yield* files(p, ext); }
     else if (ext.some(e => f.endsWith(e))) yield p;
   }

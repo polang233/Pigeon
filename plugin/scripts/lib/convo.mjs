@@ -15,7 +15,6 @@ import { findDshSession, readZstdFrames } from './agents.mjs';
 import { maskSecrets } from './secrets.mjs';
 
 const MAX_MSG = 2000;
-export const readsFile = () => path.join(pigeonDir(), 'reads.jsonl');
 
 // 比发消息时更宽的打码：先按固定格式的密钥打，再把“名字像密钥 = 一长串”的值打掉
 const LOOSE = /\b([A-Za-z0-9_.-]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|private[_-]?key|access[_-]?key|auth)[A-Za-z0-9_.-]*)(\s*[:=]\s*["']?)([^\s"'`,;]{8,})/gi;
@@ -111,7 +110,4 @@ export function logRead(entry) {
   } catch (e) {
     process.stderr.write(`Pigeon 记录对话读取日志失败：${e?.message || e}\n`);
   }
-}
-export function recentReads(limit = 50) {
-  try { return fs.readFileSync(readsFile(), 'utf8').trim().split('\n').slice(-limit).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse(); } catch { return []; }
 }

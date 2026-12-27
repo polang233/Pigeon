@@ -284,7 +284,7 @@ export function boardOf(st, ch, { now = Date.now(), trail = {} } = {}) {
       const w = by(st, task.to), steps = trail[task.id]?.steps || [], last = steps[steps.length - 1];
       const phase = PHASE[task.state] || 'fail';
       const doing = phase === 'run' ? (last ? last.text : task.doing || (w && w.state === 'run' ? doingOf(w) : '') || '') : phase === 'fail' ? task.error || '' : '';
-      return { t: task, w, phase, ...(phase === 'fail' ? { why: FAIL[task.state] || t('chan.phase.fail') } : {}), doing: String(doing).replace(/\s+/g, ' ').trim() };
+      return { t: task, w, phase, ...(phase === 'fail' ? { why: (task.unsure && t('task.unconfirmed')) || FAIL[task.state] || t('chan.phase.fail') } : {}), doing: String(doing).replace(/\s+/g, ' ').trim() };
     });
     const back = rows.filter(r => r.phase === 'back');
     built.push({ key: g.key, parent: g.parent, boss: g.boss, rows, going: open.length, back: back.length, done: !open.length,
@@ -358,8 +358,6 @@ export function activeRelaysOf(st, { ch = null, trail = {}, now = Date.now(), re
   });
   return rows.sort((a, b) => ((a.phase === 'back') - (b.phase === 'back')) || (b.at - a.at));
 }
-
-export const chanById = (st, id, extra) => channelsOf(st, extra).find(c => c.id === id) || null;
 
 // 一个频道里的消息，从旧到新。kind：task 派活、reply 回信、note 留言。
 // 派活取回了回信的，回信紧跟在它后面（thread 指回那件派活）；本来就是回信的任务（kind 回信、没有 why）单独算一条回信

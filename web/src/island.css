@@ -1,0 +1,992 @@
+/* Windows 悬浮胶囊样式（独立模式 ?island=1 与设置页 Windows 预览共用）。
+   Windows 11 Fluent 风格：四角全圆、离屏顶留距、Segoe UI Variable、深浅色与两套配色齐全，不照搬苹果黑底刘海。 */
+
+:root {
+  --isl-font: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --isl-mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+  --isl-bg: rgba(32, 33, 38, .92);
+  --isl-bg-quiet: rgba(32, 33, 38, .82);
+  --isl-surface: rgba(255, 255, 255, .055);
+  --isl-surface2: rgba(255, 255, 255, .09);
+  --isl-hover: rgba(255, 255, 255, .08);
+  --isl-border: rgba(255, 255, 255, .12);
+  --isl-spec: rgba(255, 255, 255, .09);
+  --isl-text: #f3f3f5;
+  --isl-mut: #a7a9b3;
+  --isl-faint: #848793;
+  --isl-line: rgba(255, 255, 255, .09);
+  --isl-shadow: 0 10px 28px rgba(0, 0, 0, .38), 0 2px 8px rgba(0, 0, 0, .24);
+  --isl-shadow-quiet: 0 4px 14px rgba(0, 0, 0, .28), 0 1px 4px rgba(0, 0, 0, .18);
+  --isl-urgent: #ff6b5e;
+  --isl-urgent-bg: #e04f43;
+  --isl-urgent-ink: #ffffff;
+  --isl-urgent-soft: rgba(255, 107, 94, .16);
+  --isl-urgent-text: #ff9489;
+  --isl-urgent-border: rgba(255, 107, 94, .58);
+  --isl-go-bg: #3ec79a;
+  --isl-go-ink: #072219;
+  --isl-chip-on-bg: #f3f3f5;
+  --isl-chip-on-ink: #17181c;
+  --isl-paused-bg: rgba(240, 180, 74, .16);
+  --isl-paused-ink: #f3c164;
+  --isl-mark: url(../assets/glyph-dark.svg);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --isl-bg: rgba(250, 250, 252, .94);
+    --isl-bg-quiet: rgba(250, 250, 252, .86);
+    --isl-surface: rgba(0, 0, 0, .035);
+    --isl-surface2: rgba(0, 0, 0, .065);
+    --isl-hover: rgba(0, 0, 0, .055);
+    --isl-border: rgba(0, 0, 0, .10);
+    --isl-spec: rgba(255, 255, 255, .90);
+    --isl-text: #1b1c20;
+    --isl-mut: #5b5e67;
+    --isl-faint: #70737d;
+    --isl-line: rgba(0, 0, 0, .08);
+    --isl-shadow: 0 10px 26px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .08);
+    --isl-shadow-quiet: 0 4px 12px rgba(15, 23, 42, .10), 0 1px 3px rgba(15, 23, 42, .06);
+    --isl-urgent: #d4382c;
+    --isl-urgent-bg: #d4382c;
+    --isl-urgent-ink: #ffffff;
+    --isl-urgent-soft: rgba(212, 56, 44, .11);
+    --isl-urgent-text: #b8281d;
+    --isl-urgent-border: rgba(212, 56, 44, .48);
+    --isl-go-bg: #12855f;
+    --isl-go-ink: #ffffff;
+    --isl-chip-on-bg: #1b1c20;
+    --isl-chip-on-ink: #ffffff;
+    --isl-paused-bg: rgba(185, 130, 15, .14);
+    --isl-paused-ink: #8f6206;
+    --isl-mark: url(../assets/glyph.svg);
+  }
+}
+
+:root[data-theme="light"] {
+  --isl-bg: rgba(250, 250, 252, .94);
+  --isl-bg-quiet: rgba(250, 250, 252, .86);
+  --isl-surface: rgba(0, 0, 0, .035);
+  --isl-surface2: rgba(0, 0, 0, .065);
+  --isl-hover: rgba(0, 0, 0, .055);
+  --isl-border: rgba(0, 0, 0, .10);
+  --isl-spec: rgba(255, 255, 255, .90);
+  --isl-text: #1b1c20;
+  --isl-mut: #5b5e67;
+  --isl-faint: #70737d;
+  --isl-line: rgba(0, 0, 0, .08);
+  --isl-shadow: 0 10px 26px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .08);
+  --isl-shadow-quiet: 0 4px 12px rgba(15, 23, 42, .10), 0 1px 3px rgba(15, 23, 42, .06);
+  --isl-urgent: #d4382c;
+  --isl-urgent-bg: #d4382c;
+  --isl-urgent-ink: #ffffff;
+  --isl-urgent-soft: rgba(212, 56, 44, .11);
+  --isl-urgent-text: #b8281d;
+  --isl-urgent-border: rgba(212, 56, 44, .48);
+  --isl-go-bg: #12855f;
+  --isl-go-ink: #ffffff;
+  --isl-chip-on-bg: #1b1c20;
+  --isl-chip-on-ink: #ffffff;
+  --isl-paused-bg: rgba(185, 130, 15, .14);
+  --isl-paused-ink: #8f6206;
+  --isl-mark: url(../assets/glyph.svg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="pigeon"]:not([data-theme="light"]) {
+    --isl-bg: rgba(20, 25, 36, .93);
+    --isl-bg-quiet: rgba(20, 25, 36, .84);
+    --isl-border: rgba(196, 208, 255, .14);
+    --isl-go-bg: #56c8b6;
+    --isl-go-ink: #062520;
+  }
+}
+:root[data-palette="pigeon"][data-theme="dark"] {
+  --isl-bg: rgba(20, 25, 36, .93);
+  --isl-bg-quiet: rgba(20, 25, 36, .84);
+  --isl-border: rgba(196, 208, 255, .14);
+  --isl-go-bg: #56c8b6;
+  --isl-go-ink: #062520;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-palette="pigeon"]:not([data-theme="dark"]) {
+    --isl-bg: rgba(252, 249, 243, .95);
+    --isl-bg-quiet: rgba(252, 249, 243, .87);
+    --isl-border: rgba(70, 52, 30, .13);
+    --isl-go-bg: #1f8073;
+    --isl-go-ink: #ffffff;
+  }
+}
+:root[data-palette="pigeon"][data-theme="light"] {
+  --isl-bg: rgba(252, 249, 243, .95);
+  --isl-bg-quiet: rgba(252, 249, 243, .87);
+  --isl-border: rgba(70, 52, 30, .13);
+  --isl-go-bg: #1f8073;
+  --isl-go-ink: #ffffff;
+}
+
+/* ---------- 独立模式 ?island=1：透明背景、无假桌面、无主窗口 ---------- */
+html[data-island="1"],
+html[data-island="1"] body,
+html[data-island="1"] .desk {
+  background: transparent !important;
+  overflow: visible;
+}
+html[data-island="1"] .desk {
+  align-items: center;
+  justify-content: flex-start;
+}
+html[data-island="1"] .isl-stage {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 8px;
+}
+html[data-island="1"] .isl-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+html[data-island="1"] #isl-root:has(.island[data-state="expanded"]) ~ .isl-backdrop,
+html[data-island="1"] .isl-stage:has(.island[data-state="expanded"]) .isl-backdrop {
+  pointer-events: auto;
+}
+html[data-island="1"] #isl-root {
+  position: relative;
+  z-index: 2;
+}
+/* 独立模式下的短暂提示条：收在胶囊下缘附近，不超出面板宽 */
+html[data-island="1"] .toast {
+  position: fixed;
+  left: 50%;
+  top: 52px;
+  bottom: auto;
+  transform: translate(-50%, -4px);
+  max-width: min(360px, calc(100vw - 24px));
+  font-family: var(--isl-font);
+  font-size: 12px;
+  padding: 6px 12px;
+  border-radius: 9px;
+}
+html[data-island="1"] .toast.on {
+  transform: translate(-50%, 0);
+}
+
+/* ---------- 悬浮胶囊本体 ---------- */
+.island {
+  position: relative;
+  font-family: var(--isl-font);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--isl-text);
+  background: var(--isl-bg);
+  backdrop-filter: blur(24px) saturate(1.35);
+  -webkit-backdrop-filter: blur(24px) saturate(1.35);
+  border: 1px solid var(--isl-border);
+  border-radius: 18px;
+  box-shadow: var(--isl-shadow), inset 0 1px 0 var(--isl-spec);
+  width: var(--isl-w, auto);
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+  transition: width .24s var(--ease), border-radius .24s var(--ease), border-color .2s, background-color .2s, box-shadow .2s;
+}
+.island[data-quiet="1"] {
+  background: var(--isl-bg-quiet);
+  border-radius: 16px;
+  box-shadow: var(--isl-shadow-quiet), inset 0 1px 0 var(--isl-spec);
+}
+/* 待确认：保持醒目，绝不闪烁 */
+.island[data-urgent="1"] {
+  border-color: var(--isl-urgent-border);
+}
+.island[data-state="expanded"] {
+  width: min(var(--open-width, 420px), calc(100vw - 24px));
+  border-radius: 14px;
+}
+
+.isl-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.isl-bar-in {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 5px 0 6px;
+  width: max-content;
+  max-width: 100%;
+}
+.island[data-quiet="1"] .isl-bar-in {
+  height: 30px;
+  padding: 0 8px 0 6px;
+  gap: 4px;
+}
+.isl-bar-in.notice {
+  max-width: min(358px, calc(100vw - 26px));
+  padding: 0 8px 0 6px;
+}
+
+.isl-mark {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: inline-block;
+  background: var(--isl-mark) center / contain no-repeat;
+}
+.island[data-quiet="1"] .isl-mark {
+  width: 16px;
+  height: 16px;
+  opacity: .84;
+}
+.isl-quiet-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--isl-faint);
+  opacity: .65;
+  flex: none;
+}
+
+.isl-main {
+  border: 0;
+  background: none;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 6px 0 4px;
+  border-radius: 999px;
+  min-width: 0;
+  transition: background-color .15s;
+}
+.isl-main:hover {
+  background: var(--isl-hover);
+}
+.isl-main.quiet {
+  height: 24px;
+  padding: 0 4px;
+  gap: 6px;
+}
+
+/* 忙着的 agent 图标 + 件数 */
+.isl-ags {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.isl-ag {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--c, var(--isl-mut)) 18%, var(--isl-surface2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--isl-mut)) 44%, transparent);
+  color: var(--isl-text);
+}
+.isl-ag svg {
+  width: 13px;
+  height: 13px;
+}
+.isl-more {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--isl-mut);
+  padding-left: 1px;
+}
+.isl-cnt {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--isl-text);
+  padding: 0 2px;
+}
+.isl-fly {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--isl-mut);
+}
+.isl-fly svg {
+  width: 12px;
+  height: 12px;
+}
+.isl-paused {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--isl-paused-ink);
+  background: var(--isl-paused-bg);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.isl-paused svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* 待确认徽标：高对比、常亮不闪 */
+.isl-wait {
+  border: 0;
+  background: var(--isl-urgent-bg);
+  color: var(--isl-urgent-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex: none;
+  transition: filter .15s;
+}
+.isl-wait:hover {
+  filter: brightness(1.08);
+}
+.isl-wait svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.isl-wait b {
+  font-weight: 650;
+}
+
+/* 有事（notice）：单行一句话 */
+.isl-notice-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 280px;
+}
+.isl-ntext {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--isl-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.isl-chev {
+  color: var(--isl-mut);
+  font-size: 15px;
+  line-height: 1;
+  padding-right: 2px;
+}
+
+/* 胶囊底缘细色条（低调的 Pigeon 识别条，不闪） */
+.isl-strip {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 2px;
+  display: flex;
+  gap: 3px;
+  pointer-events: none;
+}
+.isl-strip i {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+  background: var(--c);
+  opacity: .5;
+}
+.isl-strip i.run {
+  opacity: .95;
+}
+.isl-strip i.wait,
+.isl-strip i.error {
+  opacity: 1;
+}
+.isl-strip.urgent i {
+  background: var(--isl-urgent);
+  opacity: 1;
+}
+
+/* ---------- 展开后的顶栏与标签 ---------- */
+.isl-head {
+  width: 100%;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--isl-line);
+}
+.isl-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.isl-tabs::-webkit-scrollbar {
+  display: none;
+}
+.isl-tab {
+  border: 0;
+  background: none;
+  color: var(--isl-mut);
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background-color .14s, color .14s;
+}
+.isl-tab:hover {
+  background: var(--isl-hover);
+  color: var(--isl-text);
+}
+.isl-tab[aria-selected="true"] {
+  background: var(--isl-surface2);
+  color: var(--isl-text);
+  font-weight: 600;
+}
+.isl-tcnt {
+  background: var(--isl-urgent-bg);
+  color: var(--isl-urgent-ink);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  text-align: center;
+}
+.isl-close {
+  border: 0;
+  background: none;
+  color: var(--isl-mut);
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.isl-close:hover {
+  background: var(--isl-hover);
+  color: var(--isl-text);
+}
+.isl-close svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---------- 展开内容（复用 hud.js 的总览、等你处理、回信、快速派活，适配深浅色） ---------- */
+.isl-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows .24s var(--ease);
+}
+.island[data-state="expanded"] .isl-body {
+  grid-template-rows: 1fr;
+}
+.isl-body-in {
+  overflow: hidden;
+  min-height: 0;
+}
+.isl-pad {
+  width: calc(min(var(--open-width, 420px), calc(100vw - 24px)) - 2px);
+  padding: 10px 14px 12px;
+}
+.island.is-preview .isl-pad {
+  width: auto;
+}
+.isl-empty {
+  font-size: 12.5px;
+  color: var(--isl-mut);
+  padding: 8px 4px 4px;
+}
+
+.island h3 {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--isl-mut);
+  margin: 0 0 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.island .g {
+  background: var(--isl-surface2);
+  box-shadow: inset 0 0 0 1px var(--isl-line);
+  color: var(--isl-text);
+}
+.island .row {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 9px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.island .row:hover {
+  background: var(--isl-hover);
+}
+.island .row b {
+  font-weight: 550;
+  color: var(--isl-text);
+}
+.island .row small {
+  color: var(--isl-mut);
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.island .row small em {
+  font-style: normal;
+  color: var(--isl-text);
+}
+.island .row.kid {
+  position: relative;
+  margin-left: calc(var(--d) * 24px);
+}
+.island .row.kid::before,
+.island .row.kid:not(.last)::after {
+  --line: color-mix(in srgb, var(--by) 72%, var(--isl-mut));
+  content: "";
+  position: absolute;
+  left: -9px;
+  border-left: 2px solid var(--line);
+}
+.island .row.kid::before {
+  top: -7px;
+  width: 13px;
+  height: calc(50% + 8px);
+  border-bottom: 2px solid var(--line);
+  border-bottom-left-radius: 8px;
+}
+.island .row.kid:not(.last)::after {
+  top: 40%;
+  bottom: 0;
+}
+.island .row .rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc((var(--r) - var(--d)) * 24px - 9px);
+  border-left: 2px solid color-mix(in srgb, var(--by) 72%, var(--isl-mut));
+}
+.island .tag {
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.island .qbanner {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border: 1px solid var(--isl-urgent-border);
+  border-radius: 9px;
+  background: var(--isl-urgent-soft);
+  color: var(--isl-urgent-text);
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 7px 11px;
+  margin: 0 0 10px;
+}
+.island .qbanner:hover {
+  filter: brightness(1.06);
+}
+.island .quote {
+  background: var(--isl-surface);
+  border: 1px solid var(--isl-line);
+  border-radius: 9px;
+  padding: 9px 11px;
+  margin: 8px 0 10px;
+  color: var(--isl-text);
+  font-size: 12.5px;
+  max-height: 110px;
+  overflow: auto;
+}
+.island .route {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--isl-text);
+}
+.island .acts {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.island .acts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--isl-mut);
+  font-size: 11.5px;
+}
+.island .hfoot {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--isl-line);
+}
+.island .hempty {
+  padding-top: 4px;
+}
+.island .hbtn {
+  border: 1px solid var(--isl-border);
+  background: var(--isl-surface);
+  color: var(--isl-text);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.island .hbtn:hover {
+  background: var(--isl-surface2);
+}
+.island .hbtn.go {
+  background: var(--isl-go-bg);
+  border-color: transparent;
+  color: var(--isl-go-ink);
+  font-weight: 600;
+}
+.island .hbtn.go:hover {
+  filter: brightness(1.06);
+}
+.island .hbtn.no {
+  color: var(--isl-urgent-text);
+  border-color: var(--isl-urgent-border);
+  background: transparent;
+}
+.island .hbtn.no:hover {
+  background: var(--isl-urgent-soft);
+}
+.island .hbtn.link {
+  border-color: transparent;
+  background: none;
+  color: var(--isl-mut);
+  padding: 4px 6px;
+}
+.island .hbtn.link:hover {
+  color: var(--isl-text);
+  background: var(--isl-hover);
+}
+
+/* 等你处理队列 */
+.island .qlist {
+  display: grid;
+  gap: 4px;
+  max-height: min(360px, calc(100vh - 150px));
+  overflow: auto;
+}
+.island .qi {
+  border-radius: 9px;
+}
+.island .qi.on {
+  background: var(--isl-surface);
+  box-shadow: inset 0 0 0 1px var(--isl-line);
+}
+.island .qh {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto auto auto auto minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  border: 0;
+  background: none;
+  padding: 7px 9px;
+  text-align: left;
+  color: var(--isl-text);
+  font-size: 12.5px;
+  border-radius: 9px;
+}
+.island .qi:not(.on) .qh:hover {
+  background: var(--isl-hover);
+}
+.island .qk {
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--isl-surface2);
+  color: var(--isl-mut);
+  line-height: 17px;
+  white-space: nowrap;
+}
+.island .qk.cross {
+  background: var(--isl-urgent-soft);
+  color: var(--isl-urgent-text);
+}
+.island .qh .arr,
+.island .route .arr {
+  color: var(--isl-faint);
+}
+.island .qh .tos {
+  display: inline-flex;
+  gap: 2px;
+}
+.island .qh .ell {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--isl-mut);
+}
+.island .qh em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--isl-faint);
+}
+.island .qleft {
+  color: var(--isl-urgent-text);
+  font-variant-numeric: tabular-nums;
+}
+.island .qpz {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--isl-paused-ink);
+}
+.island .qd {
+  padding: 0 10px 10px;
+}
+.island .qd .quote {
+  margin: 7px 0 8px;
+  max-height: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.island .qline {
+  font-size: 12.5px;
+  color: var(--isl-text);
+  margin: 2px 0 0;
+}
+.island .qline b {
+  font-weight: 600;
+}
+.island .qnote {
+  color: var(--isl-mut);
+  font-size: 11.5px;
+  margin: 0 0 9px;
+}
+.island .badge {
+  color: var(--isl-mut);
+  border-color: var(--isl-border);
+}
+.island .qparts {
+  display: grid;
+  gap: 4px;
+  margin: 7px 0 9px;
+}
+.island .qparts div {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--isl-text);
+  background: var(--isl-surface);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.island .qparts .ell {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--isl-mut);
+}
+.island mark.secret {
+  background: var(--isl-urgent-soft);
+  color: var(--isl-urgent-text);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+.island mark.masked {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: var(--ok);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+.island .snote {
+  color: var(--isl-urgent-text);
+}
+.island .snote.ok {
+  color: var(--ok);
+}
+
+/* 快速派活 */
+.island .tgrid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 7px 10px;
+  align-items: center;
+}
+.island .tgrid .lb {
+  font-size: 11px;
+  color: var(--isl-faint);
+  white-space: nowrap;
+  text-align: right;
+}
+.island .chips {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.island .chip {
+  border: 1px solid var(--isl-border);
+  background: none;
+  color: var(--isl-text);
+  border-radius: 999px;
+  padding: 3px 9px 3px 5px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.island .chip:hover {
+  background: var(--isl-hover);
+}
+.island .chip[aria-pressed="true"] {
+  background: var(--isl-surface2);
+  border-color: var(--isl-text);
+  font-weight: 550;
+}
+.island .mpick {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.island .mchip {
+  border: 1px solid var(--isl-border);
+  background: none;
+  color: var(--isl-mut);
+  border-radius: 7px;
+  padding: 2px 8px;
+  font: 11.5px/18px var(--isl-mono);
+}
+.island .mchip:hover {
+  background: var(--isl-hover);
+  color: var(--isl-text);
+}
+.island .mchip[aria-pressed="true"] {
+  background: var(--isl-chip-on-bg);
+  border-color: transparent;
+  color: var(--isl-chip-on-ink);
+  font-weight: 550;
+}
+.island .tpick {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 22px;
+}
+.island .tpick button {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  height: 22px;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 4px;
+}
+.island .tpick i {
+  display: block;
+  width: 5px;
+  border-radius: 1.5px;
+  background: var(--isl-line);
+  transition: background .15s;
+}
+.island .tpick button.f i {
+  background: var(--isl-text);
+}
+.island .tpick em {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--isl-mut);
+  margin-left: 7px;
+  padding-bottom: 4px;
+}
+.island .tgrid .none {
+  font-size: 11.5px;
+  color: var(--isl-faint);
+}
+.island .field {
+  width: 100%;
+  background: var(--isl-surface);
+  border: 1px solid var(--isl-border);
+  color: var(--isl-text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  margin: 9px 0 8px;
+}
+.island .field::placeholder {
+  color: var(--isl-faint);
+}
+.island .csug {
+  font-size: 11.5px;
+  color: var(--isl-mut);
+  margin: 0 0 4px;
+}
+.island .csug.warn {
+  color: var(--isl-urgent-text);
+}
+
+/* ---------- 设置 → 外观 → Windows 预览画布 ---------- */
+.nprev-win {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 12px 14px 16px;
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: radial-gradient(110% 130% at 18% 0%, #3b6fd8 0%, #1d3c7a 52%, #132245 100%);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .nprev-win {
+    background: radial-gradient(110% 130% at 18% 0%, #dcecff 0%, #b8d4f8 52%, #cedbf3 100%);
+  }
+}
+:root[data-theme="light"] .nprev-win {
+  background: radial-gradient(110% 130% at 18% 0%, #dcecff 0%, #b8d4f8 52%, #cedbf3 100%);
+}
+.nprev-win .island.is-preview {
+  max-width: 100%;
+}
+.nprev-win .island.is-preview[data-state="expanded"] {
+  width: min(410px, 100%);
+}
+
+/* ---------- 减少动态效果 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .island,
+  .isl-body,
+  .isl-main,
+  .isl-tab,
+  .isl-wait,
+  .island .tpick i {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -27,19 +27,23 @@ import { mountTooltip } from './views/tooltip.js';
 import { mountNav, NAV } from './views/nav.js';
 import { initSettings, mountSettings } from './views/settings.js';
 import { mountHud } from './views/hud.js';
+import { mountIsland } from './views/island.js';
 import { initSnooze } from './views/snooze.js';
 import { initStage, mountStage } from './views/stage.js';
 import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
 import { initRoute, mountRoute } from './views/route.js';
 import { initConn, mountConn, escTop } from './views/conn.js';
-import { scheduleAutoCheck } from './views/release.js';
+import { initGuide, mountGuide } from './views/guide.js';
+import { scheduleAutoCheck, watchRelease, openAbout } from './views/release.js';
 
 /* ---------- 谁打开的页面 ---------- */
+let hostPost = () => {};
 const lofts = await probeLive();
 const live = !!lofts;
 document.documentElement.dataset.mode = live ? 'live' : 'demo';
 if (live) { $('.menubar')?.remove(); $('.traffic')?.remove(); }
+hostPost = msg => { try { window.chrome?.webview?.postMessage?.(msg); } catch (_) {} };
 
 /* ---------- 应用的窗口没有标题栏：标了 data-drag 的空白处和各页标题行，按住拖窗口、双击缩放 ---------- */
 const chrome = window.webkit?.messageHandlers?.pigeonWindow;
@@ -55,10 +59,22 @@ if (chrome) {
 const fresh = !live && new URLSearchParams(location.search).get('fresh') === '1';
 // 应用模式只记纯外观的设置和哪些远程设备展开着，别的都以应用里存的为准
 const workspace = !live && !fresh && new URLSearchParams(location.search).get('workspace') === '1';
+const guide = !live && !workspace && new URLSearchParams(location.search).get('guide') === '1';
 const example = workspace && ['export', 'conversation'].find(x => x === new URLSearchParams(location.search).get('example'));
-const demoLang = workspace && new URLSearchParams(location.search).get('lang');
-const P = example ? `pigeon-${example}` : workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : 'pigeon-demo';
-const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp`, stageWidth: `${P}-stage-width` };
+const demoLang = (workspace || guide || fresh) && new URLSearchParams(location.search).get('lang');
+const P = example ? `pigeon-${example}` : workspace ? 'pigeon-workspace' : live ? 'pigeon' : fresh ? 'pigeon-fresh' : guide ? 'pigeon-guide' : 'pigeon-demo';
+const KEY = { settings: `${P}-settings`, names: `${P}-names`, open: `${P}-open`, lead: `${P}-lead`, connOpen: `${P}-conn-open`, stageInsp: `${P}-stage-insp`, stageWidth: `${P}-stage-width`, guide: `${P}-guide` };
+const qs = new URLSearchParams(location.search);
+const island = qs.get('island') === '1';
+const islandLang = !live && island ? qs.get('lang') : '';
+const islandTheme = !live && island ? qs.get('theme') : '';
+const islandPalette = !live && island ? qs.get('palette') : '';
+const islandState = !live && island ? (qs.get('state') || '') : '';
+if (island) {
+  document.documentElement.dataset.island = '1';
+  $('.menubar')?.remove();
+  $('.win')?.remove();
+}
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* 存不了就只在这次有效 */ } };
 const looks = s => Object.fromEntries(Object.entries(s || {}).filter(([k]) => LOOKS.includes(k)));
@@ -71,10 +87,11 @@ if (live) {
   // 示例数据里的字跟着界面语言：先按存下的设置和浏览器的语言定好语言再建
   setLang(pickLang(load(KEY.settings)?.lang, navigator.languages));
   if (['zh-Hans','zh-Hant','en'].includes(demoLang)) setLang(demoLang);
-  data = createMock(Date.now(), { fresh, workspace, example });
+  if (['zh-Hans','zh-Hant','en'].includes(islandLang)) setLang(islandLang);
+  data = createMock(Date.now(), { fresh, workspace, example, guide });
 }
 // 演示：和 data 同一种语言的一份原样，换语言时拿来比哪些示例字没被动过（动过的照留）
-let sample = live ? null : createMock(Date.now(), { fresh, workspace, example });
+let sample = live ? null : createMock(Date.now(), { fresh, workspace, example, guide });
 // 把 cur 里还和 old 一样的字换成 fresh 里的：对象按键、有 id 的数组按 id、别的数组按位置
 function relabel(cur, old, fresh) {
   if (typeof old === 'string') return cur === old && typeof fresh === 'string' ? fresh : cur;
@@ -92,9 +109,12 @@ function relabel(cur, old, fresh) {
   }
   return cur;
 }
-const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp) };
+const saved = live ? { settings: looks(load(KEY.settings)), open: load(KEY.open), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp), guide: load(KEY.guide) } : { settings: load(KEY.settings), names: load(KEY.names), open: load(KEY.open), lead: load(KEY.lead), connOpen: load(KEY.connOpen), stageInsp: load(KEY.stageInsp), guide: guide ? { forced: true } : load(KEY.guide) };
 // 演示截图可指定语言，不写入真实应用的偏好。
 if (['zh-Hans','zh-Hant','en'].includes(demoLang)) saved.settings = { ...saved.settings, lang:demoLang };
+if (['zh-Hans','zh-Hant','en'].includes(islandLang)) saved.settings = { ...saved.settings, lang:islandLang };
+if (['light','dark'].includes(islandTheme)) saved.settings = { ...saved.settings, theme:islandTheme };
+if (['classic','pigeon'].includes(islandPalette)) saved.settings = { ...saved.settings, palette:islandPalette };
 saved.stageWidth = load(KEY.stageWidth);
 if (live) saved.taskFolders = load(`${P}-task-folders`);
 const store = createStore(data, saved, backend ? { backend } : {});
@@ -106,6 +126,11 @@ if (workspace && !example) {
   store.addAgent({ agent: 'cursor', places: ['acp'] });
 }
 if (live) st.MPQ.state = 'wait';
+if (island && !live && islandState === 'quiet') {
+  for (const s of st.S) { s.state = 'idle'; delete s.activity; }
+  st.Q = [];
+  for (const task of st.T) if (['queued', 'flying', 'delivered', 'asking'].includes(task.state)) task.state = 'home';
+}
 
 /* ---------- 界面语言 ---------- */
 // 系统的语言：应用模式问应用（它照 macOS 的语言列表算好，和原生的菜单、刘海一致）；演示模式看浏览器。
@@ -125,7 +150,7 @@ function applyLang() {
   if (!setLang(pickLang(st.settings.lang, sysLangs))) return;
   applyStatic();
   if (sample) {
-    try { const next = createMock(Date.now(), { fresh, workspace, example }); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], next[k]); sample = next; }
+    try { const next = createMock(Date.now(), { fresh, workspace, example, guide }); for (const k of Object.keys(sample)) if (k !== 'mode' && k !== 'home') st[k] = relabel(st[k], sample[k], next[k]); sample = next; }
     catch (e) { console.error('示例数据没换成新语言', e); }
   }
   store.relang?.();
@@ -154,6 +179,11 @@ store.on(['ui.open'], () => save(KEY.open, st.ui.open));
 store.on(['ui.conn.open'], () => save(KEY.connOpen, st.ui.conn.open));
 store.on(['ui.stage.insp'], () => save(KEY.stageInsp, st.ui.stage.insp));
 store.on(['ui.stage.width'], () => save(KEY.stageWidth, st.ui.stage.width));
+if (!guide) store.on(['ui.guide'], () => {
+  const g = st.ui.guide;
+  save(KEY.guide, { skipped: !!g.skipped, lead: g.lead || '', leadPlace: g.leadPlace || '', receiver: g.receiver || '', receiverPlace: g.receiverPlace || '',
+    receiverPicked: !!g.receiverPicked, restartHint: g.restartHint || '' });
+});
 if (live) store.on(['ui.chan.taskFolders'], () => save(`${P}-task-folders`, st.ui.chan.taskFolders));
 // 跟随系统时，系统明暗变了也要重画指挥台（场景、连线颜色）
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (st.settings.theme === 'system') store.emit('settings.theme'); });
@@ -167,6 +197,11 @@ for (const type of ['dragover', 'drop']) {
 }
 setFallback(() => toast(live ? t('app.notWired') : t('demo.notWired')));
 initShared(store);
+if (island) {
+  initSnooze(store);
+  mountTooltip();
+  mountIsland(store, { postHost: hostPost, initialState: islandState });
+} else {
 // Esc 一次只关最上面一层：接入页的浮层（移除确认、添加设备）先关，都没开才收起刘海
 onKey(e => {
   if (e.key !== 'Escape') return false;
@@ -176,7 +211,7 @@ onKey(e => {
 
 /* ---------- 各页 ---------- */
 const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, settings: mountSettings };
-[initSnooze, initStage, initTasks, initChannels, initRoute, initConn, initSettings].forEach(f => f(store));
+[initSnooze, initStage, initTasks, initChannels, initRoute, initConn, initGuide, initSettings].forEach(f => f(store));
 mountTooltip();
 mountNav(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的
@@ -187,11 +222,13 @@ let unmount = null, shown = null, paging = null, navSeq = 0;
 const ORDER = [...NAV.map(([v]) => v), 'settings'];
 const quiet = matchMedia('(prefers-reduced-motion: reduce)');
 // 换页：往下翻（侧栏里更靠下的一页）新页从下面滑进来，往上翻从上面；减少动态效果时直接换
+const currentPage = () => (st.ui.guide?.open ? 'guide' : st.ui.view);
+const mountCurrent = () => (st.ui.guide?.open ? mountGuide(main) : PAGES[st.ui.view](main)) || null;
 function show() {
   // 快速连换时，只让最后一次的 swap 生效（skipTransition 只跳过动画，排着的 swap 照样会跑）
   const seq = ++navSeq;
-  const swap = () => { if (seq !== navSeq) return; unmount?.(); unmount = PAGES[st.ui.view](main) || null; main.scrollTop = 0; };
-  const from = shown; shown = st.ui.view;
+  const swap = () => { if (seq !== navSeq) return; unmount?.(); unmount = mountCurrent(); main.scrollTop = 0; };
+  const from = shown, next = currentPage(); shown = next;
   // WKWebView 隐藏时动画帧会暂停，给新页加淡入效果可能让内容一直停在透明的第一帧。
   if (!from || from === shown || quiet.matches || document.hidden) { paging?.skipTransition(); return swap(); }
   document.documentElement.dataset.nav = ORDER.indexOf(shown) > ORDER.indexOf(from) ? 'down' : 'up';
@@ -209,7 +246,7 @@ function show() {
 store.on(['ui.view'], show);
 show();
 // 换了语言：当前这页整个重新挂一遍（各页挂载时才读的字也换掉）
-store.on(['lang'], () => { unmount?.(); unmount = PAGES[st.ui.view](main) || null; });
+store.on(['lang'], () => { unmount?.(); unmount = mountCurrent(); });
 // 应用（原生刘海上的“在窗口里看”）让页面翻到某一页：stage 指挥台、tasks 任务、rules 分派规则、devices 接入、settings 设置
 window.PigeonApp = {
   open(page) {
@@ -218,23 +255,15 @@ window.PigeonApp = {
   },
 };
 startMagpie(store);
-// 自动检查更新：每次启动最多查一次。查到新版在侧栏「设置」上挂红点，并给一条能直接打开「关于」的提示
-const openAbout = () => { store.set('ui.set.cat', 'about'); store.setView('settings'); };
-const markRelease = () => {
-  const b = $('#settings');
-  if (!b) return;
-  const on = st.ui.set.release?.status === 'available';
-  let dot = b.querySelector('.ndot');
-  if (on && !dot) { dot = document.createElement('i'); dot.className = 'ndot'; dot.setAttribute('aria-hidden', 'true'); b.append(dot); }
-  if (!on) dot?.remove();
-};
-store.on(['ui.set.release'], markRelease);
+// 启动时恢复更新进度或显示一次重启结果。自动检查只提示可用版本。
+watchRelease(store, toast);
 let cancelAutoRelease = () => {};
 const armAutoRelease = () => {
   cancelAutoRelease();
   cancelAutoRelease = scheduleAutoCheck(store, {
-    onFound: r => toast(t('about.release.available', { version: r.version }), { label: t('about.release.view'), run: openAbout }),
+    onFound: r => toast(t('about.release.available', { version: r.version }), { label: t('about.release.view'), run: () => openAbout(store) }),
   });
 };
-store.on(['SRV'], armAutoRelease);
+store.on(['SRV', 'SETUP'], armAutoRelease);
 armAutoRelease();
+}

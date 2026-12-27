@@ -2,7 +2,7 @@
 // Pigeon（信鸽）：让 agent 互相发消息，跨工具，也跨电脑。这是唯一的命令入口。
 // 送信的实现在 lib/post.mjs，Codex 派活（run）在 lib/run.mjs。
 import { execFileSync } from 'node:child_process';
-import { parseArgs, recoverInterruptedMoveSync, dataDirState, sender, loadSettings, leadsFromSettings, dispatchPermission, delegationContext } from './lib/common.mjs';
+import { BOOL_FLAGS, parseArgs, recoverInterruptedMoveSync, dataDirState, sender, loadSettings, leadsFromSettings, dispatchPermission, delegationContext } from './lib/common.mjs';
 import { familyOf } from './lib/catalog.mjs';
 import { placeStatus, readSeen } from './lib/connect.mjs';
 import { autoMigrateDefaultDir } from './lib/storage.mjs';
@@ -39,7 +39,7 @@ async function whoami(args) {
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
-  const args = parseArgs(rest);
+  const args = parseArgs(rest, cmd === 'check' ? [...BOOL_FLAGS, 'ok'] : BOOL_FLAGS);
   if (cmd === 'whoami') return whoami(args);
   // 开头先试一次把旧默认目录 ~/.pigeon 迁到 ~/.config/pigeon（lib/storage.mjs 的 autoMigrateDefaultDir：设了 PIGEON_HOME、有活在路上等情况不迁，
   // 迁不了也不让命令失败，照旧用 ~/.pigeon，在标准错误里说一句）。这几种不试：正在放弃上次的搬家；pigeon data migrate-default 自己会迁并报告；
@@ -84,6 +84,7 @@ export async function main(argv) {
     case 'verify': return (await import('./lib/post.mjs')).verifyCmd(args);
     case 'wait': return (await import('./lib/post.mjs')).waitCmd(args);
     case 'read': return (await import('./lib/post.mjs')).readCmd(args);
+    case 'check': return (await import('./lib/task-review.mjs')).checkCmd(args);
     case 'fetch': return (await import('./lib/post.mjs')).fetchCmd(args);
     case 'stop': return (await import('./lib/control.mjs')).stopCmd(args);
     case 'resend': return (await import('./lib/control.mjs')).resendCmd(args);

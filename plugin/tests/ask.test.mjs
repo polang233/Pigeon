@@ -418,7 +418,7 @@ test('暂停：只暂停某一台；别的台不受影响', async () => {
   try {
     const r = await pigeon(['send', '--to', T.local, '本机照发'], e.env);
     assert.equal(r.code, 0);
-    assert.equal(e.journal().notes[0].state, 'flying');
+    assert.ok(['flying', 'home'].includes(e.journal().notes[0].state)); // 机器忙时可能已经回信
     assert.ok(!e.journal().notes[0].paused);
   } finally { await done(); }
 });

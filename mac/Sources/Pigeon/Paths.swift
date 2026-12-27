@@ -276,8 +276,7 @@ enum Paths {
 
     static func isIgnorableDataDirEntry(_ name: String, isDefault: Bool) -> Bool {
         if name == ".DS_Store" || name == movedMarkerFile { return true }
-        if name == "journal.json.lock" || name == "lofts.json.lock" || name == "running.lock" { return true }
-        if name.hasPrefix("journal.json.lock.") || name.hasPrefix("lofts.json.lock.") || name.hasPrefix("running.lock.") { return true }
+        if name.range(of: #"^(journal\.json|lofts\.json|mcp-seen\.json|running)\.lock(\.|$)"#, options: .regularExpression) != nil { return true }
         if name.range(of: #"^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$"#, options: .regularExpression) != nil { return true }
         if name.range(of: #"^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$"#, options: .regularExpression) != nil { return true }
         if isDefault {

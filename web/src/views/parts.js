@@ -3,8 +3,8 @@
 import { html, raw, bool } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
 import { svg, IC, icon, brand, agentColor } from '../icons.js';
-import { ST, TH, TS, LIVE, REASON, ACCESS, ACCESS_TIP } from '../core/labels.js';
-import { by, shortDev, secsLeft, isCut, cutNote } from '../core/names.js';
+import { ST, TH, TS, tsOf, LIVE, REASON, ACCESS, ACCESS_TIP } from '../core/labels.js';
+import { by, secsLeft, isCut, cutNote } from '../core/names.js';
 import { qc, qTip } from '../core/quota.js';
 import { splitSecrets, secretsIn, secretKind } from '../core/secrets.js';
 
@@ -40,7 +40,7 @@ export const icOf = x => (typeof x.ic === 'function' ? x.ic() : x.ic);
 export const g = (a, cls = '', state) => html`<span class="g ${cls} ${state ? 'ring ' + state : ''}" style="--c:${agentColor(a)}${state ? `;--s:${ST[state][1]}` : ''}">${brand(a)}</span>`;
 // 任务的状态：没发出的写原因，暂停中的标出来
 export const taskSt = task => {
-  const [label, color] = TS[task.state] || TS.queued;
+  const [label, color] = tsOf(task) || TS.queued;
   const state = task.state === 'refused' && REASON[task.reason] ? REASON[task.reason] : label;
   return html`<span class="st"><i class="dot ${LIVE.includes(task.state) && !task.paused ? 'run' : ''}" style="--s:${color}"></i>${task.paused ? t('parts.taskPaused', { state }) : state}</span>`;
 };
@@ -48,7 +48,6 @@ export const taskSt = task => {
 export const stTag = state => html`<span class="st"><i class="dot ${state}" style="--s:${ST[state][1]}"></i>${ST[state][0]}</span>`;
 // 设备的图标（按它的系统）
 export const devIc = (st, d) => svg(IC[st.DEV[d] ? st.DEV[d].os : d]);
-export const devBadge = (st, d, short) => html`<span class="badge" title="${st.DEV[d].name}">${devIc(st, d)}${shortDev(st, d, !short)}</span>`;
 
 // 订阅剩余：一个小圆盘，悬停看细节
 export const quotaDisc = (st, a, d) => {

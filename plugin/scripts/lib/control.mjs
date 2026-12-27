@@ -23,8 +23,8 @@ export async function stopCmd(args) {
   }
   const r = isRunId(id) ? await stopRun(id) : await stopNote(id);
   if (r.ok && isRunId(id)) {
-    out(json, r, [r.status === 'stopped' ? t('cli.stop.runDone', { id }) : t('cli.stop.runFinished', { id, status: r.status }), r.summary, r.status === 'stopped' ? t('cli.stop.resendHint', { id }) : '']);
-  } else if (r.ok && r.outcome?.startsWith('remote_')) {
+    out(json, r, [r.status === 'unconfirmed' ? '' : r.status === 'stopped' ? t('cli.stop.runDone', { id }) : t('cli.stop.runFinished', { id, status: r.status }), r.summary, r.status === 'stopped' ? t('cli.stop.resendHint', { id }) : '']);
+  } else if (r.ok && (r.outcome === 'unconfirmed' || r.outcome?.startsWith('remote_'))) {
     out(json, r, [r.detail]);
   } else {
     out(json, r, [t('cli.stop.noteDone', { id }), r.detail, t('cli.stop.resendHint', { id })]);
@@ -59,7 +59,7 @@ export async function resendCmd(args) {
     if (args.background) {
       const newId = 'pg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const argv = [PIGEON_SCRIPT, 'run', `--task-id=${newId}`, `--retry-of=${id}`, `--brief-order=${id}`];
-      for (const k of ['kind', 'cwd', 'title', 'reason']) if (typeof a[k] === 'string' && a[k]) argv.push(`--${k}=${a[k]}`);
+      for (const k of ['kind', 'cwd', 'title', 'reason', 'model', 'effort', 'sandbox']) if (typeof a[k] === 'string' && a[k]) argv.push(`--${k}=${a[k]}`);
       if (a.temp) argv.push('--temp');
       if (a.keep) argv.push('--keep');
       try {

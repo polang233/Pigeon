@@ -1,8 +1,10 @@
+import { cleanFailure } from './failure.mjs';
 // 经 SSH 把活派给另一台电脑上的 Pigeon：设备清单、协议编解码、发起方的连接。接收方在 remote-serve.mjs。
 //
 // 远端命令固定不变，不含任务内容、标题、路径或编号。全部数据走标准输入输出，一行一个 JSON，非 ASCII 字符都转成 \uXXXX，
 // 避开远端 shell 的引号规则和 Windows 的代码页。密钥由用户自己的 SSH 管，Pigeon 不读也不存。
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { isPeer, receiverEnv } from './common.mjs';
 import { windows } from './windows.mjs';
@@ -55,6 +57,10 @@ export function remoteCfg(raw) {
     devices: (Array.isArray(r.devices) ? r.devices : []).filter(d => isPeer(d?.id) && validHost(d.host) && validPort(d.port))
       .map(d => ({ id: d.id, name: safeLabel(d.name) || d.id, host: d.host, ...(d.port ? { port: Number(d.port) } : {}), os: d.os === 'win' ? 'win' : 'unix' })),
   };
+}
+export function localDevice(raw) {
+  const { id, name } = remoteCfg(raw);
+  return { id, name: name || safeLabel(os.hostname().replace(/\.local$/, '')) || 'Pigeon' };
 }
 export const deviceOf = (raw, id) => remoteCfg(raw).devices.find(d => d.id === id) || null;
 export const peerDevices = raw => remoteCfg(raw).devices.filter(d => !raw?.devices?.hidden?.includes?.(d.id));
@@ -199,9 +205,10 @@ export async function handshake(link, me, { agent = '', expect = '' } = {}) {
   }
   return { hello };
 }
-export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped'];
+export const STATES = ['asking', 'queued', 'flying', 'delivered', 'home', 'refused', 'lost', 'stopped', 'failed'];
 export function cleanStatus(r) {
   return { found: r.found === true, void: r.void === true, state: STATES.includes(r.state) ? r.state : '', reason: ['blocked', 'timeout', 'no_target', 'max_hops', 'offline', 'snoozed'].includes(r.reason) ? r.reason : 'offline',
+    ...(r.state === 'failed' && { failure: cleanFailure(r.failure) || { code: 'unknown' } }),
     error: safeLabel(r.error, 300), progress: safeLabel(r.progress, 200), model: safeLabel(r.model, 80),
     answer: maskSecrets(typeof r.answer === 'string' ? r.answer : '').text, outcome: cleanLabel(r.outcome, 40) };
 }

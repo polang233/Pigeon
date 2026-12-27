@@ -300,7 +300,8 @@ test('run 完成、失败、被停止或超时时，CLI、元数据与 PigeonRun
     + "if (process.argv[2] !== 'exec' || !process.env.PIGEON_TASK_ID) process.exit(64);\n"
     + "require('node:fs').writeFileSync('a', process.env.TEST_RESULT);\n"
     + "if (['stopped', 'timeout'].includes(process.env.TEST_RESULT)) setTimeout(() => process.exit(1), 15000);\n"
-    + "else process.exit(process.env.TEST_RESULT === 'failed' ? 1 : 0);\n", { mode: 0o700 });
+    + "else if (process.env.TEST_RESULT === 'failed') process.exit(1);\n"
+    + "else console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '改好了' } }));\n", { mode: 0o700 });
   const env = { ...e.env, PIGEON_PORT: String(app.port), PIGEON_CODEX_BIN: bin };
   for (const [status, code] of [['done', 0], ['failed', 1], ['stopped', 5], ['timeout', 2]]) {
     if (status === 'timeout') fs.writeFileSync(e.settingsFile, JSON.stringify({ codex: { timeoutMin: 0.02 } }));
@@ -321,6 +322,8 @@ test('run 完成、失败、被停止或超时时，CLI、元数据与 PigeonRun
     assert.equal(ends.length, 1);
     for (const row of [cli, meta, ends[0]]) {
       assert.equal(row.status, status === 'timeout' ? 'failed' : status);
+      if (status === 'timeout' || status === 'failed')
+        assert.deepEqual(row.failure, { code: status === 'timeout' ? 'timeout' : 'unknown' });
       assert.deepEqual(row.changes, expected);
       assert.deepEqual(row.files, []); // 图片产出不混入 Git 变化
     }

@@ -2,7 +2,7 @@
 
 这一目录里的 SVG 动画原样取自 [marciogranzotto/clawd-tank](https://github.com/marciogranzotto/clawd-tank) 的 `assets/svg-animations/`（提交 `ee5c079c45a3`，2026-10-27），按 MIT 许可证使用，许可证全文见同目录的 `LICENSE`。只改过一处：每个 SVG 的 `<style>` 末尾加了一段 `@media (prefers-reduced-motion: reduce)`，系统设了“减少动态效果”时停下动画（2026-11-14，段落前有注释“Pigeon 加的”）。别的没动，裁切和缩放都在原型的 CSS 里做。
 
-DeepSeek 的像素鲸鱼是照这些动画改的：动作和道具原样，只换了身子，放在 `../crew/`，由 `../../tools/crew_svg.py` 生成，每个文件开头都注明了出处。
+DeepSeek 的像素鲸鱼是照这些动画改的：动作和道具原样，只换了身子，放在 `../crew/`，由 [crew_svg.py](../../../tools/crew_svg.py) 生成，每个文件开头都注明了出处。
 
 Clawd 这个形象属于 Anthropic，MIT 许可证只涵盖 clawd-tank 作者画的这些动画，不涉及形象本身的权利。
 

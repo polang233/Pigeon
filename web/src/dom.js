@@ -67,3 +67,15 @@ export function mpart(root, name, markup) {
   const to = tpl.content.firstElementChild;
   return to ? morph(el, to) : el;
 }
+
+// 只滚动主内容区（main），避免 scrollIntoView 连带推动窗口外壳、侧栏和标题栏。
+export function scrollInMain(el) {
+  if (!el) return;
+  const box = el.closest?.('main');
+  if (!box) return;
+  const head = box.querySelector?.(':scope > .head');
+  const sticky = head && getComputedStyle?.(head)?.position === 'sticky' ? head.getBoundingClientRect().height : 0;
+  const top = Math.max(0, box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - sticky - 12);
+  if (typeof box.scrollTo === 'function') box.scrollTo({ top, behavior: reduce ? 'auto' : 'smooth' });
+  else box.scrollTop = top;
+}

@@ -1,5 +1,6 @@
 // MiniMax CLI 是一次性文本接口。只传正文，不把项目文件、工具或会话交给模型。
 import fs from 'node:fs';
+import { classifyFailure } from './failure.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { windows, findCommand, spawnJob, viaNode } from './windows.mjs';
@@ -32,7 +33,11 @@ export function mmxBin() {
 function chatResult(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'format' };
   if (data.error != null || data.type === 'error' || data.is_error === true ||
-      (data.base_resp != null && data.base_resp.status_code !== 0)) return { error: 'api' };
+      (data.base_resp != null && data.base_resp.status_code !== 0)) {
+    const failure = classifyFailure({ ...data, ...data.error,
+      message: data.error?.message || data.base_resp?.status_msg || '' });
+    return { error: 'api', ...(failure.code !== 'unknown' && { failure }) };
+  }
 
   // 有前言也不能交付工具请求或被截断的答案。不要根据 usage 或思考块猜测截断。
   const { content, stop_reason: stop, finish_reason: finish } = data;
@@ -111,7 +116,17 @@ export async function textChat({ bin, message, model, deadline, onStart }) {
   if (failed) return { error: failed };
   // mmx src/errors/codes.ts。认证失败不代表未登录，登录探测另走 auth status。
   // stderr、原始错误和未知停止原因都可能带账号或请求内容，诊断只返回固定枚举。
-  if (code !== 0) return { error: exitError(code, Date.now() - started) };
+  if (code !== 0) {
+    const error = exitError(code, Date.now() - started);
+    let failure;
+    if (error === 'quota') {
+      try {
+        const data = JSON.parse(Buffer.concat(chunks));
+        failure = classifyFailure({ ...data, ...data?.error }, 'quota');
+      } catch {}
+    }
+    return { error, ...(failure?.resetsAt && { failure }) };
+  }
   let data;
   try {
     const output = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));

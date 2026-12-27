@@ -134,11 +134,8 @@ enum DataReset {
     static func isCustomPigeonEntry(_ name: String) -> Bool {
         if customDataEntries.contains(name) { return true }
         if name.hasPrefix("journal.json.bad-") || name.hasPrefix("lofts.json.bad-") { return true }
-        if name.hasPrefix("journal.json.lock.") || name.hasPrefix("lofts.json.lock.") || name.hasPrefix("running.lock.") { return true }
-        if name.hasSuffix(".tmp") && (name.hasPrefix("journal.json.") || name.hasPrefix("lofts.json.") || name.hasPrefix("mcp-seen.json.") || name.hasPrefix(".pigeon-data.") || name.hasPrefix(".pigeon-moved.")) {
-            return true
-        }
-        return false
+        // 锁和临时文件只认 Pigeon 自己起的名字，用户放的 journal.json.notes.tmp 这类不能删
+        return name != ".DS_Store" && Paths.isIgnorableDataDirEntry(name, isDefault: false)
     }
 
     /// storage.dataDir 或 PIGEON_HOME 指向默认目录（新的、旧的）以外的地方时返回它

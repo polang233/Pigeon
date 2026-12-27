@@ -1,7 +1,7 @@
 // 指挥台一台设备一页：页上有哪些节点、谁连谁、连线上在发生什么、头像该做什么动作。纯函数，不碰 DOM。
 // 节点：kind 是 lead（指挥）、you（你自己当指挥）、agent、group（收起的设备卡片）；from 是它挂在哪个节点下（-1 是中心）；ids 是它的对话。
 import { AG, agentName, LIVE } from './labels.js';
-import { by, canTake, kids, worst, isYou, leadDev, leadSession, leadSessionFor, leadsOf, allLeadSessions, devName } from './names.js';
+import { by, canTake, kids, worst, leadSessionFor, leadsOf, allLeadSessions, devName } from './names.js';
 
 // 一组对话连同它们拆出的子对话
 export const family = (st, ss) => ss.flatMap(s => [s.id, ...kids(st, s).map(k => k.id)]);

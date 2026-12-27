@@ -13,11 +13,13 @@ import { PALETTES, SKINS, AG } from '../core/labels.js';
 import { online, shortDev } from '../core/names.js';
 import { DEFAULT_HOTKEY, normalizeHotkey, formatHotkey, keyEventToSpec } from '../core/hotkey.js';
 import { LIGHTS, LIGHT_WHEN, EARS, SHAPES, DEVICES, SCENES, geometry, earPlan, centerWidth, ringPlan, barsVisible, sceneInfo, barList, barsDefault } from '../core/notch.js';
+import { ISLAND_PREVIEW_STATES, previewIslandSummary, previewIslandNotice } from '../core/island.js';
 import { gridFields, lineFields } from './stage-grid.js';
 import { dataHTML, initData } from './datapanel.js';
 import { integrationsHTML, initIntegrations } from './integrations.js';
-import { checkRelease, releaseHTML } from './release.js';
+import { checkRelease, startRelease, cancelRelease, updatePlugin, canUpdatePlugin, releaseHTML } from './release.js';
 import { earLeftHTML, earRightHTML, ringHTML, barsHTML } from './notchparts.js';
+import { islandMarkup } from './island.js';
 import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 
@@ -80,12 +82,30 @@ const uiHTML = () => html`
     ${row(t('set.scene'), t('set.scene.tip'), seg('scene', [['on', t('set.scene.on')], ['off', t('common.off')]], t('set.scene')))}
     ${row(t('set.lines'), '', lineFields(st.settings))}
     ${row(t('set.quota'), t('set.quota.tip'), seg('quota', [['hover', t('set.quota.hover')], ['always', t('set.quota.always')]], t('set.quota')))}
-    ${row(t('set.skin'), t('set.skin.tip'), seg('skin', SKINS, t('set.skin')))}`)}`;
+    ${row(t('set.skin'), '', seg('skin', SKINS, t('set.skin')))}`)}`;
 
 /* ---------- 刘海 ---------- */
-// 预览：一条示意的菜单栏。机型的开孔照 DEVICES 画（示意尺寸），上面盖着照设置画出来的黑色形状
+// 预览：一条示意的菜单栏。机型的开孔照 DEVICES 画（示意尺寸），上面盖着照设置画出来的黑色形状；
+// 切到 Windows 时改为预览 Windows 顶部悬浮胶囊（收起、有事、展开三种状态），Mac 原样不变。
 function previewHTML() {
-  const S = st.settings, P = ui.set, dev = DEVICES[P.dev] || DEVICES.air, info = sceneInfo(P.scene);
+  const S = st.settings, P = ui.set;
+  const devButtons = html`${Object.entries(DEVICES).map(([k, d]) => html`<button type="button" data-action="set-prev" data-k="dev" data-v="${k}" aria-pressed="${bool(P.dev === k)}" data-tip="${d.note}">${d.name}</button>`)}<button type="button" data-action="set-prev" data-k="dev" data-v="win" aria-pressed="${bool(P.dev === 'win')}" data-tip="${t('notch.dev.win.note')}">${t('notch.dev.win')}</button>`;
+  if (P.dev === 'win') {
+    const winState = ['collapsed', 'notice', 'expanded'].includes(P.winState) ? P.winState : 'collapsed';
+    const winPanel = ['overview', 'confirm', 'reply', 'compose'].includes(P.winPanel) ? P.winPanel : (P.scene === 'wait' && st.Q.length ? 'confirm' : 'overview');
+    const summary = previewIslandSummary(P.scene, S.bars);
+    const notice = winState === 'notice' ? previewIslandNotice(st, P.scene) : null;
+    return html`<div class="nprev-wrap" data-part="nprev">
+      <div class="nprev-win">${islandMarkup(store, { summary, islandState: winState, panelState: winPanel, notice, preview: true })}</div>
+      <p class="np-what">${t('set.prev.winLabel')}</p>
+      <div class="np-ctl">
+        <label><span>${t('set.prev.dev')}</span><span class="seg" role="group" aria-label="${t('set.prev.dev.aria')}">${devButtons}</span></label>
+        <label><span>${t('set.prev.winState')}</span><span class="seg" role="group" aria-label="${t('set.prev.winState.aria')}">${ISLAND_PREVIEW_STATES.map(([k, l]) => html`<button type="button" data-action="set-prev" data-k="winState" data-v="${k}" aria-pressed="${bool(winState === k)}">${l}</button>`)}</span></label>
+        <label><span>${t('set.prev.scene')}</span><span class="seg" role="group" aria-label="${t('set.prev.scene.aria')}">${SCENES.map(([k, l]) => html`<button type="button" data-action="set-prev" data-k="scene" data-v="${k}" aria-pressed="${bool(P.scene === k)}">${l}</button>`)}</span></label>
+      </div>
+    </div>`;
+  }
+  const dev = DEVICES[P.dev] || DEVICES.air, info = sceneInfo(P.scene);
   const G = geometry(dev, S.shape), on = S.notch !== 'off';
   const plan = earPlan(info, S.ears, G.row, false, S.bars), cw = centerWidth(dev, info, false);
   const ring = on && (S.light === 'aurora' || S.light === 'pixel') ? ringPlan(info, S.lightWhen, reduce, S.bars) : null;
@@ -108,7 +128,7 @@ function previewHTML() {
     </div>
     <p class="np-what">${what}</p>
     <div class="np-ctl">
-      <label><span>${t('set.prev.dev')}</span><span class="seg" role="group" aria-label="${t('set.prev.dev.aria')}">${Object.entries(DEVICES).map(([k, d]) => html`<button type="button" data-action="set-prev" data-k="dev" data-v="${k}" aria-pressed="${bool(P.dev === k)}" data-tip="${d.note}">${d.name}</button>`)}</span></label>
+      <label><span>${t('set.prev.dev')}</span><span class="seg" role="group" aria-label="${t('set.prev.dev.aria')}">${devButtons}</span></label>
       <label><span>${t('set.prev.scene')}</span><span class="seg" role="group" aria-label="${t('set.prev.scene.aria')}">${SCENES.map(([k, l]) => html`<button type="button" data-action="set-prev" data-k="scene" data-v="${k}" aria-pressed="${bool(P.scene === k)}">${l}</button>`)}</span></label>
     </div>
   </div>`;
@@ -212,7 +232,7 @@ const safeHTML = () => html`
 const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
 const credit = () => html`<p class="credit">${fill(t('about.credit'), { link: html`<a href="https://github.com/marciogranzotto/clawd-tank" target="_blank" rel="noopener">clawd-tank</a>` })}</p>`;
 // 外链：应用里由 Pigeon 交给系统浏览器打开（mac/Sources/Pigeon/App.swift 的导航代理），演示里就是普通链接
-const ext = (href, text) => html`<a class="extl" href="${href}" target="_blank" rel="noopener">${text}${icon('ext')}</a>`;
+const ext = (href, text, primary = false) => html`<a class="${primary ? 'btn sm' : 'extl'}" href="${href}" target="_blank" rel="noopener">${text}${icon('ext')}</a>`;
 // 版本那几行。V 是 GET /api/version 的结果；演示模式、还没读到时 V 是 null
 function verHTML(V) {
   if (!live()) return row(t('about.app'), t('about.app.demo'), html`<span class="num mut">${t('common.demo')}</span>`);
@@ -223,7 +243,7 @@ function verHTML(V) {
   return html`${row(t('about.app'), V.app ? '' : t('about.app.source.tip'), html`<span class="num">${V.app ? 'v' + V.app : t('about.app.source')}${V.build ? html` <small class="mut">${t('about.build', { build: V.build })}</small>` : ''}</span>`)}
     ${row(t('about.plugin.bundled'), t('about.plugin.bundled.tip'), html`<span class="num mut">${V.plugin ? 'v' + V.plugin : t('common.notFound')}</span>`)}
     ${row(t('about.plugin.claude'), t('about.plugin.claude.tip'), html`<span class="num ${d ? 'warn-t' : 'mut'}">${claudeTxt}</span>`)}
-    ${d < 0 ? html`<p class="vnote warn-t">${fill(t('about.plugin.older'), { cmd: html`<code>/plugin</code>` })}</p>` : ''}
+    ${d < 0 && !canUpdatePlugin(st) ? html`<p class="vnote warn-t">${fill(t('about.plugin.older'), { cmd: html`<code>/plugin</code>` })}</p>` : ''}
     ${d > 0 ? html`<p class="vnote warn-t">${t('about.plugin.newer')}</p>` : ''}`;
 }
 // 报问题时贴上的一段：版本和系统
@@ -242,10 +262,10 @@ const aboutHTML = () => {
     ${st.SETUP?.capabilities?.versionCheck === false ? '' : releaseHTML(st, ext)}
     ${row(t('about.report'), t('about.report.tip'), html`<button type="button" class="ghost sm" data-action="copy-ver">${icon('copy')}${t('about.report.copy')}</button>`)}`)}
   ${sec(t('about.project'), html`
-    ${row(t('about.source'), t('about.source.tip'), ext(REPO, 'polang233/pigeon'))}
-    ${row(t('about.feedback'), t('about.feedback.tip'), ext(REPO + '/issues/new', t('about.feedback.link')))}
-    ${row(t('about.changelog'), t('about.changelog.tip'), html`<span class="links">${ext(REPO + '/blob/main/CHANGELOG.md', t('about.changelog'))}${ext(REPO + '/releases', t('about.releases'))}</span>`)}
-    ${row(t('about.license'), t('about.license.tip'), ext(REPO + '/blob/main/LICENSE', 'MIT'))}`)}
+    ${row(t('about.source'), '', ext(REPO, 'polang233/pigeon'))}
+    ${row(t('about.feedback'), '', ext(REPO + '/issues/new', t('about.feedback.link')))}
+    ${row(t('about.changelog'), '', html`<span class="links">${ext(REPO + '/blob/main/CHANGELOG.md', t('about.changelog'))}${ext(REPO + '/releases', t('about.releases'))}</span>`)}
+    ${row(t('about.license'), '', ext(REPO + '/blob/main/LICENSE', 'MIT'))}`)}
   ${visible('data') ? html`${sec(t('about.data'), row(t('about.data.where'), t('about.data.where.tip'), html`<button type="button" class="ghost sm" data-action="set-cat" data-cat="data">${icon('storage')}${t('about.data.go')}</button>`))}` : ''}
   ${sec(t('about.credits'), html`<div class="credit-p">${credit()}</div>`)}`;
 };
@@ -276,9 +296,9 @@ export function mountSettings(main) {
   const offs = [
     store.on(['settings', 'DEV', 'SRV', 'AUTOSTART', 'SETUP', 'VERSION', 'ui.set.cat', 'ui.set.tab', 'lang'], draw),
     store.on(['SUB', 'MP_CHECK'], () => { if (catOf() === 'integrations') draw(); }),
-    store.on('ui.set.release', () => { if (catOf() === 'about') mpart(main, 'release', releaseHTML(st, ext)); }),
-    // 换预览的机型、场面只重画预览那一块
-    store.on(['ui.set.dev', 'ui.set.scene'], () => { if (notchShown()) part(main, 'nprev', previewHTML()); }),
+    store.on(['ui.set.release', 'ui.set.releasePlugin'], () => { if (catOf() === 'about') mpart(main, 'release', releaseHTML(st, ext)); }),
+    // 换预览的机型、场面、Windows 状态只重画预览那一块
+    store.on(['ui.set.dev', 'ui.set.scene', 'ui.set.winState', 'ui.set.winPanel'], () => { if (notchShown()) part(main, 'nprev', previewHTML()); }),
   ];
   return () => { offs.forEach(f => f()); recording = false; };
 }
@@ -316,16 +336,22 @@ export function initSettings(s) {
     },
     'bar-reset': () => { after(store.setSetting('bars', [])); toast(t('set.bars.resetDone')); },
     'check-release': () => checkRelease(store),
+    'install-release': () => startRelease(store, { fail: !live() && new URLSearchParams(globalThis.location?.search).get('update') === 'fail' }),
+    'cancel-release': () => cancelRelease(store),
+    'update-release-plugin': () => updatePlugin(store),
     'copy-ver': () => {
       const text = verText(live() ? st.VERSION || st.SETUP?.version : null);
       (navigator.clipboard?.writeText(text) || Promise.reject(new Error(t('common.cantCopy')))).then(() => toast(t('about.report.copied')), () => toast(text));
     },
     'set-prev': ({ d }) => store.set('ui.set.' + d.k, d.v),
+    'win-prev-tab': ({ d }) => store.set('ui.set.winPanel', d.state),
+    'win-prev-compose': () => store.set('ui.set.winPanel', 'compose'),
+    'win-prev-noop': () => {},
     set: ({ d }) => after(store.setSetting(d.k, d.v)),
     // 界面语言：选了马上换（main.js 订阅 settings.lang，换词表、整页重画），应用模式下存进设置文件的 language
     'set-lang': [({ value }) => after(store.setSetting('lang', value)), 'change'],
     // 下面这些写设置的：结果回来前同一个开关再点不算（连点会开了又关、请求排队）
-    'hud-demo': guard(({ d }) => after(store.notchDemo(d.state), msg => { if (msg) toast(msg); }), ({ d }) => `hud-demo:${d.state}`),
+    'hud-demo': guard(({ d }) => st.SETUP?.capabilities?.notch === false ? null : after(store.notchDemo(d.state), msg => { if (msg) toast(msg); }), ({ d }) => `hud-demo:${d.state}`),
     'autostart-sw': guard(({ el }) => after(store.setAutostart(el.getAttribute('aria-checked') !== 'true'), msg => { if (msg) toast(msg); })),
     'hk-rec': () => { recording = !recording; redraw(); },
     'hk-reset': guard(() => {

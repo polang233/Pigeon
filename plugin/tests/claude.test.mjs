@@ -39,7 +39,7 @@ async function setup(t, places = ['cli']) {
   const calls = () => fs.existsSync(file('calls')) ? fs.readFileSync(file('calls'), 'utf8').trim().split('\n').map(JSON.parse) : [];
   const prompts = () => calls().filter(c => c.args[0] === '-p');
   const note = band => e.journal().notes.find(n => n.band === band);
-  const done = band => until(() => ['home', 'lost', 'refused', 'stopped'].includes(note(band)?.state) && note(band));
+  const done = band => until(() => ['home', 'lost', 'failed', 'refused', 'stopped'].includes(note(band)?.state) && note(band));
   const send = (...args) => json('new', '--agent', 'claude', '--title', '测试', ...args, '--', '只发正文\n第二行');
   const item = async () => (await json('agents', 'list')).agents.find(a => a.id === 'claude');
   const place = verb => json('agents', verb, 'claude', '--places', 'cli');
@@ -128,7 +128,9 @@ test('未登录、无法确认或登录命令失败一律拒绝，登录恢复�
   for (const mode of ['logout', 'badAuth', 'failedAuth']) {
     e.mode(mode);
     assert.equal((await e.item()).claudeCode.login, mode === 'logout' ? 'loggedOut' : 'unknown');
-    assert.equal((await e.send()).state, 'refused');
+    const result = await e.send();
+    assert.equal(result.state, 'failed');
+    assert.deepEqual(result.failure, { code: 'auth' });
   }
   assert.deepEqual(e.prompts(), []);
   e.mode('ok');
@@ -177,8 +179,10 @@ test('拒绝、异常退出、非法结果、版本不兼容和超量输出无�
     e.mode(mode);
     const n = e.prompts().length;
     const { band } = await e.send();
-    assert.equal((await e.done(band)).state, 'lost', mode);
-    assert.equal((await e.json('read', band)).answer, '');
+    assert.equal((await e.done(band)).state, 'failed', mode);
+    const reply = await e.json('read', band);
+    assert.equal(reply.answer, '');
+    if (mode === 'denied') assert.deepEqual(reply.failure, { code: 'permission' });
     assert.equal(e.prompts().length, n + 1);
   }
   assert.doesNotMatch(JSON.stringify(e.journal()), /PRIVATE_MARKER/);
@@ -216,7 +220,7 @@ for (const stop of [false, true]) test('看护登记进程组，' + (stop ? '手
   const c = await until(() => e.prompts()[0]);
   await until(() => e.note(band).track.pgid === c.pid);
   if (stop) assert.equal((await e.json('stop', band)).outcome, 'killed');
-  assert.equal((await e.done(band)).state, stop ? 'stopped' : 'lost');
+  assert.equal((await e.done(band)).state, stop ? 'stopped' : 'failed');
   await until(() => !fs.existsSync(c.cwd));
   assert.throws(() => process.kill(-c.pid, 0), { code: 'ESRCH' });
 });
@@ -293,7 +297,7 @@ test('可改每次都要用户放行，免确认的指挥也不例外，拦下�
   assert.equal(e.confirms().length, 5);
 });
 
-test('目录太宽、不存在、档位不对都不发，被拒绝的操作写进回信，旧版命令行不降级', async t => {
+test('目录太宽、不存在、档位不对都不发，回信保留被拒绝的操作说明，旧版命令行不降级', async t => {
   const e = await setup(t), cwd = project(e);
   fs.symlinkSync(e.root, e.file('home-link'));
   for (const args of [['--cwd', '/'], ['--cwd', e.root], ['--cwd', path.dirname(e.root)], ['--cwd', e.file('home-link')], ['--cwd', e.file('pigeon')],
@@ -301,14 +305,19 @@ test('目录太宽、不存在、档位不对都不发，被拒绝的操作写�
     assert.equal((await e.send(...args)).ok, false, args.join(' '));
   assert.deepEqual(e.calls(), []);
   e.mode('blocked');
-  const { band } = await e.send('--cwd', cwd);
-  assert.equal((await e.done(band)).state, 'home');
-  assert.match((await e.json('read', band)).answer, /^收到 🕊️\n\n（Pigeon：有 1 次操作因超出权限/);
+  for (const args of [[], ['--cwd', cwd]]) {
+    const { band } = await e.send(...args);
+    assert.equal((await e.done(band)).state, 'home');
+    const reply = await e.json('read', band);
+    assert.match(reply.answer, /^收到 🕊️\n\n（Pigeon：有 1 次操作因超出权限/);
+    assert.equal(reply.failure, undefined);
+    assert.doesNotMatch(reply.answer, /PRIVATE_MARKER/);
+  }
   for (const mode of ['unsupported', 'error', 'exit', 'tool']) {
     e.mode(mode);
     const n = e.prompts().length;
     const note = await e.done((await e.send('--cwd', cwd)).band);
-    assert.deepEqual([note.state, note.to.acpResume, e.prompts().length], ['lost', undefined, n + 1], mode);
+    assert.deepEqual([note.state, note.to.acpResume, e.prompts().length], ['failed', undefined, n + 1], mode);
   }
 });
 
@@ -354,9 +363,21 @@ for (const stop of [false, true]) test('改文件途中' + (stop ? '手动停止
   await until(() => e.note(band).track.pgid === c.pid);
   if (stop) assert.equal((await e.json('stop', band)).outcome, 'killed');
   const note = await e.done(band);
-  assert.equal(note.state, stop ? 'stopped' : 'lost');
+  assert.equal(note.state, stop ? 'stopped' : 'failed');
   assert.throws(() => process.kill(-c.pid, 0), { code: 'ESRCH' });
   assert.ok(fs.existsSync(path.join(cwd, 'made.txt')));
   assert.deepEqual((await until(() => e.note(band).changes)).files.map(f => f.path), ['made.txt']);
   assert.equal(note.to.acpResume, undefined);
+});
+
+test('只写在错误输出里的额度错误认得出来，中途被结束另有说明，原文都不留', async t => {
+  const e = await setup(t);
+  e.mode('stderrQuota');
+  const quota = await e.done((await e.send()).band);
+  assert.deepEqual([quota.state, quota.failure.code], ['failed', 'quota']);
+  e.mode('killed');
+  const killed = await e.done((await e.send()).band);
+  assert.equal(killed.state, 'failed');
+  assert.match(killed.error, /中途被结束/);
+  assert.doesNotMatch(JSON.stringify(e.journal()), /PRIVATE_MARKER/);
 });

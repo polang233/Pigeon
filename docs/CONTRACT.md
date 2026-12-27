@@ -1,8 +1,8 @@
 # 接口约定
 
-Mac 应用（`mac/`）、前端（`web/`）和插件（`plugin/`）之间只靠下面这几条接口沟通。各自改实现都没关系，只要接口不变。
+这里说明 Mac 应用、网页与插件的接口。Windows 复用其中一部分，支持范围见 [Windows 对接说明](WINDOWS.md#windows-对接范围)和 [server.mjs](../windows/server.mjs) 的 `capabilities`。
 
-应用内置一个只监听本机的小 HTTP 服务：`127.0.0.1:47321`。它不是单独的网关进程，随应用启动、随应用退出。
+Mac 应用内置 HTTP 服务，默认监听 `127.0.0.1:47321`，随应用启动和退出。Windows 宿主另起 Node 子进程。
 
 ## 静态页面
 
@@ -65,7 +65,7 @@ Claude Code 上报 `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Subage
 
 ## 页面没有应用时
 
-网页启动时读一次 `GET /api/lofts` 来判断是谁在服务它：
+显式预览与离线包使用示例数据，见[网页模式](../web/README.md#两种模式一套代码)。其他页面启动时读一次 `GET /api/lofts` 判断模式。
 
 - 读得到，并且回的是 `{ "lofts": [...] }`：当作应用在服务，用真数据（应用模式），经 HTTP 读写、经 `/events` 收更新。
 - 读不到（页面是 `python3 tools/serve.py` 或别的静态服务放出来的，`/api/*` 回 404），或回的不是这个形状：进入演示模式，用示例数据，页面里画一个假的菜单栏和刘海，侧栏底下标"演示"。演示模式不报错，也不往任何服务写东西。
@@ -74,7 +74,7 @@ Claude Code 上报 `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Subage
 
 ## 设置
 
-设置由应用保存在 `~/Library/Application Support/Pigeon/settings.json`。插件里的包装层和页面都通过接口读写；应用没开时，包装层直接读这个文件，读不到就用内置默认值。
+Mac 应用把设置保存在 `~/Library/Application Support/Pigeon/settings.json`。Windows 路径见[数据和恢复](WINDOWS.md#windows-对接范围)。插件里的包装层和页面都通过接口读写；应用没开时，包装层直接读这个文件，读不到就用内置默认值。
 
 | 请求 | 说明 |
 |---|---|
@@ -108,7 +108,7 @@ Claude Code 上报 `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Subage
     "imageCopy": true,
     "sessionMode": "keep",
     "routeAll": true,
-    "openWhen": "end",
+    "openWhen": "never",
     "model": "",
     "effort": "",
     "sandbox": "auto",
@@ -143,12 +143,16 @@ Claude Code 上报 `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Subage
 | `POST /api/storage/move` | 请求体 `{"to":"…"}`（空串表示搬回默认目录；带 `from` 回 `400`）。在后台启动 `pigeon data move`（不受 60 秒命令超时限制），立即返回 `202 {"ok":true,"running":true,"jobId":"…"}`；已有搬家进行中回 `409`。 |
 | `GET /api/storage/move` | 轮询搬家进度与结果：进行中返回 `{"ok":true,"running":true,"phase":"…","done":…,"total":…}`；完成后返回 `{"ok":true,"running":false,"status":…,"result":{…}}`（`result` 原样包含 `moved` 或失败时的 `inNewDir`/`inOldDir`/`rollbackErrors`）。 |
 | `POST /api/storage/reset-dir` | 只将设置里的 `storage.dataDir` 改回空串（默认目录），不搬运文件（与 `pigeon data use-default --json` 同源）。搬家进行中或存在未恢复中断标记时回 `409`。 |
-| `POST /api/storage/recover` | 手动重试恢复上次中断的数据目录搬家（立即尝试，不受 30–60 秒退避限制），返回 `{"ok":true,"recovered":true|false,"storage":{…},"error"?:…}`。 |
+| `POST /api/storage/recover` | 手动重试恢复上次中断的数据目录搬家（立即尝试，不受 30–60 秒退避限制），返回 `{"ok":true,"recovered":true\|false,"storage":{…},"error"?:…}`。 |
 | `POST /api/storage/abandon` | 放弃上次中断且未恢复的数据目录搬家（与 `pigeon data move --abandon --json` 同源，仅在搬家进程已死时可用）；只清标记与日志、不删任何数据文件，返回 `inOldDir`/`inNewDir` 等详情。 |
 
 `language`：界面语言。`"system"` 跟随系统（默认，没写或写了不认识的值也当它），或者 `"zh-Hans"`、`"zh-Hant"`、`"en"`。网页、原生的刘海面板、菜单栏、应用菜单、通知、提示框、命令行 `pigeon` 给人看的输出都跟着它（见 [i18n.md](i18n.md)）。跟随系统时按系统的语言列表找第一个认得的（`zh-Hant` / `zh-TW` / `zh-HK` / `zh-MO` 是繁体，别的 `zh` 是简体，`en` 开头是英文），一个都不认得用英文；三处实现跑同一份用例 `tests/fixtures/lang-cases.json`。网页设置页改它用 `PATCH /api/settings`，应用收到后马上换。
 
 `codex.imageDir`、`codex.imageCopy`、`outputs`：生图的产出放哪、留多久，见「派活产出」。
+
+`guide.skipped`：第一次使用的引导点过“先跳过”就写成 `true`，之后不再自动出现。有任务记录或验证过第一单的也不自动出现，都可以从接入页重新打开。
+
+`codex.openWhen` 控制 Mac 上保留的 Codex 对话何时打开。支持 `start`、`end` 和 `never`。缺省时旧字段 `autoOpen: true` 对应 `end`，否则为 `never`。
 
 `codex.timeoutMin`：`pigeon run` 的超时（分钟）。0 或没写时按任务类型：写代码（`code`）、审查（`review`）30 分钟，生图（`image`）和其他（`general`）10 分钟（`plugin/scripts/lib/common.mjs` 的 `TIMEOUT_BY_KIND`）；写了正数就所有类型都用它。0.5.0 之前默认是所有类型 10 分钟，存过自定义值的照旧。
 
@@ -186,7 +190,7 @@ Claude Code 上报 `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Subage
 
 `end` 和 `files` 里的产出字段见「派活产出」。`files` 是跑完以后又复制到项目（`pigeon outputs copy`）时补报的，只换产出，不改状态；页面没见过这件活时不凭空建一件。
 
-`end` 的 `status` 取三个值：`done` 做完了、`failed` 出错或超时、`stopped` 被停下了（`pigeon stop`、应用里点“停止”、派活的命令自己收到 SIGTERM / SIGINT / SIGHUP，或者派活的命令被强行杀掉后由收尸那一步停掉）。`stopped` 不是失败，界面上叫“已停止”，不发失败的通知。`retry_of` 只在重发出来的那件（`pigeon resend`）上有，值是原来的编号。
+`end` 的 `status` 取四个值：`done` 做完了、`failed` 出错或超时、`stopped` 被停下了（`pigeon stop`、应用里点“停止”、派活的命令自己收到 SIGTERM / SIGINT / SIGHUP，或者派活的命令被强行杀掉后由收尸那一步停掉）。`stopped` 不是失败，界面上叫“已停止”，不发失败的通知。`unconfirmed` 是点过停止或派活的命令没了，但查不到 Codex 的进程停没停，界面上叫“无法确认”，可以再停一次。`retry_of` 只在重发出来的那件（`pigeon resend`）上有，值是原来的编号。
 
 `last_steps` 是最后几步（最多 5 条，旧的在前）：`{ "k": "cmd", "text": "<命令>" }` 跑了什么命令，`{ "k": "edit", "text": "a.js, b.js" }` 改了哪些文件（相对 `cwd`，多于 4 个写成 `+N`）。超时、停下时 `summary` 写成“超时（N 分钟）：最后在做 跑 … → 改了 …；它最后说：…”、“已停止（做了 …）：最后在做 …”，不再只有一句“N 分钟内没完成”。
 
@@ -202,7 +206,7 @@ Claude Code 上报 `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Subage
 
 | 命令 | 说明 |
 |---|---|
-| `pigeon stop <编号> [--json]` | 停下还没结束的活。`pg-…` 是 run：先给那件 `pigeon run` 发 SIGTERM 让它自己收拾，10 秒内没收拾完（或它已经不在了）就按 `pgid` 自己停、自己记、放掉它的占位、补报 `end`。`b-…` 是消息：先记成 `stopped`（`error` 里写撤没撤回），再停发件命令（还在等你确认、还没交出去的）、看护进程和 `track.pgid`。`--json` 回 `{ ok: true, id, status, summary }`（run）或 `{ ok: true, id, state: "stopped", outcome, detail, killed }`（消息）；失败 `{ ok: false, code, error }`，`code` 是 `not_found`、`ended`（已经结束了）、`elsewhere`（别的电脑上发的）。退出码：停下了 0，没停（没有、已结束）1，用法不对 64 |
+| `pigeon stop <编号> [--json]` | 停下还没结束的活。`pg-…` 是 run：先给那件 `pigeon run` 发 SIGTERM 让它自己收拾，10 秒内没收拾完（或它已经不在了）就按 `pgid` 自己停、自己记、放掉它的占位、补报 `end`。`b-…` 是消息：先记成 `stopped`（`error` 里写撤没撤回），再停发件命令（还在等你确认、还没交出去的）、看护进程和 `track.pgid`。停完会核对进程组，还在或查不到时不写成已停止：run 记 `status: "unconfirmed"`，消息改成 `state: "lost"` 加 `stop_unconfirmed: true`，`outcome` 是 `unconfirmed`，两种都能再停一次。`--json` 回 `{ ok: true, id, status, summary }`（run）或 `{ ok: true, id, state: "stopped", outcome, detail, killed }`（消息）；失败 `{ ok: false, code, error }`，`code` 是 `not_found`、`ended`（已经结束了）、`elsewhere`（别的电脑上发的）。退出码：停下了 0，没停（没有、已结束）1，用法不对 64 |
 | `pigeon resend <编号> [--json] [--background]` | 照存下的派活原文再派一次，新的一件带 `retry_of`（run 的在 meta 和 `start` 事件里，消息的在任务记录里）。消息照常走放行、暂停这些规矩，输出和 `send` / `new` 一样；run 默认在前台跑，输出和 `pigeon run` 一样；`--background` 在后台起一件 `pigeon run`，马上回 `{ ok: true, id: "<新编号>", retry_of, state: "running" }`（应用用）。没有原文回 `{ ok: false, code: "no_order", error }`，退出码 1。被拦下、没人理、没回音的活仍然不自动重发：用户点“重发”或明确要求时才用 |
 | `pigeon run … --task-id <编号> --brief-order <编号> --retry-of <编号>` | 只给 `pigeon resend --background` 用：先定好新编号、原文从派活原文里读（不出现在命令行上）、记下重发自哪件 |
 
@@ -212,6 +216,7 @@ Claude Code 上报 `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Subage
 |---|---|
 | `withdrawn` | 尚未开始交接，已经撤下，对方不会收到。 |
 | `killed` | Pigeon 自己起的进程（本机新开对话、接着 run 的对话说、DSH、agy 命令行、MiniMax CLI、ACP），整组停了，做了一半的改动留在原处 |
+| `unconfirmed` | 同上，但停完以后进程还在，或者查不到它停没停。消息记成 `lost` 加 `stop_unconfirmed: true` |
 | `handoff_pending` | 交接已开始，收件端尚未确认。Pigeon 停止跟进，先到收件端核对再决定是否重发。 |
 | `queued_codex` | 已经排进本机 Codex 的队列：Pigeon 撤不回（`codex` 命令没有撤销排队的办法），说清楚去 Codex 里删掉排队的消息或点停止；Pigeon 不再跟进 |
 | `relay` | 已经经中继站转给别的电脑：撤不回，去那台的 Codex 里停 |
@@ -259,19 +264,18 @@ run 的结果字段（`<任务编号>.meta.json`、`PigeonRun` 的 `end` 和 `fi
 
 方法不对回 `405`；`/api/runs/<编号>/` 后面不是这六个的回 `404`。
 
-`GET /api/runs` 回 `{ runs: [...] }`（runs 目录里的 meta，最新的在前，最多 100 件）。记着“在跑”却已经没人占位的（派活命令被强行停掉、来不及收拾）改成 `status: "stopped"`、`summary` 说派活的命令中途被停掉了，写回本机 meta。读取历史不向进程发信号，子进程可能仍在运行。异机记录和占位保持不变。留着派活原文的多一个 `retryable: true`。
+`GET /api/runs` 回 `{ runs: [...] }`（runs 目录里的 meta，最新的在前，最多 100 件）。记着“在跑”却已经没人占位的（派活命令被强行停掉、来不及收拾）改成 `status: "stopped"`，它起的进程组还在或查不到时改成 `"unconfirmed"`，`summary` 写明原因，写回本机 meta。读取历史只查进程，不发信号。异机记录和占位保持不变。留着派活原文的多一个 `retryable: true`。
 
 存储（`GET /api/storage` 的 `items`）：多一项 `{ id: "outputs", path: "<数据目录>/outputs", keep: "days", keepDays: <outputs.keepDays> }`；原来的 `images` 只统计各件 meta 里 `copied` 的路径（没有 `copied` 字段的旧记录仍按 `files` 算）。
 
 ## Codex 自己的 hook
 
-Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 固定为 `"codex"`。字段包括 `hook_event_name`（`SessionStart` / `UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `PermissionRequest` / `Stop` / `SubagentStart` / `SubagentStop`）、`session_id`、`turn_id`、`cwd`、`model`、`tool_name`、`tool_input`、`tool_response`、`prompt`、`last_assistant_message`、`pigeon_task_id`。最后一个字段仅包装层派活时有值，否则为空串。
+Mac 上的 [Codex 转发脚本](../mac/Sources/Pigeon/CodexHooks.swift)向 `POST /ev/codex` 提交事件。应用把 `source` 设为 `"codex"`，从 `x-pigeon-task` 请求头读取 `pigeon_task_id`。原始事件不通过 SSE 转发。字段包括 `hook_event_name`（`SessionStart` / `UserPromptSubmit` / `PreToolUse` / `PostToolUse` / `PermissionRequest` / `Stop` / `SubagentStart` / `SubagentStop`）、`session_id`、`turn_id`、`cwd`、`model`、`tool_name`、`tool_input`、`tool_response`、`prompt`、`last_assistant_message`、`pigeon_task_id`。请求头缺失时任务编号为空串。
 
-新界面里，这些事件由页面和应用按下面的规则处理（旧前端 `web/js/store.js` 里按任务展示这些事件的那套逻辑已经删除，不再是约定）：
+页面从两条路径获取进度。
 
 - 页面（`web/src/backend/adapt.js` 的 `mergeRun`）：把 `PigeonRun` 的 `start`、`thread`、`activity`、`end`（和后补的 `files`）合并成一件"交给 Codex 的活"，和 `PigeonNote` 的消息一起放进任务列表。
 - 应用（`mac/Sources/Pigeon/Sessions.swift`）：按 `payload.source` 区分 Codex 和 Claude Code 的 hook，算出每个对话的 `state`、`activity`（见「对话的状态和在做什么」）；`PermissionRequest` 让对话变成 `wait`、`activity` 是 `waiting`。
-- `pigeon_task_id` 仅在 `pigeon run` 派活时有值，用来把 Codex 的事件对上那件活。
 
 ## Codex hook 开关
 
@@ -280,7 +284,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 | `GET /api/codex/hooks` | 返回 `{installed, working, detail}`。`installed` 表示已安装（`~/.codex/hooks.json` 里有指向入口目录里 `codex-hook.sh` 的 hook；迁移前指着 `~/.pigeon/codex-hook.sh` 的也算），`working` 表示已收到事件，`detail` 是给人看的中文状态。 |
 | `POST /api/codex/hooks` | 请求体 `{"enable":true}` 或 `{"enable":false}`，立刻安装或停用，返回更新后的同结构状态。会修改本机 Codex 配置。 |
 
-设置面板每次打开都 GET 状态，开关反映 `installed`，显示 `detail`。切换立即 POST，失败回拨并显示错误；不进入 `settings.json`，也不等“保存”。
+Mac 的接入页打开时都 GET 状态，开关反映 `installed`，显示 `detail`。切换立即 POST，失败回拨并显示错误；不进入 `settings.json`，也不等“保存”。
 
 ## 场景设置（旧界面）
 
@@ -326,15 +330,15 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 ### 环境变量
 
-以 `plugin/scripts/lib/common.mjs` 为准，常用的有：
+插件的路径和默认值见 [common.mjs](../plugin/scripts/lib/common.mjs)，Mac 应用见 [Paths.swift](../mac/Sources/Pigeon/Paths.swift)。
 
 | 变量 | 说明 |
 |---|---|
 | `PIGEON_PORT` | 应用端口，默认 47321 |
 | `PIGEON_HOME` | 数据目录兼入口目录（应用和插件都认）。设了它就完全照它来：不看 `storage.dataDir`，也不做默认目录的自动迁移 |
 | `XDG_CONFIG_HOME` | 设了（绝对路径）时默认目录是 `$XDG_CONFIG_HOME/pigeon`，没设是 `~/.config/pigeon` |
-| `PIGEON_SETTINGS_FILE` | 指定设置文件，设了就不再找默认位置 |
-| `PIGEON_CODEX_BIN` | 指定 `codex` 命令 |
+| `PIGEON_SETTINGS_FILE` | 指定 Node 插件和 Windows 服务的设置文件。Mac 原生应用仍从用户主目录读取设置 |
+| `PIGEON_CODEX_BIN` | Mac 上优先查找的 Codex 可执行文件绝对路径，未找到时继续查找应用和命令行 |
 | `PIGEON_WEB_ROOT` | 应用使用的网页目录 |
 | `PIGEON_TASK_ID` | `pigeon run` 给 Codex 子进程设置的任务 id |
 | `PIGEON_SYSTEM_LANGS` | 命令行当成系统语言列表用的值（逗号分隔，比如 `ja-JP,en`），测试用；不设时读 macOS 的 `AppleLanguages`，再不行看 `LANG` 这类变量 |
@@ -396,7 +400,7 @@ Codex 原生 hook 也通过 `POST /ev` 和 SSE `hook` 发送，`payload.source` 
 
 - `band` 是编号，形如 `b-` 加 10 位十六进制。
 - `chain` 是链首消息的编号，`count` 是这是链上第几次传递。回信沿用同一条链，`count` 加一；超过设置里的 `post.maxHops`（默认 10）就拒发，状态 `refused`。
-- `kind` 是 `send`（给已有对话送）或 `new`（新开对话）；`via` 是 `queue`（本机直接排队）或 `relay`（经中继站）。
+- `kind` 是 `send`（给已有对话送）或 `new`（新开对话）；`via` 包括 `queue`（本机）、`relay`（Codex 中继站）和 `ssh`（SSH 设备）。
 - `model` 和 `effort` 是 `pigeon new --model / --effort` 指定的新对话模型和思考强度；没指定是空串，表示用对方的默认设置。本机经 `codex exec` 的 `-m` 和 `model_reasoning_effort` 生效，远程经中继站写进 `create_thread` 的 `model` 和 `thinking` 生效。`send` 给已有对话发时总是空串，已有对话换不了模型。
 - `state` 见下表，时间戳以毫秒计。任务记录不含完整正文，正文与重发原文另存。
 - `from.cwd` 是发件会话的工作目录，可用于归入项目频道。用户经应用派活和旧记录可能没有此字段。
@@ -482,16 +486,21 @@ Node（`plugin/scripts/lib/common.mjs` 的 `legacyDirState` / `defaultDirOccupie
 | `queued` | 排队 | 待飞 | 已经排进队列，对方还没接 |
 | `flying` | 进行中 | 飞行中 | 正在送：对方已接手，或中继站正在转发 |
 | `delivered` | 已送达 | 已送达 | 对方开始处理 |
-| `home` | 已回信 | 已归巢 | 对方这一轮结束，回信已取回 |
-| `refused` | 没发出 | 被拒收 | `reason` 区分 `blocked`（拦下或权限禁止）、`timeout`（审批或暂停到期）、`no_target`（目标失效）、`max_hops`（超过上限）、`offline`（入口或设备不可用） |
-| `lost` | 没回音 | 迷路 | 超时没有结果。不自动重发。经中继站送到了、只是没等到回信的，可以 `pigeon fetch <编号>` 补取，取到后改成 `home` |
+| `home` | 已回信 | 已归巢 | Pigeon 收到回信。指挥是否已取回、是否验收另记 |
+| `refused` | 没发出 | 被拒收 | `reason` 区分 `blocked`（拦下或权限禁止）、`timeout`（审批或暂停到期）、`no_target`（目标失效）、`max_hops`（超过上限）、`offline`（入口或设备不可用）、`snoozed`（接收方暂时停用） |
+| `lost` | 没回音 | 迷路 | 结果未确认，对方可能仍在执行。按原编号查询，经中继站或 SSH 的消息可用 `pigeon fetch <编号>` 补取。成功补取后改成 `home`，SSH 收到对方明确失败的回执时改成 `failed` |
+| `failed` | 出错了 | — | Pigeon 新起的单次任务明确失败。带 `failure` 和原因、下一步。失败是终态 |
 | `stopped` | 已停止 | — | 被停下了（`pigeon stop`、应用里点“停止”、看护进程收到停止信号，或看护进程没了、Pigeon 把它起的进程停掉）。不是失败，收尾的状态，之后不再变；`error` 里写撤没撤回。不自动重发 |
 
-"旧叫法"是旧界面和旧文档里的说法，现在只在这里留作对照。
+带 `stop_unconfirmed: true` 的 `lost` 在界面上叫“无法确认”：点过停止，但查不到进程停没停。再停一次能确认时改成 `stopped`，等到回信改成 `home`。不提供重发。
+
+`failure` 为 `{ code, resetsAt? }`，`code` 只取 `quota`、`auth`、`permission`、`too_long`、`timeout`、`network` 或 `unknown`。只有收到明确的重置时刻才带毫秒时间戳 `resetsAt`。Pigeon 自己终止了超时的一次性执行时可判定为失败。等待既有对话、远程对话或 Antigravity 桌面请求时，只有明确的单次失败回执才写失败。旧记录保留原状态。Codex 的 `pg-…` 任务沿用 `status: "failed"`，新失败记录同样带 `failure`。正常交付的回信可附上跳过操作的说明，仍记 `home`。缺少回信且确认权限受阻时才记 `failed/permission`。未知失败保留接收适配器输出的简短脱敏诊断和下一步。重置时刻按本机时区及界面语言格式化，协议中的 `resetsAt` 仍是毫秒。Codex 执行超时的摘要同时保留最后进度。
+
+Claude Code 插件的 `Stop` 与 `UserPromptSubmit` 只提示本机 `from.agent: "claude"` 且 `from.session` 与 hook `session_id` 完全相同的已回信或已失败任务。提示只包含任务编号。此版本写入完成状态时记录 `replyReady: true`，旧终态缺少该字段，不触发提醒。每件任务在原会话至多提示一次，`stop_hook_active` 时直接放行。原会话的 `pigeon read`、`pigeon wait` 取到结果后写入凭据，应用被动读取时不记取回。凭据放在 `bodies/` 或 `runs/` 下，随任务文件清理。暂停、关闭派活、应用不可用及脚本异常时静默放行。
 
 ### `PigeonNote` 事件
 
-插件发到 `POST /ev`，应用把原文原样经 SSE 广播为 `{type:"hook", payload}`（`PigeonRun` 也一样）：
+插件发到 `POST /ev`，应用清洗失败字段后经 SSE 广播为 `{type:"hook", payload}`（`PigeonRun` 也一样）：
 
 ```json
 { "hook_event_name": "PigeonNote", "ts": 1794370024000,
@@ -516,20 +525,23 @@ Node（`plugin/scripts/lib/common.mjs` 的 `legacyDirState` / `defaultDirOccupie
 
 | 请求 | 说明 |
 |---|---|
-| `GET /api/notes` | 读数据目录的 `journal.json`，返回 `{ "notes": [...] }`，按 `updated` 从新到旧，最多 100 条。文件不存在返回 `{ "notes": [] }`。数据目录里留着派活原文（`bodies/<编号>.order.json`）的消息多一个 `retryable: true`（见「管住派出去的活」）。 |
-| `POST /api/tasks/<编号>/review` | 人工验收或撤销，编号为 `b-…` 或 `pg-…`，请求体 `{"accepted":true}` 或 `{"accepted":false}`，返回 `{ ok, id, review: { accepted, updated } }` |
+| `GET /api/notes` | 读数据目录的 `journal.json`，返回 `{ "notes": [...] }`，按 `updated` 从新到旧，最多 100 条。文件不存在返回 `{ "notes": [] }`。数据目录里留着派活原文（`bodies/<编号>.order.json`）的消息可带 `retryable: true`（见「管住派出去的活」）。`lost` 不提供快捷重发。 |
+| `POST /api/tasks/<编号>/review` | 人工验收或撤销，编号为 `b-…` 或 `pg-…`，请求体 `{"accepted":true}` 或 `{"accepted":false}`，返回 `{ ok, id, review }` |
 | `POST /api/notes/<编号>/stop` | 跑 `pigeon stop <编号> --json`，原样回它最后一行 JSON：停下了 `200`（`detail` 说撤没撤回），已经结束了 `409`，没有这条 `404`，编号不对 `400` |
 | `GET /api/lofts` | 合并 `lofts.json` 与本机会话状态，返回 `{ version, updated, lofts }`。缺少文件时仍提供本机条目，详见下文对话状态 |
 
 页面加载时用 `GET /api/notes` 恢复最近的任务记录，之后靠 SSE 里的 `PigeonNote` 更新。
 
-### 任务交回、文件变更与人工验收（0.9 起）
+### 任务交回、文件变更与验收
 
 - 频道时间线按任务分配分支，参与者按 agent 汇总。用 `parent_id`、`reply_to`、`retry_of`、`chain` 和两端设备、对话还原交接，先解析关联再折叠历史。同一 agent 同时接的多件活分开占线。
 - 本机 `run`、有工作目录的 Codex 执行或恢复、DSH、`agy` 和 ACP 可采样 Git 工作树，口令验证跳过。任务可带 `changes: { state, files, concurrent, truncated }`，状态为 `ok`、`partial` 或 `unavailable`。每项含 `path`、`kind`（`added`、`modified`、`deleted`）和可选 `preexisting`。最多 100 项，路径合计最多 16 KiB。
 - `changes.concurrent` 记录同一工作树内直接并发的任务编号。`GET /api/notes` 和 `GET /api/runs` 在响应中为两端均有有效采样且完整相对路径字节相同的文件补 `changes.files[].overlap`（对方编号数组）。页面也可在双方事件到齐后计算。提醒不判定修改归属或冲突，未命中也不能排除遗漏。
-- 验收要求本机页面的 `Origin` 与 `Host` 同源，否则返回 403。新验收要求消息为 `home` 或 run 为 `done`，并有非空回信或预览，否则返回 409。验收独立于任务状态、首单匹配和 SSE 进度，撤销不回滚代码。
-- `review` 单独写入 `bodies/<编号>.review.json` 或 `runs/<编号>.review.json`，随记录清理。重复设置相同值返回原记录；撤销保留 `accepted: false` 与递增的毫秒时间 `updated`。已有记录在正文过期后仍可撤销。`GET /api/notes` 和 `GET /api/runs` 读回验收记录，页面按时间合并。
+- 人工接口要求本机页面的 `Origin` 与 `Host` 同源，否则返回 403。新结论要求消息为 `home` 或 run 为 `done`，并有非空回信或预览，否则返回 409。用户有结论可覆盖时，回信过期后仍可撤销。验收独立于任务状态、首单匹配和进度。
+- `pigeon check <编号> --ok [--json]`、`pigeon check <编号> --redo "一句原因" [--json]` 和 MCP `pigeon_check { band, ok, reason? }` 只允许当前已配置的指挥记录自己发出的普通任务。核对本机发件 agent 和原发件会话，使用 `from.origin.session` 或 `from.session` 的实际会话号，MCP 仅接受配置身份。无身份时返回提示，接收端、其他会话和验证单均不能写入。成功回 `{ ok, id, review }`，失败回 `{ ok: false, code, error }`。
+- `review` 单独写入 `bodies/<编号>.review.json` 或 `runs/<编号>.review.json`，随记录清理。保留旧版可读的布尔值 `accepted` 和递增的毫秒数 `updated`。指挥结论含 `by: "lead"` 和 `agent`，`accepted: false` 表示退回，并带单行 `reason`。原因按密钥规则打码、去控制字符，最多 200 个 Unicode 码点。
+- `by: "user"` 或缺少 `by` 的结论来自用户，`accepted: false` 表示撤销验收。用户结论始终优先，撤销后也保留这一优先权。指挥可以修改自己的结论，同一写入方重复保存相同结论返回原记录。Windows 旧版 journal 中内嵌的人工结论也保留优先权。
+- `GET /api/notes` 和 `GET /api/runs` 读回验收。指挥写入后通过 `PigeonReview` 事件通知应用，应用只按编号从磁盘读取并用 SSE `taskReview` 推送。页面先比较结论来源，再按 `updated` 合并。
 
 ### 设置新增的字段
 
@@ -546,7 +558,7 @@ Node（`plugin/scripts/lib/common.mjs` 的 `legacyDirState` / `defaultDirOccupie
 - `post.relayUsed`：用过的中继站对话 id，最新的在前，最多 20 条。换中继站时换下来的和换上去的都记进来，接入页列出来，能归档、删除。
 - `post.maxHops`：一条消息链最多传递几次，默认 10。
 - `post.waitTimeoutMin`：等待一张消息的超时，单位分钟，默认 10。
-- `post.confirmRemote`：往别的电脑发送或新建前是否让人确认，默认开；只有明确写 `false` 才关。没同意（拦下、`post.crossTimeoutSec` 秒没人点、问不出）时不发，消息状态 `refused`。确认现在先在 Pigeon 自己的面板里问（见"等你处理的一队"），问不出来才退回系统对话框。
+- `post.confirmRemote`：往别的电脑发送或新建前是否让人确认，默认开；只有明确写 `false` 才关。没同意（拦下、`post.crossTimeoutSec` 秒没人点、问不出）时不发，消息状态 `refused`。确认现在先在 Pigeon 自己的面板里问（见"等你处理的一队"），回退条件见[审批接口](#等你的一队补充)。
 - `perch.enabled`：旧版的"是否显示屏幕上沿的提醒条"，默认开。新版用 `perch.notch`（见"设置再新增"）；`perch.notch` 没写过时应用沿用 `perch.enabled`（`mac/Sources/Pigeon/Settings.swift` 的 `notchEnabled()`）。
 - `scene.theme`：旧界面的画面主题（`loft`、`pixel-studio`；旧值 `studio`、`illustrated` 映射成 `loft`）。新界面不用，保存时原样保留。
 - `notify.noteHome`（已回信，默认开）和 `notify.noteLost`（没发出或没回音，默认开）：消息的系统通知。
@@ -610,7 +622,7 @@ Node（`plugin/scripts/lib/common.mjs` 的 `legacyDirState` / `defaultDirOccupie
 |---|---|
 | `GET /api/queue` | `{ "items": [...] }`，按时间从旧到新 |
 | `POST /api/queue/<id>` | 请求体 `{ "action": "release" \| "block" \| "release_masked" }`。`release_masked` 是打码后放行 |
-| `POST /api/ask` | 插件用：把一件要问的事排进队列，挂着等结果再返回 `{ "action": … }`。应用没开时插件退回系统对话框 |
+| `POST /api/ask` | 插件用：把一件要问的事排进队列，挂着等结果再返回 `{ "action": … }`。回退条件见[审批接口](#等你的一队补充) |
 
 SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
@@ -622,8 +634,8 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
   "created": 1794370024000, "deadline": 1794370114000, "secrets": ["npm token"] }
 ```
 
-- `kind` 为 `cross`（跨设备确认）、`relay`（因权限或规则确认）或预留的 `split`（拆分任务，带 `parts`）。
-- `cross` 和 `relay` 都带毫秒时间戳 `deadline`。`timeoutSec` 缺省时用 `post.crossTimeoutSec`，默认 90 秒。`split` 预留，未设截止时间。
+- `kind` 为 `cross`（跨设备确认）、`relay`（因权限或规则确认）、`edit`（Claude Code 写入项目）或预留的 `split`（拆分任务，带 `parts`）。
+- `cross`、`relay` 和 `edit` 都带毫秒时间戳 `deadline`。`timeoutSec` 缺省时用 `post.crossTimeoutSec`，默认 90 秒。`split` 预留，未设截止时间。
 - `secrets` 是发送前查到的疑似密钥类别，没有就不带。
 
 ### 设置再新增
@@ -637,7 +649,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 }
 ```
 
-- `post.askRelay` 控制普通转派默认是否询问，`post.crossTimeoutSec` 控制跨设备和转派的审批时限。`post.askSplit` 预留。
+- `post.askRelay` 控制普通转派默认是否询问，`post.crossTimeoutSec` 控制跨设备、转派和 Claude Code 写入的审批时限。`post.askSplit` 预留。
 - `perch.notch`：用刘海还是菜单栏图标。
 - `quota.show`：`hover` 悬停时看、`always` 一直显示；`quota.low`：额度改派的阈值。
 - `secrets.mode` 支持 `warn` 提醒、`mask` 自动打码、`off` 关闭。跨设备的标题和正文一起检查。选择打码后，先处理完整正文，再从中截取自动标题。显式标题也打码，重发用保留下来的打码版本。
@@ -650,7 +662,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 ### 写法上的统一
 
-- agent 的 id：`claude`、`codex`、`cursor`、`deepseek`，另有 `you`。原型里的 `dsh` 在接口上一律写 `deepseek`。
+- agent 标识见 [catalog.mjs](../plugin/scripts/lib/catalog.mjs)。本机用户为 `you`。网页的 `dsh` 对应接口的 `deepseek`，Cursor 和 Grok Build 共用 `cursor`。
 - "agent@设备"：比如 `codex@local`、`codex@remote-control:env_…`。规则、额度、默认模型、派活对象都用这种键。设备 id 就是 `lofts.json` 里的 id，本机固定是 `local`。
 - 应用仅在内存中维护待审批队列。插件另按留存设置保存派活原文和任务记录。
 - 没有后端的功能，界面上置灰并写一句原因，或者不显示；不能假装成功。
@@ -660,9 +672,9 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | 事情 | 当前实现 |
 |---|---|
 | 指挥 | 你自己，或任何一家已添加、能发出的 agent（Claude Code 经插件；Codex、Antigravity、Cursor、Gemini CLI……经 MCP） |
-| 接活 | 本机与远程 Codex，本机 DeepSeek Harness、Antigravity，已启用的 Claude Code CLI 和 MiniMax CLI（单次文本），以及本机 ACP 的 Cursor、Gemini CLI、GitHub Copilot CLI、OpenCode（默认单轮，OpenCode 可选择续聊） |
-| 等你的一队 | 跨设备确认用 `cross`，其余因发件权限或规则触发的确认用 `relay`，包括需要审批的 `run`。同一单优先走 `cross` |
-| 添加设备 | "Codex 应用内"经中继站读取远程电脑；SSH、经 magpie 暂置灰 |
+| 接活 | [各家入口](../README.md#接入各家-agent)。Claude Code 的权限见[本机接收位置](#本机-claude-code-接收位置)，ACP 的续聊条件见[本机 ACP 接收位置](#本机-acp-接收位置) |
+| 等你的一队 | [审批类型和截止时间](#等你处理的一队)。本机 Claude Code 写入用 `edit`。跨设备确认优先于普通转派确认 |
+| 添加设备 | [Codex 中继站](GUIDE.md#跨电脑设置中继站)或 [SSH](#ssh-设备)。经 Magpie 添加设备仍是设想 |
 
 ### 设置再新增
 
@@ -671,17 +683,17 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
   "paused":   { "all": false, "lofts": { "remote-control:env_…": true } },
   "devices":  { "names": { "remote-control:env_…": "办公室" }, "hidden": [], "off": { "local": ["cursor"] },
                 "models": { "codex@local": { "model": "gpt-6.1-sol", "effort": "medium" } } },
-  "dispatch": { "rules": [ { "id": "r1", "when": "生图、改图", "kw": "图 画 icon logo", "to": "codex@local", "fb": "", "ask": false, "on": true } ] }
+  "dispatch": { "rules": [ { "id": "r1", "when": "生图、改图", "kw": "生成图片 制作图标 \"create a logo\"", "to": "codex@local", "fb": "", "ask": false, "on": true } ] }
 }
 ```
 
 - `paused.all` 或 `paused.lofts[目标设备]` 为真时，`send`、`new` 及其重发在送出前排队，不中止已送出的任务。看护进程默认每 2 秒重读设置，恢复后自动发送。超过 `post.pauseMaxMin`（默认 120 分钟）或暂停中看护退出，记 `refused` 和 `reason: "timeout"`。`pigeon run` 走独立审批和并发槽位，不走消息暂停队列。
 - `devices.names`：设备的显示名，只改显示。`devices.hidden`：从界面上移除的设备。`devices.off`：每台上关掉的 agent。`devices.models`：Pigeon 派活时默认用的模型和思考强度。
 - `devices.customModels`：自己填的模型名，`{ "codex@<主机 id>": ["local/qwen3-coder"] }`。模型列表是从本机 Codex 读的，别的电脑上自定义的模型读不到，可以填在这里；这些模型几档思考强度（`low` 到 `ultra`）都列出来，由对方建对话时校验。
-- `dispatch.rules`：分派规则，从上到下第一条命中的算数。`kw` 按空格、顿号、逗号分开，任意一个出现在任务文字里就命中，不分大小写；没写关键词的永远不命中。阈值是 `quota.low`。
+- `dispatch.rules`：分派规则，从上到下第一条命中的算数。`kw` 按空格、顿号、逗号分开，任意一个出现在任务文字里就命中，不分大小写；没写关键词的永远不命中。规则页用 `@image` 表示预置生图规则的图片意图匹配。它检查创作或修改动作、图片对象和软件对象排除条件。保留 `@image` 再加其他词时，两种匹配任一命中即可。删去 `@image` 后，只按剩下的字面关键词匹配。其他规则仍把关键词当字面文字。查看截图、处理图片路径和画流程图等不会触发默认图片意图。老的 `seed-image` 与配置助手创建的 `pigeon-image` 在读取时，只有编号、原题、该版本的完整旧关键词（早期是单字“画”）、对象、备用、确认、开关和模式符合原始定义，且没有额外字段，才切换到新匹配。随旧生图设置生成的关闭版 `seed-image` 保持关闭。已有自定义规则继续按原关键词工作。上一版显示整串示例词的默认图片规则在读取时显示为 `@image`。阈值是 `quota.low`。
 - `dispatch.rules[].mode`：`suggest`（默认，只是建议，由指挥判断）或 `must`（照做：用户的话里出现这类活就交给它，除非用户在那句话里明说不要）。两种都只是写进提示的口气不同，Pigeon 不硬拦。
 - `dispatch.seeded`：加默认规则时的版本（现在是 `3`）。网页第一次在应用里打开、还没有这个值时加三条：生图、改图交给 `codex@local`（`must`；原来的 `codex.preferForImages` 关着时这条也关着）；做声音（音效、提示音、配乐、配音、语音）交给 `antigravity@local`（`must`）；复审、复核交给 `deepseek@local`（`suggest`）。已经有同一类规则的不重复加。只要大于 0 就不再动用户的规则，不补也不删，旧版加过的七条照留。加过以后，生图交给谁只看规则，`codex.preferForImages` 不再用。
-- 交给的正好是指挥（按当前指挥的 `agent@设备` 判断）：这条的意思是“指挥自己做”。不管在不在 `alive` 里都算数，不问用户；写进提示时写成“你自己做，不用交出去”，`fb` 是指挥时写“它额度不够时你自己做”。`POST /api/dispatch/suggest` 照样回 `suggested` 是指挥，指挥却派了出去就是 `override`。用户自己当指挥时没有这回事。
+- 交给的正好是指挥（按当前指挥的 `agent@设备` 判断）：这条的意思是“指挥自己做”。不管在不在 `alive` 里都算数，不问用户；写进提示时写成“你自己做，不用交出去”，`fb` 是指挥时写“它额度不够时你自己做”。`POST /api/dispatch/suggest` 照样回 `suggested` 是指挥，指挥却派了出去就是 `override`。应用直派（`from: "you"`）并选了别家时记 `lead`。只有指挥身份和任务文本、无法核实用户是否点名的记录沿用既有判定。
 - 关键词命中时的提醒：插件的 `UserPromptSubmit` hook 读设置里的 `dispatch.rules`，用户这句话命中某条规则的关键词时（最多两条；规则开着、交给的那家在 `dispatch.json` 的 `alive` 里），在这一轮的提示里点名“像是哪类活、交给谁、怎么交”（同一个对象只点名一次，取排在前面的规则；交给指挥自己的不点名）；`must` 写“请交给”，`suggest` 写“建议交给，由你判断”。只在指挥是 Claude Code、`dispatch.seeded` 了的时候。整段“派活建议”照旧来自 `dispatch.json` 的 `text`。
 - 配色、明暗、场景、连线样式、实验样式这些纯外观的设置只记在浏览器里，不进设置文件。
 
@@ -716,9 +728,9 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 - 连接一直挂着，直到有结果，回 `{ "action": "release" | "release_masked" | "block" | "timeout" }`。`timeout` 是到点没人理。同一非空 `band` 只有请求体一致时才共用原审批和截止时间（忽略 JSON 键顺序）。内容冲突时原审批不变，新请求回 `200` 和 `block`。最后一条等待连接断开即撤销，再问会生成新 ID。
 - 队列里的每一条比上一节多 `text`、`chars`、`files`、`project`，都只在内存里。
-- `text` 最多 100000 个 Unicode 码点，`chars` 取申报全长与收到的码点数中较大者。跨设备和转派正文截断时只能拦下，放行回 `409`。插件也拒绝应用对超长正文的放行。
+- `text` 最多 100000 个 Unicode 码点，`chars` 取申报全长与收到的码点数中较大者。跨设备、转派和 Claude Code 写入的正文截断时只能拦下，放行回 `409`。插件也拒绝应用对超长正文的放行。
 - 暂停期间仍可审批消息，放行不解除暂停。网页和刘海只处理仍有效的对应审批 ID。刘海的“以后直接转”须先成功放行当前 `relay` 才会修改 `post.askRelay`。
-- 应用退出、连接断了、回的不是 `200` 或看不懂，插件都当成"弹不出来"，退回系统对话框。所以想拦下时要回 `200` 和 `block`，不能回 404 或 5xx。
+- 明确拦下返回 `200` 和 `block`。超时不发。应用不可达时，Mac 的非 SSH 请求可退回系统对话框。SSH 收发两端和 Windows 不能靠此回退放行。
 - 请求体里的 `to` 还带 `loft_name` 和 `title`，给界面显示用。
 - 应用自己派的活（`POST /api/send`）去问时多带一个 `send_id`（应用经环境变量 `PIGEON_SEND_ID` 给命令行的），应用靠它认出是哪一次派活。
 - `POST /api/queue/<id>` 回 `{ "ok": true, "action": "…" }`。无此项回 `404`，`action` 不对回 `400`。每次新入队都会分配唯一的不透明 ID，应用重启后也不复用。操作必须携带展示时的 ID，不能用任务号或数组下标回查。跨设备和转派到期时等待方收到 `timeout`，迟到或重复的决定回 `404`。
@@ -729,6 +741,20 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | 请求 | 说明 |
 |---|---|
 | `POST /api/pause` | 请求体 `{ "on": true }`（全部）或 `{ "loft": "<id>", "on": true }`（一台）。改 `settings.paused`，广播 `settings`。回 `{ "ok": true, "paused": { "all": …, "lofts": {…} } }`，`paused` 是存下之后的样子 |
+
+### SSH 设备
+
+Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](../plugin/scripts/lib/devicecmd.mjs) 的 `action` 区分。
+
+| `action` | 其他字段与用途 |
+|---|---|
+| `list` | 读取本机接收策略和已添加设备 |
+| `receive` | `accept` 为 `off`（默认）、`ask` 或 `auto`，可传 `name` |
+| `add` | `host` 必填。可传 `name`、`port`、`os`（默认 `unix`，Windows 用 `win`） |
+| `check`、`remove` | `target` 指定设备编号或名称 |
+| `status`、`fetch` | `band` 指定原 SSH 消息编号，分别查询或补取结果 |
+
+派发走 `POST /api/send`，`to.loft` 用设备编号（`pc-…`），`to.agent` 选对端提供的接收方。只新建任务，Claude Code 和 MiniMax 不带项目目录。其他接收方需要可解析的远端项目或已配置的默认工作目录，见 [resolveWorkdir](../plugin/scripts/lib/remote-serve.mjs)。操作见 [SSH 派活](GUIDE.md#跨电脑ssh-派活)。
 
 ### 应用自己派活（指挥是你）
 
@@ -748,12 +774,12 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 - 本机频道给 Claude Code 发单可附 `channel`，值为单个项目名，最多 255 个 UTF-16 码元。路径分隔符、控制字符、`.` 和 `..` 不接受。这个字段只用于发件端点 `from.channel` 和本机重发。不能用它改变收件人的工作目录、正文或接收权限。
 - 在对话频道里派活时附 `origin`，新开和接着说都带，目录频道不带。只允许 `loft`、`agent`、`session`、`root` 四个字段，`loft` 默认 `local`，`root` 默认等于 `session`。编号限 128 个字符，只含字母、数字和 `._:-`，以字母或数字开头。格式不对回 `400`，整件不发。它只用于归类，不改 `from.agent`、`from.session`、派活许可和续聊核对。
 - `temp: true` 的 Codex 运行可以用线程号关联上下游，不能拿该线程号续聊。没有会话编号时生成的界面占位符也不能用于 `send`。
-- `to.session` 为空表示新开。本机频道按设备和完整目录绑定 `cwd`。跨设备只收 Codex，新开必须传目标设备项目的唯一 `project` ID，缺失回 `400`。网页和刘海只能在候选唯一时自动选择，目标失效须重选，不按最近活动或列表顺序改投。续聊由原会话定位。
-- CLI 的 `--project` 和 MCP 的 `project` 也必须明确指定远程项目，可用唯一匹配的 ID、名称或路径。新保存的重发原文绑定解析后的远端项目 ID 或本机目录。本机重发和补复制用 `cwdStamp` 比对真实路径、设备和目录标识。软链接改指或目录被替换时需要重新选择。
+- `to.session` 为空表示新开。本机频道按设备和完整目录绑定 `cwd`。经中继站只发给 Codex，新开必须传目标设备项目的唯一 `project` ID，缺失回 `400`。网页和刘海只能在候选唯一时自动选择，目标失效须重选，不按最近活动或列表顺序改投。续聊由原会话定位。
+- 经中继站时，CLI 的 `--project` 和 MCP 的 `project` 也必须明确指定远程项目，可用唯一匹配的 ID、名称或路径。新保存的重发原文绑定解析后的远端项目 ID 或本机目录。本机重发和补复制用 `cwdStamp` 比对真实路径、设备和目录标识。软链接改指或目录被替换时需要重新选择。
 - 进入审批队列即回 `{ "ok": true, "band": "b-…", "state": "asking" }`，最终状态看任务事件。命令启动后按 HTTP `200` 的 `ok` 判断结果，超时或无可解析回执时带 `uncertain: true`，先核对原记录。请求无效回 `400`，找不到 Node 或脚本回 `500`。
 - Codex 新开对话指定的 `model`、`effort` 本机和别的电脑上都生效：别的电脑上由中继站写进 `create_thread` 的 `model` 和 `thinking`。能选哪些由对方主机决定，不支持的组合在建对话时被拒；`effort` 不是 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra` 之一时插件直接拒（退出码 64，不建消息）。给已有对话发不带这两个字段：已有对话换不了模型，`send` 带了会被拒。
 - 原文由插件存在数据目录里（派活原文，见「管住派出去的活」），应用不在内存里留。`GET /api/notes`、`GET /api/runs` 里有原文的多一个 `retryable: true`，界面上才给"重发"：消息再调一次 `/api/send` 带 `retry_of`，run 调 `POST /api/runs/<编号>/resend`。普通任务按留存的原文重发，验证任务须重新发起验证。
-- 应用调用 `pigeon.mjs new` 或 `send`，正文走 `--stdin`，参数按 `--名字=值` 传递。显式设发件人为 `you`，清除外层会话、MCP 验证和上游任务标记。普通续聊传 `--to=<对话 id>@<设备 id>`，OpenCode 只传本机任务编号并指定 `--agent=opencode`。
+- 应用调用 `pigeon.mjs new` 或 `send`，正文走 `--stdin`，参数按 `--名字=值` 传递。显式设发件人为 `you`，清除外层会话、MCP 验证和上游任务标记。普通续聊传 `--to=<对话 id>@<设备 id>`，OpenCode 和 Claude Code 续聊传本机任务编号，并分别指定 `--agent=opencode` 或 `--agent=claude`。
 - 应用自带的脚本在 `Pigeon.app/Contents/Resources/plugin/scripts/`；开发时用仓库里的 `plugin/scripts/`；`PIGEON_PLUGIN_ROOT` 可以指到别处。
 
 ### 命令行新增的参数
@@ -763,22 +789,22 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | `pigeon whoami [--json]` | 当前发件人、指挥名单、调用渠道、默认本机权限、已配置的 MCP 位置与最近握手时间 |
 | `pigeon verify --agent <id> [--wait] [--json]` | 原指挥向另一家本机接收方发验证任务，见下文“首单验证” |
 | `pigeon read <编号> --json` | 读留存的 `b-…` 消息或 `pg-…` run，后者返回 `id`、`status`、`body`、`answer`、`summary` 等；正文与回信各最多读 2 MiB，分别用 `bodyTruncated`、`truncated` 标识截断 |
-| `pigeon new --agent cursor --cwd <目录> --title <标题> <正文>` | 本机 ACP 新开，另支持 `gemini`、`copilot`、`opencode`。不能指定模型或思考强度 |
+| `pigeon new --agent cursor --cwd <目录> --title <标题> <正文>` | 本机 ACP 新开，入口见 [ACP 表](GUIDE.md#通过-acp-接活)。不能指定模型或思考强度 |
 | `pigeon send/new --parent-id <编号>` | 在收到的任务下另派子任务，MCP 对应字段为 `parent_id`。和 `--reply-to` 互斥 |
-| `pigeon new --agent claude --title "…" --stdin` | 需在本机 `agents.claude.added.places` 显式启用 `cli` 并确认登录。只接受本机单轮文本，禁用工具、会话保存和续聊，忽略项目路径和 cwd，拒绝自定义模型与思考强度 |
+| `pigeon new --agent claude [--cwd <目录>] --stdin` | 不带目录时只发文字。目录权限和续聊见[本机 Claude Code 接收位置](#本机-claude-code-接收位置) |
 | `pigeon new --agent minimax [--model <模型>] --stdin` | 本机 `mmx text chat` 单轮文本，不支持 `--effort` 或续聊。只交回非流式 JSON 的有效文本块，输出上限 65536 token（含思考），请求超时跟着任务时限。截断、拒答、工具请求和接口错误均不作成功回信 |
 | `pigeon send/new/run --reason "<一句理由>"` | 指挥为什么交给它，写进消息的 `why.reason` |
 | `pigeon send/new --retry-of <编号>` | 重发，写进 `retry_of`（一般用 `pigeon resend <编号>`，它从派活原文里读原文和参数，自己带上这个） |
 | `pigeon send --to pg-…` | 接着那件 `pigeon run` 开的 Codex 对话说（`--keep` 留下的才有；`--temp` 的回 64）。标题沿用 run 的 `--title` |
 | `pigeon new --model <模型> --effort <思考强度>` | Codex 新开对话时指定，本机和远程都生效，写进消息的 `model`、`effort`。`send` 不接受这两个参数（退出码 64） |
-| `pigeon fetch <编号> [--wait-min 分钟]` | 经中继站送到了、但没等到回信（`lost`）的远程消息：请中继站再等一次、再读一次对方最新一轮。只读，不给对方发东西，所以不问放不放行；取到后改成 `home`。没有 `--json` |
+| `pigeon fetch <编号> [--wait-min 分钟]` | 经中继站送到了、但没等到回信（`lost`）的远程消息：请中继站再等一次、再读一次对方最新一轮。只读，不给对方发东西，所以不问放不放行；取到后改成 `home`。SSH 消息另走[设备接口](#ssh-设备) |
 | `pigeon send/new --ctx-files a,b --ctx-tokens 1200` | 交出去的上下文，写进 `ctx`；不给 `--ctx-tokens` 时按原文长度估 |
 | `pigeon send/new --stdin` | 正文从标准输入读，不出现在命令行里。应用派活时用 |
-| `pigeon send/new --json` | 只往标准输出写一行 JSON：`{ "ok": true, "band": "b-…", "state": "flying" }` 或 `{ "ok": false, "band": "b-…", "state": "refused", "reason": "blocked", "error": "…" }`。暂停中排着的是 `ok: true`、`state: "queued"`、`paused: true` |
+| `pigeon send/new --json` | 普通派活即使带 `--wait` 也返回派发结果，另用 `wait <编号> --json` 等回信。标准输出示例：`{ "ok": true, "band": "b-…", "state": "flying" }` 或 `{ "ok": false, "band": "b-…", "state": "refused", "reason": "blocked", "error": "…" }`。暂停中排着的是 `ok: true`、`state: "queued"`、`paused: true` |
 
 ### DeepSeek Harness 和 Antigravity
 
-两者仅在本机接活，遵守发件权限和规则审批。看护进程将回信保存在 `answers/<编号>.md`，任务记录不存正文。接口名分别为 `deepseek` 和 `antigravity`。
+以下说明本机直接接活的流程，遵守发件权限和规则审批。看护进程将回信保存在 `answers/<编号>.md`，任务记录不存正文。接口名分别为 `deepseek` 和 `antigravity`。
 
 - **DeepSeek Harness（DSH）** 依次检查显式入口、桌面版内置入口和命令行。能确认 npm 包声明与实际 Node 版本不兼容时，`receiverAvailable` 为假并带 `receiverError`，无法判断时不据此拦截。调用 `dsh headless [--patch <补丁>] --json [--session-id <id>] [--permission-mode <模式>] -`，正文走标准输入。`--sandbox` 可选 `read-only` 或 `workspace-write`，模型沿用 DSH 配置。`session` 事件给出对话 ID，`final` 给出回复。插件从 `$DSH_HOME/sessions/<目录>/<id>/session.v4.jsonl.zstd` 读取最近对话和标题。
 - **DSH 带上 Pigeon MCP**：Pigeon 起 DSH 时默认用 `--patch` 给它的 headless 档案加一个 MCP 服务，这样它干活时也能往外派活、读回信，不用改它的任何配置。补丁文件由 Pigeon 生成和维护，放在入口目录（`<入口目录>/dsh-mcp.patch.yml`，`0600`），每次起 DSH 前核对内容，入口脚本位置变了就重写；算在数据清单和清理范围里。内容：
@@ -799,10 +825,10 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 - **Antigravity 命令行 `agy`**（2026-05 出的官方命令行，`~/.local/bin/agy`，测试时 `PIGEON_AGY_BIN`；和桌面应用共用登录，不用开应用）：装了就默认走它。新开对话跑 `agy -p= --input-format stream-json --output-format stream-json [--model <id>] [--mode accept-edits|auto|plan] --print-timeout <分钟>m`，在派活的目录里，正文从标准输入给一行 `{"event":"user","message":{"content":"…"}}`；接着已有对话加 `--conversation <id>`，目录用它原来的。输出一行一个事件：`step_update` 里有 `conversation_id`，`result` 里有 `conversation_id`、`status`（`SUCCESS` 才算回信）、`response`、`usage`；拿到 `result` 就停掉进程。要人批准的操作在这种模式下会跳过（soft-deny），说明在错误输出里，插件把它附在回信末尾；退出码照样是 0，所以只看 `status`。它的对话概况在 `~/.gemini/antigravity-cli/conversation_summaries.db`（测试时 `PIGEON_AGY_CLI_HOME`），插件从这里列出对话，标 `via: "cli"`；这些对话默认不显示在桌面应用里，桌面应用的对话标 `via: "app"`。给已有对话发时跟着它原来在哪。设置 `agents.antigravity.via`：`auto`（默认，装了 `agy` 就用它）、`cli`、`app`；`agents.antigravity.mode` 是命令行的 `--mode`；`agents.antigravity.cwd` 同 DSH 的。模型列表应用没开时用 `agy models` 读。`GET /api/agents/models` 的 `antigravity.cli` 是装没装 `agy`。
 - **Antigravity 的模型**：`pigeon models antigravity [--json]` 读它本机服务的 `GetAvailableModels`，按它推荐的顺序列出来：同一系列的几档思考强度并成一个（`{ id: "gemini-4-neon", name, efforts: ["low","medium","high","xhigh"], tag }`），Orchestrator、GPT-OSS 这类不分档的单列；`default` 是它自己的默认（`defaultAgentModelId`，比如 `gemini-4-neon-high`，拆成 `{ model, effort }`）。读到就存一份在数据目录的 `models/antigravity.json`，Antigravity 没开时用这份。新开对话时系列 + 思考强度拼成它认的 id（`gemini-4-neon` + `high` → `gemini-4-neon-high`），这个系列没有的强度直接拒（退出码 64）。模型的选法：命令里的 `--model`/`--effort` > 接入页的“默认模型”（`devices.models["antigravity@local"]`）> 它自己的默认。老的 `flash_lite`、`flash`、`pro` 档位照样认，但 `flash_lite` 落到很旧的 gemini-3.5-flash-lite，不要用。
 - `GET /api/agents/models`：应用跑 `pigeon models --json`，回 `{ "antigravity": { "updated", "live", "default": { "model", "effort" }, "models": [ … ] } }`。网页打开时读一次；刘海的派活面板直接读数据目录的 `models/antigravity.json`。
-- **命令行**：`pigeon new --agent dsh|antigravity [--cwd <目录>] [--model …] [--effort …] [--sandbox …] --title … "<话>"`；`pigeon send --to <对话 id 或标题>` 认得出是它们的对话。`--agent` 认 `codex`、`dsh`、`deepseek`、`antigravity`、`agy`。
+- **命令行。** 两家都接受 `--cwd` 和 `--title`。DSH 可用 `--sandbox`，Antigravity 可用 `--model`、`--effort`。示例见[使用说明](GUIDE.md#deepseek-harness-和-antigravity)。
 - **对话列表**：`lofts.json` 本机那台的 `sessions` 里加上它们最近的对话（`agent` 是 `deepseek` 或 `antigravity`）；有消息正在等它回的标 `state: "run"`。
-- **设置**：`agents.deepseek` 和 `agents.antigravity`，接入页那一行的“设置”里改。`sandbox`（只 DSH：`read-only`、`workspace-write`，空串是它自己的默认）是没在命令里写 `--sandbox` 时用的权限；`cwd`（只 DSH）是在 Pigeon 应用里派活、没说目录时的工作目录，空串是主目录（Claude Code 派的活用它当前的目录，带 `PIGEON_SEND_ID` 环境变量的才算应用派的）；`timeoutMin` 是到点还没做完就停掉、记成没回音；0（默认）不限，等它做完。DSH 和 agy 是插件起的进程，停掉活也就停了，所以默认不限；不限时仍有 4 小时的上限，免得进程一直挂着。agy 的 `--print-timeout` 跟着它：0 传 `0`（agy 自己的默认也是不限），否则传剩下的分钟数。Antigravity 新开对话没写 `--model` 时，用 `devices.models["antigravity@local"].model`（接入页的“默认模型”）。
-- **应用派活**：`POST /api/send` 的 `to.agent` 现在可以是 `deepseek` 或 `antigravity`（只能 `loft: "local"`），应用跑 `pigeon new --agent …` 或 `pigeon send`。`POST /api/open` 对它们是打开那个应用；Antigravity 命令行（`via: "cli"`）的对话在桌面应用里看不到（agy 和应用的对话分开存，官方还没打通），所以带上 `via: "cli"` 和 `cwd` 时，应用在“终端”里跑 `agy -r <id>`（先 cd 到那个目录，agy 的历史按目录分）。
+- **设置**：`agents.deepseek` 和 `agents.antigravity`，接入页那一行的“设置”里改。`sandbox`（只 DSH：`read-only`、`workspace-write`，空串是它自己的默认）是没在命令里写 `--sandbox` 时用的权限；`cwd`（只 DSH）是在 Pigeon 应用里派活、没说目录时的工作目录，空串是主目录（Claude Code 派的活用它当前的目录，带 `PIGEON_SEND_ID` 环境变量的才算应用派的）；`timeoutMin` 以分钟计。普通任务填 0 或省略时最多跟进 4 小时。Pigeon 终止超时的 DSH、agy 进程时记 `failed`，无法确认结果时记 `lost`。agy 的 `--print-timeout` 跟着它：0 传 `0`（agy 自己的默认也是不限），否则传剩下的分钟数。Antigravity 新开对话没写 `--model` 时，用 `devices.models["antigravity@local"].model`（接入页的“默认模型”）。
+- **应用派活**：`POST /api/send` 的 `to.agent` 现在可以是 `deepseek` 或 `antigravity`（本机为 `loft: "local"`，远端新任务见 [SSH 设备](#ssh-设备)），应用跑 `pigeon new --agent …` 或 `pigeon send`。`POST /api/open` 对它们是打开那个应用；Antigravity 命令行（`via: "cli"`）的对话在桌面应用里看不到（agy 和应用的对话分开存，官方还没打通），所以带上 `via: "cli"` 和 `cwd` 时，应用在“终端”里跑 `agy -r <id>`（先 cd 到那个目录，agy 的历史按目录分）。
 - **全文**：发出去的正文（打码以后的样子）存在数据目录的 `bodies/<编号>.md`，回信照旧（DSH、Antigravity 存在 `answers/<编号>.md`，Codex 从对话记录里读），都只有自己能读。`pigeon read <编号> --json` 输出 `{ ok, band, state, body, answer, error, progress }`；应用的 `GET /api/notes/<编号>` 额外带 `--passive`，不会记为原指挥取回，任务详情和频道里按 Markdown 显示全文。这个改动以前发的消息没有 `body`。
 - **过程**：接活的 agent 一步步做了什么。`pigeon trail <编号|run 的 id> --json` 输出 `{ ok, id, source, steps: [{ k: say|think|tool, text, s: run|ok|err, out? }], total, note?, state? }`，最多给最后 300 步；应用的 `GET /api/trail/<编号>` 就是跑它，频道里每件派活下面的“过程”和顶上的“现在”用它。从哪读：DSH、Antigravity 命令行由看护进程把输出另存在数据目录的 `trails/<编号>.jsonl`（只有自己能读，一件最多 4 MB，7 天后清掉）；本机 Codex 读它自己的对话记录里带着编号的那一轮；`pigeon run` 读 `runs/<id>.jsonl`。经 Antigravity 应用的、经中继站到别的电脑的读不到过程，`steps` 是空的，`note` 说为什么。这个改动以前派的 DSH、Antigravity 活没有过程。
 - **在做什么**：经 agy 跑时，看护进程读它输出里 `state: "ACTIVE"` 的 `step_update`，把这一步写成一句话（“写 sfx/hit.wav（第 12 步）”），存进纸条的 `progress` 并随 `PigeonNote` 事件发给应用，最多三秒一次；做完清空。任务详情里显示成“正在：…”。
@@ -825,7 +851,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 ### 智能分派建议
 
 - `settings.dispatch.smart: false` 关闭，默认开启。任一启用规则匹配关键词时沿用规则流程，即使该规则的对象暂不可用。明确要求自己做时不提供智能建议。
-- 只读本机接入状态、临时停用、已缓存额度和本机最近 14 天的同类实际结果。已回信、失败、无回音分别计入。用户验收加权，撤销恢复为普通回信。少于三条样本时标明依据不足。已知额度为零的对象不参与推荐，未知额度按中性处理。
+- 只读本机接入状态、临时停用、已缓存额度和本机最近 14 天的同类实际结果。通过验收加分，指挥退回的扣分轻于失败，用户撤销恢复为普通回信。同一接收对话后来有返工回信通过验收时，原退回不再扣分。理由在有未抵消的退回时显示“退回 n”。少于三条样本时标明依据不足。已知额度为零的对象不参与推荐，未知额度按中性处理。
 - Mac、Windows、命令行提示和 `pigeon_rules({prompt})` 共用本地判断。`smart` 包含 `types` 和最多两个 `choices`，每项有 `agent`、`quota`、`stats`、`limited` 和 `reason`。空 `choices` 表示没有确认能接的对象。建议不填 `suggested` 或 `ask`，不创建或放行任务。
 
 ### 临时停用收件方
@@ -852,11 +878,15 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 |---|---|
 | `POST /api/notch` | 请求体 `{ "state": "idle" \| "overview" \| "queue" \| "reply" \| "compose", "target": "codex@local", "session": "", "band": "", "demo": false }`。网页定位 `queue` 项时在 `band` 传审批 `id`。`demo: true` 仅展示示例。状态非法回 `400`，否则先回 `{ "ok": true }` 再打开面板 |
 
-### 版本和检查更新
+### 版本和更新
 
-- `GET /api/version` 只读本机版本，返回 `{ app, build, plugin, claudePlugin }`。用户点击检查或启动后的自动检查（每次启动最多一次，设置 `updates.autoCheck` 为假时不查）发送同源 `POST /api/version/check`，请求体为 JSON 空对象，最多 64 字节，不带查询参数。来源不符回 `403`，格式不符回 `400`。
-- 应用只查询固定 GitHub 仓库的最新正式发布，按三段数字比较。HTTP `200` 返回 `{ ok, status, latestVersion, releaseURL, dmgName?, sha256? }`。状态为 `available`、`current`、`ahead` 或本机版本不可比较的 `unknown`。匹配唯一安装包才附文件名，摘要仅供手动核对，不证明签名或公证。查到新版时网页在侧栏「设置」上挂红点，并给一条能打开「关于」的提示。只提供发布页，不自动下载安装或覆盖应用。
-- 检查失败同样回 `200`，`ok` 为假，`code` 为 `busy`、`rate_limited`、`invalid` 或 `unavailable`。全进程至少间隔 60 秒，限流回 `retryAfter`（秒）。不跟随重定向，不自动重试。
+- `GET /api/version` 只读本机版本，返回 `{ app, build, plugin, claudePlugin, claudeUserPlugin? }`。最后一项是 Claude Code 用户范围内的标准 `pigeon@pigeon` 安装版本。
+- `updates.autoCheck` 默认开启。支持版本检查的应用模式默认延迟 5 秒检查一次。已手动检查时跳过自动检查。用户点检查或触发自动检查时，网页发送 `POST /api/version/check`。它只查固定 GitHub 仓库的最新正式发布，按三段数字比较，不跟随重定向。成功返回 `{ ok, status, latestVersion, releaseURL, installable?, installBlock? }`。状态是 `available`、`current`、`ahead` 或 `unknown`。Mac 只有在发布附件名称、状态、完整地址和 GitHub SHA-256 都合格时才可能返回 `installable: true`。已匹配附件但不能在当前位置安装时返回 `installBlock: "location"`。附件地址和摘要留在应用内。检查失败回 HTTP `200` 和 `{ ok: false, code, retryAfter? }`，错误码为 `busy`、`rate_limited`、`invalid` 或 `unavailable`，全进程至少间隔 60 秒。
+- 安装能力由 `GET /api/setup` 的 `capabilities.versionInstall` 声明，Claude Code 插件更新由 `capabilities.claudePluginUpdate` 声明。Windows 提供 `versionCheck`。
+- Mac 原生网页仅在用户点击时发 `POST /api/version/update/start`。重试仍由应用选定经过校验的附件。同一进程只接受一份安装意图。退出前用 `spctl --assess --type execute` 预检暂存包。系统拒绝时返回 `gatekeeper`，预检未完成时返回 `gatekeeperUnavailable`，两种情况都保留运行中的旧版。发 `POST /api/version/update/cancel` 可取消等待，任务继续执行。
+- `POST /api/version/update/status` 可恢复进度。以上三个接口回 `{ ok, update: { phase, version?, count?, received?, total?, code? }, installedVersion }`。阶段为 `idle`、`starting`、`waiting`、`cancelling`、`downloading`、`installing`、`restarting`、`available`、`failed`。下载量以字节计，未知总量时省略 `total`。等待只计仍可确认的本机进程和未过期的任务状态。本机占位会核对进程启动时间，避免复用的 PID 继续占位。新版启动且原生网页连上本机服务时返回一次非空的 `installedVersion`，随后清理备份。启动失败则回滚，由重开的旧版返回失败状态。
+- `POST /api/version/plugin/update` 仅在用户点击且用户范围内已装插件的版本较旧时执行 `claude plugin update pigeon@pigeon --scope user`，保留 Claude CLI 的确认机制，回 `{ ok, code }`。成功后网页重读本机版本。
+- 所有版本相关的 `POST` 均须来自与 `Host` 匹配的本机 `Origin`，请求体为 JSON 空对象、最多 64 字节且 URL 无查询参数。更新和插件接口还须携带原生窗口注入的 `X-Pigeon-Snooze` 内存令牌。来源或令牌不符回 `403`，格式不符回 `400`，运行环境不支持回 `501`。
 
 ### 谁能调本机服务
 
@@ -891,7 +921,7 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | 请求 | 说明 |
 |---|---|
 | `GET /api/mcp` | 返回包装脚本路径 `<入口目录>/pigeon-mcp`、`mcp.mjs` 路径、`nodeOk`，以及 `clients`（`codex`、`antigravity`、`cursor`）各自的 `{ installed, configPath, detail }` |
-| `POST /api/mcp` | 请求体 `{ "client": "codex" \| "antigravity" \| "cursor", "enable": true \| false }`。现在等于添加、移除那一家（`pigeon agents add|remove`，只加只删那一项、记台账）。成功回 `200` 和上面的状态，广播 `{"type":"mcp",…}` 和 `{"type":"agents"}`；参数非法、配置读不懂回 `400`。网页已经不用它，留给老的命令行和脚本 |
+| `POST /api/mcp` | 请求体 `{ "client": "codex" \| "antigravity" \| "cursor", "enable": true \| false }`。现在等于添加、移除那一家（`pigeon agents add\|remove`，只加只删那一项、记台账）。成功回 `200` 和上面的状态，广播 `{"type":"mcp",…}` 和 `{"type":"agents"}`；参数非法、配置读不懂回 `400`。网页已经不用它，留给老的命令行和脚本 |
 
 ### 接入 agent（0.6 起）
 
@@ -929,7 +959,10 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 | Windsurf | `config` | `~/.codeium/windsurf/mcp_config.json` 的 `mcpServers` |
 | GitHub Copilot（VS Code） | `config` | `~/Library/Application Support/Code/User/mcp.json` 的 `servers`，附 `"type":"stdio"` |
 | GitHub Copilot CLI | `cli-mcp` | `$COPILOT_HOME/mcp-config.json` 的 `mcpServers`，附 `"tools":["*"]`，默认目录为 `~/.copilot` |
-| Cline | `config` | `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` 的 `mcpServers` |
+| Cline（VS Code） | `config` | `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` 的 `mcpServers` |
+| Cline CLI | `cli-config` | 默认 `~/.cline/data/settings/cline_mcp_settings.json` 的 `mcpServers` |
+| Qwen Code | `config` | 默认 `~/.qwen/settings.json` 的 `mcpServers` |
+| Kilo Code CLI | `config` | 默认 `~/.config/kilo/kilo.jsonc` 的 `mcp`，命令为数组。三家路径覆盖见[配置来源](GUIDE.md#cline-qwen-和-kilo-的-cli) |
 
 Copilot 的两个 MCP 入口都用 `--client copilot`，共用发件和读取偏好，按 `place` 分别预览、登记、测试、移除、还原和验证指挥。计划或添加未指定位置时优先选检测到的 VS Code，其次 Copilot CLI，都未检测到须明确选择。`vscode` 别名默认选 `config`。`acp` 只接活，须单独启用。
 
@@ -939,20 +972,24 @@ Copilot CLI 入口另查同目录 `settings.json` 顶层的 `disabledMcpServers`
 
 `GET /api/agents` 的 Claude 条目使用 `receive: "claude-code"`。`claudeCode` 只返回 `enabled`、`available`、`source`（`cli`、`desktop` 或空串）和 `login`（`ok`、`loggedOut`、`unknown`）。`agents/add`、`agents/remove`、`agents/test` 使用 `{"agent":"claude","places":["cli"]}`。单独开启收件不写 MCP 配置，不设置指挥，也不授予读取权限。
 
-接收必须显式开启，检测到可信安装并通过 `auth status --json`。派发前再次核实，通过 `-p` 和标准输入发单轮文字，在临时空目录运行，禁用工具、用户插件、MCP 和会话持久化。无独立 CLI 时可识别部分 Mac 桌面版附带的程序，但桌面应用是否打开不代表 CLI 已登录。禁止通过已有对话、其他供应商、窗口操作等方式代发。
+显式开启 CLI 后，派发前用 `auth status --json` 核对登录。无独立 CLI 时可识别部分 Mac 桌面版附带的程序。两种模式都通过 `-p` 和标准输入收正文，不接受自定义模型和思考强度。
+
+- 不带 `--cwd` 时在临时空目录处理单轮文字，禁用工具、用户插件、MCP 和会话持久化。
+- 带 `--cwd` 时使用 `--restricted`。默认 `read-only`，只给 Read、Glob、Grep。`--sandbox workspace-write` 增加 Edit 和 Write，每次走 `edit` 审批。两档都不给 Bash。
+- 原任务交回后可用 `send --to <任务编号>` 续聊。复核原目录和会话绑定，不能换目录。每轮默认只读。不会接管用户已有窗口。网页用 `to.agent: "claude"` 和原始任务编号 `to.session`。Windows 还要求 `to.acpResume: true`。
 
 登录仅允许主窗口自身的本机来源与主框架通过 `pigeonClaudeLogin` 原生消息发起。用户在原生确认框中同意，且 CLI 已启用、明确未登录时，调用该程序的 `auth login --claudeai`。授权页面由 CLI 自己打开，登录输出不回传页面，完成后重新检测。不开放登录 HTTP 接口。
 
 ### 本机 ACP 接收位置
 
-- Cursor、Gemini CLI、GitHub Copilot 和 OpenCode 的 `receive` 为 `acp`。`agents.<id>.added.places` 含 `acp` 才启用接收。添加位置取并集，单独切换接收不改 MCP 配置。OpenCode 只有接收入口。
-- `GET /api/agents` 和 `pigeon agents <id> --json` 提供 `acp: { enabled, available, command, provider?, error? }`。标准命令依次为 `cursor-agent acp`、`gemini --acp`、`copilot --acp --stdio`、`opencode acp`，请求不能自定命令。另选 Cursor 的 `grok-acp` 时仅走 Grok Build，派发前核对版本、配置、缓存登录和固定模型，不自动切换入口。
-- `POST /api/agents/test` 传 `{"agent":"cursor","places":["acp"]}`，对应 `pigeon agents test cursor --places acp`。在临时空目录只做 [ACP 初始化](https://agentclientprotocol.com/protocol/v1/initialization)，返回 `protocolVersion`、`agentCapabilities.loadSession` 和 `singleTurn: true`，不验证登录、不创建会话或发提示。OpenCode 默认走此自测。
-- `pigeon_new` 或 CLI `new` 经 stdio 依次调用 `initialize`、`session/new`、`session/prompt`。只收当前轮公开文本，不代理文件和终端。权限请求选择单次拒绝或取消，CLI 既有权限仍有效。
+- [ACP 接收方](GUIDE.md#通过-acp-接活)的 `receive` 为 `acp`。`agents.<id>.added.places` 含 `acp` 才启用接收。添加位置取并集，单独切换接收不改 MCP 配置。OpenCode 只有接收入口。
+- `GET /api/agents` 和 `pigeon agents <id> --json` 提供 `acp: { enabled, available, command, provider?, error? }`。标准命令见[接收方表](GUIDE.md#通过-acp-接活)，请求不能自定命令。另选 Cursor 的 `grok-acp` 时仅走 Grok Build，派发前核对版本、配置、缓存登录和固定模型，不自动切换入口。
+- `POST /api/agents/test` 传 `{"agent":"cursor","places":["acp"]}`，对应 `pigeon agents test cursor --places acp`。原版 Cursor 在临时空目录只做 [ACP 初始化](https://agentclientprotocol.com/protocol/v1/initialization)，返回 `protocolVersion`、`agentCapabilities.loadSession` 和 `singleTurn: true`，不验证登录、不创建会话或发提示。OpenCode 默认走此自测。Cline、Qwen、Kilo 额外建立分析会话。Grok Build 检查握手声明的认证方式，详见[自测范围](GROK-BUILD.md#本机通过-acp-接活)。
+- `pigeon_new` 或 CLI `new` 经 stdio 新开时依次调用 `initialize`、`session/new`、`session/prompt`。Grok Build 在初始化后还需认证。只收当前轮公开文本，不代理文件和终端。权限请求选择单次拒绝或取消，CLI 既有权限仍有效。
 
 **OpenCode 续聊** 默认关闭。网页切换 `agents.opencode.resume` 时更新同级 `resumeSince`。仅开启后由 Pigeon 在本机新建、成功交回且明确声明 `agentCapabilities.loadSession: true` 的非验证任务可建立绑定。`sessionCapabilities.resume` 和自测成功均不足以启用。可续聊的回执带 `to.acpResume: true`，`to.session` 始终为首单的 `b-…`，每轮另有自己的 `band`。`GET /api/notes` 隐去 `track.acpBinding`。
 
-- 网页明确选中原目录的对话后，`POST /api/send` 传 `to.loft: "local"`、`to.agent: "opencode"` 和 `to.session`。CLI `send --to` 或 MCP `pigeon_send` 的 `to` 可用同一会话中已交回的可续聊任务编号，不能传原生会话号或改工作目录。除本机用户外，须匹配原本机发件 agent、非空会话号和发件目录。
+- 网页明确选中原目录的对话后，`POST /api/send` 传 `to.loft: "local"`、`to.agent: "opencode"` 和 `to.session`。Windows 还要求 `to.acpResume: true`。CLI `send --to` 或 MCP `pigeon_send` 的 `to` 可用同一会话中已交回的可续聊任务编号，不能传原生会话号或改工作目录。除本机用户外，须匹配原本机发件 agent、非空会话号和发件目录。
 - 加载前复核主机、原目录身份、程序和接入配置。同一首单同时只允许一轮续聊。用原绑定执行 `session/load`，校验通过才发新正文，历史回放不计入本轮回复。目录重建、入口变更、能力消失、会话失效或并发冲突都不改为新开。
 
 ### 接入设置
@@ -994,9 +1031,9 @@ stdio JSON-RPC 2.0，协议版本认 `2025-06-18`、`2025-03-26`、`2024-11-05`�
 
 - MCP 接入配置使用 `--client <id> --place <位置>`。只凭握手自报的身份不能免确认。认不出的客户端记为 `unknown`。指挥和免确认权限按应用设置判断，不从 `dispatch.json` 恢复权限。
 - `instructions` 说明身份、权限和调用顺序。规则和交接建议按需查询，见「分派规则的建议」。`pigeon_whoami` 返回的 `dispatch` 为 `direct`、`ask` 或 `no`，以当前连接为准。
-- `pigeon_agents` 返回 `{ agents, dispatch, localPaused?, note }`。只列本机接入，不迁移设置或批量探测登录。每项的 `isLead` 表示本机指挥资格，`canTakeWork` 表示可选，`available: null` 表示待核对。指定 `agent` 才细查该入口及 `supports`、`login` 等证据。ACP 的 `available` 不能证明已登录。OpenCode 的 `supports.local` 仍只列 `new`，可选续聊另看 `resume` 和任务回执。
-- 其余工具包括 `pigeon_lofts`、`pigeon_log`、`pigeon_models`。派发、读取和验证见下文。
-- `pigeon_conversation { id, agent?, limit? }`：读这台 Mac 上 Codex、Claude Code、DeepSeek Harness 的一个对话（Antigravity 读不了）。`read` 不是 `masked` 时回错。只给最近 `limit`（默认 20、最多 50）条用户的话和回答，不含工具调用和输出，每条最多 2000 字；先按 `secrets.mjs` 的规则打码，再把 `api_key=…`、`token: …`、`password=…` 这类“名字像密钥、后面一长串”的值打掉。每次读记进 `reads.jsonl`。
+- `pigeon_agents` 不传 `loft` 或传 `local` 时返回 `{ agents, dispatch, localPaused?, note }`。此时只列本机接入，不迁移设置或批量探测登录。每项的 `isLead` 表示本机指挥资格，`canTakeWork` 表示可选，`available: null` 表示待核对。指定 `agent` 才细查该入口及 `supports`、`login` 等证据。ACP 的 `available` 不能证明已登录。OpenCode 的 `supports.local` 仍只列 `new`，可选续聊另看 `resume` 和任务回执。传 SSH 设备编号 `loft: "pc-…"` 时改为执行 `device check`，返回 `ok`、对端报告的字段和可能的 `error`。
+- [工具定义](../plugin/scripts/mcp.mjs)以 `tools/list` 返回为准。身份与查询用 `pigeon_whoami`、`pigeon_agents`、`pigeon_rules`、`pigeon_lofts`、`pigeon_log`、`pigeon_models` 和 `pigeon_conversation`。验证与派活用 `pigeon_verify`、`pigeon_new` 和 `pigeon_send`。跟进用 `pigeon_wait`、`pigeon_read`、`pigeon_check` 和 `pigeon_stop`。后者限 SSH 任务，要求已配置、启用的非探测连接，且调用者是指挥或匹配原发件人及会话。
+- `pigeon_conversation { id, agent?, limit? }`：读这台 Mac 上 Codex、Claude Code、DeepSeek Harness 的一个对话（Antigravity 读不了）。`read` 不是 `masked` 时回错。只给最近 `limit`（默认 20、最多 50）条用户的话和回答，不含工具调用和输出，每条最多 2000 字；先按 `secrets.mjs` 的规则打码，再把 `api_key=…`、`token: …`、`password=…` 这类“名字像密钥、后面一长串”的值打掉。成功读取时记进 `reads.jsonl`。
 - 资源：`pigeon://rules`、`pigeon://lofts`。订阅 `pigeon://rules` 后 `dispatch.json` 变了发 `notifications/resources/updated`。
 - prompts：`delegate { task, agent? }`（把这件事交给别的 agent）、`status`（看看别的 agent 在干什么）、`rules { text }`（这件事该交给谁）。
 
@@ -1011,7 +1048,7 @@ stdio JSON-RPC 2.0，协议版本认 `2025-06-18`、`2025-03-26`、`2024-11-05`�
 |---|---|
 | `accepted` | 已受理，保留编号继续查，可能仍暂停 |
 | `waiting` | 等审批、排队或执行中，`ok: false`，不设 MCP `isError` |
-| `answered` | 消息 `home` 或 run `done` 且读到完整非空回信。验证单还须口令匹配。只有此项提供顶层 `answer`，验证单另附原文 `body` |
+| `answered` | 消息 `home` 或 run `done` 且读到完整非空回信。只有此项提供顶层 `answer`。普通任务的 `next` 提示指挥核对后记结论，未记录照常交回。验证单须口令匹配，另附原文 `body` |
 | `refused`、`failed` | 拒绝派发，或任务失败、停止、失联、口令不匹配 |
 | `timeout`、`read_error`、`unconfirmed` | 分别表示超时、读不到对应记录或结果未确认。按 `next` 核对，不自动重发 |
 

@@ -4,6 +4,7 @@
 // 只拦"派活"和"送信"：Bash 里的 codex exec / codex e / codex queue，以及 Codex 的 MCP 派活工具。
 // codex --version、codex login 之类照常放行；命令本身就是走 pigeon.mjs 的也放行。
 // 设置里关掉"统一走包装层"（codex.routeAll = false）就不拦。
+// 先用原来的整串匹配；只有整行是下面几种简单写法时才放行误伤。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,8 @@ if ((p.tool_name || '') === 'Bash' && /PIGEON_CONFIRM_BIN=/.test(String(p.tool_i
   process.exit(0);
 }
 
-const support = path.join(os.homedir(), 'Library/Application Support');
+const support = process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming')
+  : path.join(os.homedir(), 'Library/Application Support');
 let s = null;
 try { s = JSON.parse(fs.readFileSync(path.join(support, 'Pigeon/settings.json'), 'utf8')); } catch {}
 if (s && s.codex && s.codex.routeAll === false) process.exit(0);
@@ -31,12 +33,65 @@ const wrapper = path.join(path.dirname(fileURLToPath(import.meta.url)), 'pigeon.
 const name = p.tool_name || '';
 const cmd = String(p.tool_input?.command || '');
 const viaPigeon = cmd.includes('pigeon.mjs');
+const OLD_CODEX = /(^|[\s;&|(`])(\S*[\\/])?codex(?:\.exe|\.cmd)?\s+(exec|e|queue)(\s|$)/;
+const oldHit = text => {
+  const m = OLD_CODEX.exec(text);
+  return m ? (m[3] === 'queue' ? 'queue' : 'exec') : '';
+};
+
+const FORBIDDEN = /[$`|;&<>(){}\\\n\r]/;
+const wordsOf = text => {
+  const out = [];
+  let w = '', q = '', quoted = false;
+  for (const c of text) {
+    if (q) { if (c === q) q = ''; else w += c; continue; }
+    if (c === "'" || c === '"') { q = c; quoted = true; continue; }
+    if (c === ' ' || c === '\t') {
+      if (w || quoted) { out.push(w); w = ''; quoted = false; }
+      continue;
+    }
+    w += c;
+  }
+  if (q) return null;
+  if (w || quoted) out.push(w);
+  return out;
+};
+const commentAt = text => {
+  let q = '', found = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === q) q = ''; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c !== '#') continue;
+    // 词中间的 # 是普通字符；只有空格或 Tab 后面的 # 才是注释
+    if (i > 0 && (text[i - 1] === ' ' || text[i - 1] === '\t')) {
+      if (found < 0) found = i;
+    } else return -2;
+  }
+  return found;
+};
+
+function narrowAllow(text) {
+  if (!text || FORBIDDEN.test(text)) return false;
+  const hash = commentAt(text);
+  if (hash === -2) return false;
+  if (hash >= 0) {
+    const before = text.slice(0, hash).trim();
+    return !!before && !oldHit(before);
+  }
+  const words = wordsOf(text);
+  if (!words || !words.length) return false;
+  if (words[0] === 'echo') return true;
+  if (words[0] !== 'git' || words[1] !== 'commit') return false;
+  if (words.length === 4 && (words[2] === '-m' || words[2] === '--message')) return true;
+  return words.length === 3 && words[2].startsWith('--message=');
+}
 
 let hit = '';
-if (name === 'Bash' && !viaPigeon) {
+if ((name === 'Bash' || name === 'PowerShell') && !viaPigeon) {
   // 命令里出现独立的 codex 再跟 exec/e（派活）或 queue（送信）
-  const m = /(^|[\s;&|(`])(\S*\/)?codex\s+(exec|e|queue)(\s|$)/.exec(cmd);
-  if (m) hit = m[3] === 'queue' ? 'queue' : 'exec';
+  hit = oldHit(cmd);
+  if (hit && narrowAllow(cmd)) hit = '';
 } else if (/^mcp__codex/i.test(name)) {
   // 只拦开新任务的工具；继续已有对话（codex-reply）放行
   if (!/reply/i.test(name)) hit = 'exec';

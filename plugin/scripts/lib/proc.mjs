@@ -1,11 +1,11 @@
-import { windows, inspectJob, replaceFile } from './windows.mjs';
+import { windows, inspectJob, jobStartedAt } from './windows.mjs';
 // 管住派出去的活：Pigeon 自己起的进程（run 的 codex、看护进程起的 codex exec / dsh / agy）各自成一个进程组，
 // 停的时候整组一起停，连它们起的孙进程（vite 这类占端口的）也不留。还有派活原文（pigeon resend 用）的存取。
 // 这里只放不依赖 post.mjs / run.mjs 的小工具，免得互相引用。
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fingerprint, pigeonDir, runsDir, ensureDataDir, waitIfStorageMovingSync, pidAlive, procStartTimeMs, readJson } from './common.mjs';
+import { fingerprint, pigeonDir, runsDir, ensureDataDir, waitIfStorageMovingSync, pidAlive, procStartTimeMs, readJson, replaceTextFile, isBand } from './common.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const nap = new Int32Array(new SharedArrayBuffer(4));
@@ -27,6 +27,21 @@ export function ownsGroup({ pgid, spawnedAt, updated }) {
   const start = procStartTimeMs(pgid);
   return start > 0 && start <= registered + 5000 && (spawnedAt == null || start >= registered - 5000);
 }
+// 停完以后核对：gone 没了（编号已被别的进程复用也算），ours 还在，unknown 查不到是死是活，none 没登记过进程组
+export function groupStatus({ pgid, spawnedAt, updated }) {
+  const n = Number(pgid);
+  if (!Number.isInteger(n) || n <= 1) return 'none';
+  const registered = Number(spawnedAt ?? updated), known = Number.isFinite(registered) && registered > 0;
+  if (windows) {
+    const at = jobStartedAt(n);
+    if (at === 0) return 'gone';
+    return at === null || !known ? 'unknown' : at === registered ? 'ours' : 'gone';
+  }
+  if (!groupAlive(n)) return 'gone';
+  const start = procStartTimeMs(n);
+  if (!start || !known) return 'unknown';
+  return start > registered + 5000 || (spawnedAt != null && start < registered - 5000) ? 'gone' : 'ours';
+}
 function signalGroup(pgid, sig) {
   const n = Number(pgid);
   // 不能是自己所在的组：只认 detached 起出来的子进程组，pid 就是组号，和自己不同
@@ -43,6 +58,8 @@ export async function killGroup(pgid, { graceMs = 3000, stepMs = 100 } = {}) {
     if (!groupAlive(pgid)) return { was: true, forced: false };
   }
   signalGroup(pgid, 'SIGKILL');
+  // 机器忙时系统收走进程要一会儿，确认没了再说停好了
+  for (let i = 0; i < 40 && groupAlive(pgid); i++) await sleep(25);
   return { was: true, forced: true };
 }
 // 同步版：只在没有别的事要做的地方用（收尸、liveRuns），最多停住 graceMs
@@ -54,6 +71,7 @@ export function killGroupSync(pgid, { graceMs = 1500, stepMs = 100 } = {}) {
     if (!groupAlive(pgid)) return { was: true, forced: false };
   }
   signalGroup(pgid, 'SIGKILL');
+  for (let i = 0; i < 40 && groupAlive(pgid); i++) sleepSync(25);
   return { was: true, forced: true };
 }
 
@@ -84,7 +102,7 @@ export function onStopSignals(fn) {
 // pigeon resend 要用的原文和参数：run 的放 runs/<编号>.order.json，send / new 的放 bodies/<编号>.order.json。
 // 只有自己能读（0600），跟着各自目录按 storage.keepDays 清（journal.mjs 的 pruneArtifacts）
 export const isRunId = id => /^pg-[a-z0-9]{6,24}$/.test(String(id || ''));
-export const isBandId = id => /^b-[0-9a-f]{10}$/.test(String(id || ''));
+export const isBandId = isBand;
 const orderDir = id => (isRunId(id) ? runsDir() : path.join(pigeonDir(), 'bodies'));
 export const orderFile = id => path.join(orderDir(id), `${id}.order.json`);
 // 目录名字可能由软链接提供，排队或重发时同一个名字也可能已经指向另一份工程。
@@ -104,8 +122,7 @@ export function saveOrder(id, order) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, `${id}.order.json`), tmp = `${file}.${process.pid}.tmp`;
     const binding = order.args?.cwd ? { cwdStamp:cwdStamp(order.args.cwd) } : {};
-    fs.writeFileSync(tmp, JSON.stringify({ v: 1, id, at: Date.now(), ...binding, ...order }), { mode: 0o600 });
-    replaceFile(tmp, file);
+    replaceTextFile(file, tmp, JSON.stringify({ v: 1, id, at: Date.now(), ...binding, ...order }));
     return true;
   } catch (e) {
     process.stderr.write(`Pigeon 保存派活原文失败（${id}）：${e?.message || e}\n`);
@@ -124,8 +141,7 @@ export const runMetaFile = (id, dir = runsDir()) => path.join(dir, `${id}.meta.j
 export const readRunMeta = (id, dir = runsDir()) => (isRunId(id) ? readJson(runMetaFile(id, dir), null) : null);
 export function writeRunMeta(id, meta, dir = runsDir()) {
   const file = runMetaFile(id, dir), tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(meta), { mode: 0o600 });
-  replaceFile(tmp, file);
+  replaceTextFile(file, tmp, JSON.stringify(meta));
 }
 // 某条 Codex 对话是哪件 run 开的（标题、在不在跑）：按 meta 的 thread 找，最新的在前
 export function runOfThread(thread, dir = runsDir()) {

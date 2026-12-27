@@ -4,7 +4,7 @@
 // 界面状态：ui.conn.add 添加面板（pick 挑选 / confirm 预览并授权 / done 后续操作）、ui.conn.rmag 等确认移除的那家、
 //          ui.conn.test 每家“试一下”的结果、ui.conn.chg 改过的文件（open 展开对比的那笔、cmp 跟改完比还是跟现在比、ask 等确认还原的那笔、ag 只看哪家）。
 import { html, raw, bool, fill } from '../html.js';
-import { reduce } from '../dom.js';
+import { scrollInMain } from '../dom.js';
 import { icon, brand } from '../icons.js';
 import { SHORT, catText } from '../core/labels.js';
 import { isLead, leadsOf, canLead, canTake, acpEnabled, claudeEnabled, canReceiveAgent,
@@ -552,7 +552,7 @@ export function initAgents(s) {
   const scrollTo = (id, selector) => {
     store.flush();
     const el = document.getElementById(id);
-    el?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    scrollInMain(el);
     (selector ? el?.querySelector(selector) : el)?.focus({ preventScroll: true });
   };
   registerAll({
@@ -697,7 +697,7 @@ export function initAgents(s) {
     'chg-reload': () => { st.CHG = null; store.loadChanges(); },
     'chg-of': ({ d }) => {
       ui.conn.chg = { ...(ui.conn.chg || {}), ag: d.id ? toWire(d.id) : '' }; store.emit('ui.conn.chg');
-      if (d.id) { store.toggleConnChg?.(true); store.flush?.(); setTimeout(() => document.getElementById('sec-chg')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }), 30); }
+      if (d.id) { store.toggleConnChg?.(true); store.flush?.(); setTimeout(() => scrollInMain(document.getElementById('sec-chg')), 30); }
     },
     'chg-open': ({ d }) => {
       const C = (ui.conn.chg = { ...(ui.conn.chg || {}) });
@@ -712,6 +712,6 @@ export function initAgents(s) {
       ui.conn.chg.ask = ''; store.emit('ui.conn.chg');
       after(store.restoreChange(d.id, d.force === '1'), r => toast(r?.ok === false ? t('changes.restoreFailed', { error: r.error }) : r?.note || t('changes.restoredToast')));
     },
-    'goto-changes': () => { store.setView('conn'); store.toggleConnChg?.(true); store.flush?.(); setTimeout(() => document.getElementById('sec-chg')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }), 80); },
+    'goto-changes': () => { store.setView('conn'); store.toggleConnChg?.(true); store.flush?.(); setTimeout(() => scrollInMain(document.getElementById('sec-chg')), 80); },
   });
 }

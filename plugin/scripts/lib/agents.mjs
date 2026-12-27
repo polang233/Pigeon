@@ -1,3 +1,5 @@
+import { classifyFailure } from './failure.mjs';
+import { maskSecrets } from './secrets.mjs';
 import { mcpArgs, replaceFile } from './windows.mjs';
 // 本机接收方的名称与能力。这里实现能续聊的 DeepSeek Harness（DSH）和 Antigravity，单轮接收由 claude.mjs、minimax.mjs、acp.mjs 处理。
 //
@@ -15,6 +17,7 @@ import {
   waitIfStorageMovingSync, ensureDataDir, receiverEnv,
 } from './common.mjs';
 import { ensureWrapper, wrapperPath, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
+import { dshCommand } from './connect.mjs';
 export { dshBin, dshCommand, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
 import { ACP_IDS, isAcp } from './acp-agents.mjs';
 import { familyOf } from './catalog.mjs';
@@ -28,9 +31,6 @@ export const agentOfArg = a => {
 };
 export const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', [DSH]: 'DeepSeek Harness', [AGY]: 'Antigravity', minimax: 'MiniMax',
   ...Object.fromEntries(ACP_IDS.map(id => [id, familyOf(id).name])) };
-// Antigravity 老的三个档位（agentapi --model 认）。flash_lite 落到很旧的 gemini-3.5-flash-lite，不要当默认用；
-// 正经的选法是具体的模型 id，比如 gemini-4-neon-high（模型系列 + 思考强度），列表从它本机服务读，见 agyModels
-export const AGY_TIERS = ['flash_lite', 'flash', 'pro'];
 
 /* ---------- DSH ---------- */
 export const dshHome = () => process.env.DSH_HOME || path.join(homeDir(), '.dsh');
@@ -70,13 +70,70 @@ export function dshHasOwnPigeonMcp(home = dshHome()) {
   return false;
 }
 
+// DSH 的命令行没有选模型的参数，但启动器能用 --patch 临时覆盖配置。先读它拼好的整份配置（约 0.3 秒，不调用模型）。
+// 输出里可能有密钥，只取模型相关的几项，别处不打印也不保存。按相对缩进读，不写死列数。
+// 写了模型或档位却没读懂时 unread 为真：宁可说读不到，也不能当成“没有限制”放行。
+export function parseDshModels(text) {
+  const out = { provider: '', model: '', effort: '', models: [], unread: false };
+  const value = s => { const v = String(s || '').replace(/(^|\s)#.*$/, '').trim(); return /^(['"]).*\1$/.test(v) ? v.slice(1, -1) : v; };
+  const none = v => ['[]', '{}', 'null', '~'].includes(v);
+  const FIELD = { provider: 'provider', model: 'model', reasoningEffort: 'effort' };
+  const lists = []; // 出现过的 models、reasoningEfforts：各读到几项
+  let stack = [], item = '', cur = null, models = null, efforts = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const [, pad, dash = '', body] = /^( *)(- +)?(.*)$/.exec(line), indent = pad.length;
+    // 列表项可以和它的上级键对齐，所以同一列只弹掉前一个列表项
+    while (stack.length && (stack.at(-1).indent > indent || (stack.at(-1).indent === indent && (!dash || stack.at(-1).key === '-')))) stack.pop();
+    if (dash) stack.push({ indent, key: '-' });
+    const m = /^("[^"]*"|'[^']*'|[^\s:#][^:]*?)\s*:(?:\s+(.*))?$/.exec(body), key = m && value(m[1]), v = m ? value(m[2]) : value(body);
+    if (dash && stack.length === 1) { item = ''; cur = models = efforts = null; }
+    const at = stack.map(x => x.key), inModels = at[0] === '-' && at[1] === 'config' && at[2] === 'providers' && at[4] === 'models';
+    if (dash && inModels && at.length === 6) { cur = { provider: at[3], id: '', efforts: [] }; out.models.push(cur); models.n++; }
+    if (inModels && at[6] === 'reasoningEfforts' && (key ? at.length === 7 : at.length === 8 && dash)) { cur.efforts.push(key || v); efforts.n++; }
+    if (!m) continue;
+    stack.push({ indent: indent + dash.length, key });
+    if (at.length === 1 && key === 'id') item = v;
+    else if (item === 'agent-default-model' && at.length === 2 && at[1] === 'config' && FIELD[key]) out[FIELD[key]] = v;
+    // providers 或某个供应商整个写在一行里，下面的模型就读不到
+    else if (at[1] === 'config' && ((at.length === 2 && key === 'providers') || (at.length === 3 && at[2] === 'providers'))) lists.push({ n: 1, v });
+    else if (at.length === 4 && at[1] === 'config' && at[2] === 'providers' && key === 'models') lists.push(models = { n: 0, v });
+    else if (inModels && at.length === 6 && key === 'id') cur.id = v;
+    else if (inModels && at.length === 6 && key === 'reasoningEfforts') lists.push(efforts = { n: 0, v });
+  }
+  out.unread = lists.some(l => (l.v ? !none(l.v) : !l.n)) || out.models.some(m => !m.id);
+  return out;
+}
+export function dshModels(env = process.env) {
+  const dsh = dshCommand();
+  if (!dsh) return null;
+  const r = spawnSync(dsh.command, [...dsh.args, 'headless', '--dump-config'], { env, encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  const cfg = r.status === 0 ? parseDshModels(r.stdout) : null;
+  return cfg?.provider && cfg.model && !cfg.unread ? cfg : null;
+}
+// 没写的那项沿用 DSH 的默认。同名模型优先用默认的供应商。DSH 没列出模型的供应商（比如官方账号）查不了，交给它自己核对。
+export function pickDshModel(cfg, { model = '', effort = '' } = {}) {
+  const id = model || cfg.model, same = cfg.models.filter(m => m.id === id);
+  const known = same.find(m => m.provider === cfg.provider) || same[0];
+  if (model && !known && cfg.models.some(m => m.provider === cfg.provider))
+    return { error: `DeepSeek Harness 里没有模型「${model}」。能用的：${cfg.models.map(m => m.id).join('、')}` };
+  const want = effort === 'none' ? 'off' : effort;
+  if (want && known?.efforts.length && !known.efforts.includes(want))
+    return { error: `${id} 的思考强度只能是 ${known.efforts.join(' / ')}，收到「${effort}」。` };
+  const kept = known?.efforts.length ? known.efforts.includes(cfg.effort) : id === cfg.model;
+  return { provider: known?.provider || cfg.provider, model: id, effort: want || (kept ? cfg.effort : '') };
+}
+// 补丁会整个换掉这一项的 config，所以供应商和模型都要写全
+export const dshModelYaml = ({ provider, model, effort = '' }) =>
+  `- id: agent-default-model\n  config:\n    provider: ${yamlSingleQuote(provider)}\n    model: ${yamlSingleQuote(model)}\n${effort ? `    reasoningEffort: ${yamlSingleQuote(effort)}\n` : ''}`;
+
 // 跑一件事的参数：正文从标准输入给，不出现在进程列表里。
 // --patch 是 dsh 启动器自己的参数，必须紧跟在档案名后面、排在所有给应用的参数（--json 等）之前；
 // 放到 --json 后面真的 dsh 会报 unknown option '--patch'（0.x 实测）
 export function dshArgs({ session = '', mode = '', patch = '' } = {}) {
   return [
     'headless',
-    ...(patch ? ['--patch', patch] : []),
+    ...[patch].flat().filter(Boolean).flatMap(p => ['--patch', p]),
     '--json',
     ...(session ? ['--session-id', session] : []),
     ...(mode ? ['--permission-mode', mode] : []),
@@ -146,9 +203,10 @@ export function dshEvent(line) {
     const error = code === 'MISSING_CREDENTIAL'
       ? '还没配模型的 API key：打开 DeepSeek Harness，在模型页填上 key 再试'
       : `没有正常结束（${r.kind}${msg ? '：' + msg : ''}）`;
-    return { final: String(e.text || ''), session: e.sessionId || '', ...(ok ? {} : { error }) };
+    return { final: String(e.text || ''), session: e.sessionId || '', ...(ok ? {} : { error, failure: classifyFailure({ ...r, ...r.error, code: code || r.kind, message: msg }) }) };
   }
-  if (e.type === 'error') return { error: String(e.message || e.error || '出错了') };
+  if (e.type === 'error') return { error: String(e.message || e.error?.message || e.error || '出错了'),
+    failure: classifyFailure({ ...e.error, message: e.message || e.error?.message || e.error }) };
   return null;
 }
 
@@ -203,11 +261,14 @@ export function agyCliEvent(line) {
   const p = e[e.event] && typeof e[e.event] === 'object' ? e[e.event] : {};
   if (e.event === 'step_update' && p.conversation_id) return { conversation: String(p.conversation_id), step: agyStepText(p) };
   if (e.event === 'result') return { result: { conversation: String(p.conversation_id || ''), status: String(p.status || ''), response: String(p.response || ''), error: p.error ? String(p.error.message || p.error) : '',
-    totalTokens: p.status === 'SUCCESS' && !p.error && typeof p.response === 'string' ? agyTotal(p.usage) : null } };
+    ...(p.error || p.status !== 'SUCCESS' ? { failure: classifyFailure({ ...p, ...p.error, code: p.error?.code || p.status,
+      message: p.error?.message || p.error || '' }) } : {}),
+    totalTokens: p.status === 'SUCCESS'  && !p.error && typeof p.response === 'string' ? agyTotal(p.usage) : null } };
   return null;
 }
 // 错误输出里“没批准、跳过了”的说明
-export const agyDenials = stderr => String(stderr || '').split('\n').map(s => s.trim()).filter(s => /denied|not allowed|permission|requires approval|拒绝|没有权限/i.test(s)).slice(0, 5);
+export const agyDenials = stderr => String(stderr || '').split('\n').map(s => s.trim())
+  .filter(s => /permission denied|soft[- ]denied|not allowed|requires approval|approval (?:required|denied)|拒绝批准|拒絕核准|没有权限|沒有權限|权限不足|權限不足/i.test(s)).slice(0, 5);
 // 命令行里的对话（概况库里读，只读）。workspace_uris 是 file:// 开头的目录
 export function agyCliSessions({ limit = 15 } = {}) {
   const db = path.join(agyCliHome(), 'conversation_summaries.db');
@@ -285,7 +346,8 @@ function agentapi(hub, args) {
   let j = null; try { j = JSON.parse(r.stdout); } catch {}
   if (r.status === 0 && j && j.response) return { ok: true, response: j.response };
   const why = (j && j.error) || (r.error && r.error.message) || String(r.stderr || '').trim().split('\n').at(-1) || `退出码 ${r.status}`;
-  return { ok: false, error: 'agentapi 没成功：' + String(why).slice(0, 200) };
+  return { ok: false, error: 'agentapi 没成功：' + maskSecrets(why).text.slice(0, 200),
+    ...(j?.error && { failure: classifyFailure(j.error) }) };
 }
 export function agyNew(hub, { prompt, model = '', title = '' }) {
   const r = agentapi(hub, ['new-conversation', ...(model ? [`--model=${model}`] : []), ...(title ? [`--title=${title}`] : []), prompt]);
@@ -304,6 +366,8 @@ export function agyList(hub) {
   if (!j || !j.trajectorySummaries) return null;
   return Object.entries(j.trajectorySummaries).map(([id, s]) => ({
     id, title: s.annotations?.title || s.summary || 'Antigravity 对话', running: /RUNNING/.test(String(s.status || '')),
+    ...(/^(?:CASCADE_RUN_STATUS_)?(?:FAILED|ERROR)$/.test(s.status) &&
+      { failure: classifyFailure(s.error || s.status) }),
     steps: Number(s.stepCount) || 0, updated: Date.parse(s.lastModifiedTime || s.createdTime || '') || 0,
   }));
 }

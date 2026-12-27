@@ -3,13 +3,15 @@ import { html, bool } from '../html.js';
 import { brand, icon } from '../icons.js';
 import { $, morph } from '../dom.js';
 import { t, fmtDay, fmtTime, fmtNum } from '../i18n.js';
-import { AG, SHORT, TS, REASON } from '../core/labels.js';
+import { AG, SHORT, tsOf, REASON } from '../core/labels.js';
 import { devName, shortDev, taskError } from '../core/names.js';
 import { outputsView } from '../core/outputs.js';
 import { mdPreview } from '../core/md.js';
 import { durZh } from '../core/time.js';
 import { timelineOf, timelineGraph } from '../core/timeline.js';
 import { devIc } from './parts.js';
+import { failureLine } from '../core/failure.js';
+import { reviewLabel } from './tasks.js';
 
 const color = agent => AG[agent]?.c || 'var(--mut)';
 const name = agent => AG[agent]?.name || agent;
@@ -17,7 +19,7 @@ const short = agent => SHORT[agent] || name(agent);
 const statusText = row => row.status === 'relay' ? t('chan.timeline.handedOff')
   : row.status === 'held' ? t('parts.held')
   : row.status === 'run' && row.task.state !== 'queued' ? t('chan.phase.run')
-  : TS[row.task.state]?.[0] || t('task.failed');
+  : tsOf(row.task)?.[0] || t('task.failed');
 
 export const timelineShell = c => html`<div class="tl-view" data-part="stream" role="region" aria-label="${t('chan.timeline.region', { name: c.name })}">
   <div class="tl-rows" data-part="tl-rows"></div>
@@ -137,10 +139,13 @@ export function cardHTML(st, event, options) {
   const title = mdPreview(task.title), result = mdPreview(task.reply);
   const text = back ? result || t('task.home') : title;
   const trail = st.TRAIL?.[id]?.steps?.at(-1);
-  const sub = mdPreview(status === 'run' ? trail?.text || task.doing
-    : taskError(task) || REASON[task.reason] || (task.stale && t('tasks.stale')) || (reply && !back && task.reply));
-  const accepted = reply && task.review?.accepted;
-  const showStatus = accepted || (status !== 'ok' && status !== 'relay');
+  const review = reply && reviewLabel(task.review);
+  const returned = review && task.review.accepted === false;
+  const sub = returned && task.review.reason || mdPreview(status === 'run' ? trail?.text || task.doing
+    : (task.failure && failureLine(task)) || taskError(task) || REASON[task.reason] || (task.stale && t('tasks.stale')) || (reply && !back && task.reply));
+  // 展开后详情里已有这句原因，行上就不再说一遍
+  const told = open && !reply && !!task.failure;
+  const showStatus = review || (status !== 'ok' && status !== 'relay');
   const person = s => {
     const role = runParty(row, s);
     if (role) return [name(s.agent), role].join(' · ');
@@ -148,7 +153,7 @@ export function cardHTML(st, event, options) {
     return s.dev === st.home || s.agent === 'you' ? name(s.agent)
       : t('names.agentAt', { name:name(s.agent), device:devName(st, s.dev) });
   };
-  const state = accepted ? t('tasks.review.accepted') : statusText(row);
+  const state = review || statusText(row);
   const label = t('chan.timeline.task', { title: text, from: person(from), to: person(to), status: state });
   const stamp = back ? task.ended : task.created;
   const time = stamp ? fmtTime(stamp) : back ? '' : task.time;
@@ -163,11 +168,11 @@ export function cardHTML(st, event, options) {
           ${partyHTML(st, to, reply, row)}</span>
         <span class="tl-copy">
           <span class="tl-title" ${text.length > 24 || back ? html`data-tip="${back ? title : text}"` : ''}>${text}</span>
-          ${sub && sub !== text ? html`<span class="tl-sub ell" data-tip="${sub}">${sub}</span>` : ''}
+          ${sub && sub !== text && !told ? html`<span class="tl-sub ell" data-tip="${sub}">${sub}</span>` : ''}
         </span>
         ${!back ? thumbHTML(task, options.outputUrl) : ''}
         <span class="tl-meta num">
-          ${showStatus ? html`<span class="tl-status">${state}</span>` : ''}
+          ${showStatus ? html`<span class="tl-status ${returned ? 'review-returned' : ''}">${state}</span>` : ''}
           ${timer ? html`<span class="tl-time" data-tl-timer="${id}">${task.dur || '0:00'}</span>`
             : html`<time class="tl-time" data-tip="${task.dur ? t('common.labelTip', { label: t('tasks.col.duration'), tip: task.dur }) : time}">${time || (task.dur ? html`${icon('history')}${task.dur}` : '')}</time>`}
         </span>
@@ -303,6 +308,7 @@ export function mountTimeline(view) {
     if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing) return;
     const entry = e.target.closest('.tl-entry');
     if (e.key === 'Escape' && e.target.closest('.tl-event')) {
+      if (e.target.closest('.tl-event')?.querySelector('.td-menu')) return;
       const card = $('.tl-entry[aria-expanded="true"]', e.target.closest('.tl-event'));
       if (!card) return;
       card.click();
@@ -338,8 +344,13 @@ export function mountTimeline(view) {
     tick();
   });
   const clock = setInterval(tick, 1000);
+  const syncHeight = () => { if (view.clientHeight) view.style.setProperty('--tl-h', view.clientHeight + 'px'); };
+  const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(syncHeight) : null;
+  sizeObserver?.observe(view);
+  syncHeight();
   return {
     update(st, channel, options) {
+      syncHeight();
       const now = Date.now(), model = timelineOf(st, channel, { now });
       const expanded = options.expanded || model.history.some(r => r.id === options.focusId);
       const graph = timelineGraph(model, { expanded, notes: options.notes });
@@ -355,6 +366,6 @@ export function mountTimeline(view) {
       rows.update(records(st, model, graph, { ...options, expanded, pitch }, now));
       return expanded;
     },
-    stop() { clearInterval(clock); events.abort(); rows.stop(); },
+    stop() { clearInterval(clock); sizeObserver?.disconnect(); events.abort(); rows.stop(); },
   };
 }

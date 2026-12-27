@@ -36,11 +36,11 @@ function brief(id, deliverable) {
 export function handoff(id, raw, deliverable = '') {
   let guide;
   if (id === 'codex') {
-    guide = '本机新任务给 cwd，跨设备用 loft 和目标 project。写明可改文件和验收命令。要出图先确认有生图工具，给用途、参考、尺寸和透明要求，索取成品路径。';
+    guide = '本机新任务给 cwd，跨设备用 loft 和目标 project。写明可改文件和验收命令。本机复审传 sandbox=read-only。要出图先确认有生图工具，给用途、参考、尺寸和透明要求，索取成品路径。';
   } else if (id === 'claude') {
     guide = '仅本机 Claude Code CLI。不给 cwd 时只收文字。给 cwd 可读该目录，sandbox=workspace-write 才能改文件，每次由用户确认。不能运行命令、联网或转派，不指定模型和思考强度。带目录的任务交回后可用原编号续聊。';
   } else if (id === 'deepseek') {
-    guide = '本机 CLI 用 dsh 和 cwd。复审可指定 sandbox=read-only，给比较范围，要求按文件和行号列证据。沿用自身模型，勿传 model、effort。';
+    guide = '本机 CLI 用 dsh 和 cwd。复审可指定 sandbox=read-only，给比较范围，要求按文件和行号列证据。model、effort 可选，不写用它的默认。';
   } else if (id === 'antigravity') {
     guide = (viaAgyCli(raw) ? '新任务走本机 agy CLI，cwd 选素材目录，需批准的操作会跳过。' : '新任务走本机应用，给文件绝对路径，工作区外可能要用户批准。')
       + '视觉方案给受众、参考与限制，要求说明构图和取舍。需要成品时先确认工具能力。续聊沿用原入口。';

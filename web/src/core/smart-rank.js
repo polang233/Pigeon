@@ -55,21 +55,30 @@ export function rankDispatch(text, candidates, records, now, low = 20) {
   const types = taskTypes(text);
   const kind = types.join('+');
   const ranked = [];
+  const active = records.filter(row => Number.isFinite(row.at) && now - row.at >= 0 && now - row.at < 14 * DAY);
+  const passed = active.filter(row => row.outcome === 'answered' && row.review?.accepted === true && row.conversation);
   for (const { agent, quota, readOnly, paused } of candidates) {
     if (paused || quota === 0 || (readOnly && types.includes('code'))) continue;
     const skills = types.map(type => strengths[agent]?.[type]);
     if (skills.some(score => !Number.isFinite(score))) continue;
-    const recent = records.filter(row => row.agent === agent && row.types.join('+') === kind &&
-      Number.isFinite(row.at) && now - row.at >= 0 && now - row.at < 14 * DAY)
+    const recent = active.filter(row => row.agent === agent && row.types.join('+') === kind)
       .sort((a, b) => b.at - a.at).slice(0, 20);
     const stats = { count: recent.length, answered: 0, failed: 0, noReply: 0, accepted: 0 };
+    let returned = 0;
     for (const row of recent) {
       stats[row.outcome]++;
-      if (row.outcome === 'answered' && row.accepted === true) stats.accepted++;
+      if (row.outcome !== 'answered') continue;
+      if ((row.review?.accepted ?? row.accepted) === true) stats.accepted++;
+      // 返工回信可能换了任务类型，仍用同一接收对话的后续验收抵消退回。
+      if (row.review?.by === 'lead' && row.review.accepted === false &&
+          !(row.conversation && passed.some(next => next.agent === row.agent && next.conversation === row.conversation &&
+            next.at >= row.at && next.review.updated > row.review.updated))) returned++;
     }
+    if (returned) stats.returned = returned;
     const remaining = Number.isFinite(quota) && quota >= 0 && quota <= 100 ? Math.round(quota) : null;
     const quotaScore = remaining === null ? 0 : (remaining - 50) * 0.32 - (remaining < low ? 12 : 0);
-    const historyScore = (stats.answered + stats.accepted * 0.6 - stats.failed - stats.noReply * 0.7) * 32 / (stats.count + MIN_SAMPLES);
+    const goodReplies = stats.answered - returned;
+    const historyScore = (goodReplies + stats.accepted * 0.6 - returned * 0.5 - stats.failed - stats.noReply * 0.7) * 32 / (stats.count + MIN_SAMPLES);
     ranked.push({
       agent, quota: remaining, stats, limited: stats.count < MIN_SAMPLES,
       score: skills.reduce((sum, score) => sum + score, 0) / skills.length + quotaScore + historyScore,
@@ -82,6 +91,7 @@ export function rankDispatch(text, candidates, records, now, low = 20) {
 export function smartReason(t, types, choice) {
   const kind = types.map(type => t(`smart.type.${type}`)).join(t('common.listSep'));
   const quota = choice.quota === null ? t('smart.quotaUnknown') : t('smart.quota', { pct: choice.quota });
-  const history = t(choice.limited ? 'smart.limited' : 'smart.history', choice.stats);
+  const history = t(choice.limited ? 'smart.limited' : 'smart.history', choice.stats)
+    + (choice.stats.returned ? t('common.listSep') + t('smart.returned', { n: choice.stats.returned }) : '');
   return t('smart.reason', { kind, quota, history });
 }

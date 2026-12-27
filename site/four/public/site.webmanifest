@@ -1,0 +1,21 @@
+{
+  "name": "Pigeon",
+  "short_name": "Pigeon",
+  "description": "开源多 Agent 协作桌面工具：在 Claude Code 里喊一声，叫 Codex、DeepSeek 等别家 AI 帮忙，做完送回原对话。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#a4d2ee",
+  "theme_color": "#a4d2ee",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

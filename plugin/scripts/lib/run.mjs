@@ -1,3 +1,5 @@
+import { classifyFailure, failureText } from './failure.mjs';
+import { maskSecrets } from './secrets.mjs';
 // pigeon run：把活交给本机 Codex 时统一走这里。
 // 读设置拼 codex exec 参数，处理 Codex 的老毛病（stdin 卡死、超时、噪音输出、图片存哪不可靠），
 // 把执行过程实时报给 Pigeon 应用（PigeonRun 事件），最后只把精简结果交还给派活方。
@@ -11,15 +13,15 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { whyOf, toKeyOf } from './meta.mjs';
 import { originOf } from './origin.mjs';
-import { authorizeRun, overHops, snoozeApproval, snoozeBlock } from './post.mjs';
+import { codexOptions, authorizeRun, overHops, snoozeApproval, snoozeBlock } from './post.mjs';
 import { claudeCommand } from './claude.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
 import { findLegacyPathRefs, findLegacyDirRemaining, findLegacyPending, legacyNotices } from './storage.mjs';
-import { tilde } from './catalog.mjs';
+import { claudeDir as claudeHome, tilde } from './catalog.mjs';
 import { openOutbox, finishOutputs, imageDirOf } from './outputs.mjs';
 import { beginChanges, finishChanges, discardChanges } from './changes.mjs';
-import { groupAlive, ownsGroup, killGroup, killGroupSync, onStopSignals, cwdStamp, saveOrder, readOrder, readRunMeta, writeRunMeta, isRunId, isPigeonProc, signalPigeon } from './proc.mjs';
+import { groupAlive, groupStatus, ownsGroup, killGroup, killGroupSync, onStopSignals, cwdStamp, saveOrder, readOrder, readRunMeta, writeRunMeta, isRunId, isPigeonProc, signalPigeon } from './proc.mjs';
 import {
   HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, readSettingsFile, codexBin, codexHome,
   pigeonDir, entryDir, runsDir, runningDir, outputsDir, codexAppRunning, withLockSync, LockBusy,
@@ -137,6 +139,12 @@ export function liveRuns(dir = runningDir()) {
   });
 }
 
+// 停完以后进程组还在，或者查不到：不能说已停止
+const stillThere = meta => ['ours', 'unknown'].includes(groupStatus(groupOf(meta)));
+// 上次没能确认的，updated 已经不是登记进程的时间，不能再拿来认进程
+const groupOf = meta => (meta.status === 'unconfirmed' && meta.spawnedAt == null ? { pgid: meta.pgid } : meta);
+const canStopRun = meta => ['running', 'unconfirmed'].includes(meta.status);
+
 // 一件 run 的命令已经不在了、记录却还是“在跑”：把它起的进程组停掉，记成已停止（不是失败）
 export function reapOrphanRun(taskId, dir = runsDir()) {
   if (!isRunId(taskId)) return false;
@@ -144,13 +152,14 @@ export function reapOrphanRun(taskId, dir = runsDir()) {
   if (!meta || !localRun(meta) || meta.status !== 'running') return false;
   if (meta.pid && runnerAlive(meta.pid, meta.started)) return false;
   if (ownsGroup(meta)) killGroupSync(meta.pgid);
+  const unsure = stillThere(meta), status = unsure ? 'unconfirmed' : 'stopped';
   const steps = Array.isArray(meta.last_steps) ? meta.last_steps : [];
-  const summary = meta.pgid ? oneLine(t('cli.run.summary.orphan', { last: lastText(steps, '') }), 300) : t('cli.run.stoppedQueued');
+  const summary = unsure ? t('cli.stop.outcome.unconfirmed', { name: 'Codex' }) : meta.pgid ? oneLine(t('cli.run.summary.orphan', { last: lastText(steps, '') }), 300) : t('cli.run.stoppedQueued');
   const now = Date.now();
   const changes = discardChanges(taskId, dir);
-  writeRunMeta(taskId, { ...meta, status: 'stopped', summary, changes, ended: now, updated: now, stopped_by: 'reap' }, dir);
+  writeRunMeta(taskId, { ...meta, status, summary, changes, ended: now, updated: now, stopped_by: 'reap' }, dir);
   // 尽量告诉应用一声；发不出去也不要紧，应用读 runs 目录时照样看到已停止
-  report({ phase: 'end', task_id: taskId, status: 'stopped', summary, changes, last_steps: steps, thread_id: meta.thread || null }).catch(() => {});
+  report({ phase: 'end', task_id: taskId, status, summary, changes, last_steps: steps, thread_id: meta.thread || null }).catch(() => {});
   return true;
 }
 async function waitForSlot(max, taskId, deadline, stopped = () => false) {
@@ -303,7 +312,9 @@ export async function run(args, { imageTrial = false } = {}) {
   if (!brief.trim()) { console.error('缺少任务说明：用 --brief-file <文件> 或在 -- 后面写。'); return 64; }
 
   const { codex, outputs, appOnline, post, raw } = await loadSettings();
-  const s = imageTrial ? { ...codex, imageMode:'builtin', imageAspect:'square', imageTransparent:false, imageCopy:false } : codex;
+  const picked = imageTrial ? {} : codexOptions(args, codex);
+  if (picked.error) { console.error(picked.error); return 64; }
+  const s = imageTrial ? { ...codex, imageMode:'builtin', imageAspect:'square', imageTransparent:false, imageCopy:false } : { ...codex, ...picked };
   const outputsConf = imageTrial ? { ...outputs, keepRaw:false } : outputs;
   // --task-id 只给 pigeon resend 在后台重发时用（先定好编号好告诉应用），不能和已有的重
   const given = typeof args['task-id'] === 'string' && isRunId(args['task-id']) && !readRunMeta(args['task-id']) ? args['task-id'] : '';
@@ -340,7 +351,7 @@ export async function run(args, { imageTrial = false } = {}) {
     cmd: 'run', text: brief, cwdStamp:binding,
     args: {
       kind, cwd, title: typeof args.title === 'string' ? args.title : '', reason: typeof args.reason === 'string' ? args.reason : '',
-      ...(args.temp ? { temp: true } : {}), ...(args.keep ? { keep: true } : {}),
+      ...(args.temp ? { temp: true } : {}), ...(args.keep ? { keep: true } : {}), ...picked,
     },
   });
   // 这次任务保不保留会话：命令行 --temp / --keep 优先，其次是设置
@@ -354,6 +365,7 @@ export async function run(args, { imageTrial = false } = {}) {
     prompt: oneLine(brief, 160),
     cwd, cwdStamp:binding,
     model: model || '',
+    ...(picked.sandbox ? { sandbox: picked.sandbox } : {}),
     temp: !keep,
     status: 'running',
     started: t0,
@@ -374,6 +386,7 @@ export async function run(args, { imageTrial = false } = {}) {
   };
   const saveMeta = (patch = {}) => {
     Object.assign(meta, patch, { updated: Date.now() });
+    if (patch.status === 'done' || patch.status === 'failed') meta.replyReady = true;
     try {
       waitIfStorageMovingSync();
       ensureDataDir(pigeonDir());
@@ -384,8 +397,9 @@ export async function run(args, { imageTrial = false } = {}) {
       process.stderr.write(`Pigeon 保存派活状态失败（${taskId}）：${e?.message || e}\n`);
     }
   };
-  let threadId = null, lastMsg = '', usage = null, timedOut = false, failed = false, buf = '';
+  let threadId = null, lastMsg = '', usage = null, timedOut = false, failed = false, turnDone = false, answered = false, buf = '';
   const errs = [], steps = [];
+  let finalError, stderrTail = '';
   const reportQueue = createReportQueue(report);
   const queueReport = ev => reportQueue.push(ev);
   let code, lastFile, logFile, log, outDir = '', registered = false;
@@ -404,8 +418,9 @@ export async function run(args, { imageTrial = false } = {}) {
     // stop 可能在取基准之前已经写完终态，仍要清掉随后建立的快照。
     const discarded = discardChanges(taskId);
     const changes = saved?.changes ?? discarded;
-    const result = { status, summary, ...(reason && { reason }), changes, files: [], outputs: [], copied: [], raw: [], out_dir: meta.out_dir, thread_id: null, usage: null, last_steps: [] };
-    if (!alreadyStopped) saveMeta({ status, summary, ...(reason && { reason }), changes, ended: Date.now() });
+    const failure = status === 'failed' && classifyFailure(summary);
+    const result = { status, summary, ...(failure && { failure }), ...(reason && { reason }), changes, files: [], outputs: [], copied: [], raw: [], out_dir: meta.out_dir, thread_id: null, usage: null, last_steps: [] };
+    if (!alreadyStopped) saveMeta({ status, summary, ...(failure && { failure }), ...(reason && { reason }), changes, ended: Date.now() });
     release();
     if (!registered) await start();
     if (!alreadyStopped) await queueReport({ phase: 'end', task_id: taskId, ...result, model });
@@ -471,7 +486,7 @@ export async function run(args, { imageTrial = false } = {}) {
     if (stopSig && child.pid) killGroup(child.pid).catch(() => {});
     const killer = setTimeout(() => { timedOut = true; if (child.pid) killGroup(child.pid, { graceMs: 5000 }).catch(() => {}); }, timeoutMs);
 
-    child.stdout.on('data', chunk => {
+    const consume = chunk => {
       log.write(chunk);
       buf += chunk.toString('utf8');
       let nl;
@@ -492,15 +507,23 @@ export async function run(args, { imageTrial = false } = {}) {
           queueReport({ phase: 'activity', task_id: taskId, activity: activityOfCommand(it.command), detail });
         }
         if (ev.type === 'item.started' && /image/.test(it.type || '')) queueReport({ phase: 'activity', task_id: taskId, activity: 'image' });
-        if (ev.type === 'item.completed' && it.type === 'agent_message') lastMsg = it.text || lastMsg;
+        if (ev.type === 'item.completed' && it.type === 'agent_message') {
+          lastMsg = it.text || lastMsg;
+          if (it.phase !== 'commentary' && it.text?.trim()) answered = true; // 过程里的“还在查”不算回信
+        }
         if (ev.type === 'item.completed' && it.type === 'error' && !NOISE.test(it.message || '')) errs.push(it.message);
         // 中途的 error 事件可能只是重连；最后一轮以 turn.failed 收尾才算失败
-        if (ev.type === 'turn.completed') { usage = ev.usage || null; failed = false; }
-        if (ev.type === 'turn.failed') failed = true;
+        if (ev.type === 'turn.completed') { usage = ev.usage || null; failed = false; finalError = undefined; turnDone = true; }
+        if (ev.type === 'turn.failed') { turnDone = false; failed = true; finalError = ev.error || ev.message; }
         if (ev.type === 'turn.failed' || ev.type === 'error') errs.push(ev.error?.message || ev.message || JSON.stringify(ev));
       }
+    };
+    child.stdout.on('data', consume);
+    child.stdout.once('end', () => { if (buf.trim()) consume('\n'); });
+    child.stderr.on('data', c => {
+      const text = c.toString('utf8');
+      if (!NOISE.test(text) && !/rmcp/.test(text)) stderrTail = (stderrTail + text).slice(-4000);
     });
-    child.stderr.on('data', c => { const t = c.toString('utf8'); if (!NOISE.test(t) && /error|fatal/i.test(t) && !/rmcp/.test(t)) errs.push(oneLine(t, 200)); });
     code = await new Promise(r => {
       child.on('close', r);
       child.on('error', e => { failed = true; errs.push('codex 没起来：' + oneLine(e.message, 160)); r(-1); });
@@ -519,7 +542,7 @@ export async function run(args, { imageTrial = false } = {}) {
   try {
     fs.chmodSync(lastFile, 0o600);
     const m = fs.readFileSync(lastFile, 'utf8').trim();
-    if (m) lastMsg = m;
+    if (m) { lastMsg = m; answered = true; }
   } catch {}
   // 生图：收件箱 → 成品、原图草稿、项目里的副本（lib/outputs.mjs）
   const none = { files: [], outputs: [], copied: [], raw: [], out_dir: outDir, errors: [] };
@@ -537,22 +560,30 @@ export async function run(args, { imageTrial = false } = {}) {
   const result = { files, outputs: products, copied, raw: originals, out_dir, changes,
     ...(out.errors.length ? { copy_errors: out.errors } : {}) };
   // Codex 有时这一轮失败了还是退出码 0：看到 turn.failed / error 就算出错。被停下的不算失败
-  const stopped = !timedOut && code !== 0 && (!!stopSig || readRunMeta(taskId)?.stopped_by === 'stop');
+  const saved = readRunMeta(taskId);
+  const alreadyStopped = saved?.status === 'stopped';
+  const stopped = alreadyStopped || (!timedOut && (code !== 0 || !turnDone) && (!!stopSig || saved?.stopped_by === 'stop'));
+  if (alreadyStopped && saved.changes) result.changes = saved.changes;
   const completed = code === 0 && !timedOut && !failed && !stopped;
   const noImages = completed && kind === 'image' && files.length === 0;
-  const ok = completed && !noImages;
+  // 退出码 0 但这一轮没正常收尾，又没有回信：不能算完成
+  const noAnswer = completed && !noImages && !(answered || (kind === 'image' && turnDone));
+  const ok = completed && !noImages && !noAnswer;
   const status = ok ? 'done' : stopped ? 'stopped' : 'failed';
   if (noImages) result.warning = 'no_images';
+  if (status === 'failed') result.failure = classifyFailure(finalError || [...errs, stderrTail].join(' '), timedOut ? 'timeout' : undefined);
   const imageWarning = ok && out.errors.length ? t('cli.outputs.incomplete') : '';
-  // 超时、停下：说清楚做到哪了（最后几步命令、改了哪些文件，和它最后说的话）
-  const summary = oneLine(timedOut ? t('cli.run.summary.timeout', { min: timeoutMin, last: lastText(steps, lastMsg) })
-    : stopped ? t('cli.run.summary.stopped', { dur: fmtDur(Date.now() - t0), last: lastText(steps, lastMsg) })
+  // 超时摘要为末段回复留出空间，完整步骤仍随任务记录返回。
+  const diagnostic = finalError?.message || errs[0] || (noAnswer && t('cli.run.noAnswer')) || stderrTail.trim().split('\n').at(-1) || `codex 退出码 ${code}`;
+  const timeoutProgress = () => maskSecrets(lastText(steps.slice(-3).map(step => ({ ...step, text: oneLine(step.text, 70) })), lastMsg)).text;
+  const summary = alreadyStopped ? saved.summary : oneLine(stopped ? t('cli.run.summary.stopped', { dur: fmtDur(Date.now() - t0), last: lastText(steps, lastMsg) })
     : noImages ? t('cli.outputs.noImages') : ok ? [imageWarning, lastMsg].filter(Boolean).join(' ')
-      : (errs[0] || lastMsg || `codex 退出码 ${code}`), Number(s.summaryChars) || 300);
+      : timedOut ? t('cli.run.summary.timeout', { min: timeoutMin, last: timeoutProgress() })
+        : failureText(result.failure, diagnostic), status === 'failed' ? 480 : Number(s.summaryChars) || 300);
 
-  saveMeta({ status, summary, ...result, thread: threadId || meta.thread, ended: Date.now(), last_steps: [...steps], ...(usage ? { usage } : {}), ...(model ? { model } : {}) });
+  if (!alreadyStopped) saveMeta({ status, summary, ...result, thread: threadId || meta.thread, ended: Date.now(), last_steps: [...steps], ...(usage ? { usage } : {}), ...(model ? { model } : {}) });
   release();
-  await queueReport({ phase: 'end', task_id: taskId, status, summary, ...result, thread_id: threadId, usage, model, last_steps: [...steps] });
+  if (!alreadyStopped) await queueReport({ phase: 'end', task_id: taskId, status, summary, ...result, thread_id: threadId, usage, model, last_steps: [...steps] });
   if (ok && threadId && keep && !windows && openWhen === 'end') { try { execFileSync('open', [`codex://threads/${threadId}`]); } catch {} }
 
   if (args.json) {
@@ -573,7 +604,7 @@ export async function run(args, { imageTrial = false } = {}) {
     console.log(lines.join('\n'));
   }
   if (noImages) return 4;
-  return ok ? 0 : timedOut ? 2 : stopped ? 5 : 1;
+  return ok ? 0 : stopped ? 5 : timedOut ? 2 : 1;
 }
 
 // pigeon stop pg-…：先请那件 pigeon run 自己收拾（停掉 Codex 整组、记成已停止、放掉占的位、告诉应用）；
@@ -582,39 +613,41 @@ export async function stopRun(id, { waitMs = 10000 } = {}) {
   const meta = readRunMeta(id);
   if (!meta) return { ok: false, code: 'not_found', error: t('cli.stop.noRun', { id }) };
   if (!localRun(meta)) return { ok: false, code: 'elsewhere', error: t('cli.stop.elsewhere', { id, host: String(meta.host || '?') }) };
-  if (meta.status !== 'running') return { ok: false, code: 'ended', status: meta.status, error: t('cli.stop.runEnded', { id, status: meta.status }) };
+  if (!canStopRun(meta)) return { ok: false, code: 'ended', status: meta.status, error: t('cli.stop.runEnded', { id, status: meta.status }) };
   if (runnerAlive(meta.pid, meta.started) && signalPigeon(meta.pid, 'SIGTERM')) {
     for (const t0 = Date.now(); Date.now() - t0 < waitMs;) {
       await sleep(150);
       const m = readRunMeta(id);
-      if (!m || m.status !== 'running') break;
+      if (!m || !canStopRun(m)) break;
     }
   }
   let m = readRunMeta(id) || meta;
-  if (m.status === 'running' && m.pgid) {
+  if (canStopRun(m) && m.pgid) {
     // 无法给派活进程发信号时，先让它知道这次退出是 stop 触发的。
     // 它可能还在收尾，给它一次写回结果的机会，避免两端争用同一份快照、重复上报。
-    if (ownsGroup(m)) {
+    if (ownsGroup(groupOf(m))) {
       try { if (!readMovingMarker()) writeRunMeta(id, { ...m, stopped_by: 'stop' }); } catch { /* 写盘失败也要停 */ }
       await killGroup(m.pgid);
     }
     const deadline = Date.now() + 2500;
     do {
       m = readRunMeta(id) || m;
-      if (m.status !== 'running' || !pidAlive(m.pid)) break;
+      if (!canStopRun(m) || !pidAlive(m.pid)) break;
       await sleep(100);
     } while (Date.now() < deadline);
   }
-  if (m.status === 'running') {
+  if (canStopRun(m)) {
+    const unsure = stillThere(m), status = unsure ? 'unconfirmed' : 'stopped';
     const steps = Array.isArray(m.last_steps) ? m.last_steps : [];
-    const summary = !m.pgid ? t('cli.run.stoppedQueued') : oneLine(t('cli.run.summary.stopped', { dur: fmtDur(Date.now() - (Number(m.started) || Date.now())), last: lastText(steps, '') }), 300);
+    const summary = unsure ? t('cli.stop.outcome.unconfirmed', { name: 'Codex' }) : !m.pgid ? t('cli.run.stoppedQueued') : oneLine(t('cli.run.summary.stopped', { dur: fmtDur(Date.now() - (Number(m.started) || Date.now())), last: lastText(steps, '') }), 300);
     const now = Date.now();
-    const changes = m.pgid ? await finishChanges({ id, cwd: m.cwd }) : discardChanges(id);
-    m = { ...m, status: 'stopped', summary, changes, ended: now, updated: now, stopped_by: 'stop' };
+    // 可能还在改文件，留着快照等真正停下再核对
+    const changes = unsure ? m.changes : m.pgid ? await finishChanges({ id, cwd: m.cwd }) : discardChanges(id);
+    m = { ...m, status, summary, changes, ended: now, updated: now, stopped_by: 'stop' };
     waitIfStorageMovingSync();
     writeRunMeta(id, m);
-    if (m.pid) releaseSlot(id, m.pid);
-    await report({ phase: 'end', task_id: id, status: 'stopped', summary, changes, last_steps: steps, thread_id: m.thread || null });
+    if (m.pid && !(unsure && pidAlive(m.pid))) releaseSlot(id, m.pid);
+    await report({ phase: 'end', task_id: id, status, summary, changes, files: m.files || [], last_steps: steps, thread_id: m.thread || null });
   }
   return { ok: true, id, status: m.status, summary: m.summary || '', changes: m.changes };
 }
@@ -666,7 +699,7 @@ export async function settingsCmd() {
 }
 
 function claudeSetup() {
-  const claudeDir = path.join(HOME, '.claude');
+  const claudeDir = claudeHome();
   const found = claudeCommand();
   const cmd = found?.source === 'desktop' ? t('cli.doctor.claudeDesktop', { path: found.bin })
     : found?.bin || t(fs.existsSync('/Applications/Claude.app') ? 'cli.doctor.claudeNoPath' : 'cli.doctor.claudeNone');

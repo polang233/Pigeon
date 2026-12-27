@@ -16,6 +16,8 @@ const fakeGrok = fileURLToPath(new URL('./fixtures/fake-grok-build.mjs', import.
 const pigeon = fileURLToPath(new URL('../scripts/pigeon.mjs', import.meta.url));
 const exec = promisify(execFile);
 
+// 从 Codex、Claude 的对话里跑测试时，它们的会话号会让子进程被当成那家在操作
+const ownEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CODEX_|CLAUDE|PIGEON_BAND)/.test(k)));
 function sandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grok-test-'));
   const home = path.join(root, 'home'), tmp = path.join(root, 'tmp');
@@ -68,7 +70,7 @@ test('明确启用新版后，CLI 经本机看护进程缓存认证、拒绝权�
   assert.deepEqual(e.grokCalls(), []);
   const cli = async (...args) => {
     const { stdout } = await exec(process.execPath, [pigeon, args[0], '--json', ...args.slice(1)], {
-      cwd: e.tmp, env: { ...process.env, XAI_API_KEY: 'mock-ambient', GROK_API_KEY: 'mock-ambient',
+      cwd: e.tmp, env: { ...ownEnv(), XAI_API_KEY: 'mock-ambient', GROK_API_KEY: 'mock-ambient',
         GROK_CODE_XAI_API_KEY: 'mock-ambient', GROK_CONFIG: '{"mock":"override"}' }, timeout: 12000,
     });
     return JSON.parse(stdout);
@@ -89,7 +91,9 @@ test('明确启用新版后，CLI 经本机看护进程缓存认证、拒绝权�
   assert.equal(sent.ok, true);
   await cli('wait', sent.band, '--timeout', '8');
   const reply = await cli('read', sent.band);
-  assert.equal(reply.answer, 'Grok 本机模拟回复');
+  assert.equal(reply.state, 'home');
+  assert.equal(reply.failure, undefined);
+  assert.match(reply.answer, /^Grok 本机模拟回复\n\n.*跳过/);
   const calls = e.grokCalls();
   assert.ok(calls.filter(c => c.args).every(c => !c.keyInherited && c.keyAuthDisabled && c.retryLimit === 0));
   assert.deepEqual(calls.filter(c => c.method).map(c => c.method),

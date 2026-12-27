@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { makeEnv, fakeApp, deadPort, until, PIGEON, T } from './helpers.mjs';
 
 function fakeDshWithStdin(dir, stdinLog) {
@@ -114,6 +114,7 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
     assert.match(init.result.instructions, /你就是指挥/);
     assert.doesNotMatch(init.result.instructions, /派活建议|deepseek@local/);
     assert.match(init.result.instructions, /pigeon_rules/);
+    assert.match(init.result.instructions, /pigeon_check/);
 
     // 2. notification (no response emitted) + ping + tools/list
     client.notify({ jsonrpc: '2.0', method: 'notifications/initialized' });
@@ -122,7 +123,7 @@ test('pigeon mcp：握手、分派规则、设备列表、以 codex 身份新开
 
     const list = await client.call({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     const names = list.result.tools.map(t => t.name);
-    assert.deepEqual(names, ['pigeon_whoami', 'pigeon_verify', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_stop', 'pigeon_conversation', 'pigeon_log', 'pigeon_models']);
+    assert.deepEqual(names, ['pigeon_whoami', 'pigeon_verify', 'pigeon_agents', 'pigeon_rules', 'pigeon_lofts', 'pigeon_new', 'pigeon_send', 'pigeon_wait', 'pigeon_read', 'pigeon_check', 'pigeon_stop', 'pigeon_conversation', 'pigeon_log', 'pigeon_models']);
     assert.ok(Array.from(list.result.tools.find(t => t.name === 'pigeon_new').description).length <= 100);
 
     // 3. resources/list & resources/read
@@ -455,6 +456,7 @@ console.log(JSON.stringify({ type:'final', sessionId:'check-dsh', reason:{ kind:
   const got = await first('pigeon_wait', { band, timeout_min: 0.2 });
   assert.equal(got.outcome, 'answered');
   assert.equal(got.answer, code);
+  assert.equal(got.next, undefined);
   assert.ok(got.body.includes(code));
   const again = await first('pigeon_read', { band });
   assert.deepEqual(again.verification, got.verification);
@@ -499,11 +501,13 @@ test('MCP stdio：新开和续聊 wait=true 真实执行失败，wait/read 仍�
   for (const [name, args] of [['pigeon_new', { title: '检查', cwd: e.root }], ['pigeon_send', { to: T.never }]]) {
     const sent = await call(name, { ...args, message, wait: true, timeout_min: 0.1 });
     const { band } = sent.receipt;
-    assert.equal(sent.receipt.state, 'lost', JSON.stringify(sent));
+    const state = name === 'pigeon_new' ? 'failed' : 'lost';
+    assert.equal(sent.receipt.state, state, JSON.stringify(sent));
     for (const result of [sent, await call('pigeon_wait', { band, timeout_min: 0.1 }), await call('pigeon_read', { band })]) {
       assert.equal(result.isError, true);
       const r = result.receipt;
-      assert.deepEqual([r.band, r.ok, r.readOk, r.outcome, r.state], [band, false, true, 'failed', 'lost']);
+      assert.deepEqual([r.band, r.ok, r.readOk, r.outcome, r.state], [band, false, true, 'failed', state]);
+      assert.deepEqual(r.failure, state === 'failed' ? { code: 'unknown' } : undefined);
       assert.ok(!('answer' in r || 'body' in r || 'details' in r));
       assert.doesNotMatch(JSON.stringify(r), /原文不是结果|伪回信/);
       assert.match(r.next, /勿自动重发/);
@@ -540,6 +544,13 @@ test('MCP stdio：在途、等待超时和读取失败分别报告，超时后�
   const got = await call('pigeon_read', { band });
   assert.equal(got.isError, false);
   assert.equal(got.receipt.answer, answer);
+  assert.equal(got.receipt.next, undefined); // 用户自己派的，指挥不能替用户记结论
+  const session = '01900000-0000-7000-8000-00000000abcd';
+  for (const [from, hint] of [[{ agent: 'codex', loft: 'local', session: '', origin: { session } }, true], [{ agent: 'cursor', loft: 'local', session: '' }, false]]) {
+    fs.writeFileSync(file, JSON.stringify({ version: 1, notes: [{ ...note, from, state: 'home' }] }));
+    assert.equal(/pigeon_check/.test((await call('pigeon_read', { band })).receipt.next || ''), hint, from.agent);
+  }
+  save('home');
   assert.deepEqual(got.receipt.from, note.from);
   assert.deepEqual(got.receipt.to, note.to);
   const missing = await call('pigeon_read', { band: 'b-00000000ff' });
@@ -572,4 +583,72 @@ test('MCP stdio：pg- 按状态返回，完整详情仍受发件身份限制', a
     assert.ok(result.isError);
     assert.doesNotMatch(result.content[0].text, /派单原文|残留文字/);
   } finally { await other.close(); }
+});
+
+test('指挥验收：核对原会话，限制原因，受用户结论保护', async t => {
+  const e = makeEnv({ settings: { leads: [{ agent: 'codex', loft: 'local' }, { agent: 'claude', loft: 'local' }] } });
+  const app = await fakeApp();
+  e.env.PIGEON_PORT = String(app.port);
+  delete e.env.CLAUDE_CODE_SESSION_ID;
+  const client = startMcpProc(['--client', 'codex'], e.env);
+  const inferred = startMcpProc([], e.env);
+  t.after(async () => { await Promise.all([client.close(), inferred.close()]); await app.close(); e.cleanup(); });
+  await init(client, 'codex');
+  await init(inferred, 'codex');
+  const band = 'b-1234567890', run = 'pg-check001', verified = 'b-1234567891', waiting = 'b-1234567892', self = 'b-1234567893';
+  const sender = { agent: 'codex', loft: 'local', origin: { session: T.local, root: T.relay } };
+  const from = { agent: 'codex', loft: 'local', session: T.local };
+  const to = { agent: 'claude', loft: 'local', session: 'receiver' };
+  const note = { band, state: 'home', from: sender, to, answer_preview: '已交回', updated: Date.now() };
+  const notes = [note, { ...note, band: verified, verification: { matched: true } },
+    { ...note, band: waiting, state: 'delivered' },
+    { ...note, band: self, to: { loft: 'local', agent: 'codex', session: T.local } }];
+  const bodies = path.join(e.pigeonHome, 'bodies'), runs = path.join(e.pigeonHome, 'runs');
+  for (const dir of [bodies, runs]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(e.pigeonHome, 'journal.json'), JSON.stringify({ notes }));
+  fs.writeFileSync(path.join(runs, run + '.meta.json'), JSON.stringify({ id: run, status: 'done', from, summary: '已交回' }));
+
+  let sequence = 1;
+  const check = async (args, threadId = T.local, proc = client) => {
+    const { result } = await proc.call({ jsonrpc: '2.0', id: ++sequence, method: 'tools/call',
+      params: { name: 'pigeon_check', arguments: { band, ok: true, ...args }, _meta: { threadId, sessionId: T.relay } } });
+    const receipt = JSON.parse(result.content[0].text);
+    assert.equal(!!result.isError, !receipt.ok);
+    return receipt;
+  };
+  assert.equal((await check({}, T.local, inferred)).code, 'identity');
+  assert.equal((await check({}, '')).code, 'identity');
+  assert.equal((await check({}, T.relay)).code, 'not_owner');
+  assert.equal((await check({ ok: false })).code, 'usage');
+  assert.equal((await check({ band: verified })).code, 'verification');
+  assert.equal((await check({ band: waiting })).code, 'no_reply');
+  assert.equal((await check({ band: self })).code, 'not_owner');
+  const reason = '缺少\n回归\u0000测试 sk-' + 'A'.repeat(28) + ' ' + '鸽'.repeat(250);
+  const redo = await check({ ok: false, reason });
+  assert.deepEqual([redo.review.by, redo.review.agent, redo.review.accepted], ['lead', 'codex', false]);
+  assert.match(redo.review.reason, /^缺少 回归测试 ‹API key 已打码›/);
+  assert.equal(Array.from(redo.review.reason).length, 200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(bodies, band + '.review.json'))), redo.review);
+  const pass = await check({});
+  assert.equal(pass.review.accepted, true);
+  assert.ok(pass.review.updated > redo.review.updated);
+  assert.equal(pass.review.reason, undefined);
+  assert.ok(app.events.some(e => e.hook_event_name === 'PigeonReview' && e.id === band && e.review === undefined));
+
+  const cli = (env, ...args) => {
+    try { return JSON.parse(execFileSync(process.execPath, [PIGEON, 'check', ...args, '--json'], { env, stdio: ['ignore', 'pipe', 'pipe'] })); }
+    catch (error) { return JSON.parse(error.stdout); }
+  };
+  const receiver = { ...e.env, CLAUDE_CODE_SESSION_ID: 'receiver' };
+  assert.equal(cli(receiver, band, '--ok').code, 'not_owner');
+  const lead = { ...e.env, CODEX_THREAD_ID: T.local };
+  assert.equal(cli(lead, run, '--ok').review.accepted, true);
+  assert.equal(cli(lead, run, '--ok', '--redo', '原因').code, 'usage');
+  assert.equal(cli(lead, run, '--redo', '补测试').review.reason, '补测试');
+
+  fs.writeFileSync(path.join(bodies, band + '.review.json'), JSON.stringify({ accepted: false, updated: pass.review.updated + 1 }));
+  assert.equal((await check({})).code, 'user_review');
+  fs.writeFileSync(path.join(runs, run + '.review.json'), JSON.stringify({ by: 'user', accepted: true, updated: Date.now() }));
+  assert.equal(cli(lead, run, '--redo', '补测试').code, 'user_review');
+  assert.equal(e.calls().length, 0);
 });

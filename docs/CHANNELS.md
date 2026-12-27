@@ -18,11 +18,11 @@
 | Codex 经 MCP | `tools/call` 的 `_meta.threadId`、`sessionId` | 0.179.0 实测，子代理带得到顶层会话号 |
 | 反重力命令行经 MCP | `_meta` 的 `antigravity.google/conversation_id`、`root_conversation_id` | 实测 |
 | Cursor、DeepSeek Harness 经 MCP | 没有，按目录归 | 读程序，未实测 |
-| Gemini CLI、Copilot、OpenCode 经 MCP | 未验证，按目录归 | — |
+| Gemini CLI、Copilot 经 MCP | 未验证，按目录归 | — |
 
 MCP 请求里的会话号由客户端自报，只记进 `from.origin`，用来归类和显示。它不进 `from.session`，不参与派活许可、父任务核对和 OpenCode 续聊授权。
 
-派活的目标仍然逐个核对，见下面「项目和草稿」。对话频道跨多个目录，没有写明目录的已有对话不会被自动续聊。
+派活的目标仍然逐个核对，见[项目和草稿](#项目和草稿)。对话频道跨多个目录，没有写明目录的已有对话不会被自动续聊。
 
 演示页 `?workspace=1&example=conversation` 照一次真实交接编排，可以对照看。
 
@@ -30,7 +30,7 @@ MCP 请求里的会话号由客户端自报，只记进 `from.origin`，用来�
 
 # 早期设计稿
 
-> 此文记录早期方案。归类方式以上一节为准。现行版的时间线与列表在左，频道列在右，可收起或调整宽度。成员由标题行打开。转派和交回以任务编号确认，跨页定位保留选中的派发或回程。实际用法见[使用说明](GUIDE.md)，协议见[接口约定](CONTRACT.md)。
+> 此文记录早期方案。归类方式以上一节为准。[项目和草稿](#项目和草稿)记录现行行为，[接口草案](#接口草案)保留早期设想。现行版的时间线与列表在左，频道列在右，可收起或调整宽度。成员由标题行打开。转派和交回以任务编号确认，跨页定位保留选中的派发或回程。实际用法见[使用说明](GUIDE.md)，协议见[接口约定](CONTRACT.md)。
 
 2026-11-22 起草，2026-11-23 最后一节"要定的事"按建议的默认定下。打算放进 0.3，先用演示数据做 0.3a 的可点原型；接真数据时再改 `CONTRACT.md` 和 `DESIGN.md`。
 
@@ -142,6 +142,8 @@ Windows 可以在频道选择本机目录。相同末级名称的两个目录共
 
 ## 指挥怎么用频道
 
+> 下面是早期命令设计。当前 CLI 没有 `pigeon channel read`，查询结果用 [read](GUIDE.md#接回结果和验收)。应用发件的 `channel` 字段见[发送接口](CONTRACT.md#应用自己派活指挥是你)。
+
 - 插件发消息时自动带上频道：按当前对话的目录找频道，找不到就新建。`pigeon send`、`pigeon new` 多一个 `--channel <id>`，不写就按目录找。
 - 新增 `pigeon channel read [--since <编号>]`：指挥用它读频道里你写的话和别人的回信，接上前面的进度。
 - **你在频道里写的话，怎么送到 Claude Code。** Claude Code 现在不能接收（`TODO.md` 的"Claude Code 能接收"）。第一版先走现成的路：插件每一轮已经在指挥的提示里追加分派规则，顺便追加一句"频道里有 2 条新消息：……"。缺点是要等你在 Claude Code 里说下一句话才送得到。能实时送进去以后再换。
@@ -156,7 +158,7 @@ Windows 可以在频道选择本机目录。相同末级名称的两个目录共
 
 ## 接口草案
 
-定下来以后搬进 `CONTRACT.md`。
+下列文件和 `/api/channels` 路由属于草案。当前网页从任务记录[计算频道](../web/src/core/channels.js)，发件走 [POST /api/send](CONTRACT.md#应用自己派活指挥是你)。
 
 `~/.config/pigeon/channels.json`：
 

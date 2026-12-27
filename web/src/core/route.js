@@ -1,7 +1,7 @@
 // 分派规则怎么判、指挥按需查询的完整预览。纯函数，不碰 DOM（测试见 test/route.test.mjs）。
 // 规则是给指挥看的建议：从上到下找第一条命中的；交给的那家额度低于 st.LOW 时，按“额度不够时”那一栏改派。
 // 交给的正好是指挥自己：这条的意思是“指挥自己做”，不派出去，也不问用户（提示里写成“你自己做”）。
-import { agOf, dvOf, isYou, askOn, nameOf, promptName, canTake, leadKeys, isLeadKey } from './names.js';
+import { agOf, dvOf, askOn, promptName, canTake, leadKeys, isLeadKey } from './names.js';
 import { snoozeOf } from './snooze.js';
 import { t } from '../i18n.js';
 
@@ -26,6 +26,88 @@ export const kwRe = r => {
   const w = kwList(r.kw);
   return w.length ? new RegExp(w.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') : null;
 };
+// 与 Swift Dispatch 和另一份 JS 实现共用 dispatch-cases.json。
+export const IMAGE_INTENT = '@image';
+// 给人看的关键词：内部标记换成说明
+export const kwLabel = kw => String(kw || '').split(IMAGE_INTENT).join(t('route.kwImage'));
+const imageRule = rule => ['seed-image', 'pigeon-image'].includes(rule.id);
+const PREVIOUS_IMAGE_KEYWORDS = "生图 生圖 改图 改圖 抠图 摳圖 生成图片 生成圖片 绘制插画 繪製插畫 制作图标 製作圖示 \"generate an image\" \"create a logo\" \"edit this image\"";
+const OLD_SEED_IMAGE = "画图 画一张 画个 图片 插画 插图 配图 头图 图标 头像 海报 壁纸 封面 贴图 素材 像素图 抠图 去背景 logo icon image illustration sprite";
+const OLD_ASSISTANT_IMAGE = "生图 生圖 生成图片 生成圖片 生成一张图 生成一張圖 画一张 畫一張 配图 配圖 插画 插畫 illustration wallpaper \"generate an image\" \"generate images\" \"create an image\" \"draw a picture\" \"make an image\"";
+export function imageRuleKeywords(rule) {
+  if (rule && imageRule(rule) && rule.kw === PREVIOUS_IMAGE_KEYWORDS) return IMAGE_INTENT;
+  if (!rule || rule.to !== 'codex@local' || rule.fb !== '' || rule.ask !== false ||
+      typeof rule.on !== 'boolean' || rule.mode !== 'must' ||
+      Object.keys(rule).some(k => !['id', 'when', 'kw', 'to', 'fb', 'ask', 'on', 'mode'].includes(k))) return rule?.kw;
+  if ((rule.id === 'seed-image' && rule.when === "生图、改图（插画、图标、头图、像素图、抠图）" && [OLD_SEED_IMAGE, OLD_SEED_IMAGE.replace('画图 画一张 画个', '画')].includes(rule.kw)) ||
+      (rule.id === 'pigeon-image' && rule.when === "生成图片或插画" && rule.kw === OLD_ASSISTANT_IMAGE && rule.on)) return IMAGE_INTENT;
+  return rule.kw;
+}
+
+// 与插件、Swift 共用图片分派用例。只在命令句里匹配动作与图片对象。
+const ZH_ACTIONS = '重新生成 重绘 重繪 重画 重畫 绘制 繪製 绘製 繪制 生成 制作 製作 设计 設計 修改 编辑 編輯 替换 替換 更换 更換 裁剪 画 畫 做 出 换 換'.split(' ');
+const ZH_OBJECTS = '场景背景 場景背景 背景图 背景圖 像素图 像素圖 像素画 像素畫 插画 插畫 插图 插圖 配图 配圖 图片 圖片 图像 圖像 图标 圖標 圖示 头像 頭像 海报 海報 横幅 橫幅 壁纸 壁紙 封面 贴图 貼圖 头图 頭圖 立绘 立繪 照片 背景 图 圖'.split(' ');
+const ZH_SOFTWARE = '上传 上傳 下载 下載 列表 接口 介面 组件 組件 元件 按钮 按鈕 字段 欄位 功能 样式 樣式 路径 路徑 文件名 檔名 加载 載入 处理器 處理器 开关 開關 模块 模組 渲染器 配置 管理器 预览器 預覽器 接入 流程 文案 教程 文件 檔案 清单 清單'.split(' ');
+const EN_ACTIONS = 'generate create draw design make produce edit retouch crop redesign replace paint render'.split(' ');
+const EN_OBJECTS = 'image picture logo icon illustration sprite poster wallpaper banner portrait background drawing avatar cover thumbnail favicon'.split(' ');
+const EN_SOFTWARE = 'upload download list loader button form handler component field style path api pipeline tests file-name filename previewer renderer setting settings config gallery export cache'.split(' ');
+const ZH_REQUEST = /^(?:请帮我|請幫我|麻烦你|麻煩你|我想让你|我想讓你|我需要你|请你|請你|帮我|幫我|给我|給我|替我|现在开始|現在開始|麻烦|麻煩|请|請|现在|現在|开始|開始|重新|再|先|直接)\s*/;
+const AGENT = /^(?:用|交给|交給|让|讓)\s*(?:(?:codex|claude(?: code)?|antigravity|agy|minimax|cursor|deepseek|dsh)\b|反重力)\s*/;
+const TITLE = /^(?:任务|任務|要求|目标|目標|task|request)(?:\s*:\s*|\s+)/;
+const NON_IMAGE = /流程[图圖]|\ber\s*[图圖]|架[构構][图圖]|路[线線][图圖]|思[维維][导導][图圖]|[计計][划畫][图圖]|(?:mermaid|graphviz|plantuml|svg|css)\b/;
+const EDIT_ZH = /^\s*(?:(?:的\s*)?(?:背景(?:颜色|顏色)?|色调|色調|颜色|顏色|亮度|尺寸|比例|对比度|對比度|饱和度|飽和度|透明度)\s*)?(?:改成|修成|換成|换成|更换|更換|替换|替換|换一|換一|去[掉除]|[抠摳][图圖]|裁剪|调色|調色|修[图圖])/;
+const DIRECT_ZH = /^(?:生[图圖]|改[图圖]|[抠摳][图圖]|去背景|去背|配[图圖])(?:\s*$|\s*:|\s*(?:一下|一[张張幅]|用|要|风格|風格|尺寸|参考|參考))/;
+const ZH_ASSET = new RegExp(ZH_OBJECTS.join('|') + '|\\b(?:logos?|icons?|pictures?|images?)\\b');
+const EN_ASSET = new RegExp('\\b(?:' + EN_OBJECTS.join('|') + ')s?\\b');
+const CONTEXT_ZH = new RegExp('^[给給为為].{1,18}?(?=(?:' + ZH_ACTIONS.join('|') + '|配[图圖]))');
+
+function assetIn(text) {
+  return ZH_ASSET.exec(text.slice(0, 38));
+}
+function softwareObject(tail, words) {
+  const next = tail.replace(/^\s*(?:的\s*)?/, '');
+  return words.some(word => next.startsWith(word));
+}
+function imageInChinese(text) {
+  text = text.replace(CONTEXT_ZH, '');
+  if (DIRECT_ZH.test(text)) return true;
+  const action = ZH_ACTIONS.find(word => text.startsWith(word));
+  if (action) {
+    const subject = text.slice(action.length).trim();
+    const asset = assetIn(subject);
+    if (asset) {
+      const tail = subject.slice(asset.index + asset[0].length);
+      if (softwareObject(tail, ZH_SOFTWARE) || softwareObject(tail, EN_SOFTWARE)) return false;
+      if (!/^[图圖]$/.test(asset[0]) || /^\s*(?:$|用|要|作[为為]|格式|尺寸|png\b)/.test(tail)) return true;
+    }
+    return /^[画畫]|^[绘繪][制製]/.test(action) && /^(?:[一两兩几幾]|\d+)[只隻朵匹条條棵座艘]\S/.test(subject)
+      && !ZH_SOFTWARE.some(word => subject.includes(word));
+  }
+  const target = text.replace(/^(?:把|将|將|这[张張]|這[张張])\s*/, '');
+  const asset = assetIn(target);
+  if (!asset || asset.index > 0 && target === text) return false;
+  const tail = target.slice(asset.index + asset[0].length);
+  return !softwareObject(tail, ZH_SOFTWARE) && EDIT_ZH.test(tail.slice(0, 24));
+}
+function imageInEnglish(text) {
+  const request = text.replace(/^(?:(?:please|can you|could you|help me|i need you to)\s+)+/, '');
+  const action = EN_ACTIONS.find(word => request.startsWith(word + ' '));
+  if (!action) return false;
+  const subject = request.slice(action.length).trim().replace(/^(?:me|us)\s+/, '');
+  const asset = EN_ASSET.exec(subject.slice(0, 76));
+  if (!asset) return false;
+  const prefix = subject.slice(0, asset.index).trim();
+  if (prefix && !/^(?:a|an|the|this|these|some|one|two|three|four|five|six|seven|eight|nine|ten|\d+)(?:\s+(?!(?:on|about|for|in|of|with)\s)[a-z-]+){0,4}$/.test(prefix)) return false;
+  const tail = subject.slice(asset.index + asset[0].length);
+  return !softwareObject(tail, EN_SOFTWARE) && !/^[-.][a-z0-9]/.test(tail);
+}
+
+export const wantsImage = text => String(text || '').normalize('NFKC').toLowerCase().split(/[，。；！？,;!?\n]+/).some(part => {
+  let s = part.trim().replace(/^[\s"'“”‘’「」『』#>*-]+|[\s"'“”‘’「」『』]+$/g, '').replace(TITLE, '');
+  for (let i = 0; i < 5; i++) s = s.replace(ZH_REQUEST, '').replace(AGENT, '');
+  return !!s && !NON_IMAGE.test(s) && (imageInChinese(s) || imageInEnglish(s));
+});
+
 export const qLeft = (st, k) => st.SUB[k]?.left;
 export const lowQ = (st, k) => qLeft(st, k) != null && qLeft(st, k) < st.LOW;
 // 现在能交给的对象：每台设备上开着、能接收的 agent
@@ -59,11 +141,14 @@ export const usesFallback = (st, r, forLead = '') => (!!resting(st, r.to, forLea
 // 一句任务走一遍规则，记下每一条是怎么判的：off 关着、miss 没命中、gone 交给的不在了、hit 命中、fb 命中但额度不够或暂时停用而改派、
 // rest 命中但暂时停用又没有备用（到此为止，不往下找：由指挥自己做或另选，to 是空的）
 export function routeOf(st, text, forLead = '') {
-  const steps = [];
+  const steps = [], body = String(text || '').toLowerCase();
   for (const r of st.RULES) {
     if (!r.on) { steps.push({ r, st: 'off' }); continue; }
-    const re = kwRe(r);
-    if (!re || !re.test(text)) { steps.push({ r, st: 'miss' }); continue; }
+    const words = imageRule(r) ? kwList(r.kw) : [];
+    const hit = words.includes(IMAGE_INTENT)
+      ? wantsImage(text) || words.some(word => word !== IMAGE_INTENT && body.includes(word))
+      : kwRe(r)?.test(text);
+    if (!hit) { steps.push({ r, st: 'miss' }); continue; }
     if (!alive(st, r.to, forLead)) { steps.push({ r, st: 'gone' }); continue; }
     const rest = resting(st, r.to, forLead);
     if (usesFallback(st, r, forLead)) { steps.push({ r, st: 'fb' }); return { r, to: r.fb, fb: true, rest, steps }; }
@@ -89,7 +174,10 @@ export function suggest(st, text, to, from = '') {
   const res = routeOf(st, text, from);
   const out = res.r ? { rule: res.r.id, suggested: res.to, fb: !!res.fb, ask: !!res.to && asks(st, res.r, res.to, from) } : { rule: '', suggested: '', fb: false, ask: false };
   if (res.rest) out.snoozed = res.r.to;
-  if (to) out.kind = kindOf(res, to);
+  if (to) {
+    const kind = kindOf(res, to);
+    out.kind = from === 'you' && kind === 'override' ? 'lead' : kind;
+  }
   return out;
 }
 

@@ -39,7 +39,9 @@ test('智能建议只读本机终态、相同类型及最新验收，命中规�
   const notes = [
     note(1, 'home', '', { review: { accepted: true, updated: at } }),
     note(2, 'lost', '后台跟进的进程不在了，没等到结果'),
-    note(3, 'lost', 'Codex 报告本轮失败'),
+    note(3, 'failed', 'Codex 报告本轮失败'),
+    note(18, 'lost', '旧版 Codex 报告本轮失败'),
+    note(19, 'lost', '没读到最终回信', { track: { machine: os.hostname(), exec_failed: true } }),
     note(4, 'refused', '用户未放行'),
     note(5, 'home', '', { track: { machine: 'another-machine' } }),
     note(6, 'home', '', { verification: { matched: true } }),
@@ -63,7 +65,20 @@ test('智能建议只读本机终态、相同类型及最新验收，命中规�
   const choice = check().choices[0];
   assert.equal(choice.agent, 'codex');
   assert.equal(choice.quota, 74);
-  assert.deepEqual(choice.stats, { count: 4, answered: 2, failed: 1, noReply: 1, accepted: 1 });
+  assert.deepEqual(choice.stats, { count: 6, answered: 2, failed: 3, noReply: 1, accepted: 1 });
+  assert.doesNotMatch(choice.reason, /退回/);
+  // 首次退回扣分。同一接收对话后续验收通过，不再计那次退回。
+  notes[0] = { ...notes[0], review: undefined, to: { ...notes[0].to, session: 'work' } };
+  fs.writeFileSync(file('', 'journal.json'), JSON.stringify({ notes }));
+  fs.writeFileSync(file('bodies', notes[0].band + '.review.json'), JSON.stringify({ accepted: false, by: 'lead', agent: 'claude', updated: at + 2 }));
+  const returned = check().choices[0];
+  assert.equal(returned.stats.returned, 1);
+  assert.match(returned.reason, /退回 1/);
+  fs.writeFileSync(file('runs', runId + '.meta.json'), JSON.stringify({
+    id: runId, host: os.hostname(), kind: 'review', status: 'done', ended: at + 3, thread: 'work',
+  }));
+  fs.writeFileSync(file('runs', runId + '.review.json'), JSON.stringify({ accepted: true, by: 'lead', agent: 'claude', updated: at + 4 }));
+  assert.doesNotMatch(check().choices[0].reason, /退回/);
   // 普通的话不附推荐，要找别人做又没点名时才给一行首选
   assert.equal(suggest('prompt-hint.mjs'), '');
   const asked = '把 src/app.ts 的接口修改交给别人做';

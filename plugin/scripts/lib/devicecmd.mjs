@@ -4,12 +4,11 @@ import { getNote } from './journal.mjs';
 import { relayIds } from './relays.mjs';
 import { readLofts, saveLofts } from './lofts.mjs';
 import { t } from './i18n.mjs';
-import { ACCEPT, Link, RemoteError, handshake, newPeerId, remoteCfg, peerDevices, safeLabel, validHost, validPort } from './remote.mjs';
-import { deviceName, entryFile, writeEntry } from './remote-serve.mjs';
+import { ACCEPT, Link, RemoteError, handshake, newPeerId, remoteCfg, localDevice, peerDevices, safeLabel, validHost, validPort } from './remote.mjs';
+import { entryFile, writeEntry } from './remote-serve.mjs';
 
 const script = fileURLToPath(new URL('../pigeon.mjs', import.meta.url));
 const bad = error => ({ ok: false, error: t(error) });
-const me = raw => ({ id: remoteCfg(raw).id, name: deviceName(raw) });
 
 function save(update) {
   return withLock(settingsFiles()[0] + '.remote', () => patchSettings(raw => {
@@ -20,7 +19,7 @@ function save(update) {
 
 async function checkPeer(device, raw) {
   const link = new Link(device);
-  try { return await handshake(link, me(raw), { expect: device.id }); }
+  try { return await handshake(link, localDevice(raw), { expect: device.id }); }
   catch (e) { return { error: e instanceof RemoteError ? e.message : t('cli.remote.err.protocol', { name: device.name }) }; }
   finally { link.close(); }
 }
@@ -40,7 +39,7 @@ async function manage(req) {
   switch (req.action) {
     case 'list': {
       const cached = readLofts().lofts;
-      return { ok: true, self: me(raw), accept: cfg.accept, devices: devices.map(d => {
+      return { ok: true, self: localDevice(raw), accept: cfg.accept, devices: devices.map(d => {
         const row = cached.find(p => p.id === d.id);
         return { ...d, ...(row ? { checked: row.checked, online: row.online, agents: row.agents } : {}) };
       }) };
@@ -51,7 +50,7 @@ async function manage(req) {
       return withLock(entryFile(), async () => {
         writeEntry(script);
         const result = await save(r => ({ ...r, accept: req.accept, ...(typeof req.name === 'string' && req.name.trim() ? { name: safeLabel(req.name) } : {}) }));
-        return result.ok ? { ok: true, self: me((await loadSettings()).raw), accept: req.accept } : result;
+        return result.ok ? { ok: true, self: localDevice((await loadSettings()).raw), accept: req.accept } : result;
       });
     }
     case 'add': {

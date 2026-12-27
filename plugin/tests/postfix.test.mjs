@@ -69,14 +69,14 @@ test('Codex 回信与过期等待', async t => {
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
 
-  const { watch, waitCmd, makeNote, readAnswer, answerOf } = await import('../scripts/lib/post.mjs');
+  const { watch, waitCmd, readCmd, makeNote, readAnswer, answerOf } = await import('../scripts/lib/post.mjs');
   const { addNote, getNote } = await import('../scripts/lib/journal.mjs');
   const { journalFile } = await import('../scripts/lib/common.mjs');
   let serial = 0;
   function noteFor(method, overrides = {}) {
     const band = 'b-' + (++serial).toString(16).padStart(10, '0');
     return makeNote({
-      band, kind: 'send', count: 1, text: '测试',
+      band, kind: method === 'exec' ? 'new' : 'send', count: 1, text: '测试',
       from: { agent: 'you', loft: 'local' },
       to: { agent: 'codex', loft: 'local', session: method === 'exec' ? '' : thread },
       via: 'queue', track: { method, deadline: Date.now() + 60000, rollout: path.join(tmpdir, band + '.jsonl'), ...overrides },
@@ -110,16 +110,50 @@ test('Codex 回信与过期等待', async t => {
       const note = noteFor('exec');
       if (!trailingNewline) rollout(note, '回头继续');
       const result = await runWatch(s, note, [agentMessage('回头继续'), failure], trailingNewline);
-      assert.equal(result.state, 'lost');
+      assert.equal(result.state, 'failed');
+      assert.deepEqual(result.failure, { code: 'unknown' });
       assert.equal(readAnswer(note.band), '');
       assert.equal(answerOf(result).answer, '');
-      assert.match(result.error, trailingNewline ? /模型失败/ : /失败/);
+      assert.match(result.error, /请查看/);
+      if (trailingNewline) assert.match(result.error, /模型失败/);
       if (!trailingNewline) {
         const active = { ...note, state: 'delivered', to: { ...note.to, session: thread }, track: { ...note.track, watcher } };
         assert.equal(answerOf(active).answer, '');
       }
     });
   }
+
+  await t.test('一次性任务保留对方明确报出的额度重置时间', async s => {
+    const note = noteFor('exec');
+    const resetsAt = '2027-01-01T08:00:00Z';
+    const result = await runWatch(s, note, [{ type: 'turn.failed', error: { message: 'Usage limit reached. Resets at ' + resetsAt } }]);
+    assert.equal(result.state, 'failed');
+    assert.deepEqual(result.failure, { code: 'quota', resetsAt: Date.parse(resetsAt) });
+    assert.doesNotMatch(result.error, /2027-01-01T08:00:00/);
+    assert.equal(readAnswer(note.band), '');
+    const { lang, setLang } = await import('../scripts/lib/i18n.mjs');
+    const original = lang();
+    setLang('en');
+    s.after(() => setLang(original));
+    const out = s.mock.method(console, 'log', () => {});
+    await readCmd({ _: [note.band], json: true, passive: true });
+    const reread = JSON.parse(out.mock.calls[0].arguments[0]);
+    const local = new Intl.DateTimeFormat('en-US', { dateStyle: 'short', timeStyle: 'short' }).format(Date.parse(resetsAt));
+    assert.ok(reread.error.includes(local), reread.error);
+    assert.match(reread.error, /ran out of quota/);
+  });
+
+  await t.test('未知诊断保留原因，先打码再截短', async s => {
+    const note = noteFor('exec');
+    const secret = 'sk-' + 'x'.repeat(40);
+    const detail = '不支持的搜索响应 ' + secret + ' ' + '很长'.repeat(200);
+    const result = await runWatch(s, note, [{ type: 'turn.failed', error: { message: detail } }]);
+    assert.deepEqual(result.failure, { code: 'unknown' });
+    assert.match(result.error, /不支持的搜索响应/);
+    assert.match(result.error, /请查看/);
+    assert.ok(result.error.length < 320);
+    assert.ok(!result.error.includes(secret));
+  });
 
   await t.test('瞬时 error 后正常完成，保存分块的最终回信', async s => {
     const note = noteFor('exec');
@@ -150,8 +184,8 @@ test('Codex 回信与过期等待', async t => {
     const note = noteFor('exec');
     rollout(note, '回头继续', { message: '对话记录中的终态失败' });
     const result = await runWatch(s, note, [agentMessage('回头继续'), { type: 'error', message: '正在重连' }]);
-    assert.equal(result.state, 'lost');
-    assert.match(result.error, /对话记录中的终态失败/);
+    assert.equal(result.state, 'failed');
+    assert.deepEqual(result.failure, { code: 'unknown' });
     assert.equal(answerOf(result).answer, '');
     assert.equal(readAnswer(note.band), '');
   });

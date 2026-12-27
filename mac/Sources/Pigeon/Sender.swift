@@ -415,7 +415,7 @@ extension Hub {
         for line in lines {
             guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
             var out: [String: Any] = [:]
-            for k in ["band", "state", "reason", "error", "paused", "from", "to", "chain", "parent_id", "count", "reply_to", "retry_of"] {
+            for k in ["band", "state", "reason", "error", "paused", "from", "to", "chain", "parent_id", "count", "reply_to", "retry_of", "failure"] {
                 if let v = obj[k] { out[k] = v }
             }
             out["ok"] = (obj["ok"] as? Bool) ?? (r.status == 0)

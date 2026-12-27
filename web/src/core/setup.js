@@ -66,7 +66,8 @@ export function cliOf(st, a) {
 }
 // 没装时给的安装命令：上面几家，加上从 npm 装的 ACP 几家。包名和 plugin/scripts/lib/windows.mjs 里找命令用的一致。
 const ACP_NPM = { copilot: '@github/copilot', gemini: '@google/gemini-cli', opencode: 'opencode-ai', cline: 'cline', qwen: '@qwen-code/qwen-code', kilo: '@kilocode/cli' };
-export const installOf = (st, a) => cliOf(st, a) || (ACP_NPM[a] ? { bin: a, cmd: 'npm install -g ' + ACP_NPM[a] } : null);
+const CLAUDE_NPM = { bin: 'claude', cmd: 'npm install -g @anthropic-ai/claude-code' };
+export const installOf = (st, a) => cliOf(st, a) || (a === 'claude' ? CLAUDE_NPM : null) || (ACP_NPM[a] ? { bin: a, cmd: 'npm install -g ' + ACP_NPM[a] } : null);
 // 加进来了、开着，却还不能当接收方的几家，各说一个原因。ACP 和 Claude Code 另有“启用”按钮，不在这里重复。
 export function blockedReceivers(st, lead, receivers) {
   return (st.CONN?.[st.home] || []).flatMap(c => {
@@ -141,11 +142,12 @@ export function setupStatus(st) {
 // 打开时先到哪一页：必须的几步没做完去接入页，否则指挥台
 export const landingView = st => (setupStatus(st).pending ? 'conn' : 'stage');
 
-// 升级、安装 node 的那一行命令：按它是谁装的给；看不出来时返回空串（页面只给 nodejs.org）
+// 升级、安装 node 的那一行命令：按平台和是谁装的给；看不出来时返回空串（页面只给 nodejs.org）
 export function nodeCmd(S0) {
-  const state = nodeState(S0), m = S0?.node?.manager || '';
-  if (state === 'missing' || state === 'broken') return 'brew install node';
+  const state = nodeState(S0), m = S0?.node?.manager || '', win = S0?.platform === 'windows';
+  if (state === 'missing' || state === 'broken') return win ? 'winget install OpenJS.NodeJS.LTS' : 'brew install node';
   if (state !== 'old') return '';
+  if (win) return { winget: 'winget upgrade OpenJS.NodeJS.LTS', nvm: 'nvm install lts', fnm: 'fnm install --lts', volta: 'volta install node@lts' }[m] || 'winget upgrade OpenJS.NodeJS.LTS';
   return { brew: 'brew upgrade node', nvm: 'nvm install --lts', fnm: 'fnm install --lts', volta: 'volta install node@lts' }[m] || '';
 }
 // 登录 Codex 的那一行命令：codex 在 PATH 里的直接写 codex，ChatGPT 应用里自带的要写全路径

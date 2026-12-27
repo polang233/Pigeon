@@ -402,7 +402,7 @@ test('常驻频道：预览不写盘、过期拒绝、Claude 提示命中与撤�
       dispatch:{seeded:2,rules:[original]},perch:{expandedWidth:'compact'}});
     const first=await api(entry,'POST',preview);
     assert.equal(first.operation,'add');
-    assert.ok(first.keywords.includes('生图'));
+    assert.equal(first.keywords,'@image');
     assert.deepEqual(await api('/api/settings'),settings);
     await api('/api/settings','PATCH',{perch:{expandedWidth:'standard'}});
     await api(entry,'POST',{action:'add',token:first.token},{status:409});

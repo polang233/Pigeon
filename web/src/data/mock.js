@@ -8,7 +8,7 @@
 import { t } from '../i18n.js';
 
 // 示例里的字（对话标题、任务内容、回信……）也跟着界面语言走，取自词表的 sample.*；换语言时 main.js 用新语言再建一份，把没动过的字换掉
-export function createMock(now = Date.now(), { fresh = false, workspace = false, example = false } = {}) {
+export function createMock(now = Date.now(), { fresh = false, workspace = false, example = false, guide = false } = {}) {
   const home = 'mac';
 
   // 设备。link：别的电脑是怎么连上的。codex = 用 Codex 应用自带的远程，ssh = 经 SSH，magpie = 经 magpie（两台都装 magpie，经它的 MCP 路由交给那台的 Pigeon 小助手）
@@ -87,6 +87,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
     { id: 't-5a2e', time: '10:40', from: 's1', to: 's4', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t5a2e.title'), state: 'queued', dur: '' },
     { id: 't-71ab', time: '10:39', from: 's1', to: 's6', kind: t('sample.t.t71ab.kind'), title: t('sample.t.t71ab.title'), state: 'delivered', dur: '4:02' },
     { id: 't-tl-failed', time: '10:38', from: 's1', to: 's-dsh-timeline', kind: t('common.assign'), title: t('sample.timeline.failed'), state: 'failed', dur: '2:05', error: t('sample.timeline.error') },
+    { id: 't-quota', time: '10:38', from: 's1', to: 's-agy-timeline', kind: t('common.assign'), title: t('sample.quota.title'), body: t('sample.quota.body'), state: 'failed', dur: '0:04', error: '429 Too Many Requests: quota exhausted until 14:00', failure: { code: 'quota', resetsAt: '14:00' } },
     { id: 't-tl-return', time: '10:37', from: 's-agy-timeline', to: 's2', kind: '回信', title: t('sample.timeline.return'), state: 'home', chain: 't-tl-first', reply_to: 't-tl-relay', dur: '0:02' },
     { id: 't-tl-contrast', time: '10:36', from: 's2', to: 's-dsh-timeline', kind: t('common.assign'), title: t('sample.timeline.contrast'), state: 'home',
       chain: 't-tl-first', parent_id: 't-tl-first', dur: '0:22', reply: t('sample.timeline.checked') },
@@ -110,7 +111,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
     { id: 't-29e4', time: '09:58', from: 's1', to: 's5', kind: t('sample.t.t29e4.kind'), title: t('sample.t.t29e4.title'), state: 'refused', reason: 'blocked', dur: '' },
     { id: 't-0e12', time: '09:41', from: 's1', to: 's7', kind: t('sample.t.t0e12.kind'), title: t('sample.t.t0e12.title'), state: 'refused', reason: 'timeout', dur: '' },
     { id: 't-9d31', time: '09:20', from: 's1', to: 's9', kind: t('sample.t.t5a2e.kind'), title: t('sample.t.t9d31.title'), state: 'lost', dur: '30:00' },
-    { id: 't-tl-earlier', time: '09:10', from: 's1', to: 's3', kind: t('common.assign'), title: t('sample.timeline.earlier'), state: 'lost', dur: '1:30' },
+    { id: 't-tl-earlier', time: '09:10', from: 's1', to: 's3', kind: t('common.assign'), title: t('sample.timeline.earlier'), state: 'lost', unsure: true, error: t('sample.unsure'), dur: '1:30' },
   ];
   // 每件任务的 why（为什么交给它）、ctx（交出去的上下文）、body（跨设备要发的原文）。字段照契约：
   // why.kind：rule 照规则、quota 额度不够改派、override 指挥没照建议、lead 没有规则命中由指挥判断；suggested 是规则建议给谁，reason 是指挥写的一句理由。
@@ -134,7 +135,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   const RULES = [
     { id: 'r1', when: t('sample.rule.r1.when'), kw: t('sample.rule.r1.kw'), to: 'codex@mac', fb: '', ask: false, on: true, n: 14, over: 0 },
     { id: 'r2', when: t('sample.rule.r2.when'), kw: t('sample.rule.r2.kw'), to: 'codex@mac', fb: 'cursor@mac', ask: false, on: true, n: 9, over: 1 },
-    { id: 'r3', when: t('sample.rule.r3.when'), kw: t('sample.rule.r3.kw'), to: 'codex@win', fb: 'claude@win', ask: true, on: true, n: 5, over: 1 },
+    { id: 'r3', when: t('sample.rule.r3.when'), kw: t('sample.rule.r3.kw'), to: 'codex@win', fb: 'claude@win', ask: true, on: true, n: 5, over: 3 },
     { id: 'r4', when: t('sample.rule.r4.when'), kw: t('sample.rule.r4.kw'), to: 'cursor@mac', fb: 'claude@mac', ask: false, on: true, n: 3, over: 0 },
     { id: 'r5', when: t('sample.rule.r5.when'), kw: t('sample.rule.r5.kw'), to: 'dsh@mac', fb: '', ask: false, on: true, n: 2, over: 0 },
     // 要创想的活交给 Antigravity，它额度不够时 Claude Code 也能做；规划、拆解交给 Claude Code（它是指挥时就是“自己做”）
@@ -242,7 +243,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
     all.leads = [{ agent: 'claude', dev: home }, { agent: 'codex', dev: home }];
     all.settings = { palette: 'classic', theme: 'light', lang: 'zh-Hans' };
   }
-  return fresh ? freshOf(all) : all;
+  return fresh ? freshOf(all) : guide ? guideOf(all) : all;
 }
 
 // 对话频道示例（?workspace=1&example=conversation）。第一条对话照真实的一次交接编排：先后派出 5 件活，用了 4 个工作目录，
@@ -349,6 +350,25 @@ function freshOf(all) {
       claudePlugin: { installed: false, hookReceived: false },
       codex: { found: true, bin: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', loggedIn: false, via: 'cli' },
       codexHooks: HOOKS, marketplacePath: all.SETUP.marketplacePath, marketplaceTransient: false, localSessions: 0,
+    },
+  };
+}
+
+// 引导预览（?guide=1）：Node 正常（不插入前提步骤），本机检测到常用几家且尚未完成首单验证，方便走完 4 步并体验配置差异与模拟往返
+function guideOf(all) {
+  const f = freshOf(all), home = all.home;
+  return {
+    ...f,
+    CONN: { [home]: [] },
+    AGY_CLI: false,
+    DEMO: { ...f.DEMO, fresh: false, guide: true },
+    MCP: { ...f.MCP, nodeOk: true },
+    SETUP: {
+      ...f.SETUP,
+      checked: [],
+      node: { ok: true, path: '/opt/homebrew/bin/node', version: 'v24.11.1', zstd: true, manager: 'brew', hint: '' },
+      claudePlugin: { installed: false, hookReceived: false },
+      codex: { found: true, bin: '/opt/homebrew/bin/codex', loggedIn: true, via: 'authFile' },
     },
   };
 }

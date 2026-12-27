@@ -67,7 +67,7 @@ test('自测、历史握手和客户端审批分开，错误配置优先于旧�
   const ready = guide(f, { ok: true });
   for (const key of ['clientGuide.configured', 'clientGuide.testOk', 'access.seen', 'clientGuide.unknown'])
     assert.ok(ready.includes(t(key)), key);
-  assert.match(ready, /Disabled.*\/permissions.*Trust folder/);
+  assert.match(ready, /Disabled.*\/permissions.*确认安全.*Trust folder/);
   assert.match(ready, /you\.agent.*gemini.*direct.*ask.*no/);
   assert.doesNotMatch(ready, /agy -p/);
   for (const st of [{ disabled: true }, { error: 'invalid' }, { ours: false }, { old: true }]) {

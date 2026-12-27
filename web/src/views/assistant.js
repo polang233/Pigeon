@@ -3,7 +3,7 @@ import { html, raw } from '../html.js';
 import { t, lang } from '../i18n.js';
 import { brand, icon } from '../icons.js';
 import { AG } from '../core/labels.js';
-import { suggest, whenOf } from '../core/route.js';
+import { suggest, whenOf, kwLabel } from '../core/route.js';
 import { checkPrompt } from './first-order.js';
 import { patch } from '../dom.js';
 import { toast } from './toast.js';
@@ -510,7 +510,7 @@ export function mountAssistant(root,store) {
     if (op==='image-plan') return run(async()=>{
       const r=await store.assistantImages('preview');
       if (!r?.ok || !['add','remove'].includes(r.operation) || !r.token) return show('failed');
-      if (!controller.signal.aborted) plan({type:r.operation,token:r.token,line:r.keywords});
+      if (!controller.signal.aborted) plan({type:r.operation,token:r.token,line:kwLabel(r.keywords)});
     });
     if (op==='trial') return run(async()=>{
       const result=demo?suggest(st,'生图',null,'claude@'+st.home):await store.assistantTrial();

@@ -63,7 +63,11 @@
 #chan .head { min-height: 48px; }
 #chan.ch-closed .head { padding-right: var(--ch-room); }
 #chan .chhead { gap: 8px; }
-#chan .chview button { padding-inline: 8px; }
+#chan .chhead .chview { height: 30px; align-items: center; }
+#chan .chview button { padding: 0 8px; height: 26px; }
+#chan .chhead .nowbtn { height: 30px; }
+#chan #ch-members { height: 30px; padding: 0 9px; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+#chan #ch-members svg { margin-right: 0; vertical-align: 0; }
 #chan .chtitle { flex: 1; }
 #chan .chhead > .sp { display: none; }
 
@@ -133,6 +137,7 @@
   #chan .cmp-act { flex-wrap: wrap; }
   #chan .cmp-act .kbd { display: none; }
   #chan .pick { max-width: min(260px, 100%); }
+  #chan .td-card .outs .obar { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   #chan, #chan .chrail, #chan .ch-shade { transition: none; }
@@ -169,8 +174,9 @@
 .acc { font-size: 11px; color: var(--mut); white-space: nowrap; }
 .acc.edit { color: var(--wait); }
 #chan .co-route svg { flex: none; width: 14px; height: 14px; }
-#chan .co-route.needs-choice, #chan .co-route-issue { color: var(--wait); }
-#chan .co-route.needs-choice { box-shadow: inset 0 0 0 1px currentColor; }
+#chan .co-route-issue { color: var(--wait); }
+/* 写了任务还没选目录才标红，刚打开频道时不催 */
+#chan .composer:has(textarea:not(:placeholder-shown)) .co-route.needs-choice { color: var(--wait); box-shadow: inset 0 0 0 1px currentColor; }
 #chan .co-route-issue { font-size: 12px; }
 #chan .co-custom input { width: 145px; }
 #chan .co-row button.px { padding: 5px; flex: none; }
@@ -201,6 +207,213 @@
 }
 #chan .co-new-model:hover { background:var(--sel); color:var(--accent); }
 #chan .co-new-model svg { width:12px; height:12px; }
+
+/* 紧凑任务详情卡：先看“发出”与“回信”两块预览（各最多 3 行），次要信息合成一行可点标签，验收收进“⋯”菜单。 */
+#chan .td-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  overflow: visible;
+}
+#chan .td-card.solo { padding: 7px 10px; overflow: visible; }
+#chan .tl-detail .td-card { max-height: calc(var(--tl-h, 540px) * 0.58); }
+#chan .td-title {
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#chan .td-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#chan .td-pair { display: flex; flex-direction: column; gap: 4px; flex: none; }
+#chan .td-blk {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 8px;
+  min-width: 0;
+}
+#chan .td-blk + .td-blk { padding-top: 5px; border-top: 1px solid var(--line); }
+#chan .td-lbl {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--faint);
+  line-height: 1.5;
+  padding-top: 1px;
+  white-space: nowrap;
+  min-width: 2.3em;
+}
+#chan .td-val { min-width: 0; overflow-wrap: anywhere; }
+#chan .td-text { font-size: 12.5px; line-height: 1.42; color: var(--text); }
+#chan .td-text.pre { white-space: pre-wrap; }
+#chan .td-sent .td-text { color: color-mix(in srgb, var(--text) 82%, var(--mut)); }
+#chan .td-text.clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#chan .td-text.full {
+  max-height: calc(var(--tl-h, 540px) * 0.34);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+#chan .td-text.full .md { font-size: 12.5px; line-height: 1.5; }
+#chan .td-exp {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 0 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+#chan .td-exp:hover { background: var(--sel); }
+#chan .td-exp:focus-visible, #chan .td-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#chan .td-fail-msg { color: var(--wait); font-weight: 500; }
+#chan .td-fail-raw { color: var(--mut); font-weight: 400; font-size: 12px; margin-left: 6px; overflow-wrap: anywhere; }
+#chan .td-fail-tip { display: inline-flex; vertical-align: -2px; margin-left: 5px; cursor: help; border-radius: 4px; }
+#chan .td-fail-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text); }
+#chan .td-fail-raw-block { color: var(--wait); font: 11.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
+#chan .td-status-line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 1.42; }
+#chan .td-st { flex: none; }
+#chan .td-st .st { font-size: 12px; }
+#chan .td-err-inline { color: var(--wait); min-width: 0; }
+#chan .td-err { margin: 3px 0 0; font-size: 11.5px; color: var(--wait); }
+#chan .td-card .snote { margin: 4px 0 0; }
+#chan .td-card .outs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  flex: none;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+#chan .td-card .outs > .note { flex: 1 0 100%; margin: 0; font-size: 11.5px; }
+#chan .td-card .outs .othumbs { gap: 4px; flex-wrap: nowrap; flex: none; }
+#chan .td-card .outs .othumb { width: 34px; height: 34px; border-radius: 6px; }
+#chan .td-card .outs .othumb .omore { font-size: 11.5px; }
+#chan .td-card .outs .ofiles { gap: 4px; flex: 0 1 auto; min-width: 0; }
+#chan .td-card .outs .ofile { padding: 1px 6px; max-width: 150px; }
+#chan .td-card .outs .ofile code { font-size: 10.5px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chan .td-card .outs .obar { flex: 1 1 200px; margin: 0; gap: 4px; font-size: 11.5px; flex-wrap: nowrap; min-width: 0; }
+#chan .td-card .outs .obar .owhere { padding: 0; }
+#chan .td-card .outs .obar .act { height: 24px; padding: 0 7px; font-size: 11.5px; flex: none; }
+#chan .td-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+#chan .td-chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+#chan .td-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card2);
+  color: var(--mut);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+#chan .td-chip:hover { border-color: var(--line2); color: var(--text); background: var(--sel); }
+#chan .td-chip[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line2));
+  background: color-mix(in srgb, var(--accent) 12%, var(--card2));
+  color: var(--text);
+}
+#chan .td-chip.fb { color: var(--run); border-color: color-mix(in srgb, var(--run) 35%, var(--line)); }
+#chan .td-chip.over { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 35%, var(--line)); }
+#chan .td-chip.lead { border-style: dashed; }
+#chan .td-acc { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ok); padding: 0 4px; white-space: nowrap; }
+#chan .td-acc svg { width: 12px; height: 12px; }
+#chan .td-acc.review-returned { color: var(--wait); }
+#chan .td-acts { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin-left: auto; }
+#chan .td-acts .act { height: 26px; font-size: 11.5px; padding: 0 8px; }
+#chan .td-acts .act.ic { width: 26px; height: 26px; padding: 0; justify-content: center; }
+#chan .td-acts .qleft { font-size: 11.5px; color: color-mix(in srgb, var(--wait) 72%, var(--text)); padding: 0 4px; white-space: nowrap; }
+#chan .td-acts .qleft.held { color: var(--mut); }
+#chan .td-more-wrap { position: relative; display: inline-flex; }
+#chan .td-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 25;
+  min-width: 148px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--line2);
+  background: var(--card);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  display: grid;
+  gap: 2px;
+}
+#chan .td-mi {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+#chan .td-mi:hover { background: var(--sel); }
+#chan .td-mi:focus-visible { background: var(--sel); outline: 2px solid var(--accent); outline-offset: -2px; }
+#chan .td-mi svg { width: 13px; height: 13px; color: var(--mut); flex: none; }
+#chan .td-sec-body {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  font-size: 12px;
+  max-height: calc(var(--tl-h, 540px) * 0.24);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 0 1 auto;
+}
+#chan .td-sec-body h4 { font-size: 11px; font-weight: 550; color: var(--faint); margin: 5px 0 3px; }
+#chan .td-sec-body h4:first-child { margin-top: 0; }
+#chan .td-sec-body .trail { max-height: none; margin-top: 5px; padding: 5px 8px; }
+#chan .td-sec-body .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+#chan .td-sec-note { margin: 4px 0 0; font-size: 11.5px; }
+#chan .td-files-note { margin: 0 0 4px; font-size: 11.5px; color: color-mix(in srgb, var(--run) 72%, var(--text)); }
+#chan .td-model-info { display: grid; gap: 4px; }
+#chan .td-kv { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+#chan .td-kv > span:first-child { font-size: 11px; min-width: 56px; flex: none; }
 
 /* 卡片中的资料按需展开。确认操作与错误提示始终在折叠区外。 */
 #chan .mdetail { background:var(--card); padding:4px 12px 9px; gap:3px 10px; }

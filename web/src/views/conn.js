@@ -8,9 +8,9 @@
 import { html, raw, bool, fill } from '../html.js';
 import { t, tk, lazy, has, fmtNum, locale } from '../i18n.js';
 import { svg, IC, icon, brand } from '../icons.js';
-import { $, part, mpart, patch, reduce } from '../dom.js';
+import { $, part, mpart, patch, reduce, scrollInMain } from '../dom.js';
 import { AGENTS, AG, TH, CAP, isAcp } from '../core/labels.js';
-import { named, shortDev, isPaused, levelsOf, online, leadKey, leadKeys, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
+import { named, shortDev, isPaused, levelsOf, online, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
 import { fmtTokens } from '../core/usage.js';
 import { usageHTML } from './usage.js';
 import { autoAgyQuota } from '../data/magpie.js';
@@ -725,22 +725,26 @@ function setupHTML() {
   const S0 = st.SETUP, H = st.HOOKS || {}, open = !!ui.conn.open?.setup;
   const TITLE = { node: t('conn.setup.node'), claude: t('conn.setup.claude'), codex: t('conn.setup.codexLoginTitle'),
     lead: t('conn.setup.lead'), receiver: t('check.receiver'), verify: t('check.title') };
+  const guideBtn = html`<button class="ghost sm" type="button" data-action="guide-open">${t('guide.reopen')}</button>`;
   if (!open) {
     return html`<div data-part="setup"><div class="setup-bar access-check ${S.ok ? 'ok' : 'todo'}">
       <span class="sdot ${S.ok ? 'ok' : 'warn'}"></span>
       <b>${t('conn.setup.title')}</b>
       <span class="mut">${S.ok ? t('conn.setup.allOk') : t('conn.setup.pending', { n: S.pending })}</span>
       ${S.ok ? '' : html`<span>${TITLE[S.steps.find(s => !s.ok).id]}</span>`}
-      <span class="sp"></span><button class="ghost sm" type="button" data-action="setup-toggle" aria-expanded="false">${t(S.ok ? 'conn.setup.details' : 'access.continue')}</button></div></div>`;
+      <span class="sp"></span>${guideBtn}<button class="ghost sm" type="button" data-action="setup-toggle" aria-expanded="false">${t(S.ok ? 'conn.setup.details' : 'access.continue')}</button></div></div>`;
   }
   const rows = { node: s => nodeRow(S0, s), claude: s => claudeRow(S0, s), codex: s => codexRow(S0, s),
     lead: leadRow, receiver: s => receiverRow(st, S.route, s, recheckBtn('receiver')), verify: () => verifyRow(st, S) };
-  // 一步：编号（好了是勾，说不准是问号），标题、一句话、照做的命令，右边重新检查
+  // 一步：编号（好了是勾，说不准是问号），标题、一句话、照做的命令，右边重新检查；已完成项尽量收短给老用户快速排查
   const step = (cls, mark, title, r) => html`<div class="setup-row ${cls}"><span class="snum">${mark}</span><div class="smeta"><b>${title}</b>${r.desc ? html`<small class="mut">${r.desc}</small>` : ''}${r.body || ''}</div>${r.act ? html`<span class="sp"></span>${r.act}` : ''}</div>`;
   const must = S.steps.map((s, i) => {
     const waiting = s.id === 'verify' && S.steps.some(x => x.id !== 'verify' && !x.ok);
     const cls = s.state === 'unsure' ? 'warn' : s.ok ? 'ok' : waiting ? 'dim' : s.id === 'verify' ? 'next' : 'todo';
-    return step(cls, s.state === 'unsure' ? '?' : s.ok ? icon('check') : String(i + 1), TITLE[s.id], rows[s.id](s.state));
+    const r = rows[s.id](s.state);
+    // 已通过的非验证步骤在排查清单里只保留标题和一句简短状态，不堆多余控件
+    const compact = s.ok && !['verify', 'receiver'].includes(s.id) ? { desc: r.desc } : r;
+    return step(cls, s.state === 'unsure' ? '?' : s.ok ? icon('check') : String(i + 1), TITLE[s.id], compact);
   });
   // 可选的几项：不算进“还差几步”
   const ags = (st.AGS?.list || []).filter(f => f.receive !== 'text');
@@ -758,8 +762,7 @@ function setupHTML() {
         html`<button class="ghost sm" type="button" data-action="refresh-local">${icon('undo')}${t('conn.refreshLocal')}</button>`));
   return html`<div data-part="setup"><section class="panel setup-card ${S.ok ? 'ok' : 'todo'}" aria-labelledby="setup-h">
     <header><div><b id="setup-h" tabindex="-1">${t('conn.setup.title')}</b><small class="mut">${S.ok ? t('conn.setup.subDone') : t('conn.setup.subPending', { n: S.pending })}</small></div><span class="sp"></span>
-      ${recheckBtn()}<button class="ghost sm" type="button" data-action="setup-toggle" aria-expanded="true">${t('common.collapse')}</button></header>
-    <h4 class="setup-h">${t('conn.setup.must')}</h4>
+      ${guideBtn}${recheckBtn()}<button class="ghost sm" type="button" data-action="setup-toggle" aria-expanded="true">${t('common.collapse')}</button></header>
     ${must}
     <details class="access-optional"><summary class="setup-h">${t('conn.setup.optional')}</summary>${opts}</details>
   </section></div>`;
@@ -809,11 +812,10 @@ function sheetHTML() {
   const sh = ui.conn.sheet;
   if (!sh) return html`<div data-part="sheet" hidden></div>`;
   const codex = sh.link === 'codex', ssh = sh.link === 'ssh', viaMp = sh.link === 'magpie', mpOff = st.MPQ.state === 'off';
-  const opts = ['codex', 'ssh', 'magpie'].filter(k => k !== 'codex' || st.SETUP?.capabilities?.remote !== false).map(k => {
-    const no = k !== 'magpie' ? '' : live() ? t('conn.sheet.liveNo.magpie') : mpOff ? t('conn.sheet.mpOff') : '';
-    const demoOnly = !live() && k === 'magpie';
+  const opts = ['codex', 'ssh', 'magpie'].filter(k => k === 'magpie' ? !live() : k !== 'codex' || st.SETUP?.capabilities?.remote !== false).map(k => {
+    const no = k === 'magpie' && mpOff ? t('conn.sheet.mpOff') : '';
     return html`<button type="button" class="opt ${sh.link === k && !no ? 'on' : ''}" data-action="sheet-link" data-link="${k}" ${no ? raw('disabled') : ''} aria-describedby="opt-${k}">
-      <span class="opt-ic">${icOf(LINK[k])}</span><b>${LINK[k].label}</b>${no ? html`<em>${live() ? t('conn.sheet.notYet') : t('conn.sheet.off')}</em>` : demoOnly ? html`<em data-tip="${t('conn.sheet.demoTip')}">${t('conn.sheet.demo')}</em>` : ''}
+      <span class="opt-ic">${icOf(LINK[k])}</span><b>${LINK[k].label}</b>${no ? html`<em>${t('conn.sheet.off')}</em>` : k === 'magpie' ? html`<em>${t('conn.sheet.demo')}</em>` : ''}
       <small id="opt-${k}" class="${no ? 'optno' : 'mut'}">${no || LINK_DESC[k]}</small></button>`; });
   const mf = st.MP_FOUND.find(f => f.id === sh.mp);
   const chk = (ok, text, fix) => html`<li class="${ok ? 'ok' : 'no'}"><i>${ok ? icon('check') : '!'}</i><span>${text}${!ok && fix ? html`<small>${fix}</small>` : ''}</span></li>`;
@@ -1014,7 +1016,7 @@ export function initConn(s) {
   const flash = el => {
     if (!el) return;
     clearTimeout(flashT); flashEl?.classList.remove('fresh'); flashEl = el;
-    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh');
+    scrollInMain(el); el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh');
     flashT = setTimeout(() => el.classList.remove('fresh'), 900);
   };
   registerAll({
@@ -1069,8 +1071,7 @@ export function initConn(s) {
     'conn-jump': ({ d }) => {
       if (d.v === 'sec-storage') { store.toggleConnStorage(true); store.flush(); }
       if (d.v === 'sec-chg') { store.toggleConnChg(true); store.flush(); }
-      const el = document.getElementById(d.v);
-      if (el) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      scrollInMain(document.getElementById(d.v));
     },
     'ag-jump': ({ d }) => { store.set('ui.conn.search', ''); store.toggleConnAg(d.a, true); store.flush(); flash(document.getElementById(`ag-${d.a}`)); },
     'use-set': ({ d }) => store.set(`ui.conn.${d.k}`, d.v),

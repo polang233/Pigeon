@@ -114,7 +114,8 @@ for (const [mode, code] of Object.entries({
 
 test('回放与新一轮的反向授权请求都拒绝，只有新一轮报告拒绝进度', async t => {
   const f = fake(t, 'permission');
-  await assert.rejects(acpPrompt(f.options), f.safe('cancelled'));
+  await assert.rejects(acpPrompt(f.options), error =>
+    f.safe('cancelled')(error) && error.failure?.code === 'permission');
   const replies = f.log().filter(m => !m.method);
   assert.deepEqual(replies.map(m => m.id), ['replay', 'live']);
   for (const m of replies) assert.deepEqual(m.result, { outcome: { outcome: 'selected', optionId: 'no' } });

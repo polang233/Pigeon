@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { makeEnv, fixtureEnv, pigeon, until, PIGEON, T } from './helpers.mjs';
 import { canMove, TERMINAL } from '../scripts/lib/journal.mjs';
+import { groupStatus } from '../scripts/lib/proc.mjs';
 import { stepOf, lastText } from '../scripts/lib/run.mjs';
 
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
@@ -38,6 +39,77 @@ test('状态：没结束的都能停，停了就不再动', () => {
   for (const s of ['asking', 'queued', 'flying', 'delivered']) assert.equal(canMove(s, 'stopped'), true, s);
   for (const s of ['home', 'refused', 'lost']) assert.equal(canMove(s, 'stopped'), false, s);
   assert.equal(canMove('stopped', 'home'), false);
+  assert.equal(canMove('lost', 'stopped', { stop_unconfirmed: true }), true, '无法确认的可以再停一次');
+});
+
+// 查不到进程的启动时间（沙箱里跑不了 ps）
+const NO_PS = '--import=data:text/javascript,' + encodeURIComponent(`import cp from 'node:child_process'; import { syncBuiltinESMExports } from 'node:module';
+const real = cp.execFileSync; cp.execFileSync = (file, ...rest) => { if (String(file).endsWith('/ps')) throw new Error('no ps'); return real(file, ...rest); }; syncBuiltinESMExports();`);
+
+test('停完以后核对进程组：没了、还在、编号被复用、查不到分得清', () => {
+  const child = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' });
+  try {
+    const now = Date.now();
+    assert.equal(groupStatus({ pgid: child.pid, spawnedAt: now }), 'ours');
+    assert.equal(groupStatus({ pgid: child.pid, spawnedAt: now - 3600e3 }), 'gone', '启动时间对不上，是别人的进程');
+    assert.equal(groupStatus({ pgid: child.pid }), 'unknown');
+    assert.equal(groupStatus({ pgid: 2 ** 30, spawnedAt: now }), 'gone');
+    assert.equal(groupStatus({}), 'none');
+  } finally { process.kill(-child.pid, 'SIGKILL'); }
+});
+
+test('pigeon stop b-…：查不到进程时说无法确认，能再停一次', async () => {
+  const e = makeEnv();
+  let gc = 0;
+  try {
+    const gcFile = path.join(e.root, 'gc-unsure.pid');
+    const env = { ...e.env, FAKE_CODEX_MODE: 'hang', FAKE_CODEX_GRANDCHILD: gcFile };
+    const r = await pigeon(['new', '--loft', 'local', '--cwd', e.root, '--title', '挂着', '--json', '一直跑'], env);
+    const band = lastJSON(r.stdout).band, find = () => e.journal().notes.find(n => n.band === band);
+    await until(() => fs.existsSync(gcFile) && find()?.track?.pgid, 15000);
+    gc = Number(fs.readFileSync(gcFile, 'utf8'));
+    process.kill(find().track.watcher, 'SIGKILL');
+    await until(() => !alive(find().track.watcher), 5000);
+    const s = await pigeon(['stop', band, '--json'], { ...env, NODE_OPTIONS: NO_PS });
+    assert.equal(s.code, 0, s.stderr);
+    const j = lastJSON(s.stdout);
+    assert.equal(j.outcome, 'unconfirmed');
+    assert.equal(j.state, 'lost');
+    assert.match(j.detail, /无法确认 Codex 的进程是否已停下/);
+    assert.ok(alive(gc), '进程确实还在');
+    assert.equal(find().stop_unconfirmed, true);
+    assert.match((await pigeon(['log'], env)).stdout, /无法确认/);
+    const plain = await pigeon(['stop', band], { ...env, NODE_OPTIONS: NO_PS });
+    assert.doesNotMatch(plain.stdout, /已停下 b-/);
+    // 查得到以后再停一次，才写已停止
+    const again = await pigeon(['stop', band, '--json'], env);
+    assert.equal(lastJSON(again.stdout).outcome, 'killed', again.stdout + again.stderr);
+    await until(() => !alive(gc), 5000);
+    assert.equal(find().state, 'stopped');
+    assert.equal(find().stop_unconfirmed, undefined);
+  } finally { if (gc && alive(gc)) process.kill(gc, 'SIGKILL'); e.cleanup(); }
+});
+
+test('pigeon stop pg-…：查不到进程时说无法确认，能再停一次', async () => {
+  const e = makeEnv();
+  let gc = 0;
+  try {
+    const h = hangingRun(e);
+    const { meta, gc: g } = await h.ready; gc = g;
+    h.child.kill('SIGKILL');
+    await h.closed;
+    const s = await pigeon(['stop', meta.id, '--json'], { ...h.env, NODE_OPTIONS: NO_PS });
+    const j = lastJSON(s.stdout);
+    assert.equal(j.status, 'unconfirmed', s.stdout + s.stderr);
+    assert.match(j.summary, /无法确认 Codex 的进程是否已停下/);
+    assert.ok(alive(gc), '进程确实还在');
+    const plain = await pigeon(['stop', meta.id], { ...h.env, NODE_OPTIONS: NO_PS });
+    assert.doesNotMatch(plain.stdout, /都停了/);
+    const again = await pigeon(['stop', meta.id, '--json'], h.env);
+    assert.equal(lastJSON(again.stdout).status, 'stopped', again.stdout + again.stderr);
+    await until(() => !alive(gc), 5000);
+    assert.equal(metaOf(e, meta.id).status, 'stopped');
+  } finally { if (gc && alive(gc)) process.kill(gc, 'SIGKILL'); e.cleanup(); }
 });
 
 test('最后几步：命令、改了哪些文件；说做到哪了', () => {
@@ -93,7 +165,7 @@ test('run 自己收到 SIGTERM（Claude 那边停了命令）：停掉 Codex 整
   } finally { e.cleanup(); }
 });
 
-test('超时：摘要说清做到哪了（最后几步、它最后说的话），meta 留 last_steps，孙进程也停掉', async () => {
+test('超时：摘要给原因和下一步，meta 留最后几步，孙进程也停掉', async () => {
   const e = makeEnv({ settings: { codex: { timeoutMin: 0.03 } } });
   try {
     const h = hangingRun(e);
@@ -103,7 +175,8 @@ test('超时：摘要说清做到哪了（最后几步、它最后说的话）�
     await until(() => !alive(gc), 8000);
     const m = metaOf(e, meta.id);
     assert.equal(m.status, 'failed');
-    assert.match(m.summary, /^超时（0\.03 分钟）：最后在做 跑 npm run dev → 改了 src\/app\.js, README\.md；它最后说：改好了入口/);
+    assert.deepEqual(m.failure, { code: 'timeout' });
+    assert.match(m.summary, /^超时[\s\S]*npm run dev[\s\S]*改好了入口/);
     assert.equal(m.last_steps.length, 2);
     assert.match(out, /pigeon resend /);
   } finally { e.cleanup(); }

@@ -37,6 +37,32 @@ import Testing
         #expect(r[0].sent == 2 && r[1].by?.sessionTitle == "新品页")
     }
 
+    @Test func 失败收起在飞状态并保留原派活关系() {
+        var w = Watch()
+        let event: [String: Any] = ["hook_event_name": "PigeonNote", "band": "b-1",
+                                   "from": party("claude", "lead"), "to": party("antigravity", "agy")]
+        _ = w.ingest(event.merging(["state": "delivered"]) { $1 }, notify: prefs, watching: false, now: now)
+        #expect(w.snapshot.inFlight.count == 1)
+        let failed = event.merging(["state": "failed", "failure": ["code": "quota"]]) { $1 }
+        let alert = w.ingest(failed, notify: prefs, watching: false, now: now)
+        #expect(alert?.title == tr("task.failed"))
+        #expect(alert?.body.contains(tr("task.failure.quota")) == true)
+        #expect(w.snapshot.inFlight.isEmpty && w.snapshot.replies.isEmpty)
+        #expect(rows(w, sessions).first { $0.session.id == "agy" }?.by?.session == "lead")
+        #expect(w.ingest(failed, notify: prefs, watching: false, now: now) == nil)
+    }
+
+    @Test func 额度重置时间使用指定时区与短格式() throws {
+        let reset = try #require(ISO8601DateFormatter().date(from: "2026-12-27T08:00:00Z")).timeIntervalSince1970 * 1000
+        let taipei = try #require(TimeZone(identifier: "Asia/Taipei"))
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        let local = TaskFailure.resetTime(reset, language: "en", timeZone: taipei)
+        #expect(local.contains("4:00"))
+        #expect(!local.contains("T08:00"))
+        #expect(local != TaskFailure.resetTime(reset, language: "en", timeZone: utc))
+        #expect(local != TaskFailure.resetTime(reset, language: "zh-Hant", timeZone: taipei))
+    }
+
     @Test func 等放行和拦下的不连() {
         for state in ["asking", "refused"] {
             var w = Watch()

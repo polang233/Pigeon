@@ -1,0 +1,17 @@
+{
+  "name": "pigeon-site",
+  "main": "./worker.js",
+  "compatibility_date": "2026-12-27",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "pigeonai.dev", "custom_domain": true },
+    { "pattern": "www.pigeonai.dev", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

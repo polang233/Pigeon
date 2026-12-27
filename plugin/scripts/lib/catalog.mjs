@@ -50,7 +50,7 @@ export const CATALOG = [
     detect: { apps: ['DeepSeek Harness.app'], bins: ['dsh'], dirs: ['~/.dsh'] },
     places: [
       { id: 'mcp', label: 'DeepSeek Harness 桌面应用的 MCP（可选）', kind: 'manual', surface: 'desktop', optional: true,
-        how: 'Pigeon 派给它的活会自动带上 Pigeon MCP，不用手动加。只有想让你自己在 DeepSeek Harness 桌面应用里开的对话也能往外派活，才需要在它的 MCP 设置里加一个命令行服务，命令填下面这条。',
+        how: 'Pigeon 派给它的活会自动带上 MCP。要让你在 DeepSeek Harness 桌面应用里开的对话也能派活，在它的 MCP 设置里加一个命令行服务，命令填下面这条。',
         commands: ['<入口> --client deepseek --place mcp'] },
     ],
   },
@@ -89,7 +89,7 @@ export const CATALOG = [
   },
   {
     id: 'windsurf', name: 'Windsurf', short: 'Windsurf', color: '#2fb8a3', letter: 'W',
-    blurb: '编辑器里的 agent（Cascade）。接上 MCP 后能当指挥、往外派活；Pigeon 还不能把活送进它。',
+    blurb: 'Windsurf 编辑器里的 agent（Cascade）。接上 MCP 后能当指挥、往外派活，不接活。',
     receive: 'none', clientNames: ['windsurf', 'cascade', 'codeium'],
     detect: { apps: ['Windsurf.app'], dirs: ['~/.codeium/windsurf'] },
     places: [
@@ -194,6 +194,8 @@ export function familyFromClientName(name) {
 }
 
 export const codexHomeDir = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+// Claude Code 的配置目录。用户可以用 CLAUDE_CONFIG_DIR 换地方
+export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR ? path.resolve(process.env.CLAUDE_CONFIG_DIR) : expand('~/.claude');
 export function expand(p) {
   const s = String(p || '');
   if (windows && s.startsWith('~/Library/Application Support/')) return path.join(roaming(), s.slice('~/Library/Application Support/'.length));

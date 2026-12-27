@@ -7,7 +7,7 @@ on:
   push:
     tags: ['v*']
   pull_request:
-    paths: ['windows/**', 'web/**', 'plugin/**', '.github/workflows/windows.yml']
+    paths: ['windows/**', 'web/**', 'plugin/**', 'tests/fixtures/dispatch-cases.json', '.github/workflows/windows.yml']
 
 permissions:
   contents: read
@@ -40,8 +40,8 @@ jobs:
       - name: 从上一个正式版就地升级验收
         shell: pwsh
         env:
-          PREVIOUS_URL: https://github.com/polang233/Pigeon/releases/download/v1.1.2/PigeonSetup.exe
-          PREVIOUS_SHA256: 26db0754340b128a319d678533e45af4a380829e27acbee6a41062fce03e63ad
+          PREVIOUS_URL: https://github.com/polang233/Pigeon/releases/download/v1.1.3/PigeonSetup.exe
+          PREVIOUS_SHA256: 5d1736903d8d855d5b73486b0b20ac40cb5fa55ebcb905cb70ddca110e7bde11
         run: |
           # 只运行与固定 SHA256 一致的已发布安装包，下载内容不符就失败
           $previous = Join-Path $env:RUNNER_TEMP 'previous\PigeonSetup.exe'

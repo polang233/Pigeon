@@ -10,6 +10,7 @@ import { NOW } from './helpers.mjs';
 
 globalThis.matchMedia = () => ({ matches: false });
 const { initTasks, readCommand, taskResultHTML } = await import('../src/views/tasks.js');
+const { cardHTML } = await import('../src/views/timeline.js');
 const band = 'b-0123456789', run = 'pg-abc123', from = { agent: 'you' }, to = { agent: 'codex', session: 'closed' };
 const changes = { state: 'ok', files: [{ path: 'src/a<b>.js', kind: 'modified', preexisting: true }], concurrent: [run], truncated: false };
 const note = { band, state: 'home', from, to, answer_preview: '简短回信', updated: NOW, created: NOW - 100, changes };
@@ -73,13 +74,23 @@ test('两处详情共用变更归属提示和人工验收，已关闭的对话�
   for (const text of ['标为已验收', '复制接回指令', '复制回信', 'src/a&lt;b&gt;.js', '开始前已有改动', run, '归属不确定']) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /src\/a<b>/);
   assert.match(render({ review: { accepted: true } }), /已验收.*撤销验收/s);
+  const lead = { by: 'lead', agent: 'codex', accepted: true };
+  const returned = { ...lead, accepted: false, reason: '补 <回归> 测试' };
+  const timeline = review => String(cardHTML(state, { reply: true, back: true, before: [], after: [], from: 1, to: 0,
+    row: { task: { ...task, review }, status: 'ok', id: band, chain: band,
+      from: state.S.find(s => s.id === task.from) || { id: 'you', agent: 'you', dev: state.home },
+      to: state.S.find(s => s.id === task.to) } }, {}));
+  assert.match(render({ review: lead }), /Codex 已验收/);
+  assert.match(timeline(lead), /Codex 已验收/);
+  assert.match(render({ review: returned }), /已退回.*补 &lt;回归&gt; 测试.*标为已验收/s);
+  assert.match(timeline(returned), /补 &lt;回归&gt; 测试.*已退回/s);
   assert.match(render({ changes: undefined }), /没有可用的变更记录/);
   assert.match(render({ changes: { ...changes, state: 'unavailable', files: [] } }), /没有可用的变更记录/);
   assert.match(render({ changes: { ...changes, files: [] } }), /未检测到文件变更/);
   const partial = render({ changes: { ...changes, state: 'partial', files: [] } });
   assert.match(partial, /只检查了部分文件/);
   assert.doesNotMatch(partial, /未检测到/);
-  assert.match(render({ changes: { ...changes, truncated: true } }), /截断/);
+  assert.match(render({ changes: { ...changes, truncated: true } }), /前面一部分/);
   assert.doesNotMatch(render({ state: 'failed' }), /review-task/);
   assert.doesNotMatch(render({ id: 'b-1111111111', reply: '' }), /review-task/);
   click('review-task', 'yes'); click('review-task', 'no');
@@ -123,6 +134,10 @@ test('应用只通过验收接口写入，插件事件和旧快照不能伪造�
     await new Promise(resolve => setImmediate(resolve));
     while (pending.length) pending.shift()();
   };
+  const lead = { ...result(band, false, NOW).review, by: 'lead', agent: 'codex', reason: '补测试' };
+  push({ type: 'taskReview', result: { id: band, ok: true, review: lead } });
+  await flush();
+  assert.deepEqual(task(band).review, lead);
   for (const id of [band, run]) {
     await store.reviewTask(id, true);
     assert.deepEqual(sent.at(-1), [`/api/tasks/${id}/review`, { accepted: true }]);
@@ -132,6 +147,7 @@ test('应用只通过验收接口写入，插件事件和旧快照不能伪造�
     assert.equal(task(id).review.accepted, false);
   }
   const fake = result(band, true, NOW + 500).review;
+  push({ type: 'taskReview', result: { id: band, ok: true, review: { ...fake, by: 'lead', agent: 'codex' } } });
   push({ type: 'hook', payload: { hook_event_name: 'PigeonNote', band, state: 'home', review: fake, changes } });
   push({ type: 'hook', payload: { hook_event_name: 'PigeonRun', task_id: run, phase: 'end', status: 'done', review: fake } });
   routes['/api/runs'].runs[0] = { ...meta, review: result(run, true, NOW).review, changes: { ...changes, truncated: true } };

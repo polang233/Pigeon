@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>404 — Pigeon</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#a4d2ee">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #a4d2ee; color: #1c1d21; font: 500 17px/1.6 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+  body { display: grid; place-items: center; padding: 24px; }
+  main {
+    width: min(460px, 100%);
+    background: #fff;
+    border: 3px solid #1c1d21;
+    box-shadow: 6px 6px 0 #1c1d21;
+    padding: 32px 28px 28px;
+    text-align: center;
+  }
+  .bird { width: 64px; height: 64px; margin: 0 auto 14px; image-rendering: pixelated; }
+  .code {
+    display: inline-block;
+    font: 700 44px/1 ui-monospace, 'SFMono-Regular', Menlo, monospace;
+    letter-spacing: 4px;
+    color: #dc2328;
+    margin-bottom: 10px;
+  }
+  h1 { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+  p { font-size: 15px; color: #4c4f57; margin-bottom: 24px; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+  a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 140px;
+    padding: 10px 18px;
+    border: 2px solid #1c1d21;
+    box-shadow: 3px 3px 0 #1c1d21;
+    text-decoration: none;
+    font-size: 15px;
+    font-weight: 600;
+    color: #1c1d21;
+    background: #fff;
+  }
+  a.primary { background: #dc2328; color: #fff; }
+  a:hover { translate: -1px -1px; box-shadow: 4px 4px 0 #1c1d21; }
+  a:active { translate: 2px 2px; box-shadow: 1px 1px 0 #1c1d21; }
+</style>
+</head>
+<body>
+  <main>
+    <img class="bird" src="/favicon.svg" alt="Pigeon" width="64" height="64">
+    <div class="code">404</div>
+    <h1>这封信没找到地址</h1>
+    <p>Page not found. The pigeon checked everywhere, but there is nothing here.</p>
+    <div class="actions">
+      <a class="primary" href="/">回中文首页</a>
+      <a href="/en/" lang="en">English Home</a>
+    </div>
+  </main>
+</body>
+</html>

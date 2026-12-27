@@ -6,17 +6,19 @@
 // agent 都在命令行里跑，人看不到它们在做什么：频道头右上的“现在”（悬停展开）按发起人列出这一场谁在做什么，
 // 消息流里一件派活一张卡片：还在做时有一行“正在做什么、第几步”，详情里有进度、过程（接活那一方一步步做了什么）和全文；回信接在下面。
 // 有活在路上时每几秒读一次过程（store.loadTrail）。
-import { html, raw, fill } from '../html.js';
+import { html, raw, fill, bool } from '../html.js';
 import { t, tk, lazy, fmtNum } from '../i18n.js';
 import { icon, brand } from '../icons.js';
 import { $, part, patch, mpart, reduce } from '../dom.js';
-import { sectionHTML, followBottom } from './channel-details.js';
+import { followBottom, toggleSingleSection, openSectionOf, needsExpand, filesInfo, alignTimelineDetail } from './channel-details.js';
+import { failureCode, failureText, failureDetail } from '../core/failure.js';
 import { mdPreview } from '../core/md.js';
-import { AG, LIVE, isAcp } from '../core/labels.js';
-import { by, cross, shortDev, jumpLabel, leadsOf, canTake, taskError } from '../core/names.js';
+import { AG, LIVE, isAcp, REASON } from '../core/labels.js';
+import { by, cross, shortDev, jumpLabel, leadsOf, canTake, taskError, ruleById, keyOfEnd, nameOf } from '../core/names.js';
+import { whenOf } from '../core/route.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, channelOrder, singleTurn, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
 import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
-import { whyChip, whyHTML, ctxHTML, retryBtn, stopBtn, recoverBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, fullHTML, wantFull, taskResultHTML } from './tasks.js';
+import { whyHTML, ctxHTML, retryBtn, stopBtn, recoverBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, wantFull, readCommand, changeKind, reviewLabel } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
 import { mountTimeline, timelineShell } from './timeline.js';
 import { registerAll, guard } from '../actions.js';
@@ -32,8 +34,9 @@ let unAssistant = null;
 
 let store, st, ui, root = null, unTasks = null, CH = [], cur = null;
 const opened = new Set(); // 消息流里展开了详情的任务
-const expandedSections = new Set(); // 每一件任务独立记住打开的区块
-const replyFull = new Set(); // 回信展开了全文的（太长的默认收着）
+const expandedSections = new Set(); // 每一件任务独立记住打开的次要标签（同时只开一个）
+const replyFull = new Set(); // “发出”或“回信”单独展开了全文的（键：id:s / id:r）
+let openMenu = ''; // 当前打开“⋯”菜单的任务 id
 let nowPin = false; // 点击或键盘明确展开，选定任务后即使鼠标仍在面板上也能收起。
 let poll = null;
 // 正在发的频道 → 停止等待：双击、按住 ⌘↩ 不会再发一次；“交给”也改不了（结果要和点发出那一刻的对上）。只锁正在发的那个频道
@@ -304,7 +307,7 @@ function trackHTML(task, x) {
   // 在做那段：读到过程时一步一小格（最多画最后 40 步），颜色按动手、说话、想；没读到就是一整条
   const ticks = steps.length ? steps.slice(-TICKS).map((s, i, a) => html`<i class="tk k-${s.k} s-${s.s} ${live && i === a.length - 1 ? 'cur' : ''}"></i>`) : '';
   const seg = ([k, name], i) => html`<span class="tseg g-${k} ${cls(i)} ${k === 'run' && ticks && i <= at ? 'ticks' : ''}" data-tip="${cls(i) ? t('common.labelTip', { label: name, tip: TRACK_WORD[cls(i)] }) : name}">${k === 'run' && i <= at ? ticks : ''}</span>`;
-  const head = task.state === 'refused' ? t('notch.notSent') : task.state === 'lost' ? t('chan.track.noReply') : task.state === 'stopped' ? t('task.stopped') : t('task.failed');
+  const head = task.state === 'refused' ? t('notch.notSent') : task.unsure ? t('task.unconfirmed') : task.state === 'lost' ? t('chan.track.noReply') : task.state === 'stopped' ? t('task.stopped') : t('task.failed');
   // 这一行可能被截：字多一点就给悬停提示，也能用键盘聚焦看全
   const ln = (text, cls = '', working = false) => {
     const full = working ? t('chan.track.doing', { emStart: '', emEnd: '', step: text }) : text;
@@ -316,44 +319,82 @@ function trackHTML(task, x) {
   const line = task.state === 'asking' ? ln(task.paused ? t('parts.heldLong') : t('chan.phase.ask'))
     : task.state === 'queued' ? ln(task.paused ? t('chan.track.queuedPaused') : t('chan.track.queued'))
     : live ? ln(shown, '', !!(last || task.doing))
-    : badAt ? ln(taskError(task) ? t('common.labelTip', { label: head, tip: taskError(task) }) : head, 'bad')
+    : badAt ? ln(!task.failure && taskError(task) ? t('common.labelTip', { label: head, tip: taskError(task) }) : head, 'bad')
     : html`<span class="tln"></span>`;
   const meta = [n ? t(live ? 'chan.track.step' : 'chan.trail.steps', { n }) : '', task.dur || ''].filter(Boolean).join(' · ');
   const label = segs.map(([, phase], i) => cls(i) ? t('chan.track.phaseStatus', { phase, status: TRACK_WORD[cls(i)] }) : phase).join(t('common.sep'));
   return html`<div class="mtrack ${live && !task.paused ? 'live' : ''} ${task.paused ? 'paused' : ''} ${badAt ? 'bad' : ''} ${task.state === 'stopped' ? 'stopped' : ''}"><span class="tbar" role="img" aria-label="${label}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
 }
-const sectionFor = task => (...args) => sectionHTML(expandedSections, task.id, ...args);
-function trailBody(task, section) {
-  if (!hasTrail(task)) return '';
-  const T = st.TRAIL?.[task.id], live = LIVE.includes(task.state);
+function trailPanelHTML(task, x) {
+  const T = st.TRAIL?.[task.id], isLive = LIVE.includes(task.state);
   const steps = T?.steps || [], n = T?.total || steps.length;
   const fallback = task.steps || [];
+  const rawErr = failureDetail(task);
+  const track = trackHTML(task, x);
+  const rawBlock = rawErr ? html`<p class="td-sec-note td-fail-raw-block">${rawErr}</p>` : '';
   if (!n && !fallback.length) {
-    const tip = T?.err || T?.note || (!T || T.busy ? t('data.loading') : live ? t('chan.trail.notStarted') : '');
-    return tip ? html`<h4>${t('chan.trail')}</h4><span class="mut ell">${tip}</span>` : '';
+    const tip = T?.err || T?.note || (!T || T.busy ? t('data.loading') : isLive ? t('chan.trail.notStarted') : '');
+    return html`${track}${rawBlock}${tip ? html`<p class="mut td-sec-note">${tip}</p>` : ''}`;
   }
-  const heading = fill(t('chan.trail.heading'), { n:n || fallback.length, countStart:html`<span class="num">`, countEnd:html`</span>` });
-  const last = steps.at(-1) || fallback.at(-1);
-  return section('trail',heading,last?.text,()=>html`<div class="trail ${live ? 'live' : ''}" id="tr-${task.id}">
+  return html`${track}${rawBlock}<div class="trail ${isLive ? 'live' : ''}" id="tr-${task.id}">
     ${steps.length ? html`<ol class="tsteps">${steps.map(stepHTML)}</ol>` : lastStepsHTML(task)}
-    ${n > steps.length ? html`<p class="mut">${t('chan.trail.partial',{n:steps.length})}</p>` : ''}
-    ${T?.note ? html`<p class="mut">${T.note}</p>` : ''}</div>`);
+    ${n > steps.length ? html`<p class="mut">${t('chan.trail.partial', { n: steps.length })}</p>` : ''}
+    ${T?.note ? html`<p class="mut">${T.note}</p>` : ''}</div>`;
 }
 
-function messageDetails(task, showReply) {
-  const section = sectionFor(task), asking = task.state === 'asking';
-  const info = task.why || task.ctx;
-  const why = info ? section('context', t('chan.handoff'),task.why?.reason || t('tasks.ctx.title'),
-    () => html`${whyHTML(task)}${ctxHTML(task)}`) : '';
-  return html`<div class="mdetail">
-    ${taskError(task) && ['refused','lost','failed','stopped'].includes(task.state) ? html`<p class="note">${taskError(task)}</p>` : ''}
-    ${trailBody(task,section)}
-    ${asking ? '' : fullHTML(task,{reply:showReply, section})}
-    ${why}${taskResultHTML(task,{compact:true,section})}
+function whyChipInfo(task) {
+  const w = task.why;
+  if (!w) return task.ctx ? { label: t('chan.handoff'), tip: t('tasks.ctx.title'), cls: '' } : null;
+  const r = w.rule && ruleById(st, w.rule), sug = w.suggested && keyOfEnd(w.suggested), you = task.from === 'you';
+  if (w.kind === 'override') return { label: t(you ? 'tasks.why.overrideYou' : 'tasks.why.overrideLead'), tip: t('tasks.why.overrideTip', { suggested: nameOf(st, sug), who: t(you ? 'tasks.who.you' : 'tasks.who.lead') }), cls: 'over' };
+  if (w.kind === 'quota') return { label: t('tasks.why.quotaLabel'), tip: t('tasks.why.quotaTip', { suggested: nameOf(st, sug) }), cls: 'fb' };
+  if (w.kind === 'snooze') return { label: t('snooze.why.label'), tip: t('snooze.why.tip', { suggested: nameOf(st, sug) }), cls: 'fb' };
+  if (w.kind === 'rule' && r) {
+    const index = st.RULES.indexOf(r) + 1;
+    return { label: t('tasks.why.ruleLabel', { index }), tip: t('tasks.why.ruleTip', { index, rule: whenOf(r) }), cls: '' };
+  }
+  if (w.kind === 'lead') return { label: t(you ? 'tasks.why.leadYou' : 'tasks.why.leadLabel'), tip: t(you ? 'tasks.why.leadTipYou' : 'tasks.why.leadTip'), cls: 'lead' };
+  return { label: t('chan.handoff'), tip: w.reason || t('chan.handoff'), cls: '' };
+}
+
+function filesPanelHTML(task, fInfo) {
+  if (task.verification) {
+    const v = task.verification, ready = task.state === 'home';
+    const result = ready ? !v.retrieved ? 'check.waiting' : v.matched ? 'check.matched' : 'check.state.mismatch' : 'check.isolated';
+    return html`<div class="task-changes"><b>${v.via === 'mcp' ? 'MCP' : 'CLI'}</b> <span class="mut">${t(result)}</span></div>`;
+  }
+  const sep = t('common.listSeparator');
+  return html`<div class="task-changes">
+    ${fInfo.shortNote ? html`<p class="td-files-note">${fInfo.shortNote}</p>` : ''}
+    ${fInfo.files.length ? html`<ul>${fInfo.files.map(f => html`<li><span>${changeKind[f.kind]}</span><div><code>${f.path}</code>
+      ${f.preexisting ? html`<small>${t('tasks.changes.preexisting')}</small>` : ''}
+      ${fInfo.overlaps.has(f.path) ? html`<small>${t('tasks.changes.overlap', { ids: fInfo.overlaps.get(f.path).join(sep) })}</small>` : ''}</div></li>`)}</ul>`
+      : html`<span class="mut">${t(fInfo.recorded === false ? 'tasks.changes.unavailable' : 'tasks.changes.none')}</span>`}
   </div>`;
 }
 
-/* ---------- 左边：消息流。一件派活一张卡片：谁交给谁、要做什么、过程、回信 ---------- */
+function modelPanelHTML(task, b, mdl) {
+  return html`<div class="td-model-info">
+    ${mdl ? html`<div class="td-kv"><span class="mut">${t('common.model')}</span>${modelTag(mdl)}</div>` : ''}
+    ${task.access ? html`<div class="td-kv"><span class="mut">${t('chan.access.label', { name: AG[b.agent]?.name || b.agent })}</span>${accessTag(task)}</div>` : ''}
+    ${b && b.title && !b.stub ? html`<div class="td-kv"><span class="mut">${t('chan.detail.model')}</span><span class="ell">${AG[b.agent]?.name || b.agent} · ${b.title}${b.dev !== st.home ? ` @ ${devShort(b.dev)}` : ''}</span></div>` : ''}
+    ${task.via !== 'ssh' ? html`<div class="td-kv"><span class="mut">ID</span><code class="mono">${task.id}</code></div>` : ''}
+    ${!task.why && task.ctx ? ctxHTML(task) : ''}
+  </div>`;
+}
+
+function secondaryPanelHTML(task, openSec, b, x, mdl, fInfo) {
+  if (!openSec) return '';
+  let inner = '';
+  if (openSec === 'trail') inner = trailPanelHTML(task, x);
+  else if (openSec === 'context') inner = html`${whyHTML(task)}${ctxHTML(task)}`;
+  else if (openSec === 'model') inner = modelPanelHTML(task, b, mdl);
+  else if (openSec === 'files') inner = filesPanelHTML(task, fInfo);
+  if (!inner) return '';
+  return html`<div class="td-sec-body" id="td-sec-${task.id}" data-sec="${openSec}">${inner}</div>`;
+}
+
+/* ---------- 左边：消息流与紧凑任务详情 ---------- */
 // 谁：头像、名字，对话标题小字跟在后面（悬停看全的）
 const who = (s, title) => s.id === 'you' ? html`<span class="who"><span class="g you sm bare">${brand('you')}</span><b>${t('agent.you')}</b></span>`
   : html`<span class="who">${g_(s)}<b>${AG[s.agent].name}</b>${title && s.title && !s.stub && s.title !== AG[s.agent].name ? html`<small class="ell" data-tip="${s.title}">${s.title}</small>` : ''}</span>`;
@@ -361,55 +402,149 @@ const devTag = s => s.dev !== st.home ? html`<span class="badge">${devIc(st, s.d
 // 状态做成小牌子：颜色跟着状态
 const PILL = { asking: 'wait', queued: 'queue', flying: 'run', delivered: 'run', home: 'ok', refused: 'bad', lost: 'bad', failed: 'bad', stopped: 'stop' };
 const pill = t => html`<span class="spill p-${PILL[t.state] || 'queue'}">${taskSt(t)}</span>`;
-// 回信太长时收着，点了才看全的
-const LONG = 210; // 短回信直接读，长回信先给摘要。
-const wide = s => { let n = 0; for (const c of String(s)) n += c.charCodeAt(0) > 0x2e7f ? 2 : 1; return n; };
-function replyBlock(task, s, text, own) {
-  const F = fullOf(task.id), whole = own ? F?.body || F?.answer : F?.answer;
-  const once = singleTurn(st, s);
-  const preview = !whole && st.mode === 'live';
-  const cut = preview && !own;
-  if (preview) text = mdPreview(text);
-  const key = own ? task.id : `${task.id}:r`, long = wide(text) > LONG || String(text).split('\n').length > 3, full = replyFull.has(key);
-  return html`<section class="mreply" id="r-${key}">
-    <header>${who(s, own)}<span class="rtag">${t('notch.over.reply')}</span>${modelTag(mdlOf(task, s))}${devTag(s)}<span class="sp"></span>${own ? html`<time class="num">${task.time}</time>` : ''}</header>
-    <div class="rbody ${long && !full ? 'fold' : ''}">${preview ? text : long && !full ? mdPreview(text,180) : mdBlock(text)}</div>
-    <footer class="mbar">${long ? html`<button type="button" class="act tog" data-action="reply-more" data-k="${key}" aria-expanded="${full ? 'true' : 'false'}">${t(full ? 'common.collapse' : 'chan.reply.expandAll')}</button>` : ''}
-      ${own ? html`<button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${opened.has(task.id) ? 'true' : 'false'}">${t('chan.details')}</button>` : ''}
-      ${cut ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('common.readFullBusy') : F?.err ? t('chan.retryRead', { error: F.err }) : t('chan.reply.readFull')}</button>` : ''}
-      <span class="sp"></span>${once ? '' : html`<button class="act ic" type="button" data-action="chan-ask" data-s="${s.id}" data-id="${task.id}" aria-label="${t('chan.reply.askAgain')}" data-tip="${t('chan.reply.askAgain')}">${icon('at')}</button>`}<button class="act ic" type="button" data-action="chan-fwd" data-own="${own ? 'true' : 'false'}" data-id="${task.id}" data-s="${s.id}" aria-label="${t('chan.reply.forward')}" data-tip="${t('chan.reply.forward')}">${icon('send')}</button>${once || st.SETUP?.capabilities?.agentWindow === false || s.wireSession || (s.stub && live()) ? '' : html`<button class="act ic" type="button" data-action="jump" data-s="${s.id}" aria-label="${jumpLabel(st, s)}" data-tip="${jumpLabel(st, s)}">${icon('jump')}</button>`}</footer>
-  </section>`;
+
+function statusSummaryHTML(task, q, T, F) {
+  if (task.state === 'asking') {
+    return task.paused ? html`<span class="td-st">${taskSt(task)}</span><span class="mut">${t('parts.heldLong')}</span>` : html`<span class="td-st">${taskSt(task)}</span>`;
+  }
+  if (task.state === 'queued') return html`<span class="td-st">${taskSt(task)}</span><span class="mut">${t(task.paused ? 'chan.track.queuedPaused' : 'chan.track.queued')}</span>`;
+  if (LIVE.includes(task.state)) {
+    const last = T?.steps?.at(-1);
+    const doing = mdPreview(last?.text || task.doing || T?.note || '');
+    return html`<span class="td-st">${taskSt(task)}</span>${doing ? html`<span class="mut ell" data-tip="${doing}">${doing}</span>` : ''}`;
+  }
+  if (task.state === 'home') {
+    if (F?.busy) return html`<span class="mut">${t('chan.reply.loading')}</span>`;
+    if (F?.err) return html`<span class="mut">${F.err}</span> <button type="button" class="linkbtn" data-action="msg-full" data-id="${task.id}">${t('common.retry')}</button>`;
+    if (!F && store?.loadFull) return html`<button type="button" class="linkbtn" data-action="msg-full" data-id="${task.id}">${t('chan.reply.read')}</button>`;
+    return html`<span class="mut">${t('chan.reply.none')}</span>`;
+  }
+  const err = taskError(task) || REASON[task.reason] || (task.stale ? t('tasks.stale') : '');
+  return html`<span class="td-st">${taskSt(task)}</span>${err ? html`<span class="td-err-inline ell" data-tip="${err}">${err}</span>` : ''}`;
+}
+
+export function taskCardHTML(task, { inTimeline = false, soloReply = false } = {}) {
+  const a = by(st, task.from), b = by(st, task.to);
+  if (!a || !b) return '';
+  const x = cross(st, task), q = st.Q.find(item => item.band === task.id);
+  const F = fullOf(task.id), T = st.TRAIL?.[task.id], asking = task.state === 'asking';
+  const replySender = soloReply ? a : b;
+  const mdl = mdlOf(task, replySender);
+  const fInfo = filesInfo(task, st.T);
+
+  // 1. “发出”预览（独立回信不画发出块；列表视图在顶上保留标题）
+  const titleText = mdPreview(task.title);
+  const sentRaw = asking ? (task.body || task.preview || task.title || '') : (F?.body || task.body || task.preview || task.title || '');
+  const sentKey = `${task.id}:s`, sentOpen = replyFull.has(sentKey);
+  const sentNeedsLoad = !asking && !F?.body && st.mode === 'live' && !!store?.loadFull;
+  const sentExpandable = needsExpand(sentRaw) || sentNeedsLoad;
+  const sentPreview = mdPreview(sentRaw, 260);
+  const showSent = !soloReply && (inTimeline || asking || sentExpandable || sentPreview !== titleText);
+
+  // 2. “回信”预览（有 failure 时用一句话说清原因，并保留原始报错细节；没回信时写当前状态）
+  const replyRaw = soloReply ? (F?.body || F?.answer || task.preview || task.reply || task.title || '') : (F?.answer || task.reply || '');
+  const hasReply = !!replyRaw.trim();
+  const hasFailure = !!task.failure;
+  const rawErr = failureDetail(task);
+  const failCode = hasFailure ? failureCode(task.failure) : '';
+  const showRawInline = hasFailure && !hasReply && failCode === 'unknown' && !!taskError(task);
+  const replyKey = `${task.id}:r`, replyOpen = replyFull.has(replyKey);
+  const replyNeedsLoad = !soloReply && !F?.answer && st.mode === 'live' && !!store?.loadFull && task.state === 'home';
+  const replyExpandable = (hasReply && (needsExpand(replyRaw) || replyNeedsLoad)) || (showRawInline && needsExpand(taskError(task)));
+
+  // 3. 次要信息合成一行可点小标签（同时只开一个，默认全收）
+  const openSec = openSectionOf(expandedSections, task.id);
+  const stepsN = T?.total || T?.steps?.length || (task.steps?.length || 0);
+  const showTrailChip = !soloReply && hasTrail(task) && (stepsN > 0 || !!task.dur || LIVE.includes(task.state) || (hasFailure && !!rawErr));
+  const trailLabel = [stepsN ? t('chan.detail.steps', { n: stepsN }) : '', task.dur || ''].filter(Boolean).join(' · ') || t('chan.trail');
+  const whyInfo = !soloReply ? whyChipInfo(task) : null;
+  const showModelChip = !!mdl || !!task.access;
+  const showFilesChip = fInfo.hasAny;
+  const chip = (sec, label, tip = '', cls = '') => html`<button type="button" class="td-chip ${cls}" data-action="msg-section" data-k="${task.id}:${sec}" aria-expanded="${bool(openSec === sec)}" aria-controls="td-sec-${task.id}" ${tip ? html`data-tip="${tip}"` : ''}>${label}</button>`;
+
+  // 4. 操作：当下要处理的留在明面；复制回信、转交、再问用图标；验收和接回指令收进“⋯”菜单
+  const ask = html`${leftHTML(q, store.clock())}${decideHTML(st, task, q, { pri: 'act pri', sec: 'act' })}`;
+  const reroute = hasFailure ? html`<button type="button" class="act pri" data-action="task-reroute" data-id="${task.id}">${t('chan.detail.reroute')}</button>` : '';
+  const once = singleTurn(st, replySender);
+  const canJump = !once && replySender.id !== 'you' && st.SETUP?.capabilities?.agentWindow !== false && !replySender.wireSession && !(replySender.stub && live());
+  const accepted = task.review?.accepted === true;
+  const review = task.state === 'home' && reviewLabel(task.review);
+  const reviewReason = !accepted && review && task.review.reason;
+  const cmd = task.via === 'ssh' ? '' : readCommand(task.id, st.SETUP?.pigeonScript);
+  const showMoreMenu = task.state === 'home' && (hasReply || accepted);
+  const menuOpen = showMoreMenu && openMenu === task.id;
+
+  const bt = !inTimeline && !soloReply && task.kind !== '新开对话' && !b.stub && b.title && !String(task.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
+  return html`<article class="msg card td-card ${task.state} ${LIVE.includes(task.state) ? 'going' : ''} ${inTimeline ? 'in-tl' : ''} ${soloReply ? 'solo' : ''}" id="m-${task.id}" data-id="${task.id}">
+    ${!inTimeline ? html`<header class="mh">${soloReply
+      ? html`${who(a, true)}<span class="rtag">${t('notch.over.reply')}</span>${devTag(a)}<span class="sp"></span><time class="num">${task.time}</time>`
+      : html`${who(a, a.id !== 'you')}${task.fromDevice ? html`<span class="badge">${task.fromDevice}</span>` : ''}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}<span class="sp"></span>${pill(task)}<time class="num">${task.time}</time>`}</header>` : ''}
+    ${!inTimeline && !soloReply ? html`<div class="td-title">${asking ? secretBody(st, titleText) : titleText}</div>` : ''}
+    <div class="td-main">
+      <div class="td-pair">
+        ${showSent ? html`<div class="td-blk td-sent" id="s-${task.id}">
+          <span class="td-lbl">${t('chan.detail.sent')}</span>
+          <div class="td-val">
+            ${asking
+              ? html`<div class="td-text pre ${sentOpen ? 'full' : 'clamp'}">${secretBody(st, sentRaw)}</div>${secretNote(st, sentRaw)}${cutHTML(q)}`
+              : sentOpen
+                ? html`<div class="td-text full">${F?.busy ? html`<span class="mut">${t('common.readFullBusy')}</span>` : mdBlock(sentRaw)}</div>`
+                : html`<div class="td-text clamp">${sentPreview}</div>`}
+            ${F?.err ? html`<p class="td-err">${F.err} <button type="button" class="linkbtn" data-action="msg-full" data-id="${task.id}">${t('common.retry')}</button></p>` : ''}
+          </div>
+          ${sentExpandable ? html`<button type="button" class="td-exp" data-action="reply-more" data-k="${sentKey}" data-id="${task.id}" aria-expanded="${bool(sentOpen)}">${t(sentOpen ? 'common.collapse' : 'chan.detail.expand')}</button>` : ''}
+        </div>` : ''}
+        <div class="td-blk td-reply ${hasFailure && !hasReply ? 'is-fail' : !hasReply ? 'is-status' : ''}" id="r-${task.id}">
+          <span class="td-lbl">${t(hasFailure && !hasReply ? 'chan.detail.failed' : 'chan.detail.reply')}</span>
+          <div class="td-val">
+            ${hasFailure && !hasReply
+              ? (showRawInline
+                ? html`<div class="td-text td-fail-msg ${replyOpen ? 'full' : 'clamp'}"><span class="td-fail-raw">${taskError(task)}</span></div>`
+                : html`<div class="td-text td-fail-msg"><span>${failureText(task.failure)}</span>${rawErr ? html`<i class="htip td-fail-tip" tabindex="0" data-tip="${rawErr.slice(0, 400)}" aria-label="${rawErr.slice(0, 400)}">${icon('help')}</i>` : ''}</div>`)
+              : hasReply
+                ? (replyOpen
+                  ? html`<div class="td-text full">${F?.busy ? html`<span class="mut">${t('common.readFullBusy')}</span>` : mdBlock(replyRaw)}</div>`
+                  : html`<div class="td-text clamp">${mdPreview(replyRaw, 260)}</div>`)
+                : html`<div class="td-status-line">${statusSummaryHTML(task, q, T, F)}</div>`}
+          </div>
+          ${replyExpandable ? html`<button type="button" class="td-exp" data-action="reply-more" data-k="${replyKey}" data-id="${task.id}" aria-expanded="${bool(replyOpen)}">${t(replyOpen ? 'common.collapse' : 'chan.detail.expand')}</button>` : ''}
+        </div>
+      </div>
+      ${outputsHTML(task)}
+    </div>
+    <footer class="td-foot">
+      <div class="td-chips">
+        ${showTrailChip ? chip('trail', trailLabel, t('chan.trail')) : ''}
+        ${whyInfo ? chip('context', whyInfo.label, whyInfo.tip, whyInfo.cls) : ''}
+        ${showModelChip ? chip('model', mdl ? mdl.m : accessTag(task), mdl ? t('chan.detail.model') : '') : ''}
+        ${showFilesChip ? chip('files', fInfo.verification ? t('check.title') : fInfo.files.length ? t('chan.detail.files', { n: fInfo.files.length }) : t('tasks.changes.title')) : ''}
+        ${review ? html`<span class="td-acc ${accepted ? '' : 'review-returned'}">${accepted ? icon('check') : ''}${review}</span>` : ''}
+        ${reviewReason ? html`<span class="review-reason">${reviewReason}</span>` : ''}
+      </div>
+      <div class="td-acts">
+        ${ask}${reroute}${recoverBtn(task, 'act pri')}${stopBtn(task, 'act')}${retryBtn(task, hasFailure ? 'act' : 'act pri')}
+        ${hasReply ? html`<button type="button" class="act ic" data-action="copy-reply" data-id="${task.id}" aria-label="${t(F?.answer ? 'tasks.review.copyReply' : 'tasks.review.copyPreview')}" data-tip="${t(F?.answer ? 'tasks.review.copyReply' : 'tasks.review.copyPreview')}">${icon('copy')}</button>` : ''}
+        ${hasReply ? html`<button type="button" class="act ic" data-action="chan-fwd" data-own="${soloReply ? 'true' : 'false'}" data-id="${task.id}" data-s="${replySender.id}" aria-label="${t('chan.reply.forward')}" data-tip="${t('chan.reply.forward')}">${icon('send')}</button>` : ''}
+        ${!once && replySender.id !== 'you' ? html`<button type="button" class="act ic" data-action="chan-ask" data-s="${replySender.id}" data-id="${task.id}" aria-label="${t('chan.reply.askAgain')}" data-tip="${t('chan.reply.askAgain')}">${icon('at')}</button>` : ''}
+        ${canJump ? html`<button type="button" class="act ic" data-action="jump" data-s="${replySender.id}" aria-label="${jumpLabel(st, replySender)}" data-tip="${jumpLabel(st, replySender)}">${icon('jump')}</button>` : ''}
+        ${showMoreMenu ? html`<span class="td-more-wrap">
+          <button type="button" class="act ic td-more-btn" id="td-more-${task.id}" data-action="td-more" data-id="${task.id}" aria-haspopup="menu" aria-expanded="${bool(menuOpen)}" aria-controls="td-menu-${task.id}" aria-label="${t('chan.detail.more')}" data-tip="${t('chan.detail.more')}">${icon('more')}</button>
+          ${menuOpen ? html`<div class="td-menu" id="td-menu-${task.id}" role="menu" aria-labelledby="td-more-${task.id}">
+            <button type="button" role="menuitem" class="td-mi" data-action="review-task" data-id="${task.id}" data-accept="${accepted ? 'no' : 'yes'}">${icon('check')}<span>${t(accepted ? 'tasks.review.undo' : 'tasks.review.accept')}</span></button>
+            ${cmd ? html`<button type="button" role="menuitem" class="td-mi" data-action="copy-read" data-id="${task.id}" data-tip="${t('tasks.review.readTip')}">${icon('copy')}<span>${t('tasks.review.copyRead')}</span></button>` : ''}
+          </div>` : ''}
+        </span>` : ''}
+      </div>
+    </footer>
+    ${secondaryPanelHTML(task, openSec, replySender, x, mdl, fInfo)}
+  </article>`;
 }
 function taskMsg(m) {
-  const task = m.t, a = by(st, task.from), b = by(st, task.to);
-  if (!a || !b) return '';
-  const x = cross(st, task), q = st.Q.find(q => q.band === task.id), more = opened.has(task.id), asking = task.state === 'asking';
-  const ask = html`${leftHTML(q, store.clock())}${decideHTML(st, task, q, { pri: 'act pri', sec: 'act' })}`;
-  // 接活那边的对话标题常常就是这件活的开头，重复的不写
-  const bt = task.kind !== '新开对话' && !b.stub && b.title && !String(task.title).startsWith(String(b.title).slice(0, 12)) ? b.title : '';
-  const F = fullOf(task.id), noPrev = !m.reply && !task.separateReply && task.state === 'home' && !!store.loadFull;
-  const R = m.reply ? by(st, m.reply.from) : noPrev && F?.answer ? b : null;
-  const seeReply = noPrev && !R ? html`<button class="act" type="button" data-action="msg-full" data-id="${task.id}">${F?.busy ? t('chan.reply.loading') : F?.err ? t('chan.retryRead', { error: F.err }) : t(F ? 'chan.reply.none' : 'chan.reply.read')}</button>` : '';
-  return html`<article class="msg card ${task.state} ${LIVE.includes(task.state) ? 'going' : ''}" id="m-${task.id}" data-id="${task.id}">
-    <header class="mh">${who(a, a.id !== 'you')}${task.fromDevice ? html`<span class="badge">${task.fromDevice}</span>` : ''}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}
-      <span class="sp"></span>${pill(task)}<time class="num">${task.time}</time></header>
-    <div class="mtext ${more ? '' : 'clamp'}">${asking ? secretBody(st, mdPreview(task.title)) : mdPreview(task.title)}</div>
-    ${task.body && asking ? html`<div class="mtext">${secretBody(st, task.body)}</div>${secretNote(st, task.body)}` : ''}${cutHTML(q)}
-    ${trackHTML(task, x)}${outputsHTML(task)}
-    <footer class="mbar"><button class="act tog" type="button" data-action="msg-more" data-id="${task.id}" aria-expanded="${more ? 'true' : 'false'}">${t('chan.details')}</button>
-      ${seeReply}<span class="sp"></span>${whyChip(task)}${accessTag(task)}${modelTag(mdlOf(task, b))}${ask}${recoverBtn(task, 'act pri')}${stopBtn(task, 'act')}${retryBtn(task, 'act pri')}</footer>
-    ${more ? messageDetails(task,!R) : ''}
-    ${R ? replyBlock(task, R, F?.answer || task.reply, false) : ''}
-  </article>`;
+  return taskCardHTML(m.t, { inTimeline: false, soloReply: false });
 }
 // 单独一条回信（本来就是回信的任务）
 function replyMsg(m) {
-  const t = m.t, s = by(st, m.from);
-  if (!s) return '';
-  const F = fullOf(t.id);
-  const text = F?.body || F?.answer || t.preview || t.reply || t.title;
-  return html`<article class="msg card solo" id="m-${m.id}">${replyBlock(t, s, text, true)}
-    ${opened.has(t.id) ? html`<div class="mdetail">${fullHTML(t, { body: false, reply: !!F?.body })}${taskResultHTML(t,{compact:true,section:sectionFor(t)})}</div>` : ''}</article>`;
+  return taskCardHTML(m.t, { inTimeline: false, soloReply: true });
 }
 const noteMsg = m => html`<article class="msg card note" id="m-${m.id}"><header class="mh">${who({ id: 'you' }, false)}<span class="rtag">${t('chan.note')}</span><span class="sp"></span><time class="num">${m.time}</time></header><div class="mtext">${mdBlock(m.text)}</div></article>`;
 
@@ -504,18 +639,10 @@ function peopleHTML(c) {
 function stopTimeline() {
   timeline?.stop(); timeline = null;
 }
-// 回程与原派单共用一条记录。点回程时直接在该节点下读回信，避免跳回长任务的原文和过程。
+// 时间线里展开任务：直接展示“发出”和“回信”两块预览，不重复时间线那一行的双方名字和标题。
 function timelineContent(row, back) {
   const task = row.task;
-  if (back) {
-    const answer = fullOf(task.id)?.answer || task.reply || '';
-    return html`<article class="msg card solo" id="m-${task.id}">
-      ${replyBlock(task, row.to, answer, false)}
-      <div class="mdetail">${taskResultHTML(task, { compact:true,section:sectionFor(task) })}</div>
-    </article>`;
-  }
-  if (row.kind === 'reply') return replyMsg({ id:row.id, t:task, from:task.from });
-  return taskMsg({ t:task, reply:row.status === 'ok' && !row.returned && task.reply ? { from:task.to } : null });
+  return taskCardHTML(task, { inTimeline: true, soloReply: !back && row.kind === 'reply' });
 }
 
 function updateStream(main, c) {
@@ -544,7 +671,7 @@ function draw(changed) {
   chans();
   const c = current();
   if (c && ui.chan.id !== c.id && ui.chan.id !== 'all') ui.chan.id = c.id;
-  if (!c || cur !== c.id) { ui.chan.people = false; menu.open = false; }
+  if (!c || cur !== c.id) { ui.chan.people = false; menu.open = false; openMenu = ''; }
   mpart(root, 'chlist', chlistHTML());
   const main = $('#chmain', root);
   if (ui.chan.id === ASSISTANT) {
@@ -654,6 +781,7 @@ function flashFocus() {
 function prune() {
   const ids = new Set(st.T.map(t => t.id)), keep = k => ids.has(k) || ids.has(String(k).slice(0, String(k).lastIndexOf(':')));
   for (const xs of [opened, expandedSections, replyFull]) for (const k of [...xs.keys()]) if (!keep(k)) xs.delete(k);
+  if (openMenu && !ids.has(openMenu)) openMenu = '';
 }
 // 输入框跟着字数长高，最多 160；空着时回到两行。宽度还是 0（刚挂上、换页动画里）时量不准，留到下一帧再量；已经不在页面上了就不量
 const autosize = ta => {
@@ -715,14 +843,22 @@ function choose(i) {
 function onKeydown(e) {
   if (ui.chan.id===ASSISTANT) return;
   if (e.isComposing || composing) return;
+  if (e.key === 'Escape' && openMenu) {
+    e.preventDefault(); e.stopPropagation();
+    const id = openMenu; openMenu = ''; redrawStream();
+    $(`#td-more-${CSS.escape(id)}`, root)?.focus();
+    return;
+  }
+  if (openMenu && e.target.closest?.('.td-menu') && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+    const items = [...e.target.closest('.td-menu').querySelectorAll('[role="menuitem"]')];
+    const i = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (items.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    if (items[i]) { e.preventDefault(); items[i].focus(); }
+    return;
+  }
   if (e.key === 'Escape' && ui.chan.people) {
     e.preventDefault(); e.stopPropagation(); setPeople(false, true); return;
   }
   if (e.key === 'Escape' && e.target.closest?.('#now')) { e.preventDefault(); nowPin = false; e.target.blur(); const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); return; }
-  if (e.key === 'Escape' && !isTimeline()) {
-    const detail = e.target.closest('.msg')?.querySelector('[data-action="msg-more"][aria-expanded="true"]');
-    if (detail) { e.preventDefault(); e.stopPropagation(); detail.click(); detail.focus(); return; }
-  }
   if (e.target.closest?.('.co-rows')) {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
     return;
@@ -882,8 +1018,16 @@ export function mountChannels(main) {
     if (menu.open && !e.target.closest?.('#mention, #chan-input')) hideMenu();
     if (nowPin && !e.target.closest?.('#now')) { nowPin = false; const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); }
     if (ui.chan.people && !e.target.closest?.('#ch-people, #ch-members')) setPeople(false);
+    if (openMenu && !e.target.closest?.('.td-more-wrap')) { openMenu = ''; redrawStream(); }
+  };
+  const closeMenuAfterPick = e => {
+    if (openMenu && e.target.closest?.('.td-mi')) {
+      const id = openMenu; openMenu = '';
+      queueMicrotask(() => { redrawStream(); $(`#td-more-${CSS.escape(id)}`, root)?.focus({ preventScroll: true }); });
+    }
   };
   main.addEventListener('input', onInput); main.addEventListener('keydown', onKeydown);
+  main.addEventListener('click', closeMenuAfterPick);
   document.addEventListener('pointerdown', blur); document.addEventListener('focusin', blur);
   main.addEventListener('compositionstart', onCompose); main.addEventListener('compositionend', onCompose);
   return () => {
@@ -891,8 +1035,9 @@ export function mountChannels(main) {
     cancelAnimationFrame(focusFrame);
     sidebar.stop(); sidebar = null;
     if (unAssistant) { unAssistant(); unAssistant=null; }
-    off(); offDraft(); clearInterval(poll); poll = null; composing = false;
+    off(); offDraft(); clearInterval(poll); poll = null; composing = false; openMenu = '';
     main.removeEventListener('input', onInput); main.removeEventListener('keydown', onKeydown);
+    main.removeEventListener('click', closeMenuAfterPick);
     main.removeEventListener('compositionstart', onCompose); main.removeEventListener('compositionend', onCompose);
     document.removeEventListener('pointerdown', blur); document.removeEventListener('focusin', blur);
     if (unTasks) { unTasks(); unTasks = null; }
@@ -997,7 +1142,7 @@ export function initChannels(s) {
       const f=fullOf(task.id), own=d.own==='true', full=own ? f?.body || f?.answer : f?.answer;
       const message=full || (own ? task.preview || task.reply || task.title : task.reply);
       if (!message) return;
-      const selection=window.getSelection(), source=el.closest('.mreply')?.querySelector('.rbody');
+      const selection=window.getSelection(), source=el.closest('.msg, .td-card')?.querySelector('.td-reply .td-text, .rbody');
       const selected=source && selection?.rangeCount && source.contains(selection.anchorNode) && source.contains(selection.focusNode)
         ? selection.toString() : '';
       const name=AG[by(st,d.s)?.agent]?.name || t('agent.you'), draft=ta.value;
@@ -1018,12 +1163,69 @@ export function initChannels(s) {
     // 展开或收起一件的详情：只重画消息流，滚动位置不动
     // 回信看全文：读完 FULL 话题会重画
     'msg-full': ({ d }) => { const t = st.T.find(x => x.id === d.id); if (t && store.loadFull) store.loadFull(t.id); },
-    // 过程：看全部。只重画消息流，滚动位置不动
-    'msg-section': ({d}) => {
-      if (expandedSections.has(d.k)) expandedSections.delete(d.k); else expandedSections.add(d.k);
+    // 次要信息标签：同一件任务同时只开一个，默认都收着
+    'msg-section': ({ d }) => {
+      const openedNow = toggleSingleSection(expandedSections, d.k);
+      const id = String(d.k).slice(0, String(d.k).lastIndexOf(':'));
+      if (openedNow && String(d.k).endsWith(':trail')) {
+        if (store.loadTrail && !st.TRAIL?.[id]) store.loadTrail(id);
+      }
       redrawStream();
+      if (openedNow && isTimeline() && id && root) {
+        const key = CSS.escape(id), detail = $(`#tl-detail-${key}`, root);
+        const card = detail?.closest('.tl-event')?.querySelector('.tl-entry');
+        alignTimelineDetail(detail?.closest('.tl-view'), card, detail);
+      }
     },
-    'reply-more': ({ d }) => { if (replyFull.has(d.k)) replyFull.delete(d.k); else replyFull.add(d.k); redrawStream(); },
+    // “发出”与“回信”各自单独展开或收起
+    'reply-more': ({ d }) => {
+      const willOpen = !replyFull.has(d.k);
+      if (willOpen) {
+        replyFull.add(d.k);
+        if (d.id) wantFull(st.T.find(x => x.id === d.id));
+      } else replyFull.delete(d.k);
+      redrawStream();
+      if (willOpen && isTimeline() && d.id && root) {
+        const key = CSS.escape(d.id), detail = $(`#tl-detail-${key}`, root);
+        const card = detail?.closest('.tl-event')?.querySelector('.tl-entry');
+        alignTimelineDetail(detail?.closest('.tl-view'), card, detail);
+      }
+    },
+    // “⋯”菜单：标为已验收、复制接回指令
+    'td-more': ({ d }) => {
+      const next = openMenu === d.id ? '' : d.id;
+      openMenu = next;
+      redrawStream();
+      if (next) queueMicrotask(() => $(`#td-menu-${CSS.escape(next)} [role="menuitem"]`, root)?.focus());
+    },
+    // 失败时“换一家再发”：把原文带进底部输入框，清空并要求重选收件人，不自动发送
+    'task-reroute': guard(async ({ d }) => {
+      const c = current(), ta = $('#chan-input', root);
+      const task = st.T.find(x => x.id === d.id);
+      if (!c || !ta || !task || locked()) return;
+      if (st.mode === 'live' && !fullOf(task.id)?.body) await store.loadFull?.(task.id);
+      const text = fullOf(task.id)?.body || (st.mode === 'live' ? '' : task.body || task.title);
+      if (!text) return toast(t('chan.detail.rerouteMissing'));
+      // 读原文时可能已经换了频道
+      if (current()?.id !== c.id || !ta.isConnected) return;
+      const fill = () => {
+      ui.chan.mode = 'task';
+      ui.chan.requirePick[c.id] = true;
+      ta.value = text;
+      store.chanDraft(text, c.id);
+      store.setPicks([], c.id);
+      autosize(ta);
+      toast(t('chan.detail.rerouteHint'));
+      queueMicrotask(() => {
+        const pick = $('#co-agent-0', root);
+        if (pick && !pick.disabled) pick.focus();
+        else ta.focus();
+      });
+      };
+      const draft = ta.value.trim();
+      if (draft && draft !== text.trim()) return toast(t('chan.detail.rerouteKeep'), { label: t('chan.detail.rerouteReplace'), run: () => { if (current()?.id === c.id && ta.isConnected) fill(); } });
+      fill();
+    }, 'task-reroute'),
     // “现在”：点按钮钉住展开，再点收起
     'now-pin': () => { nowPin = !nowPin; const c = current(); if (c) mpart($('#chmain', root), 'chhead', chheadHTML(c)); if (!nowPin) document.activeElement?.blur(); },
     // 点“现在”里的一件：展开它的详情（过程在里面），滚过去
@@ -1037,6 +1239,7 @@ export function initChannels(s) {
     'msg-more': ({ d, el }) => {
       const back = d.back === 'true';
       const closing = opened.has(d.id) && (!isTimeline() || (timelineDetail === d.id && timelineBack === back));
+      openMenu = '';
       if (closing) opened.delete(d.id); else { opened.add(d.id); wantFull(st.T.find(x => x.id === d.id)); }
       if (isTimeline()) { timelineDetail = closing ? '' : d.id; timelineBack = !closing && back; }
       redrawStream(); wantTrails(current());
@@ -1044,10 +1247,7 @@ export function initChannels(s) {
         const key = CSS.escape(d.id), card = $(`#tl-${back ? 'back-' : ''}${key} .tl-entry`, root);
         if (el !== card) card?.focus({ preventScroll: true });
         if (!closing && card) {
-          const detail = $(`#tl-detail-${key}`, root), stream = card.closest('.tl-view');
-          if (detail && stream && (detail.getBoundingClientRect().bottom > stream.getBoundingClientRect().bottom || card.getBoundingClientRect().top < stream.getBoundingClientRect().top)) {
-            stream.scrollTop += card.getBoundingClientRect().top - stream.getBoundingClientRect().top - 10;
-          }
+          alignTimelineDetail(card.closest('.tl-view'), card, $(`#tl-detail-${key}`, root));
         }
       }
     },

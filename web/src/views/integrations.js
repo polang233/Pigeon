@@ -1,4 +1,4 @@
-// 设置 → 连接。开关走现有的 srv-sw，演示后端只改页面内存。
+// 设置 → Magpie。开关走现有的 srv-sw，演示后端只改页面内存。
 import { html, bool } from '../html.js';
 import { t } from '../i18n.js';
 import { registerAll, guard } from '../actions.js';

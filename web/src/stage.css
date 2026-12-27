@@ -63,7 +63,7 @@ svg.agent-logo { image-rendering: auto; }
 .orbit .k-group.compact .gcard header b { grid-column:1 / -1; grid-row:2; justify-self:start; max-width:100%; }
 .orbit .k-group.compact .gcard header .flag { grid-column:3; }
 .orbit .k-group.compact .gcard header .gx { grid-column:4; }
-.orbit .gminis { flex-wrap: nowrap; overflow: hidden; padding: 2px; }
+.orbit .gminis { flex-wrap: nowrap; overflow: hidden; padding: 6px 6px 2px 2px; }
 .orbit .gmini { min-width: 0; max-width: 34px; }
 .orbit .k-group.compact .gmini { flex-shrink: 1; }
 .orbit .devzone { overflow: hidden; }
@@ -90,6 +90,9 @@ svg.agent-logo { image-rendering: auto; }
 @keyframes stage-pulse { 50% { opacity:.64; } }
 .stage-wrap { isolation: isolate; }
 .head:has(.stage-options) { z-index: 8; position: relative; }
+.head:has(.stage-options) .stage-options > summary,
+.head:has(.stage-options) > :is(.pausebtn, .btn, .icon-btn) { height: 32px; padding-block: 0; display: inline-flex; align-items: center; justify-content: center; }
+.head:has(.stage-options) > .icon-btn { width: 32px; }
 .stage-options { position: relative; }
 .stage-options summary { display: flex; list-style: none; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; }
 .stage-options summary::-webkit-details-marker { display: none; }
@@ -103,7 +106,8 @@ svg.agent-logo { image-rendering: auto; }
 .grid-fields .pick { min-width: 87px; margin: 0; }
 .grid-fields > div { border-top: 1px solid var(--line); padding: 10px 0 0; }
 .grid-fields button { font-size: 12px; }
-.grid-row .grid-fields { display: flex; flex-wrap: wrap; margin: 0; justify-content: end; }
+.grid-row .sl { flex: none; }
+.grid-row .grid-fields { display: flex; flex-wrap: wrap; margin: 0; justify-content: flex-end; gap: 10px 12px; flex: 1; min-width: 0; }
 .grid-row .grid-fields > div { border: 0; padding: 0; align-self: center; }
 .grid-row .grid-fields .pick { min-width: 68px; }
 @keyframes grid-pop { from { opacity: 0; transform: translateY(-5px) scale(.98); } }
@@ -184,9 +188,9 @@ svg.agent-logo { image-rendering: auto; }
 .line-fields { display:flex; align-items:stretch; gap:3px; background:var(--sel); padding:3px; border-radius:9px; }
 .line-fields button { display:grid; justify-items:center; gap:5px; padding:6px 8px; border:0; border-radius:6px; flex:1; min-width:0; font-size:11.5px; color:var(--mut); background:none; white-space:nowrap; }
 .line-fields button:hover { background:var(--line); color:var(--text); }
-.line-fields button[aria-pressed="true"] { color:var(--accent); background:var(--card); box-shadow:0 1px 3px var(--line); }
+.line-fields button[aria-pressed="true"] { color:var(--accent); background:var(--picked); box-shadow:0 1px 3px var(--line); }
 .line-fields button:focus-visible { outline:2px solid var(--accent); }
-.line-fields button > svg { width:32px; height:16px; }
+.line-fields button > svg { width:32px; height:16px; margin:0; vertical-align:baseline; }
 .grid-pop { max-height:min(520px, calc(100dvh - 180px)); overflow:auto; }
 .grid-pop .pick { min-height:28px; }
 .orbit .wires path.route.queued { animation:none; }
@@ -197,8 +201,13 @@ svg.agent-logo { image-rendering: auto; }
 /* 布局小图与地图共享实心指挥、空心接收方的方向。 */
 .grid-pop { width:min(288px,calc(100vw - 32px)); }
 .layout-select { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; margin-bottom:6px; }
-.grid-row .layout-select { flex:1 0 100%; max-width:320px; }
+.grid-row .layout-select { flex:0 0 min(100%, 320px); margin-left:max(0px, 100% - 320px); margin-bottom:0; }
 .layout-select button { display:grid; justify-items:center; gap:4px; font-size:11px; background:var(--sel); color:var(--mut); border:1px solid transparent; border-radius:9px; padding:8px 2px; }
+.layout-select button > svg { width:36px; height:28px; margin:0; vertical-align:baseline; }
+@media (max-width: 860px) {
+  .grid-row .grid-fields { justify-content: flex-start; width: 100%; }
+  .grid-row .layout-select { margin-left: 0; margin-right: max(0px, 100% - 320px); }
+}
 .layout-select button:hover { background:var(--line); }
 .layout-select button[aria-pressed="true"] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,var(--card)); color:var(--accent); }
 .layout-select button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
@@ -224,7 +233,7 @@ svg.agent-logo { image-rendering: auto; }
 .orbit[data-layout=top] .k-lead .perch { margin-left:24px; bottom:calc(100% - 15px); }
 .orbit[data-layout=bottom] .k-lead .perch { margin-left:10px; }
 .orbit[data-layout=left] .k-group .gcard { padding:6px 9px; }
-.orbit[data-layout=left] .gcard .gminis { margin-top:4px; gap:6px; }
+.orbit[data-layout=left] .gcard .gminis { margin-top:1px; gap:6px; }
 .orbit[data-layout=left] .gcard .gmini { width:26px; height:26px; border-radius:8px; }
 .orbit[data-layout=left] .gcard .gmini > svg.px { width:17px; height:17px; }
 @media(prefers-reduced-motion:no-preference) {

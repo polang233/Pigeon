@@ -109,9 +109,21 @@ test('ACP 鉴权失败留下可读记录，正文、stderr、错误明细不进�
   e.install('opencode');
   await e.json('agents', 'add', 'opencode');
   const { band } = await e.json('new', '--agent', 'opencode', '--cwd', e.cwd, '--title', '登录测试', 'only-in-body');
-  await until(() => e.journal().notes.find(n => n.band === band)?.state === 'lost');
+  await until(() => e.journal().notes.find(n => n.band === band)?.state === 'failed');
   assert.match((await e.json('read', band)).error, /登录/);
   assert.doesNotMatch(JSON.stringify(e.journal()), /fake-secret|only-in-body/);
+});
+
+test('ACP 跳过需批准的操作且无回信时只记录权限失败', async t => {
+  const e = sandbox(t, 'askEmpty');
+  e.install('cursor-agent');
+  await e.json('agents', 'add', 'cursor', '--places', 'acp');
+  const { band } = await e.json('new', '--agent', 'cursor', '--cwd', e.cwd, '测试权限');
+  await until(() => e.journal().notes.some(n => n.band === band && ['home', 'failed'].includes(n.state)));
+  const result = await e.json('read', band);
+  assert.equal(result.state, 'failed');
+  assert.deepEqual(result.failure, { code: 'permission' });
+  assert.equal(result.answer, '');
 });
 
 for (const [id, args, mode, place, rel, container] of [
@@ -163,9 +175,11 @@ for (const [id, args, mode, place, rel, container] of [
 
     const reply = await send();
     assert.ok(reply.ok, JSON.stringify(reply));
-    await until(() => ['home', 'lost', 'refused'].includes(e.journal().notes.find(n => n.band === reply.band)?.state));
+    await until(() => ['home', 'lost', 'failed', 'refused'].includes(e.journal().notes.find(n => n.band === reply.band)?.state));
     const received = await json('read', reply.band);
-    assert.equal(received.answer, '未授权', JSON.stringify(received));
+    assert.equal(received.state, 'home');
+    assert.match(received.answer, /^未授权\n\n.*跳过/);
+    assert.equal(received.failure, undefined);
     assert.ok(e.records().some(x => x.result?.outcome?.optionId === 'no'));
     assert.ok(e.records().some(x => x.result?.outcome?.outcome === 'cancelled'));
     if (mode) assert.deepEqual(e.records().filter(x => x.method === 'session/set_mode').map(x => x.params.modeId), [mode, mode]);
@@ -175,7 +189,7 @@ for (const [id, args, mode, place, rel, container] of [
     if (id === 'kilo') assert.equal(authProbe.sessionReady, true);
     else assert.equal(authProbe.login, 'loggedOut');
     const unauthorized = await send();
-    await until(() => e.journal().notes.find(n => n.band === unauthorized.band)?.state === 'lost');
+    await until(() => e.journal().notes.find(n => n.band === unauthorized.band)?.state === 'failed');
     assert.match((await json('read', unauthorized.band)).error, /登录/);
     assert.ok(!messages().includes('authenticate'));
 
@@ -183,7 +197,7 @@ for (const [id, args, mode, place, rel, container] of [
       e.install(id, '', 'modeUnavailable');
       const count = messages().filter(method => method === 'session/prompt').length;
       const unavailable = await send();
-      await until(() => e.journal().notes.find(n => n.band === unavailable.band)?.state === 'lost');
+      await until(() => e.journal().notes.find(n => n.band === unavailable.band)?.state === 'failed');
       assert.equal(messages().filter(method => method === 'session/prompt').length, count);
     }
 

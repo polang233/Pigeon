@@ -1,4 +1,5 @@
 // Claude Code 只在本机接活：不带目录时只收文字，带目录时分只读和可改。可执行文件、参数和子进程环境均不取自任务。
+import { classifyFailure } from './failure.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,7 +65,8 @@ export function claudeCommand() {
   const override = process.env.PIGEON_CLAUDE_BIN;
   if (override !== undefined) return executable(override) ? { bin: override, source: 'cli' } : null;
   if (windows) {
-    const file = findCommand('claude')?.command;
+    // 旧版 npm 包的入口是脚本，启动时交给 Node
+    const found = findCommand('claude'), file = found?.args[0] || found?.command;
     return file && executable(file) ? { bin: file, source: 'cli' } : null;
   }
   const trusted = ['.local/bin', '.claude/local', 'bin'].map(d => path.join(home, d)).concat(SYSTEM_PATH.split(':'));
@@ -92,7 +94,7 @@ export function claudeCommand() {
 }
 
 // 登录检查和接活都只让 CLI 自己取登录状态。白名单隔离发件身份、密钥、模型覆盖和脚本加载选项。
-// 不收集 stderr，stdout 仅在内存中解析一次，不把账号、会话号或错误明细写进记录。
+// stderr 只在失败时留末尾一段，用来判断是额度、登录还是网络，原文不外传。stdout 仅在内存中解析一次，不把账号、会话号或错误明细写进记录。
 async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGroup, maxBytes, project }) {
   // scratch 是自己建的空目录，结束就删。project 是用户的目录，绝不清理
   let scratch;
@@ -104,17 +106,20 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
     // 登录可能输出带授权参数的链接。三个描述符直接接空设备，连内存也不收集。
     const login = args === LOGIN;
     const child = spawnJob(...viaNode(bin, args), {
-      cwd, detached: true, stdio: login ? 'ignore' : ['pipe', 'pipe', 'ignore'],
+      cwd, detached: true, stdio: login ? 'ignore' : ['pipe', 'pipe', 'pipe'],
       env: windows ? { USERPROFILE: os.homedir(), HOME: os.homedir(), TEMP: tmp, TMP: tmp,
         SystemRoot: process.env.SystemRoot, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA,
         PATH: path.join(process.env.SystemRoot, 'System32') } : { HOME: os.homedir(), PATH: SYSTEM_PATH, TMPDIR: tmp },
     });
+    let killed = false;
     const closed = new Promise(resolve => {
       child.once('error', () => resolve(-1));
-      child.once('close', resolve);
+      child.once('close', (code, sig) => { killed = !!sig; resolve(code); });
     });
     const limit = maxBytes ?? (message === undefined ? 32 * 1024 : 4 * 1024 * 1024);
-    let size = 0, error = '', stopping;
+    let size = 0, error = '', stopping, errTail = '';
+    child.stderr?.on('data', c => { errTail = (errTail + c.toString('utf8')).slice(-4000); });
+    child.stderr?.on('error', () => {});
     const chunks = [];
     const stop = why => {
       if (error) return;
@@ -142,7 +147,10 @@ async function invoke(bin, args, { message, deadline, signal, onStart, cleanupGr
     if (stopping) await stopping;
     if (error) return { error };
     if (login) return { code };
-    return { code, data: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) };
+    if (killed) return { error: 'failed', killed };
+    const hint = code === 0 ? undefined : classifyFailure(errTail).code;
+    try { return { code, hint, data: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) }; }
+    catch { return { error: 'failed', hint }; }
   } catch { return { error: 'failed' }; }
   finally {
     if (scratch) { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch {} }
@@ -162,17 +170,24 @@ const loggedIn = ({ code, data }) => code === 0 && data?.loggedIn === true && !d
 
 async function inspect(raw, options = {}) {
   const enabled = claudeCodeEnabled(raw), cmd = claudeCommand();
-  let login = 'unknown';
+  let login = 'unknown', probeError;
   if (enabled && cmd) {
     const result = await authStatus(cmd.bin, options);
+    probeError = result.error;
     if (result.data?.loggedIn === false) login = 'loggedOut';
     else if (loggedIn(result)) login = 'ok';
   }
-  return { cmd, status: { enabled, available: !!cmd, login, source: cmd?.source || '' } };
+  return { cmd, probeError, status: { enabled, available: !!cmd, login, source: cmd?.source || '' } };
 }
 
 export async function claudeCodeStatus(raw) {
   return (await inspect(raw)).status;
+}
+
+export async function claudeDispatchStatus(raw) {
+  const { status, probeError } = await inspect(raw);
+  return { status, failure: status.enabled && status.available && status.login !== 'ok'
+    ? { code: probeError === 'timeout' ? 'timeout' : 'auth' } : undefined };
 }
 
 export function claudeCodeError(status) {
@@ -185,27 +200,37 @@ export function claudeCodeError(status) {
 // 对刚检查过的同一程序发一轮。旧版不认安全参数就失败，绝不减掉参数重试。
 // project 有值时在那个目录里跑：{ cwd, access: 'read' | 'edit', session, resume }。
 export async function claudeText(raw, { message, deadline, signal, onStart, ready, project }) {
-  const { cmd, status } = await inspect(raw, { deadline, signal, onStart });
-  if (Date.now() >= deadline) return { error: t('cli.claude.timeout') };
+  const { cmd, status, probeError } = await inspect(raw, { deadline, signal, onStart });
+  if (Date.now() >= deadline) return { error: t('cli.claude.timeout'), failure: { code: 'timeout' } };
   const error = claudeCodeError(status);
-  if (error) return { refused: true, error };
+  if (error) return status.enabled && status.available
+    ? { error, failure: { code: probeError === 'timeout' ? 'timeout' : 'auth' } }
+    : { refused: true, error };
   if (!(await ready())) return { refused: true, error: t('cli.claude.disabled') };
   const r = await invoke(cmd.bin, project ? projectArgs(project) : PRINT,
     { message, deadline, signal, onStart, ...(project ? { project: project.cwd, cleanupGroup: true } : {}) });
-  if (r.error && !(project && r.error === 'failed')) return { error: t('cli.claude.' + r.error) };
-  const answer = r.error ? '' : claudeAnswer(r, !!project);
-  if (!answer) return { error: t(project?.resume ? 'cli.claude.resumeFailed' : project ? 'cli.claude.projectFailed' : 'cli.claude.failed') };
-  // 被权限挡下的操作要让派活的人看到，不能只剩一句“已完成”
-  const denied = project ? r.data.permission_denials?.length || 0 : 0;
-  return { answer: denied ? answer.trimEnd() + '\n\n' + t('cli.claude.denied', { n: denied }) : answer };
+  const d = r.data;
+  const denied = Array.isArray(d?.permission_denials) && d.permission_denials.length;
+  const answer = r.error ? '' : claudeAnswer(r, !!project, true);
+  if (answer) {
+    return { answer: denied ? answer.trimEnd() + '\n\n' + t('cli.claude.denied', { n: denied }) : answer };
+  }
+  const detail = [d?.subtype, d?.stop_reason, d?.error?.message, d?.result, ...(Array.isArray(d?.errors) ? d.errors : [])]
+    .filter(value => typeof value === 'string').join(' ');
+  const code = r.error === 'timeout' ? 'timeout' : r.error === 'tooLarge' ? 'too_long' : denied ? 'permission' : undefined;
+  let failure = classifyFailure({ ...d, ...d?.error, message: detail }, code);
+  if (failure.code === 'unknown' && r.hint) failure = { code: r.hint };
+  const errorKey = r.killed ? 'cli.claude.killed' : r.error && !(project && r.error === 'failed') ? 'cli.claude.' + r.error
+    : project?.resume ? 'cli.claude.resumeFailed' : project ? 'cli.claude.projectFailed' : 'cli.claude.failed';
+  return { error: t(errorKey), failure };
 }
 
 // 带项目时会用工具，允许多轮和被拒绝的操作，其余核对一样。
-function claudeAnswer({ code, data: d }, project = false) {
+function claudeAnswer({ code, data: d }, project = false, allowDenials = project) {
   if (code !== 0 || d?.type !== 'result' || d.subtype !== 'success' || d.is_error !== false ||
       d.error || (d.errors != null && (!Array.isArray(d.errors) || d.errors.length)) ||
       (d.stop_reason != null && d.stop_reason !== 'end_turn') || (!project && d.num_turns != null && d.num_turns !== 1) ||
-      (d.permission_denials != null && (!Array.isArray(d.permission_denials) || (!project && d.permission_denials.length))) ||
+      (d.permission_denials != null && (!Array.isArray(d.permission_denials) || (!allowDenials && d.permission_denials.length))) ||
       typeof d.result !== 'string' || !d.result.trim()) return '';
   return d.result;
 }

@@ -38,7 +38,7 @@
 .pa-row { padding-block:9px; border-bottom:1px solid var(--line); font-size:13px; }
 .pa-row:last-child { border:0; }
 .pa-row i { width:7px; height:7px; border-radius:50%; background:var(--faint); flex:none; }
-.pa-row i.ok { background:#258855; }
+.pa-row i.ok { background:var(--ok); }
 .pa-row b { font-weight:500; margin-left:auto; text-align:right; color:var(--mut); }
 .pa-box { margin-block:14px; padding:14px; border-radius:12px; border:1px solid var(--line2); background:var(--card); }
 .pa-between { justify-content:space-between; flex-wrap:wrap; }

@@ -104,7 +104,8 @@ export function isSameHost(host) {
   return h === localHostname().toLowerCase();
 }
 export function bootTimeMs() {
-  return Date.now() - os.uptime() * 1000;
+  // 沙箱里可能读不到开机时间。返回 0，后面就只按进程本身判断
+  try { return Date.now() - os.uptime() * 1000; } catch { return 0; }
 }
 export function procStartTimeMs(pid) {
   const n = Number(pid);
@@ -133,13 +134,18 @@ export const PIGEON_ENTRIES = [
 // 随数据一起搬走的坏文件留底（journal.json.bad-*、lofts.json.bad-*）
 export const isPigeonBackupFile = name => /^(journal|lofts)\.json\.bad-/.test(String(name || ''));
 
+export const isPigeonLockOrTemp = name => {
+  const s = String(name || '');
+  if (/^(journal\.json|lofts\.json|mcp-seen\.json|running)\.lock(\.|$)/.test(s)) return true;
+  if (/^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$/.test(s)) return true;
+  if (/^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$/.test(s)) return true;
+  return false;
+};
+
 export function isIgnorableDataDirEntry(name, { isDefault = false } = {}) {
   const s = String(name || '');
   if (s === '.DS_Store' || s === MOVED_MARKER_FILE) return true;
-  if (s === 'journal.json.lock' || s === 'lofts.json.lock' || s === 'running.lock') return true;
-  if (/^(journal\.json|lofts\.json|running)\.lock\./.test(s)) return true;
-  if (/^(journal\.json|lofts\.json|mcp-seen\.json)\.\d+(\.\d+)?\.tmp$/.test(s)) return true;
-  if (/^\.(pigeon-data|pigeon-moved)\.\d+\.\d+\.tmp$/.test(s)) return true;
+  if (isPigeonLockOrTemp(s)) return true;
   if (isDefault) {
     if (ENTRY_SCRIPTS.includes(s) || s === 'pigeon-remote' || s === 'pigeon-remote.cmd' || s === DSH_PATCH_FILE || s === MOVING_MARKER_FILE) return true;
     if (/^\.pigeon-moving\.json\./.test(s)) return true;
@@ -520,12 +526,6 @@ export function dataDirState(raw = readSettingsFile().raw) {
   };
 }
 
-export function assertDataDirAvailable(raw = readSettingsFile().raw) {
-  const st = dataDirState(raw);
-  if (st.unmounted) throw new DataDirUnavailableError(st.error, st);
-  return st.dir;
-}
-
 export const pigeonDir = () => dataDirState().dir;
 
 // 写盘前确保数据目录可用（外接盘未挂载直接报错、不建假目录）并写好 .pigeon-data 标记
@@ -841,9 +841,22 @@ export function writeJsonAtomic(file, obj) {
   if (!vol.ok) throw new DataDirUnavailableError(volumeUnmountedMessage(vol.volume, dir), { ...vol, dir });
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  replaceTextFile(file, tmp, JSON.stringify(obj, null, 2), { sync: true });
+}
+
+// 只有打开临时文件后才负责清理。写入、同步、关闭或替换失败都保留原错。
+export function replaceTextFile(file, tmp, text, { sync = false } = {}) {
   const fd = fs.openSync(tmp, 'w', 0o600);
-  try { fs.writeSync(fd, JSON.stringify(obj, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  try { replaceFile(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  try {
+    try {
+      fs.writeFileSync(fd, Buffer.from(text));
+      if (sync) fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    replaceFile(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw e;
+  }
 }
 export function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -1052,11 +1065,11 @@ function moveFileSimpleSync(src, dst) {
   }
 }
 
-function pruneEmptyDirsLocal(dir) {
+export function pruneEmptyDirs(dir) {
   let st;
   try { st = fs.lstatSync(dir); } catch { return; }
   if (!st.isDirectory() || st.isSymbolicLink()) return;
-  for (const name of fs.readdirSync(dir)) pruneEmptyDirsLocal(path.join(dir, name));
+  for (const name of fs.readdirSync(dir)) pruneEmptyDirs(path.join(dir, name));
   try {
     if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
   } catch {}
@@ -1157,7 +1170,7 @@ export function recoverInterruptedMoveSync({ quiet = false, waitForLock = true }
             try { fs.rmSync(path.join(from, DATA_MARKER_FILE), { force: true }); } catch {}
             for (const name of [...PIGEON_ENTRIES, 'running']) {
               const sub = path.join(from, name);
-              if (pathExistsLstat(sub)) pruneEmptyDirsLocal(sub);
+              if (pathExistsLstat(sub)) pruneEmptyDirs(sub);
             }
           }
           cleanDeadLocksInDir(from, deadPid);
@@ -1281,7 +1294,7 @@ export function recoverInterruptedMoveSync({ quiet = false, waitForLock = true }
         if (errors.length === 0) {
           for (const rel of candOrdered) {
             const top = String(rel || '').split(path.sep)[0];
-            if (top) pruneEmptyDirsLocal(path.join(to, top));
+            if (top) pruneEmptyDirs(path.join(to, top));
           }
           // 迁默认目录时先写到新位置的入口脚本：没迁成就拿掉（这时还没有哪份配置指着它们）
           if (isDefaultMigrate && Array.isArray(m.writtenEntries)) {

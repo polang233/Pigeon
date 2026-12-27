@@ -167,6 +167,14 @@ test('横条：分段横条、流光照横条的设置，关掉的 agent 有事�
   assert.deepEqual(ringPlan(info({ agents: ag('run', 'run') }), 'active').colors, [AG.claude.c, AG.codex.c]);
 });
 
+test('横条：与原生刘海共用设置文件用例', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../tests/fixtures/notch-bars-cases.json', import.meta.url)));
+  assert.ok(cases.length >= 2);
+  for (const { name, input, expected } of cases) {
+    assert.deepEqual(barsToWire(barsFromWire(input)), expected, name);
+  }
+});
+
 test('横条：设置文件里 DeepSeek 叫 deepseek；写回去时和默认一样就删掉这一项', () => {
   assert.deepEqual(barsFromWire([{ a: 'deepseek', on: false }]).slice(0, 2), [{ a: 'dsh', on: false }, { a: 'claude', on: true }]);
   assert.deepEqual(barsFromWire('坏的'), barList([]));

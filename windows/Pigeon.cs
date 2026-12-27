@@ -208,6 +208,12 @@ class Pigeon : Form {
                 } catch (InvalidOperationException) { }
             };
             core.Navigate(home);
+        } catch (WebView2RuntimeNotFoundException) {
+            if (leaving) return;
+            if (MessageBox.Show("还缺一个微软的 WebView2 组件，装好后重新打开 Pigeon 就能用。\n现在打开微软的下载链接？", "Pigeon",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                try { Process.Start(new ProcessStartInfo("https://go.microsoft.com/fwlink/p/?LinkId=2124703") { UseShellExecute = true }); } catch {}
+            Quit();
         } catch (Exception e) {
             if (leaving) return;
             MessageBox.Show("启动失败，请核对 Node.js、WebView2 Runtime 和本机端口。\n" + e.GetType().Name, "Pigeon");

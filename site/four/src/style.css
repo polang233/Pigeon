@@ -1,0 +1,589 @@
+/* 全站一个格子：--u 是一颗像素。标题字、鸽子、图标、锯齿都按它放大。 */
+@property --u { syntax: '<length>'; inherits: true; initial-value: 6px; }
+
+@font-face { font-family: Pixel; src: url(./assets/pixel-latin.woff2) format('woff2'); font-display: swap; unicode-range: U+0000-1FFF; }
+@font-face { font-family: Pixel; src: url(./assets/pixel-sc.woff2) format('woff2'); font-display: swap; unicode-range: U+2000-FFFF; }
+@font-face { font-family: Sans; src: url(./assets/sans-latin.woff2) format('woff2'); font-display: swap; unicode-range: U+0000-1FFF; }
+@font-face { font-family: Sans; src: url(./assets/sans-sc.woff2) format('woff2'); font-display: swap; unicode-range: U+2000-FFFF; }
+@font-face { font-family: Brew; src: url(./assets/serif-latin.woff2) format('woff2'); font-display: swap; unicode-range: U+0000-1FFF; }
+@font-face { font-family: Brew; src: url(./assets/serif-sc.woff2) format('woff2'); font-display: swap; unicode-range: U+2000-FFFF; }
+
+:root {
+  --ink: #1c1d21;
+  --paper: #fff;
+  --red: #dc2328;
+  --bar: 44px;
+  --u: 6px;
+  --m: calc(var(--u) * 9);
+  --land: linear(0, .42 18%, .74 36%, .92 56%, .985 76%, 1);
+  --snap: linear(0, .05 8%, .5 28%, .86 46%, 1.012 64%, 1.008 78%, 1);
+}
+@supports (width: round(down, 1px, 1px)) {
+  :root { --u: clamp(3px, round(down, min(100vw / 170, 100svh / 108), 1px), 12px); }
+}
+@media (width <= 760px) {
+  :root { --u: 4px; --m: 24px; }
+  @supports (width: round(down, 1px, 1px)) {
+    :root { --u: clamp(3px, round(down, min(100vw / 90, 100svh / 180), 1px), 6px); }
+  }
+}
+
+*, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: #a4d2ee; color: var(--ink); -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+body { font: 500 18px/1.6 Sans, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+img { display: block; max-width: none; }
+a { color: inherit; }
+h1, h2, .shout { font-family: Pixel, Sans, sans-serif; font-weight: 400; }
+h1, h2 { font-size: calc(var(--u) * 12); line-height: 1.17; white-space: nowrap; outline: none; -webkit-font-smoothing: none;
+  & span { display: block; }
+}
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* 顶部：标志、刘海、右边两个按钮 */
+.logo, .tools { position: fixed; z-index: 30; top: 10px; height: 44px; display: flex; align-items: center; }
+.logo { left: calc(var(--m) - 4px); gap: 6px; font-size: 20px; text-decoration: none; }
+.js:has(.p5.on) .logo { color: #fff; & img { filter: brightness(0) invert(1); } }
+.tools { right: calc(var(--m) + 3px); gap: 16px; }
+
+/* 像素按钮：四边各一道 3 像素的边，四角自然缺一格；底下一道暗边是厚度，按下去就没了 */
+.lang, .source, .join, .tube { --edge: var(--ink); --deep: #1c1d2126; position: relative; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 0; background: #fff; color: var(--ink); font: 400 24px/1 Pixel, Sans, sans-serif; -webkit-font-smoothing: none; white-space: nowrap; text-decoration: none; cursor: pointer;
+  box-shadow: 0 -3px var(--edge), 0 3px var(--edge), -3px 0 var(--edge), 3px 0 var(--edge), inset 0 -4px var(--deep);
+  &:active { translate: 0 3px; --deep: #0000; }
+  &:focus-visible { outline-offset: 6px; }
+}
+.lang, .source { height: 36px; }
+/* 语言两格，墨块压在当前这格上，点了一格一格挪过去 */
+.lang { --at: 0px; --lean: 4px;
+  html:lang(en) & { --at: 40px; --lean: -4px; }
+  &::before { content: ''; position: absolute; left: 0; top: 0; width: 40px; height: 100%; background: var(--ink); translate: var(--at) 0; transition: translate .2s steps(5); }
+  & span { position: relative; width: 40px; text-align: center; }
+  & .now { color: #fff; }
+  &.flip { &::before { translate: calc(40px - var(--at)) 0; } & span { color: #fff; } & .now { color: var(--ink); } }
+}
+.source { gap: 8px; padding: 0 10px 0 6px; }
+.gh { width: 28px; height: 28px; flex: none; }
+.links .gh { width: 26px; height: 26px; }
+@media (hover: hover) {
+  .lang:hover:not(.flip)::before { translate: calc(var(--at) + var(--lean)) 0; }
+  .source:hover { background: var(--ink); color: #fff; & .gh { animation: hop .4s steps(4); } }
+}
+@keyframes hop { 40% { translate: 0 -6px; } }
+
+/* 色条用各页底色深一档的颜色，落在自己那页上也看得清。
+   刘海和软件里一样：名字在里面，每页一段色条贴在下沿外面。当前页那段往下长，指着的那段也长 */
+.notch {
+  position: fixed; z-index: 40; top: 0; left: 50%; translate: -50% 0; height: var(--bar);
+  display: flex; align-items: center; padding: 0 16px; background: #000; color: #fff; border-radius: 0 0 18px 18px; font-size: 15px;
+  &::before, &::after { content: ''; position: absolute; top: 0; width: 10px; height: 10px; background: radial-gradient(circle at 0 100%, #0000 9.5px, #000 10px); }
+  &::before { right: 100%; }
+  &::after { left: 100%; scale: -1 1; }
+  & a { --c: #1a73e8; position: relative; width: 64px; height: 100%; display: grid; place-items: center; text-decoration: none; white-space: nowrap; color: #b4b6bd;
+    &:nth-child(2) { --c: #c8481b; } &:nth-child(3) { --c: #0c8468; } &:nth-child(4) { --c: #7048d0; } &:nth-child(5) { --c: #dc2328; }
+    &::before { content: ''; position: absolute; left: 2px; right: 2px; top: calc(100% + 3px); height: 4px; background: var(--c); transition: height .18s steps(3); }
+    &:focus-visible { outline-color: #fff; outline-offset: -5px; }
+  }
+}
+/* 红底上换成浅的一档 */
+.js:has(.p5.on) .notch a { --c: #a4d2ee; &:nth-child(2) { --c: #f8b48f; } &:nth-child(3) { --c: #6fcfbd; } &:nth-child(4) { --c: #cbb9f2; } &:nth-child(5) { --c: #fff; } }
+.js .notch a[aria-current] { color: #fff; &::before { height: 10px; } }
+@media (hover: hover) { .js .notch a:hover { color: #fff; &::before { height: 10px; } } }
+.js .notch a:active::before { height: 4px; }
+html:not(.js) .notch a::before { display: none; }
+/* 第 4 页展开时，色条贴着面板的底边一起落，收拢时一起回来；和 .panel 用同样的快慢 */
+.js .notch a::before { transition: height .18s steps(3), top .2s cubic-bezier(.5, 0, .8, .6); }
+.js.unfolded .notch a::before { top: calc(100% + var(--ph, 0px) + 3px); transition: height .18s steps(3), top .34s var(--land); }
+
+/* 页 */
+.page { position: relative; min-height: 100svh; overflow: hidden; background: var(--bg); padding: calc(var(--bar) + var(--u) * 5) var(--m) calc(var(--u) * 6); }
+.p1 { --bg: #a4d2ee; } .p2 { --bg: #f09468; } .p3 { --bg: #6fcfbd; } .p4 { --bg: #b7a0e6; } .p5 { --bg: #d3282b; }
+.js body { overflow: hidden; }
+.js .page { position: fixed; inset: 0; min-height: 0; overflow: hidden auto; visibility: hidden; touch-action: pinch-zoom; scrollbar-width: none; }
+.js .page.scrolls { touch-action: pan-y pinch-zoom; }
+.js .page.shown { visibility: visible; }
+.js .page.incoming { z-index: 10; will-change: clip-path; }
+.sky { position: fixed; z-index: 20; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* 翻页的鸽子：右边探头，下一页的颜色从边上漏进来几格；越靠近探得越多，拽着它往左把下一页拉出来 */
+.next { --near: 0; --to: #f09468; --p: calc(var(--u) * .7); display: none; position: fixed; z-index: 15; right: 0; top: 50%; translate: 0 -50%; width: var(--m); height: calc(var(--u) * 30); color: var(--ink); font: 400 24px/1 Pixel, Sans, sans-serif; -webkit-font-smoothing: none; white-space: nowrap; text-decoration: none; user-select: none; -webkit-user-select: none; touch-action: none; outline-offset: -4px; cursor: grab;
+  .js & { display: block; }
+  .js &[hidden] { display: none; }
+  &::before { content: ''; position: absolute; inset: 0 0 0 auto; scale: -1 1; width: calc(var(--u) * 1.5 + var(--near) * var(--m)); transition: width .25s steps(6), opacity .2s;
+    background: linear-gradient(var(--to) 0 0) 0 0 / 34% 100%, linear-gradient(var(--to) 0 0) 0 50% / 67% 74%, linear-gradient(var(--to) 0 0) 0 40% / 100% 34%; background-repeat: no-repeat; }
+  & .bird { position: absolute; top: calc(var(--u) * 5); left: calc(100% - var(--m) * (.72 + var(--near) * .5)); width: calc(var(--p) * 23); height: calc(var(--p) * 15); scale: -1 1; transition: left .25s var(--land);
+    & img { position: absolute; left: 0; width: 100%; } & .rest { bottom: 0; } & .fly { bottom: calc(var(--p) * -4); opacity: 0; } }
+  & .to { position: absolute; top: calc(var(--u) * 17.5); left: calc(var(--m) / 2); translate: -50% 0; writing-mode: vertical-rl; transition: opacity .2s; }
+  &.near { & .rest { opacity: 0; } & .fly { opacity: 1; } }
+  &.gripped { cursor: grabbing; & > *, &::before { opacity: 0; } }
+  &.away { &::before, & .to { opacity: 0; transition: none; } & .bird { left: 100%; transition: none; } }
+}
+@media (prefers-reduced-motion: no-preference) { .next:not(.near, .gripped) .bird { animation: peep 3.2s steps(4) infinite; } }
+@keyframes peep { 0%, 55%, 100% { translate: 0 0; } 70%, 85% { translate: -22% 0; } }
+
+/* 翻页后焦点落在标题上只为读屏，不画框；提示让开时也不留空框 */
+[tabindex='-1']:focus-visible, .next.away { outline: none; }
+
+/* 下载 */
+.tube { --deep: #0003; height: 54px; padding: 0 22px 2px; gap: 14px; background: var(--red); color: #fff;
+  & svg { width: 22px; flex: none; }
+}
+.ledge .tube { --edge: var(--red); }
+@media (hover: hover) { .tube:hover svg { animation: drop .4s steps(4); } }
+@keyframes drop { 50% { translate: 0 4px; } }
+
+/* 1 喊一声：天色分三段，用棋盘格过渡；下面一道屋檐 */
+.p1 { --ledge: calc(var(--u) * 20);
+  --dot: calc(var(--u) * 2);
+  padding-bottom: 0;
+  background:
+    linear-gradient(#d9eef7 0 0) 0 100% / 100% calc(var(--u) * 34) no-repeat,
+    conic-gradient(#d9eef7 25%, #0000 0 50%, #d9eef7 0 75%, #0000 0) 0 calc(100% - var(--u) * 34) / var(--dot) calc(var(--u) * 2) repeat-x,
+    linear-gradient(#bfe0f3 0 0) 0 100% / 100% calc(var(--u) * 60) no-repeat,
+    conic-gradient(#bfe0f3 25%, #0000 0 50%, #bfe0f3 0 75%, #0000 0) 0 calc(100% - var(--u) * 60) / var(--dot) calc(var(--u) * 2) repeat-x,
+    var(--bg);
+  & h1 { position: relative; z-index: 2; font-size: calc(var(--u) * 13); line-height: 1.12; pointer-events: none; }
+}
+.scene { position: absolute; inset: 0 0 var(--ledge); }
+.ledge { position: absolute; z-index: 3; inset: auto 0 0; height: var(--ledge); display: flex; align-items: center; gap: calc(var(--u) * 6); padding: 0 var(--m); background: var(--ink); color: #fff;
+  & p { font-size: clamp(17px, calc(var(--u) * 2.5), 25px); max-width: 18.6em; }
+}
+.caller { position: absolute; z-index: 2; left: calc(var(--m) - var(--u) * 1); bottom: 0; pointer-events: none; }
+/* 指挥：小人和工帽叠着，同在 16×18 的格子里 */
+.boss { --p: calc(var(--u) * 2); position: relative; width: calc(var(--p) * 16); aspect-ratio: 16 / 18;
+  & img { position: absolute; inset: 0; width: 100%; }
+  & .body { transform-origin: 50% 100%; }
+  & .hat { top: calc(var(--p) * var(--hat, 3)); }
+}
+.toss { position: fixed; z-index: 25; pointer-events: none; }
+.caller.swap .shout { visibility: hidden; }
+.hint { position: absolute; z-index: 4; right: var(--m); top: 100%; height: var(--ledge); display: grid; align-content: center; color: #c6c8ce; font-size: 16px; line-height: 1.7; pointer-events: none; }
+.shout { position: absolute; left: calc(var(--u) * 31.5); bottom: calc(var(--u) * 20); padding: calc(var(--u) * 1.4) calc(var(--u) * 2.4); background: #fff; font-size: calc(var(--u) * 4.4); line-height: 1.2; white-space: nowrap; border-radius: var(--u); corner-shape: notch;
+  &::before { content: ''; position: absolute; left: calc(var(--u) * 2); top: 100%; width: var(--u); height: var(--u); background: #fff; box-shadow: var(--u) 0 #fff, 0 var(--u) #fff; }
+}
+/* 软件窗口：指挥台和对话框共用，圆角，和真的一样；像素风只留给鸽子和标题 */
+.win { background: #fbfbf9; border-radius: 14px; box-shadow: 0 0 0 1px #1c1d2126, 0 16px 44px #1c1d2133;
+  & .bar { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 16px; border-bottom: 1px solid #e4e5e2; font-size: 16px; white-space: nowrap;
+    & i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } & i:nth-child(2) { background: #febc2e; } & i:nth-child(3) { background: #28c840; }
+    & b { margin-left: 10px; font-weight: 500; }
+  }
+}
+.desk { position: absolute; z-index: 1; left: calc(var(--u) * 65); right: var(--m); top: calc(var(--u) * 24); bottom: 0; border-radius: 14px 14px 0 0; container-type: inline-size; display: grid; grid-template-rows: auto minmax(0, 1fr);
+  & em { margin-left: 10px; font-style: normal; font-size: 14px; color: #5e6067; &::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #c4851a; } }
+  & .send { margin-left: auto; padding: 3px 16px; border-radius: 8px; background: var(--ink); color: #fff; font-size: 14px; text-decoration: none; &:hover { background: #000; } }
+}
+.room { display: flex; min-height: 0; }
+.stage { flex: 1; display: grid; grid-template-rows: repeat(3, minmax(0, 1fr)); padding-block: calc(var(--u) * .5) calc(var(--u) * 2); background: linear-gradient(#e9f2f7, #fbfbf9 70%); }
+.node { justify-self: start; margin-left: 44cqw; display: flex; align-items: end; gap: 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  & .tile { position: relative; display: grid; place-items: center; width: calc(var(--u) * 10.5); aspect-ratio: 1; background: #fff; border-radius: 24%; box-shadow: 0 0 0 1px #dcddd9, 0 4px 12px #1c1d2114; transition: box-shadow .2s; }
+  & .who { width: 60%; }
+  & .perch { --p: calc(var(--u) * .46); position: absolute; bottom: 100%; left: calc(50% - var(--p) * 11.5); & .fly { opacity: 0; } }
+  & .tag { display: block; padding-bottom: calc(var(--u) * 2); font-size: 17px; line-height: 1.4; }
+  & small { display: block; font-size: 15px; color: #5e6067; }
+  &:is(:hover, :focus-visible) .tile { box-shadow: 0 0 0 3px var(--ink); }
+  &:focus-visible { outline: none; }
+}
+.trail { display: none; width: 276px; padding: 18px 18px 0 20px; border-left: 1px solid #e4e5e2; font-size: 15px;
+  & .trail-title { font-size: 16px; font-weight: 500; padding-bottom: 12px; border-bottom: 1px solid #e4e5e2; }
+  & strong { display: block; margin: 14px 0 8px; font-weight: 500; }
+  & ol { list-style: none; }
+  & li { position: relative; padding: 0 0 18px 24px; line-height: 1.6;
+    &::before { content: ''; position: absolute; left: 4px; top: 8px; bottom: -8px; width: 3px; background: var(--from, #d97757); }
+    &:last-child::before { bottom: 50%; }
+    &::after { content: ''; position: absolute; left: 0; top: 6px; width: 11px; height: 11px; border-radius: 50%; border: 3px solid var(--to, #12916f); background: #fff; box-sizing: border-box; }
+    & b { font-weight: 500; } & .from { color: color-mix(in srgb, var(--from, #d97757), #000 28%); } & .to { color: color-mix(in srgb, var(--to, #12916f), #000 18%); }
+    & time { float: right; color: #6a6c73; font-size: 14px; }
+  }
+}
+@container (width >= 760px) { .trail { display: block; } .node { margin-left: 27cqw; } }
+.wires { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; pointer-events: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; & .run { stroke-dasharray: 9 8; } }
+.mail { position: absolute; z-index: 2; inset: 0; pointer-events: none;
+  & img { position: absolute; left: 0; top: 0; width: calc(var(--u) * 5.4); offset-rotate: 0deg; offset-distance: 60%; opacity: 0; }
+}
+/* --p 是这只鸟自己的像素大小，越远越小 */
+.far { position: absolute; z-index: 2; left: var(--x); top: calc(var(--u) * var(--y)); width: calc(var(--p) * 23); text-align: center; line-height: 1.3; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
+  /* 远处的鸟小，点按范围补到够大 */
+  &::after { content: ''; position: absolute; inset: min(0px, (100% - 48px) / 2); }
+  & .bird { width: 100%; scale: -1 1; }
+  & .who { width: calc(var(--p) * 14); margin: calc(var(--p) * -5.6) auto 0; }
+  & span { position: absolute; top: 100%; left: 50%; translate: -50% 0; margin-top: 2px; padding: 0 8px; background: var(--ink); color: #fff; font-size: 14px; white-space: nowrap; visibility: hidden; }
+  &:is(:hover, :focus-visible, .no) { opacity: 1; z-index: 3; & span { visibility: visible; } }
+}
+/* 拖动 */
+:is(.far, .node, .boss) { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+:is([data-agent], .boss) { cursor: grab; }
+.boss { pointer-events: auto; }
+.lifted { opacity: .3; }
+.dragging { & .node .tile { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #9fb4c2; } & .node.over .tile { box-shadow: 0 0 0 4px var(--red); scale: 1.08; } & .boss.over { filter: drop-shadow(0 0 0 var(--red)) drop-shadow(0 0 5px var(--red)); } & .far.over { opacity: 1; } }
+html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
+.held { --p: calc(var(--u) * .5); position: fixed; z-index: 35; left: 0; top: 0; pointer-events: none;
+  & .bird { position: absolute; width: calc(var(--p) * 23); left: calc(var(--p) * -11.5); bottom: calc(var(--p) * 1.4); scale: -1 1; }
+  & .who { position: absolute; width: calc(var(--p) * 14); left: calc(var(--p) * -7); top: calc(var(--p) * -7); }
+}
+.no { animation: no .32s steps(4) 3; }
+@keyframes no { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+/* 从右边天尽头飞来：越远越小、越淡，离窗口也越高，间距跟着收紧 */
+.f1 { --p: calc(var(--u) * .44); --x: 37.5%; --y: 9.8; } .f2 { --p: calc(var(--u) * .385); --x: 48%; --y: 10.2; opacity: .94; } .f3 { --p: calc(var(--u) * .335); --x: 57.5%; --y: 9.8; opacity: .87; } .f4 { --p: calc(var(--u) * .29); --x: 66%; --y: 9.3; opacity: .8; }
+.f5 { --p: calc(var(--u) * .25); --x: 73.5%; --y: 8.9; opacity: .73; } .f6 { --p: calc(var(--u) * .22); --x: 80%; --y: 8.5; opacity: .67; } .f7 { --p: calc(var(--u) * .2); --x: 86%; --y: 8.2; opacity: .62; }
+.hover { animation: hover 2.3s ease-in-out infinite alternate; }
+.f2 .hover, .f5 .hover { animation-delay: -.8s; } .f3 .hover, .f6 .hover { animation-delay: -1.3s; }
+@keyframes hover { to { transform: translateY(calc(var(--p, var(--u)) * 1.5)); } }
+
+/* 栖在边上的鸽子：rest 和 fly 两张叠着换 */
+.perches { position: absolute; bottom: 100%; display: flex; }
+.perch { --p: var(--u); position: relative; width: calc(var(--p) * 23); height: calc(var(--p) * 20);
+  & img { position: absolute; left: 0; width: 100%; }
+  & .rest { bottom: 0; } & .fly { top: 0; }
+}
+
+/* 2 说一句：一个真的对话窗口 */
+.p2 { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: calc(var(--u) * 9); align-items: center; }
+.chat { position: relative; width: 100%; max-width: 860px; margin-top: calc(var(--u) * 13);
+  & .perches { right: calc(var(--u) * 4); gap: calc(var(--u) * 2); }
+  & .perch { --p: calc(var(--u) * .85); }
+}
+.log { position: relative; padding: calc(var(--u) * 3.5) calc(var(--u) * 4) calc(var(--u) * 2.5); font-size: clamp(17px, calc(var(--u) * 2.35), 23px); line-height: 1.65; }
+.hello { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; font-size: 1.25em; opacity: 0; & img { width: 76px; } }
+.me { width: fit-content; max-width: 84%; margin-left: auto; padding: .6em 1em; background: #ecedea; border-radius: 20px 20px 6px 20px; transform-origin: 100% 100%; }
+.bot { display: flex; align-items: start; gap: 16px; margin-top: calc(var(--u) * 3.5);
+  & > img { width: 40px; margin-top: 2px; }
+  & > div { flex: 1; min-width: 0; }
+  & ul { list-style: none; margin-top: 12px; border: 1px solid #dcddd9; border-radius: 12px; background: #fff; }
+  & li { display: flex; align-items: center; gap: 12px; height: calc(var(--u) * 2 + 36px); padding: 0 16px; font-size: 17px; &:nth-child(n+2) { border-top: 1px solid #e8e9e6; }
+    & img { width: 28px; } & b { font-weight: 500; min-width: 6.2em; } & i { margin-left: auto; font-style: normal; color: #12805f; &::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #1f9d70; vertical-align: .1em; } } }
+}
+.composer { display: flex; align-items: end; gap: 12px; min-height: 80px; margin: 0 calc(var(--u) * 2.5) calc(var(--u) * 2.5); padding: 12px 12px 12px 18px; background: #fff; border: 1px solid #cfd0cc; border-radius: 18px; box-shadow: 0 2px 8px #1c1d210f; font-size: 17px; line-height: 1.6;
+  & p { flex: 1; align-self: start; }
+  & .ph { color: #75777e; }
+  & .typed:not(:empty) + .ph { display: none; }
+  & .typed:not(:empty)::after { content: ''; display: inline-block; width: 2px; height: 1.15em; margin-left: 2px; vertical-align: -.2em; background: var(--ink); }
+  & b { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: #c9cac6; color: #fff; transition: background .2s; & svg { width: 20px; } }
+  &:has(.typed:not(:empty)) b { background: var(--ink); }
+}
+.chat[data-step='0'] .hello { opacity: 1; }
+.chat[data-step='0'] :is(.me, .bot), .chat[data-step='1'] .bot { opacity: 0; visibility: hidden; }
+.chat[data-step='0'] .me { transform: translateY(60px) scale(.94); }
+.chat:is([data-step='0'], [data-step='1']) .bot { transform: translateY(20px); }
+.chat:is([data-step='0'], [data-step='1'], [data-step='2']) li, .chat[data-step='2.1'] li:nth-child(n+2), .chat[data-step='2.2'] li:nth-child(3) { & > * { opacity: 0; transform: translateX(-10px); } }
+.chat:is([data-step='0'], [data-step='1'], [data-step='2']) .leave, .chat[data-step='2.1'] .leave:nth-child(n+2), .chat[data-step='2.2'] .leave:nth-child(3) {
+  & .rest { opacity: 1; } & .fly { opacity: 0; translate: 0 0; }
+}
+.leave .rest { opacity: 0; }
+.leave .fly { translate: 0 calc(var(--u) * -4); }
+.leave:nth-child(2) .fly { translate: 0 calc(var(--u) * -8); }
+.leave:nth-child(3) .fly { translate: 0 calc(var(--u) * -12); }
+
+/* 3 送回来：三样东西各在一处，拼上就是同一张网页 */
+.p3 { --w: min(100vw - var(--m) * 2, (100svh - var(--bar) - var(--u) * 46) * 1.64); --out: calc((100vw - var(--m) * 2 - var(--w)) / 2);
+  display: grid; grid-template-rows: auto 1fr; justify-items: center; }
+.head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 24px; & h2 span { display: inline; } }
+.join { height: 46px; padding: 0 16px 2px; &[hidden] { display: none; } }
+@media (hover: hover) { .join:hover { background: var(--ink); color: #fff; } }
+.work { position: relative; align-self: end; width: var(--w); aspect-ratio: 1.64; container-type: inline-size; cursor: pointer; html:not(.js) & { margin-top: 140px; cursor: auto; } }
+.piece { position: absolute; transform-origin: 0 0; }
+.frame { inset: 0; background: #f8f3e6; border-radius: 1cqw; overflow: hidden;
+  & i { position: absolute; left: 6cqw; top: 18cqw; width: 34cqw; height: 5.5cqw; border: .5cqw dashed #1d4a49; }
+  & i:nth-of-type(2) { top: 26.5cqw; width: 26cqw; } & i:nth-of-type(3) { top: 38cqw; width: 14cqw; border-radius: 3cqw; }
+}
+.cafe-nav { height: 6.4cqw; display: flex; align-items: center; gap: 3cqw; padding: 0 3.2cqw; font-size: 1.7cqw; line-height: 1; color: #173c3b;
+  & strong { font: 700 2.3cqw Brew, serif; margin-right: auto; }
+}
+.photo { inset: 6.4cqw 0 0; & img { width: 100%; height: 100%; object-fit: cover; border-radius: 0 0 1cqw 1cqw; } }
+.words { left: 3cqw; top: 11cqw; padding: 3cqw; color: #fff8e6;
+  &::before { content: ''; position: absolute; z-index: -1; inset: 0; background: #1d4a49; border-radius: 1cqw; opacity: 0; }
+  & strong { display: block; font: 700 6cqw/1.3 Brew, serif; white-space: nowrap; }
+  & span { display: inline-block; margin-top: 2.4cqw; padding: 1cqw 3cqw; border-radius: 3cqw; background: #bf5327; color: #fff; font-size: 2.1cqw; }
+}
+.work .perch { --p: calc(var(--u) * .62); position: absolute; bottom: 100%; pointer-events: none;
+  & span { position: absolute; bottom: calc(100% - var(--p) * 2); left: 50%; translate: -50% 0; white-space: nowrap; font-size: 16px; }
+  & .fly { opacity: 0; }
+}
+.work.moving .perch { & .fly { opacity: 1; } & .rest { opacity: 0; } }
+.b1 { left: 8cqw; } .b2 { left: calc(50cqw - var(--p) * 11.5); } .b3 { right: 8cqw; }
+.apart {
+  & .photo { transform: translate(calc(var(--out) * -1), 2cqw) scale(.52); }
+  & .words { transform: translate(28cqw, 15cqw) scale(.88); &::before { opacity: 1; } }
+  & .frame { transform: translate(calc(var(--out) + 48cqw), 3cqw) scale(.52); }
+  & .b1 { transform: translate(calc(var(--out) * -1 + 8cqw), 8.4cqw); }
+  & .b2 { transform: translate(0, 26cqw); }
+  & .b3 { transform: translate(calc(var(--out) - 8cqw), 3cqw); }
+}
+
+/* 4 看进度：上面刘海，下面频道的分支线，同一根时间轴 */
+.p4 { --w: min(calc(var(--u) * 68), (100svh - var(--bar)) * .56); padding: var(--bar) 0 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.sight { display: grid; grid-template-columns: 1fr var(--w) 1fr; align-items: center; gap: calc(var(--u) * 4); padding: 0 var(--m) calc(var(--u) * 5);
+  & h2 { font-size: calc(var(--u) * 8); }
+  & p { justify-self: end; font-size: 18px; }
+}
+.panel { position: relative; width: var(--w); aspect-ratio: 1320 / 942; background: #000; border-radius: 0 0 6% 6% / 0 0 8.4% 8.4%;
+  &::before { content: ''; position: absolute; inset: calc(var(--bar) * -1) 0 99%; background: #000; }
+  & figure { position: absolute; inset: 0; opacity: 0; visibility: hidden; border-radius: inherit; overflow: hidden; transition: opacity .3s, visibility 0s .3s; &.now { opacity: 1; visibility: inherit; transition: opacity .3s; } }
+  & img { width: 100%; height: auto; transition: opacity .18s .1s, translate .3s .06s var(--land); }
+  /* 从刘海那么大长到整块；收回去更快 */
+  clip-path: inset(calc(var(--bar) * -1) 0 0 round 0 0 24px 24px); transition: clip-path .34s var(--land);
+  .js:not(.unfolded) & { clip-path: inset(calc(var(--bar) * -1) calc((100% - var(--nw, 352px)) / 2) 100% round 0 0 18px 18px); transition: clip-path .2s cubic-bezier(.5, 0, .8, .6);
+    & img { opacity: 0; translate: 0 -14px; transition: opacity .1s, translate 0s .3s; } & .row { visibility: hidden; } }
+}
+/* 位置照着截图里那三行，换图时要一起改 */
+.row { --c: #12916f; --y: 336; position: absolute; left: calc(120% / 13.2); width: calc(1168% / 13.2); top: calc(var(--y) * 100% / 942); height: calc(126% / 9.42);
+  &.r-a { --c: #1a73e8; --y: 474; } &.r-d { --c: #4d6bfe; --y: 613; }
+  &::after { content: ''; position: absolute; inset: 0; background: #000; opacity: .68; transition: opacity .25s; }
+  &.out::after { opacity: 0; }
+  & i { position: absolute; inset: 0; background: 78.95% calc(var(--y) * 100% / 816) / calc(1320% / 11.68) auto no-repeat; opacity: 0; transition: opacity .2s; }
+  & b { position: absolute; inset: 0 auto 0 0; width: calc(var(--done, 0) * 100%); background: color-mix(in srgb, var(--c) 42%, #000); box-shadow: inset -3px 0 var(--c); mix-blend-mode: screen; }
+  &:not(.out) b { visibility: hidden; }
+  &.back { & i { opacity: 1; } & b { background: #0b2e20; box-shadow: none; animation: handed .9s steps(9); } }
+}
+@keyframes handed { 0%, 30% { background: #23925a; } }
+.channel { position: relative; background: #fbfbf9; padding: calc(var(--u) * 3) calc(var(--m) + 24px) calc(var(--u) * 3) var(--m); display: grid; }
+.graph { --t: 1; --mid: 46%; --lane: min(calc(var(--u) * 13), 34%); position: relative; min-height: 200px;
+  & svg { position: absolute; left: 0; top: calc(var(--mid) - var(--lane) * 1.25); width: 100%; height: calc(var(--lane) * 2.5); overflow: visible; }
+  & path { stroke-width: 7; vector-effect: non-scaling-stroke; }
+  & .ghost { stroke: #dfe0dc; }
+  & .live { clip-path: inset(-20px calc((1 - var(--t)) * 100%) -20px 0); }
+}
+.g-t { stroke: #d97757; } .g-a { stroke: #1a73e8; } .g-c { stroke: #12916f; } .g-d { stroke: #4d6bfe; } .ghost path { stroke: inherit; }
+.job { position: absolute; display: flex; align-items: center; gap: 8px; left: calc(var(--l) * 100% + 10px); width: calc((var(--r) - var(--l)) * 100% - 20px); justify-content: center; font-size: 18px; white-space: nowrap; line-height: 1.4;
+  & img { width: 28px; } & b { font-weight: 500; }
+  & i { font-style: normal; color: #6a6c73; }
+  .js & { opacity: 0; transition: opacity .2s; & i { opacity: 0; transition: opacity .2s; } &.out { opacity: 1; } &.back i { opacity: 1; } }
+}
+.j-a { --l: .2; --r: .46; bottom: calc(100% - var(--mid) + var(--lane) + 12px); }
+.j-c { --l: .05; --r: .5; } .j-d { --l: .54; --r: .95; }
+.j-c, .j-d { top: calc(var(--mid) + var(--lane) + 14px); }
+/* 主线从指挥那儿出发 */
+.trunk { position: absolute; left: 0; top: var(--mid); width: 52px; translate: -30% -50%; }
+/* 信鸽沿主线走，拖它就是拖时间 */
+.head-bird { --p: calc(var(--u) * .42); position: absolute; left: calc(var(--t) * 100%); top: var(--mid); width: calc(var(--p) * 23); translate: -50% calc(-100% - 2px); pointer-events: none;
+  & img { width: 100%; }
+  & time { position: absolute; top: calc(100% + 12px); left: 50%; translate: -50% 0; padding: 0 8px; background: var(--ink); color: #fff; font-size: 15px; }
+}
+.scrub { position: absolute; left: -20px; width: calc(100% + 40px); top: calc(var(--mid) - 32px); height: 64px; margin: 0; opacity: 0; cursor: ew-resize; touch-action: none; }
+.graph:has(.scrub:focus-visible) .head-bird { outline: 3px solid var(--ink); outline-offset: 4px; }
+
+/* 5 下载：红信封上一枚邮票，盖了戳；各家鸽子落在信封边上 */
+.p5 { color: #fff; display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; gap: min(var(--u) * 18, 6.4vw); padding-block: calc(var(--bar) + var(--u) * 2) calc(var(--u) * 15 + 44px);
+  & :focus-visible { outline-color: #fff; }
+  & .tube { margin-top: calc(var(--u) * 5); height: 60px; background: #fff; color: var(--ink); --deep: #1c1d2126; & svg { color: var(--red); } }
+}
+.post { position: relative; }
+.stamp { --t: calc(var(--u) * 2.7); width: calc(var(--t) * 22); height: calc(var(--t) * 25); padding: calc(var(--t) * 1.25); background: #fffaf0; rotate: -5deg;
+  /* 中间整块保留，外圈按齿距挖半圆 */
+  mask: linear-gradient(#000 0 0) 50% / calc(100% - var(--t)) calc(100% - var(--t)) no-repeat,
+    radial-gradient(circle, #0000 calc(var(--t) * .32), #000 calc(var(--t) * .32 + .5px)) calc(var(--t) / -2) calc(var(--t) / -2) / var(--t) var(--t);
+  & > div { height: 100%; display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: center; background: #a4d2ee; color: var(--ink); padding: var(--t); }
+  & img { width: calc(var(--t) * 17); }
+  & b { font: 400 calc(var(--u) * 6)/1 Pixel, sans-serif; -webkit-font-smoothing: none; }
+}
+.mark { position: absolute; right: calc(var(--u) * -9); top: calc(var(--u) * 2); width: calc(var(--u) * 44); color: var(--ink); rotate: 8deg; & text { font: 400 12px Pixel, sans-serif; } }
+.take { & .links { display: flex; gap: 32px; margin-top: calc(var(--u) * 2.5); font-size: 19px;
+    & a { display: flex; align-items: center; gap: 8px; min-height: 44px; text-underline-offset: 6px; text-decoration-thickness: 2px; } }
+  & .need { margin-top: 8px; }
+}
+/* 一整条没撕开的邮票，每家一枚：图标在上，名字在下，中间是齿孔 */
+.roost { --edge: calc(var(--u) * 1.5); position: absolute; inset: auto 0 0; list-style: none; display: flex; height: calc(var(--u) * 7 + 44px); padding: var(--edge) calc(var(--m) - 20px) 0; color: var(--ink); font-size: 15px; line-height: 1.3;
+  background: repeating-linear-gradient(90deg, #d3282b 0 18px, #fffaf0 18px 36px, #2a5fb4 36px 54px, #fffaf0 54px 72px) 0 0 / 100% var(--edge) no-repeat, #fffaf0;
+  & li { flex: 1 1 0; position: relative; display: grid; place-items: center; align-content: center; gap: 8px; white-space: nowrap;
+    & + li::before { content: ''; position: absolute; left: -2px; top: 0; bottom: 0; width: 4px; background: repeating-linear-gradient(#0000 0 6px, #d9cbb0 6px 10px); }
+  }
+  & .who { width: calc(var(--u) * 4.5); height: calc(var(--u) * 4.5); object-fit: contain; }
+  & .perch { --p: calc(var(--u) * .5); position: absolute; left: calc(50% - var(--p) * 11.5); bottom: calc(100% + var(--edge)); & .fly { opacity: 0; } }
+  & li:nth-child(3n) .rest { scale: -1 1; }
+  & .more { color: #5e6067; & .fly { opacity: 1; translate: 0 calc(var(--u) * -3); } }
+  & li:not(.more):hover { & .rest { opacity: 0; } & .fly { opacity: 1; translate: 0 calc(var(--u) * -2); } & .who { animation: hop .4s steps(4); } }
+}
+
+/* 入场：默认样式就是终态，只有允许动效时才从别处来 */
+@media (prefers-reduced-motion: no-preference) {
+  .js .page:not(.on) :is(.desk, .far, .caller .shout, .stamp, .mark, .roost .perch) { opacity: 0; }
+  .js .scene:not(.wired) :is(.wires, .mail) { opacity: 0; }
+  .js .wires { transition: opacity .3s; }
+  .js .leave .fly { transition: translate .7s var(--land); }
+  .js .chat[data-step]:not([data-step='0']) :is(.me, .bot, li > *) { transition: opacity .2s, transform .35s var(--land); }
+  /* 拼图：来回都用同一套过渡，依次落位 */
+  .js .work.moving { & .piece, & .perch { transition: transform .85s var(--snap); }
+    & .words::before { transition: opacity .3s .35s; }
+    & .photo, & .b1 { transition-delay: .12s; } & .words, & .b2 { transition-delay: .24s; }
+  }
+  .js .on {
+    & .caller .shout { animation: pop .25s steps(3) .1s backwards; transform-origin: 0 100%; }
+    & .far { animation: from-far 1.5s var(--land) backwards; }
+    & .f1 { animation-delay: .4s; } & .f2 { animation-delay: .5s; } & .f3 { animation-delay: .6s; } & .f4 { animation-delay: .7s; } & .f5 { animation-delay: .8s; } & .f6 { animation-delay: .9s; } & .f7 { animation-delay: 1s; }
+    & .roost .more .fly { animation: none; }
+    & .desk { animation: rise .8s var(--land) .1s backwards; }
+    & .node .perch { animation: from-right 1s var(--land) backwards; & .fly { animation: aloft 1s backwards; } & .rest { animation: aloft 1s reverse backwards; } }
+    & .node:nth-child(1) .perch, & .node:nth-child(1) .perch img { animation-delay: .6s; } & .node:nth-child(2) .perch, & .node:nth-child(2) .perch img { animation-delay: .75s; } & .node:nth-child(3) .perch, & .node:nth-child(3) .perch img { animation-delay: .9s; }
+    & .wired .run { animation: flow .9s linear infinite; }
+    & .wired .mail img { animation: post 3.9s linear infinite backwards; }
+    & .roost .perch { animation: from-left .9s var(--land) calc(.5s + var(--i) * .08s) backwards; & .fly { animation: aloft .9s calc(.5s + var(--i) * .08s) backwards; } & .rest { animation: aloft .9s calc(.5s + var(--i) * .08s) reverse backwards; } }
+    & .stamp { animation: slap .3s cubic-bezier(.5, 0, .9, .6) backwards; }
+    & .mark { animation: press .18s steps(3) .62s backwards; }
+  }
+}
+@keyframes pop { from { transform: scale(0); } }
+@keyframes from-right { from { transform: translate(60vw, -24vh) scale(.6); } }
+@keyframes from-left { from { transform: translate(-115vw, -40vh) scale(1.4); } }
+@keyframes rise { from { transform: translateY(100%); } }
+@keyframes flow { to { stroke-dashoffset: -17; } }
+@keyframes post { 0% { offset-distance: 0%; opacity: 0; } 4% { opacity: 1; } 42% { opacity: 1; } 46%, 100% { offset-distance: 100%; opacity: 0; } }
+@keyframes aloft { 0%, 84% { opacity: 1; } 85%, 100% { opacity: 0; } }
+@keyframes from-far { from { opacity: 0; transform: translate(12vw, -3vh) scale(.4); } }
+@keyframes slap { from { opacity: 0; transform: scale(1.5) rotate(9deg); } 40% { opacity: 1; } }
+@keyframes press { from { opacity: 0; transform: scale(1.25); } }
+
+/* 底栏放不下提示时，挪进窗口左上角 */
+@media (width <= 1000px) {
+  .hint { z-index: 2; left: calc(var(--u) * 65 + 16px); right: auto; top: calc(var(--u) * 24 + 60px); height: auto; color: var(--ink); font-size: 14px; line-height: 1.6; }
+}
+/* 中等窗口：给刘海让位 */
+@media (width <= 960px) {
+  .notch a { width: 54px; }
+  .source { width: 36px; padding: 0; & > span { display: none; } }
+}
+@media (width <= 1240px) { .roost { font-size: 13px; padding-inline: 8px; } }
+@media (width <= 760px) {
+  body { font-size: 16px; }
+  .logo { left: 12px; & span { display: none; } }
+  /* 窄屏：语言只留要换去的那格，GitHub 只留图标；刘海里只写当前页，色条还是五段 */
+  .tools { top: 2px; right: 15px; gap: 12px; }
+  .lang, .source { width: 32px; height: 32px; }
+  .lang { &::before, & .now { display: none; } & span { width: auto; } }
+  .gh { width: 28px; height: 28px; }
+  .notch { padding: 0 12px; --w: 30px;
+    & a { width: var(--w); }
+    & span { position: absolute; left: 50%; translate: calc(-50% + var(--k) * var(--w)) 0; }
+    & a:nth-child(1) { --k: 2; } & a:nth-child(2) { --k: 1; } & a:nth-child(3) { --k: 0; } & a:nth-child(4) { --k: -1; } & a:nth-child(5) { --k: -2; }
+  }
+  .js .notch a:not([aria-current]) span { opacity: 0; }
+  /* 名字都叠在正中，别挡住底下各段的点击 */
+  .notch span { pointer-events: none; }
+  .next { --m: 34px; --p: calc(var(--u) * .62); & .to { display: none; } }
+  .tube { height: 48px; padding-inline: 16px; gap: 10px; }
+  .page { padding-bottom: 24px; }
+  .p1 { --ledge: 164px; padding-bottom: 0; & h1 { font-size: calc(var(--u) * 14); & span { display: block; } } }
+  .ledge { flex-direction: column; align-items: start; justify-content: center; gap: 14px; padding: 0 20px; & p { font-size: 16px; } }
+  .caller .boss { --p: calc(var(--u) * 1.75); }
+  .desk { left: 12px; right: 12px; top: calc(var(--bar) + var(--u) * 54); & .bar { height: 38px; font-size: 15px; padding: 0 12px; & i { width: 10px; height: 10px; } } & .send { display: none; } & em { margin-left: auto; } }
+  .hint { z-index: 2; left: 24px; right: auto; height: auto; top: calc(var(--bar) + var(--u) * 54 + 43px); color: var(--ink); font-size: 13px; line-height: 1.5; }
+  .caller { left: 16px; bottom: 0; }
+  .caller .shout { left: calc(var(--u) * 3); bottom: calc(var(--u) * 28.5); background: var(--ink); color: #fff; &::before { background: var(--ink); box-shadow: var(--u) 0 var(--ink), 0 var(--u) var(--ink); } }
+  .node { margin-left: 50cqw; gap: 10px; & .tile { width: calc(var(--u) * 12); } & .tag { font-size: 15px; padding-bottom: 2px; } & small { font-size: 14px; } }
+  .wires { stroke-width: 2.5; & .run { stroke-dasharray: 7 7; } }
+  .mail img { width: calc(var(--u) * 7); }
+  .far { top: calc(var(--y) / 170 * 100%); }
+  .f1 { --p: calc(var(--u) * .5); --x: 81%; --y: 46.5; } .f2 { --p: calc(var(--u) * .45); --x: 62%; --y: 44; } .f3 { --p: calc(var(--u) * .4); --x: 84%; --y: 32; }
+  .f4 { --p: calc(var(--u) * .35); --x: 68%; --y: 30; } .f5 { --p: calc(var(--u) * .31); --x: 86%; --y: 20; } .f6 { --p: calc(var(--u) * .28); --x: 73%; --y: 18.5; } .f7 { --p: calc(var(--u) * .25); --x: 60%; --y: 18; }
+  :is(.f1, .f3, .f5) span { left: auto; right: 0; translate: 0 0; }
+
+  .p2 { --m: 16px; grid-template-columns: 100%; grid-template-rows: auto 1fr; gap: 0; padding-bottom: 28px; align-items: end;
+    & h2 span:nth-child(n+2) { display: inline; } }
+  .chat { margin: 0; .js & { width: 100%; }
+    & .bar { height: 42px; }
+    & .perches { right: 8px; gap: 6px; } & .perch { --p: calc(var(--u) * .8); }
+  }
+  .log { font-size: 16px; padding: 16px 14px 12px; }
+  .me { max-width: 94%; }
+  .bot { gap: 10px; margin-top: 16px; & > img { width: 30px; } & ul { margin-top: 8px; } & li { height: 44px; padding: 0 10px; gap: 8px; font-size: 15px; & img { width: 22px; } & b { min-width: 5.6em; } } }
+  .composer { min-height: 78px; margin: 0 10px 10px; padding: 8px 8px 8px 14px; font-size: 15px; & b { width: 36px; height: 36px; } }
+
+  .p3 { --m: 20px; --w: calc(100vw - 40px); --out: 0px; padding-bottom: 28px; }
+  .head { align-items: end; gap: 12px; & h2 { font-size: calc(var(--u) * 10); & span { display: block; } } }
+  .join { height: 42px; padding: 0 10px 2px; }
+  /* 矮屏手机：网页跟着变矮，给标题和鸽子留地方 */
+  .js .work { aspect-ratio: auto; height: min(var(--w) * 1.22, 100svh - var(--bar) - var(--u) * 52 - 62px); }
+  .work { aspect-ratio: 1 / 1.22; }
+  .cafe-nav { height: 11cqw; font-size: 3.2cqw; padding: 0 4cqw; & strong { font-size: 4.4cqw; } }
+  .photo { inset: 11cqw 0 0; & img { object-position: 84% 50%; } }
+  .words { left: 3cqw; top: 14cqw; padding: 4cqw; & strong { font-size: 10cqw; } & span { font-size: 4cqw; margin-top: 4cqw; padding: 1.6cqw 5cqw; } }
+  .frame i { left: 7cqw; top: 20cqw; width: 58cqw; height: 9cqw; border-width: .9cqw; }
+  .frame i:nth-of-type(2) { top: 33cqw; width: 66cqw; } .frame i:nth-of-type(3) { top: 49cqw; width: 28cqw; height: 9cqw; border-radius: 5cqw; }
+  .work .perch { --p: calc(var(--u) * .7); & span { font-size: 13px; width: min-content; line-height: 1.3; white-space: normal; word-break: keep-all; text-align: center; } }
+  .b1 { left: 2cqw; } .b3 { right: 2cqw; }
+  .apart {
+    & .photo { transform: translate(0, -8cqw) scale(.47); }
+    & .frame { transform: translate(53cqw, 14cqw) scale(.47); }
+    & .words { transform: translate(-3cqw, 74cqw) scale(.62); }
+    & .b1 { transform: translate(0, -2.8cqw); }
+    & .b3 { transform: translate(-4cqw, 14cqw); }
+    & .b2 { transform: translate(-28cqw, 88cqw); }
+  }
+
+  .p4 { --w: min(100vw - 16px, (100svh - var(--bar)) * .56); }
+  .js.unfolded :is(.logo, .tools) { visibility: hidden; }
+  .sight { grid-template-columns: 100%; justify-items: center; gap: 24px; padding: 0 8px 14px; & h2 { order: 1; width: 100%; padding-left: 12px; font-size: calc(var(--u) * 9); } & p { display: none; } }
+  .p4 { padding-bottom: 0; }
+  .channel { padding: 10px 36px 28px 24px; }
+  .trunk { width: 32px; }
+  .graph { --lane: min(64px, 32%); min-height: 170px; & path { stroke-width: 5; } }
+  .job { font-size: 14px; gap: 4px; left: calc(var(--l) * 100%); width: calc((var(--r) - var(--l)) * 100%); flex-wrap: wrap; & img { width: 20px; } & i { width: 100%; text-align: center; font-size: 13px; } }
+  .j-a { bottom: calc(100% - var(--mid) + var(--lane) + 6px); } .j-c, .j-d { top: calc(var(--mid) + var(--lane) + 8px); }
+  .head-bird { --p: calc(var(--u) * .5); & time { font-size: 13px; } }
+
+  .p5 { grid-template-columns: 100%; align-content: space-evenly; justify-items: center; gap: 0; padding-block: 60px 148px; & .tube { margin-top: 18px; height: 50px; } }
+  .stamp { --t: calc(var(--u) * 2.2); }
+  /* 三排：每家图标挨着名字；鸽子仍在信封边上站一排 */
+  .roost { --edge: 6px; height: 116px; padding: 12px 12px 6px; display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; align-items: center; font-size: 12px;
+    & li { position: static; display: flex; gap: 4px; &::before { display: none; } }
+    & .who { width: 18px; height: 18px; }
+    & .more { grid-column: span 2; }
+    & .perch { --p: calc((100vw - 16px) / 275); left: calc(8px + var(--i) * (100vw - 16px) / 11); bottom: 100%; }
+  }
+  .mark { width: calc(var(--u) * 40); right: calc(var(--u) * -15); top: calc(var(--u) * -1); }
+  .take { width: 100%; & h2 { font-size: calc(var(--u) * 12); } & .links { font-size: 17px; gap: 26px; } & .need { margin-top: 4px; } }
+}
+
+@media (width <= 380px) { .notch { --w: 26px; } .roost { font-size: 11px; } }
+
+/* 矮屏手机：输入框只留一行，鸽子小一号 */
+@media (width <= 760px) and (height <= 740px) {
+  .p2 h2 { font-size: calc(var(--u) * 10); }
+  .p2 { padding-bottom: 24px; }
+  .chat .perch { --p: calc(var(--u) * .55); }
+  .chat .leave .fly { translate: 0 calc(var(--u) * -2); }
+  .log { font-size: 15px; padding-block: 10px 8px; }
+  .bot { margin-top: 10px; & li { height: 36px; } }
+  .composer { min-height: 0; align-items: center; & p { height: 1.6em; overflow: hidden; display: flex; flex-direction: column; justify-content: end; } & .typed:empty { display: none; } & b { width: 32px; height: 32px; } }
+  .stamp { --t: calc(var(--u) * 2); }
+  .graph { --lane: 44px; --mid: 50%; }
+}
+@media (height <= 520px) { .work .perch span { font-size: 11px; } }
+
+/* 英文字窄但句子长：标题按宽度各自定大小，其余只放宽几处 */
+html:lang(en) {
+  & .p1 h1 { font-size: calc(var(--u) * 10.5); line-height: 1.2; }
+  & .p2 h2 { font-size: calc(var(--u) * 12); }
+  & .p3 h2 { font-size: calc(var(--u) * 10); }
+  & .sight h2 { font-size: calc(var(--u) * 7); }
+  & .p5 h2 { font-size: calc(var(--u) * 11); }
+  & .ledge p { max-width: 20em; }
+  & .sight p { font-size: 16px; }
+  & .bot li { white-space: nowrap; }
+  & .me { max-width: 90%; }
+  & .words strong { font-size: 5cqw; }
+}
+@media (width <= 760px) {
+  html:lang(en) {
+    & .p3 h2 { font-size: calc(var(--u) * 9); }
+    & .sight h2 { font-size: calc(var(--u) * 9); }
+    & .words strong { font-size: 8.4cqw; }
+    /* 像素字只能整倍放大，英文长句在窄屏改回正文字体 */
+    & :is(.tube, .join) { font: 500 16px/1 Sans, sans-serif; -webkit-font-smoothing: auto; }
+  }
+}
+
+@media (width <= 1100px) { html:lang(en) .ledge { gap: calc(var(--u) * 3.5); } }
+@media (width <= 760px) { html:lang(en) .ledge { gap: 14px; } }
+@media (width <= 380px) {
+  html:lang(en) {
+    & .p2 h2 { font-size: calc(var(--u) * 10); }
+    & .bot li { gap: 7px; font-size: 14px; & b { min-width: 5.4em; } }
+    & .take .links { font-size: 16px; gap: 18px; white-space: nowrap; }
+  }
+}
+
+/* 没有脚本：普通长页 */
+html:not(.js) {
+  & .notch a { padding: 0 7px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}

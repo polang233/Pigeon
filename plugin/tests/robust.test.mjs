@@ -4,18 +4,88 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { withLock, withLockSync, patchSettings } from '../scripts/lib/common.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { withLock, withLockSync, patchSettings, writeJsonAtomic } from '../scripts/lib/common.mjs';
+import { runMetaFile, writeRunMeta } from '../scripts/lib/proc.mjs';
 import { updateJournal, addNote, readJournal } from '../scripts/lib/journal.mjs';
 import { relayProgress, refusedCode } from '../scripts/lib/relay.mjs';
 import { makeEnv, pigeon, deadPort } from './helpers.mjs';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-robust-'));
+function tmp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-robust-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 // 一个已经退出的进程号
 const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
 
-test('长输出：--json 超过 64 KB 也完整输出', async () => {
+test('原子写：同步失败时保留原文件、清掉临时文件并传回原错', t => {
+  const dir = tmp(t), file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, '{}');
+  const failure = new Error('fsync failed');
+  t.mock.method(fs, 'fsyncSync', () => { throw failure; });
+  assert.throws(() => writeJsonAtomic(file, { next: true }), e => e === failure);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
+});
+
+test('原子写：短写后补齐全部 UTF-8 字节再替换', t => {
+  const dir = tmp(t), file = path.join(dir, 'journal.json');
+  const write = fs.writeSync, data = { title: '信鸽' };
+  const short = t.mock.method(fs, 'writeSync', (fd, bytes) => {
+    const buf = Buffer.from(bytes);
+    return write(fd, buf, 0, buf.length - 4);
+  }, { times: 1 });
+  writeJsonAtomic(file, data);
+  assert.ok(short.mock.callCount() > 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify(data, null, 2));
+});
+
+test('派活记录：替换失败时保留原目标并清掉临时文件', t => {
+  const dir = tmp(t), id = 'pg-123456', target = runMetaFile(id, dir);
+  fs.mkdirSync(target);
+  assert.throws(() => writeRunMeta(id, { status: 'running' }, dir));
+  assert.ok(fs.statSync(target).isDirectory());
+  assert.deepEqual(fs.readdirSync(dir), [path.basename(target)]);
+});
+
+test('派活原文和 MCP 握手：替换失败不遗留临时副本', t => {
+  const dir = tmp(t), data = path.join(dir, 'pigeon');
+  const runs = path.join(data, 'runs');
+  fs.mkdirSync(path.join(runs, 'pg-123456.order.json'), { recursive: true });
+  fs.mkdirSync(path.join(data, 'mcp-seen.json'));
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { saveOrder } from './lib/proc.mjs';
+    import { recordSeen } from './mcp.mjs';
+    saveOrder('pg-123456', { cmd: 'run', text: '测试原文' });
+    recordSeen('codex', { at: 1 });
+  `], {
+    cwd: new URL('../scripts/', import.meta.url), encoding: 'utf8',
+    env: { HOME: dir, TMPDIR: dir, PIGEON_HOME: data, PIGEON_PORT: '1', PIGEON_SETTINGS_FILE: path.join(dir, 'settings.json') },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /保存派活原文失败/);
+  assert.match(result.stderr, /记录 MCP 握手失败/);
+  assert.deepEqual(fs.readdirSync(runs), ['pg-123456.order.json']);
+  assert.deepEqual(fs.readdirSync(data).sort(), ['mcp-seen.json', 'runs']);
+});
+
+test('几家客户端同时握手：每家的记录都留下', async t => {
+  const dir = tmp(t), data = path.join(dir, 'pigeon'), at = Date.now() + 1200;
+  const env = { HOME: dir, TMPDIR: dir, PIGEON_HOME: data, PIGEON_PORT: '1', PIGEON_SETTINGS_FILE: path.join(dir, 'settings.json') };
+  fs.mkdirSync(data);
+  const ids = ['codex', 'cursor', 'deepseek', 'antigravity', 'minimax'];
+  await Promise.all(ids.map(id => new Promise(done => spawn(process.execPath, ['--input-type=module', '-e', `
+    import { recordSeen } from './mcp.mjs';
+    while (Date.now() < ${at}) {}
+    recordSeen('${id}', { at: 1 });
+  `], { cwd: new URL('../scripts/', import.meta.url), env, stdio: 'ignore' }).on('close', done))));
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(data, 'mcp-seen.json'), 'utf8'))).sort(), ids.sort());
+});
+
+test('长输出：--json 超过 64 KB 也完整输出', async t => {
   const e = makeEnv();
+  t.after(e.cleanup);
   e.env.PIGEON_PORT = String(await deadPort());
   const now = Date.now();
   const notes = Array.from({ length: 60 }, (_, i) => ({
@@ -30,8 +100,8 @@ test('长输出：--json 超过 64 KB 也完整输出', async () => {
   assert.equal(JSON.parse(r.stdout).notes.length, 60);
 });
 
-test('锁：持有者已经退出的锁会被抢过来，活着的不抢', async () => {
-  const dir = tmp(), file = path.join(dir, 'x.json');
+test('锁：持有者已经退出的锁会被抢过来，活着的不抢', async t => {
+  const dir = tmp(t), file = path.join(dir, 'x.json');
   fs.mkdirSync(file + '.lock');
   fs.writeFileSync(path.join(file + '.lock', 'owner'), JSON.stringify({ pid: deadPid(), host: os.hostname(), token: 'x' }));
   assert.equal(await withLock(file, () => 'got'), 'got');
@@ -56,8 +126,8 @@ test('锁：持有者已经退出的锁会被抢过来，活着的不抢', async
   fs.rmSync(file + '.lock', { recursive: true });
 });
 
-test('锁：不删别人的锁（同一个进程后来又拿到的也不删）', async () => {
-  const dir = tmp(), file = path.join(dir, 'x.json');
+test('锁：不删别人的锁（同一个进程后来又拿到的也不删）', async t => {
+  const dir = tmp(t), file = path.join(dir, 'x.json');
   await withLock(file, () => {
     // 期间锁被当成没人管抢走，换成了别人的
     fs.rmSync(file + '.lock', { recursive: true });
@@ -68,7 +138,7 @@ test('锁：不删别人的锁（同一个进程后来又拿到的也不删）',
 });
 
 test('锁：释放时先整个挪走再删，别人这时拿到的锁不受影响', t => {
-  const file = path.join(tmp(), 'x.json'), lock = file + '.lock', rm = fs.rmSync;
+  const file = path.join(tmp(t), 'x.json'), lock = file + '.lock', rm = fs.rmSync;
   let taken = false, held = false;
   t.mock.method(fs, 'rmSync', (target, options) => {
     // 模拟释放到一半时，另一个进程刚好拿到锁
@@ -81,8 +151,8 @@ test('锁：释放时先整个挪走再删，别人这时拿到的锁不受影�
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['x.json.lock'], '挪走的那份要删干净');
 });
 
-test('任务记录坏了：改名留底，从空记录开始，不直接覆盖', async () => {
-  const dir = tmp(), file = path.join(dir, 'journal.json');
+test('任务记录坏了：改名留底，从空记录开始，不直接覆盖', async t => {
+  const dir = tmp(t), file = path.join(dir, 'journal.json');
   fs.writeFileSync(file, '{"notes": [ {"band": "b-半截');
   const orig = process.stderr.write;
   let said = '';
@@ -99,16 +169,16 @@ test('任务记录坏了：改名留底，从空记录开始，不直接覆盖',
   assert.equal(fs.readdirSync(dir).filter(f => f.startsWith('none.json.bad-')).length, 0);
 });
 
-test('任务记录这会儿读不了（不是坏了）：不改名、不重置，报错', async () => {
-  const dir = tmp(), file = path.join(dir, 'journal.json');
+test('任务记录这会儿读不了（不是坏了）：不改名、不重置，报错', async t => {
+  const dir = tmp(t), file = path.join(dir, 'journal.json');
   fs.mkdirSync(file); // 读目录会得到 EISDIR
   await assert.rejects(addNote({ band: 'b-0000000003', state: 'home', created: Date.now() }, file), /读不了任务记录/);
   assert.ok(fs.statSync(file).isDirectory());
   assert.equal(fs.readdirSync(dir).filter(f => f.includes('.bad-')).length, 0);
 });
 
-test('设置文件坏了：应用没开时不写，原样保留', async () => {
-  const dir = tmp(), file = path.join(dir, 'settings.json');
+test('设置文件坏了：应用没开时不写，原样保留', async t => {
+  const dir = tmp(t), file = path.join(dir, 'settings.json');
   fs.writeFileSync(file, '{"post": {"relayThread": "abc"');
   const old = { f: process.env.PIGEON_SETTINGS_FILE, p: process.env.PIGEON_PORT };
   process.env.PIGEON_SETTINGS_FILE = file;
@@ -123,8 +193,9 @@ test('设置文件坏了：应用没开时不写，原样保留', async () => {
   }
 });
 
-test('收尸：发送命令没了的“等你确认”、看护进程没了的“进行中”，pigeon log 时都收掉', async () => {
+test('收尸：发送命令没了的“等你确认”、看护进程没了的“进行中”，pigeon log 时都收掉', async t => {
   const e = makeEnv();
+  t.after(e.cleanup);
   e.env.PIGEON_PORT = String(await deadPort());
   const dead = deadPid(), old = Date.now() - 60000;
   const base = { kind: 'send', from: { agent: 'claude' }, to: { loft: 'local', agent: 'dsh' }, created: old, updated: old };

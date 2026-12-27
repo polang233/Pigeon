@@ -14,6 +14,7 @@ const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
 // tools/call 的 _meta。Codex 0.179.0 和 Antigravity（agy）实测会逐次带上会话号，子代理另带顶层会话号。
 // Cursor、DeepSeek Harness 的请求里没有，返回 null，不按时间或目录去猜。
+export const NO_SESSION = ['cursor', 'deepseek'];
 export function callerOf(agent, meta) {
   const m = obj(meta);
   let session = '', root = '';

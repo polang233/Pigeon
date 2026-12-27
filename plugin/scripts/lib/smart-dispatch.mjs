@@ -11,6 +11,7 @@ import { mmxBin } from './minimax.mjs';
 import { isBandId, isRunId } from './proc.mjs';
 import { hitsRule } from './hint.mjs';
 import { snoozeOf } from './snooze.mjs';
+import { readTaskReview } from './task-review.mjs';
 import { rankDispatch, readOnlyReceiver, smartReason, stayLocal, taskTypes } from './smart-rank.mjs';
 import { t } from './i18n.mjs';
 
@@ -54,25 +55,20 @@ const byTime = (a, b) => (Number(stamp(b)) || 0) - (Number(stamp(a)) || 0);
 const fresh = (at, now) => Number.isFinite(at) && at <= now && at > now - 14 * DAY;
 const noReply = error => /没(?:等到|读到|收到|有)(?:最终)?(?:回信|回复|回覆|回答|结果)|没有返回回答|等了.{0,40}还没完成|no (?:reply|answer)|timed out/i.test(String(error ?? ''));
 
-function accepted(dir, id, embedded) {
-  const receipt = readObject(path.join(dir, id + '.review.json'), 1024);
-  const valid = row => typeof row?.accepted === 'boolean' && Number.isSafeInteger(row.updated) && row.updated > 0;
-  const latest = valid(receipt) && (!valid(embedded) || receipt.updated >= embedded.updated) ? receipt : embedded;
-  return valid(latest) && latest.accepted;
-}
-
 function noteHistory(root, now) {
   const rows = readObject(path.join(root, 'journal.json'), 8 * 1024 * 1024)?.notes;
   if (!Array.isArray(rows)) return [];
   const bodies = path.join(root, 'bodies');
   return rows.filter(row => row?.to?.loft === 'local' && row.track?.machine && isSameHost(row.track.machine) &&
-    !row.verification && ['home', 'lost'].includes(row.state) && isBandId(row.band) && fresh(stamp(row), now))
+    !row.verification && ['home', 'lost', 'failed'].includes(row.state) && isBandId(row.band) && fresh(stamp(row), now))
     .sort(byTime).slice(0, LIMIT).flatMap(row => {
       const order = readObject(path.join(bodies, row.band + '.order.json'), 96 * 1024);
       const input = order?.id === row.band && order.text || row.preview || ((row.kind === 'new' || row.to.explicit_title) ? row.to.title : '');
       if (typeof input !== 'string' || !input.trim()) return [];
-      const outcome = row.state === 'home' ? 'answered' : row.track.exec_failed || !noReply(row.error) ? 'failed' : 'noReply';
-      return [{ agent: row.to.agent, at: stamp(row), types: taskTypes(input), outcome, accepted: accepted(bodies, row.band, row.review) }];
+      const outcome = row.state === 'home' ? 'answered'
+        : row.state === 'failed' || row.track.exec_failed || !noReply(row.error) ? 'failed' : 'noReply';
+      return [{ agent: row.to.agent, conversation: row.to.session, at: stamp(row), types: taskTypes(input), outcome,
+        review: readTaskReview(row.band, row.review, root) }];
     });
 }
 
@@ -91,8 +87,9 @@ function runHistory(root, now) {
     if (!row?.host || !isSameHost(row.host) || row.imageCheck || !isRunId(row.id) ||
         !fresh(stamp(row), now) || (row.status !== 'done' && !(row.status === 'failed' && (row.pgid || row.thread)))) return [];
     const types = row.kind === 'image' ? ['imageMake'] : row.kind === 'code' || row.kind === 'review' ? [row.kind] : taskTypes(row.prompt);
-    const outcome = row.status === 'done' ? 'answered' : noReply(row.summary) ? 'noReply' : 'failed';
-    return [{ agent: 'codex', at: stamp(row), types, outcome, accepted: accepted(dir, row.id, row.review) }];
+    const outcome = row.status === 'done' ? 'answered' : !row.failure && noReply(row.summary) ? 'noReply' : 'failed';
+    return [{ agent: 'codex', conversation: row.thread, at: stamp(row), types, outcome,
+      review: readTaskReview(row.id, row.review, root) }];
   });
 }
 
