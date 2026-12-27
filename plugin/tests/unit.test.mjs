@@ -244,6 +244,19 @@ test('toolResult：多包了一层 content 的返回也能拆开', () => {
   assert.equal(toolResult({ content: [{ type: 'text', text: JSON.stringify({ content: [{ type: 'text', text: '出错了' }], isError: true }) }] }).isError, true);
 });
 
+test('toolResult：正文只有摘要时，从 structuredContent 取回中继结果', () => {
+  const inner = { turns: [{ status: 'completed', items: [{ type: 'agentMessage', text: '已完成', phase: 'final_answer' }] }] };
+  const result = { content: [{ type: 'text', text: '读取成功' }], structuredContent: inner };
+  const wrap = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }] });
+  for (const raw of [result, wrap(result), { content: [], structuredContent: inner }]) {
+    const facts = toolFacts([{ tool: 'read_thread', status: 'completed', result: toolResult(raw) }]);
+    assert.equal(facts.reply, '已完成');
+  }
+  assert.equal(toolResult(result).text, '读取成功');
+  assert.equal(toolResult(wrap({ ...result, isError: true })).isError, true);
+  assert.deepEqual(toolResult({ ...wrap({ threadId: 't1' }), structuredContent: {} }).json, { threadId: 't1' });
+});
+
 test('补取回信的指令：只读，等一次再读一次，不发消息', () => {
   const f = fetchInstruction({ band: 'b-aaaaaaaaaa', origBand: BAND, threadId: T.remote, hostId: T.host, title: '构建', loftName: 'X', waitMin: 10 });
   assert.match(f, /补取纸条 b-0123456789 的回信/);
