@@ -81,15 +81,17 @@ export function digest(events) {
 // 有的主机会再包一层（实测 2026-11-13，远程 read_thread 返回的 text 本身又是 {content:[…], isError}），拆到里面那层为止。
 const textOfContent = c => (Array.isArray(c) ? c.map(x => (x && x.text) || '').join('') : '');
 const isWrapper = j => j && typeof j === 'object' && Array.isArray(j.content) && Object.keys(j).every(k => ['content', 'isError', 'structuredContent', '_meta'].includes(k));
+// 有的主机只在正文里给出摘要，实际结果放在同一层的 structuredContent 里。
+function resultJson(text, result) {
+  try { return JSON.parse(text); } catch { return result.structuredContent ?? null; }
+}
 export function toolResult(r) {
   if (!r) return null;
-  let text = textOfContent(r.content), isError = !!r.isError, json = null;
-  try { json = JSON.parse(text); } catch {}
+  let text = textOfContent(r.content), isError = !!r.isError, json = resultJson(text, r);
   for (let i = 0; i < 3 && isWrapper(json); i++) {
     isError = isError || !!json.isError;
     text = textOfContent(json.content);
-    json = null;
-    try { json = JSON.parse(text); } catch {}
+    json = resultJson(text, json);
   }
   return { isError, text, json };
 }
