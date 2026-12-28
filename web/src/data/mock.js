@@ -15,7 +15,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   // name 是界面上显示的名字，用户可以自己改；host 是那台电脑自己的名字，改名不影响它；def 是没改名时用的名字；os 决定图标；online 连不连得上
   const DEV = {
     mac: { name: t('sample.dev.mac.name'), def: t('sample.dev.mac.name'), host: 'MacBook-Air', os: 'mac', link: 'local', online: true },
-    win: { name: 'CHEN-Y9000P2023', def: 'CHEN-Y9000P2023', host: 'CHEN-Y9000P2023', os: 'win', link: 'codex', online: true },
+    win: { name: 'DEMO-WIN11', def: 'DEMO-WIN11', host: 'DEMO-WIN11', os: 'win', link: 'codex', online: true },
   };
   // 每台设备接了哪些 agent、怎么接的。how 见 views/parts.js 的 HOW；role：gate 是远程设备上的入口，via 是经入口带起的；
   // out、inn 能不能发、能不能收：yes 能，part 部分能，nope 不能（不能发的不能当指挥）；model、think 是 Pigeon 派活时默认用的模型和思考强度
@@ -167,7 +167,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
   const NOTES = { 'c:mac/claude/s1': [{ id: 'n-1', seq: T.length - T.findIndex(t => t.id === 't-2c9f') + 0.5, time: '10:33', text: t('sample.note.n1.text') }] };
 
   // 同一个 Codex 账号下能找到的其他电脑
-  const FOUND = [{ name: 'LIN-MBP16', os: 'mac' }, { name: 'home-ubuntu', os: 'linux' }, { name: 'CHEN-Y9000P2023', os: 'win', added: true }];
+  const FOUND = [{ name: 'LIN-MBP16', os: 'mac' }, { name: 'home-ubuntu', os: 'linux' }, { name: 'DEMO-WIN11', os: 'win', added: true }];
   // 本机 magpie 里加过的远程 magpie：id 是它在 magpie 里的名字，mcp 是“把它的 MCP 服务加进 Library”开没开，helper 是那台装没装 Pigeon 小助手，apps 是小助手在那台找到的应用
   const MP_FOUND = [
     { id: 'office', host: 'STUDIO-PC', os: 'win', addr: '192.168.1.20:3425', mcp: true, helper: true, apps: ['codex', 'claude', 'cursor'] },

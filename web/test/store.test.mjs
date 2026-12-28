@@ -129,7 +129,7 @@ test('拦下：reason=blocked；放行：进行中、对方开始干活、刘海
   s.qDo(qi(s, 'cross'), false);
   assert.equal(task(s, 't-3a07').reason, 'blocked');
   const s2 = withRemoteCodex(), r = s2.qDo(qi(s2, 'cross'), true);
-  assert.match(r.msg, /^已放行，正在送往 CHEN-Y9000P2023/);
+  assert.match(r.msg, /^已放行，正在送往 DEMO-WIN11/);
   assert.deepEqual(r.fly, ['claude', 'codex']);
   assert.equal(task(s2, 't-3a07').state, 'flying');
   assert.equal(s2.state.S.find(x => x.id === 's7').state, 'run');
@@ -297,11 +297,11 @@ test('移除设备：先算清会去掉多少；指挥在那台上不让删', ()
   const imp = removalImpact(st, 'win');
   assert.deepEqual(imp, { sessions: 6, tasks: 4, queue: 1, isLead: false });
   s.select({ t: 'session', id: 's8' });
-  assert.equal(s.removeDevice('win'), 'CHEN-Y9000P2023');
+  assert.equal(s.removeDevice('win'), 'DEMO-WIN11');
   assert.ok(!st.S.some(x => x.dev === 'win'));
   assert.ok(!st.Q.some(q => q.band === 't-3a07'));
   assert.deepEqual(st.ui.stage.sel, { t: 'overview' });
-  assert.equal(st.FOUND.find(f => f.name === 'CHEN-Y9000P2023').added, false);
+  assert.equal(st.FOUND.find(f => f.name === 'DEMO-WIN11').added, false);
   const s2 = fresh();
   s2.state.CONN.win[0].out = 'yes';
   s2.setLead({ kind: 'agent', agent: 'codex', dev: 'win' });

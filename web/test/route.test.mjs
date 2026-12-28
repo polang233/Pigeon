@@ -69,7 +69,7 @@ test('写进提示里的原文：额度不够写明先交给谁，跨设备写�
   st.RULES.find(r => r.id === 'r3').fb = 'dsh@mac';
   const text = promptText(st);
   assert.match(text, /- 生图、改图 → Codex（本机）\n/);
-  assert.match(text, /要在 Windows 上跑的构建和测试 → Codex（CHEN-Y9000P2023）。它的额度现在只剩 16%，先交给 DeepSeek Harness（本机）。发之前要用户确认/);
+  assert.match(text, /要在 Windows 上跑的构建和测试 → Codex（DEMO-WIN11）。它的额度现在只剩 16%，先交给 DeepSeek Harness（本机）。发之前要用户确认/);
   assert.match(text, /派活时附一句理由/);
 });
 
@@ -85,7 +85,7 @@ test('本机 id 不叫 mac 也一样：本机显示“本机”，规则照常�
 test('协作的规矩关掉“跨设备先问我”：没写 ask 的跨设备规则不再要确认，提示原文跟着变', () => {
   const st = freshState();
   st.RULES.find(r => r.id === 'r3').ask = false;
-  assert.match(promptText(st), /Codex（CHEN-Y9000P2023）。它的额度现在只剩 16%。发之前要用户确认/);
+  assert.match(promptText(st), /Codex（DEMO-WIN11）。它的额度现在只剩 16%。发之前要用户确认/);
   assert.match(promptText(st), /往别的电脑派活，Pigeon 会先问用户，90 秒没人点就不发/);
   st.RULES2.find(r => r.id === 'cross').on = false;
   assert.doesNotMatch(promptText(st), /发之前要用户确认/);
