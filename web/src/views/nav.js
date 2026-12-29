@@ -1,4 +1,4 @@
-// 侧栏：四个页面的导航（频道旁边挂等你的数量，接入旁边在连接检查还差几步时挂一个小红点），底下一行说数据从哪来：应用模式写连没连上，演示模式写明是示例。
+// 侧栏：各页面的导航，接入、分派规则、扩展归在 Agent 一组，组名只是标题（频道旁边挂等你的数量，接入旁边在连接检查还差几步时挂一个小红点），底下一行说数据从哪来：应用模式写连没连上，演示模式写明是示例。
 // 选中的那一项底下是一块会滑的底（.nav-pill），换页时从上一项滑过去；按钮本身不画选中底色
 import { html } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
@@ -8,8 +8,8 @@ import { setupStatus } from '../core/setup.js';
 import { openAbout, releaseIndicator } from './release.js';
 
 // 频道页的 id 沿用 tasks（刘海、应用菜单都按这个名字翻页），图标换成聊天气泡
-export const NAV = lazy([['stage', tk('nav.stage')], ['tasks', tk('nav.tasks')], ['route', tk('nav.route')], ['conn', tk('nav.conn')]]);
-const NAV_IC = { tasks: 'chan' };
+export const NAV = lazy([['stage', tk('nav.stage')], ['tasks', tk('nav.tasks')], ['conn', tk('nav.conn')], ['route', tk('nav.route')], ['ext', tk('nav.ext')]]);
+const NAV_IC = { tasks: 'chan', ext: 'puzzle' };
 
 // 点标志时从原来的轮廓起飞，在名称上方绕一小圈。不会触发派活或切页。
 function brandFlight(button) {
@@ -56,11 +56,12 @@ export function mountNav(store) {
     pill.style.cssText += `;opacity:1;width:${b.offsetWidth}px;height:${b.offsetHeight}px;transform:translate(${b.offsetLeft}px,${b.offsetTop}px)`;
     if (!placed) { void pill.offsetWidth; pill.style.transition = ''; placed = true; }
   };
+  // 扩展页：应用要能切换 Claude 主题才显示（Windows 还没有）
   const draw = () => {
     const left = setupStatus(st).pending;
     const aria = (v, l) => (v === 'tasks' && st.Q.length ? t('nav.tasks.waiting', { name: l, n: st.Q.length }) : v === 'conn' && left ? t('nav.conn.pending', { name: l, n: left }) : l);
     const active = st.ui.guide?.open ? '' : st.ui.view;
-    patch($('#nav .nav-items'), html`${NAV.map(([v, l]) => html`<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${aria(v, l)}" ${active === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}${v === 'conn' && left ? html`<i class="ndot" aria-hidden="true"></i>` : ''}</button>`)}`);
+    patch($('#nav .nav-items'), html`${NAV.filter(([v]) => v !== 'ext' || st.mode !== 'live' || st.SETUP?.capabilities?.claudeThemes).map(([v, l]) => html`${v === 'conn' ? html`<p class="nav-cap" aria-hidden="true">${t('nav.agents')}</p>` : ''}<button type="button" data-action="nav" data-v="${v}" data-side="1" data-tip-hidden="${l}" data-tip-side="right" aria-label="${aria(v, l)}" ${active === v ? html`aria-current="page"` : ''}>${icon(NAV_IC[v] || v)}<span>${l}</span>${v === 'tasks' && st.Q.length ? html`<i class="count num">${st.Q.length}</i>` : ''}${v === 'conn' && left ? html`<i class="ndot" aria-hidden="true"></i>` : ''}</button>`)}`);
     move();
   };
   const foot = () => {

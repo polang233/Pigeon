@@ -49,7 +49,7 @@ extension Hub {
 
         switch req.path {
         case "/api/version/plugin/update":
-            guard !pluginUpdating else {
+            guard !pluginUpdating, !themeSwitching else {
                 return respondStatus(conn, 409, Self.jsonData(["ok": false, "code": "busy"]), keepAlive: keepAlive)
             }
             guard ClaudePluginUpdate.needsUpdate(version: versionInfo(installedPlugins: ClaudePluginUpdate.installedJSON())) else {

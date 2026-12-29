@@ -4,6 +4,7 @@
 // 不假装成功：接口回错就把它的错误交给页面去提示（返回被拒绝的 Promise，或者调 notify）。
 //
 // 用到的接口见 docs/CONTRACT.md；具体哪几个字段，写在每个函数旁边。
+import { readCatalog } from '../core/extensions.js';
 import { mapLive, mergeNote, mergeRun, runOut, runStatus, lastSteps, taskResult, sendResult, rulesToWire, RULE2_PATH, at, setAt, keyToWire, toWire, fromWire, HOME, dispatchBody, seedRules, barsToWire } from './adapt.js';
 import { openProject } from './project.js';
 import { briefTitle } from '../core/md.js';
@@ -24,7 +25,7 @@ import { lazy, t, tk } from '../i18n.js';
 // SSE（/events）不走这里
 const LONG = [/^\/api\/send$/, /^\/api\/lofts\/refresh$/, /^\/api\/storage\/move$/];
 const SLOW = [/^\/api\/(notes|trail|runs)\//, /^\/api\/relay$/, /^\/api\/(agents|codex)\/models$/, /^\/api\/lofts\/local$/, /^\/api\/(mcp|autostart|codex\/hooks)$/, /^\/api\/agents(\/|$)/, /^\/api\/changes(\/|$)/, /^\/api\/storage(\/|$)/];
-export const waitOf = path => path === '/api/assistant/advice' ? 90000 : (LONG.some(x => x.test(path)) ? 0 : path === '/api/remote/device' || path === '/api/version/plugin/update' || SLOW.some(x => x.test(path)) ? 70000 : 10000);
+export const waitOf = path => path === '/api/assistant/advice' ? 90000 : (LONG.some(x => x.test(path)) ? 0 : path === '/api/remote/device' || path === '/api/version/plugin/update' || path === '/api/themes' || path === '/api/extensions/refresh' || SLOW.some(x => x.test(path)) ? 70000 : 10000);
 const until = ms => (ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const late = e => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 // 回 JSON；状态码不是 2xx、或者回的是 { ok: false } 就当失败，错误文字用接口给的 error，回的原文放在错误的 body 里
@@ -33,7 +34,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   const wait = until(waitOf(path));
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
-  if (globalThis.pigeonSnoozeToken && (path.startsWith('/api/version/update/') || path === '/api/version/plugin/update' || body?.snoozeOk === true || (path === '/api/settings' && body && Object.hasOwn(body, 'snooze'))))
+  if (globalThis.pigeonSnoozeToken && (path.startsWith('/api/version/update/') || path === '/api/version/plugin/update' || path === '/api/themes' || path === '/api/extensions/refresh' || body?.snoozeOk === true || (path === '/api/settings' && body && Object.hasOwn(body, 'snooze'))))
     headers['x-pigeon-snooze'] = globalThis.pigeonSnoozeToken;
   try {
     r = await fetch(path, { method, cache: 'no-store', ...wait, ...(body !== undefined ? { headers, body: JSON.stringify(body) } : {}) });
@@ -730,6 +731,23 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     loadVersion() {
       return get('/api/version').then(r => { st.VERSION = r; st.VERSION_ERR = ''; emit('VERSION'); },
         e => { st.VERSION_ERR = t('live.version.readError', { error: e.message }); emit('VERSION'); });
+    },
+    // 扩展页的目录：先拿本机有的，再请应用去网上看一次，有更新就换上。没网、没更新都不打扰
+    async loadExtensions() {
+      const read = async () => { const v = readCatalog((await get('/api/extensions')).catalog); if (!v) throw new Error(); if (v.rev !== st.EXT?.rev) { st.EXT = v; emit('EXT'); } };
+      try { await read(); st.EXT_ERR = ''; } catch { st.EXT_ERR = '1'; emit('EXT_ERR'); }
+      try { if ((await api('/api/extensions/refresh', { method: 'POST', body: {} })).updated) { await read(); st.EXT_ERR = ''; } } catch { /* 留着现在这份 */ }
+    },
+    // Claude 主题：GET /api/themes 回 { theme, plugin }。theme 是正用着的名字，plugin 是 Claude 里的 Pigeon 插件能不能实时换。没读到时留着上次的
+    loadThemes() {
+      return get('/api/themes').then(r => { st.THEMES = { theme: r.theme || '', plugin: r.plugin || 'none', err: '' }; emit('THEMES'); },
+        e => { st.THEMES = { theme: '', plugin: 'ready', ...st.THEMES, err: e.message }; emit('THEMES'); });
+    },
+    // 只开这一个主题，空字符串是停用。没成时应用会退回原样，回的也是改完后的真实状态
+    async setTheme(theme) {
+      const put = r => { if (typeof r?.theme === 'string') { st.THEMES = { theme: r.theme, plugin: r.plugin || 'none', err: '' }; emit('THEMES'); } };
+      try { put(await api('/api/themes', { method: 'POST', body: { theme } })); }
+      catch (e) { put(e.body); throw e; }
     },
     async reviewTask(id, accepted) {
       const result = await api(`/api/tasks/${encodeURIComponent(id)}/review`, { method: 'POST', body: { accepted } });

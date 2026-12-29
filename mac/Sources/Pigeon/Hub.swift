@@ -73,9 +73,15 @@ final class Hub: @unchecked Sendable {
     var releaseUpdater: ReleaseUpdate?
     var updateRestarting = false
     var pluginUpdating = false
+    var themeSwitching = false
+    var extensionChecking = false
+    var extensionNextCheck: TimeInterval = 0
 
     // 测试里可以换掉的外部依赖
     var pluginScriptsOverride: URL?
+    var claudeCLIFinder: @Sendable () -> String? = { DataReset.claudeCLI() }
+    var extensionSource: () -> URL? = { ExtensionCatalog.source() }
+    var extensionFetch: ExtensionCatalog.Fetch = ExtensionCatalog.download
     var opener: @Sendable ([String]) -> (Bool, String) = Hub.defaultOpener
     var magpieFetch: (@Sendable (String) async throws -> Data)?
     var antigravityUsageRun: AntigravityQuota.Run = { AntigravityQuota.run(executable: Hub.agyPath()) }
@@ -250,7 +256,7 @@ final class Hub: @unchecked Sendable {
         ids.formUnion(Self.releaseWatchedIDs(Self.readJournal()))
         ids.formUnion(pendingSends.keys)
         ids.formUnion(asks.items.map { $0.band.isEmpty ? $0.id : $0.band })
-        return ids.count + (storageMove.running ? 1 : 0) + (pluginUpdating ? 1 : 0)
+        return ids.count + (storageMove.running ? 1 : 0) + (pluginUpdating ? 1 : 0) + (themeSwitching ? 1 : 0)
     }
 
     // MARK: 路由
@@ -447,6 +453,10 @@ final class Hub: @unchecked Sendable {
         case (_, "/api/version/update/start"), (_, "/api/version/update/status"),
              (_, "/api/version/update/cancel"), (_, "/api/version/plugin/update"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case (_, ClaudeThemes.path):
+            handleThemes(req, conn: conn, keepAlive: keepAlive)
+        case (_, _) where path == ExtensionCatalog.path || path.hasPrefix(ExtensionCatalog.path + "/"):
+            handleExtensions(req, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/version"):
             respondJSON(conn, versionBody(), keepAlive: keepAlive)
         case ("GET", "/api/lang"):

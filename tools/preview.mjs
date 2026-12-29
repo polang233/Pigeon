@@ -11,7 +11,7 @@ const skins = ['manor', 'office', 'loft'];
 const languages = ['zh-Hans', 'zh-Hant', 'en'];
 const mime = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml' };
 const allowed = [
-  /^(?:index\.html|app\.css|i18n\/[\w-]+\.json)$/,
+  /^(?:index\.html|app\.css|ext\/catalog\.json|i18n\/[\w-]+\.json)$/,
   /^src\/(?:[\w-]+\/)*[\w-]+\.(?:css|js)$/,
   /^assets\/[\w-]+\.(?:svg|png)$/,
   /^art\/(?:[\w-]+\.js|clawd-tank\/LICENSE)$/,
@@ -120,6 +120,11 @@ function offlineJS(file, images, assistant) {
       edit(/^  if \(PET\[n\.a\] && !petBad\[n\.a\]\) \{[\s\S]*?^  }$/gm, '');
       edit("n.a === 'dsh' ? `art/crew/dsh-${pose}.svg?v=${CREW_V}` : `art/clawd-tank/clawd-${pose}.svg?v=${CLAWD_V}`",
         "window.Pigeon.images[n.a === 'dsh' ? `art/crew/dsh-${pose}.svg` : `art/clawd-tank/clawd-${pose}.svg`]");
+      break;
+    case 'src/views/extensions.js':
+      // 目录直接内嵌。图片都在外面，离线文件里只看文字和布局
+      edit(/^    const res = await fetch\('ext\/catalog\.json'\).*;$/gm, `    const v = readCatalog(${JSON.stringify(JSON.parse(text('ext/catalog.json')))});`);
+      edit("live() ? `/api/extensions/file/${f.file.split('/').pop()}` : f.file", 'f.file');
       break;
     case 'src/skins/manor.js':
       for (const time of ['day', 'night']) {
