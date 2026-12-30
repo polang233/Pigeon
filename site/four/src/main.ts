@@ -107,7 +107,9 @@ function cast(who = sender) {
     }
     slot.querySelector<HTMLImageElement>('.who')!.src = art(`icon-${who}`)
     label(slot).textContent = crew[who]!.name
-    slot.ariaLabel = say(`让 ${crew[who]!.name} 当指挥`, `Make ${crew[who]!.name} the lead`)
+    slot.ariaLabel = crew[who]!.only
+      ? say(`${crew[who]!.name}，只接活`, `${crew[who]!.name}, receives work only`)
+      : say(`让 ${crew[who]!.name} 当指挥`, `Make ${crew[who]!.name} the lead`)
   }
   const crown = (who: string) => {
     chief = who

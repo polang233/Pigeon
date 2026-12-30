@@ -994,7 +994,7 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 | Cline（VS Code） | `config` | `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` 的 `mcpServers` |
 | Cline CLI | `cli-config` | 默认 `~/.cline/data/settings/cline_mcp_settings.json` 的 `mcpServers` |
 | Qwen Code | `config` | 默认 `~/.qwen/settings.json` 的 `mcpServers` |
-| Kilo Code CLI | `config` | 默认 `~/.config/kilo/kilo.jsonc` 的 `mcp`，命令为数组。三家路径覆盖见[配置来源](GUIDE.md#cline-qwen-和-kilo-的-cli) |
+| Kilo Code CLI | `config` | 默认 `~/.config/kilo/kilo.jsonc` 的 `mcp`，命令为数组。三家路径覆盖见[配置来源](GUIDE.md#clineqwen-和-kilo-的-cli) |
 
 Copilot 的两个 MCP 入口都用 `--client copilot`，共用发件和读取偏好，按 `place` 分别预览、登记、测试、移除、还原和验证指挥。计划或添加未指定位置时优先选检测到的 VS Code，其次 Copilot CLI，都未检测到须明确选择。`vscode` 别名默认选 `config`。`acp` 只接活，须单独启用。
 

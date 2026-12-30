@@ -6,7 +6,7 @@
       "name": "pigeon",
       "source": "./plugin",
       "version": "1.2.0",
-      "description": "让 Claude Code 组织任务，把必要的背景和验收要求交给擅长的 Agent。经 Pigeon 委派编码、配图或复核，追踪进度并取回结果。"
+      "description": "在 Claude Code 里交代一句，把写代码、画图或复查派给 Codex、Antigravity、DeepSeek 等 agent，做完送回原对话。需要配合 Pigeon 应用使用。"
     }
   ]
 }

@@ -46,6 +46,8 @@ const t = (s) => {
   const [, a, core, b] = s.match(/^(\s*)([\s\S]*?)(\s*)$/)
   const lead = core.match(/^让 (.+) 当指挥$/)
   if (lead) return `${a}Make ${lead[1]} the lead${b}`
+  const only = core.match(/^(.+)，只接活$/)
+  if (only) return `${a}${only[1]}, receives work only${b}`
   if (!(core in words)) return missing.push(core), s
   used.add(core)
   return a + words[core].replaceAll('&', '&amp;') + b
