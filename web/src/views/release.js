@@ -10,7 +10,7 @@ const validVersion = n => typeof n === 'string' && stable.test(n)
   && n.split('.').every(x => BigInt(x) <= 18446744073709551615n);
 const native = st => st.SETUP?.capabilities?.versionInstall === true && !!globalThis.pigeonSnoozeToken;
 const active = r => ['starting', 'waiting', 'downloading', 'installing', 'restarting', 'cancelling'].includes(r?.status);
-const demoVersion = '1.1.6';
+const demoVersion = '1.2.1';
 const releases = 'https://github.com/polang233/Pigeon/releases';
 export const openAbout = store => { store.set('ui.set.cat', 'about'); store.setView('settings'); };
 
