@@ -1,7 +1,7 @@
 {
   "name": "Pigeon",
   "short_name": "Pigeon",
-  "description": "开源多 Agent 协作桌面工具：在 Claude Code 里喊一声，叫 Codex、DeepSeek 等别家 AI 帮忙，做完送回原对话。",
+  "description": "开源桌面工具。在 Claude Code 或 Codex 里派活给本机或另一台电脑上的 Agent，结果回到原对话。",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#a4d2ee",

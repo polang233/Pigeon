@@ -50,7 +50,8 @@ const scene = document.querySelector<HTMLElement>('.scene')!
 const wires = scene.querySelector<SVGSVGElement>('.wires')!
 const mail = scene.querySelector<HTMLElement>('.mail')!
 const nodes = $$('.node', scene)
-const steps = $$('.trail li', scene)
+const trail = scene.querySelector<HTMLElement>('.trail')!
+const people = $$('[data-who]', trail)
 const inks: Record<string, string> = { claude: '#d97757', codex: '#12916f', antigravity: '#1a73e8', dsh: '#4d6bfe', cursor: '#555963', gemini: '#7c5cd6', copilot: '#c2508f', cline: '#cf8a12', opencode: '#8a6a4a', minimax: '#e0503f' }
 let sender = 'claude'
 function wire(who = sender) {
@@ -66,18 +67,21 @@ function wire(who = sender) {
     const mid = Math.round(innerWidth <= 760 ? (x0 + x1) / 2 : x1 - Math.min(90, t.width))
     const r = Math.min(14, Math.abs(y1 - y0) / 2, Math.abs(x1 - mid))
     const s = Math.sign(y1 - y0)
-    return { x1, y1, d: `M${x0} ${y0}H${mid - r}Q${mid} ${y0} ${mid} ${y0 + s * r}V${y1 - s * r}Q${mid} ${y1} ${mid + r} ${y1}H${x1}` }
+    const end = `V${y1 - s * r}Q${mid} ${y1} ${mid + r} ${y1}H${x1}`
+    // 交回了的只留自己那一小段实线，公用的那段让给还在干活的
+    return { x1, y1, run: n.dataset.state === 'run', stub: `M${mid} ${y1 - s * r}Q${mid} ${y1} ${mid + r} ${y1}H${x1}`, d: `M${x0} ${y0}H${mid - r}Q${mid} ${y0} ${mid} ${y0 + s * r}${end}` }
   })
   // 从下往上画，共用的那一段留给最上面一家
-  wires.innerHTML = lines.map((l, i) => `<g stroke="${inks[nodes[i]!.dataset.agent!]}"><path class="run" d="${l.d}"/><path d="M${l.x1 - 6} ${l.y1 - 5}l6 5-6 5"/></g>`).reverse().join('')
-  mail.innerHTML = lines.map((l, i) => `<img src="${art(`${who}-fly`)}" alt="" style="offset-path:path('${l.d}');animation-delay:${i * 1.3}s">`).join('')
-  steps.forEach((li, i) => {
-    const to = nodes[i]!.dataset.agent!
-    li.style.setProperty('--from', inks[who]!)
-    li.style.setProperty('--to', inks[to]!)
-    li.querySelector('.from')!.textContent = crew[who]!.name
-    li.querySelector('.to')!.textContent = crew[to]!.name
-  })
+  wires.innerHTML = lines.map((l, i) => `<g stroke="${inks[nodes[i]!.dataset.agent!]}">${l.run ? `<path class="run" d="${l.d}"/>` : `<path d="${l.stub}"/>`}<path d="M${l.x1 - 6} ${l.y1 - 5}l6 5-6 5"/></g>`).reverse().join('')
+  mail.innerHTML = lines.filter((l) => l.run).map((l, i) => `<img src="${art(`${who}-fly`)}" alt="" style="offset-path:path('${l.d}');animation-delay:${i * 1.3}s">`).join('')
+  // 时间线跟着现在的指挥和三家换名字、换颜色
+  trail.style.setProperty('--boss', inks[who]!)
+  nodes.forEach((n, i) => trail.style.setProperty(`--n${i}`, inks[n.dataset.agent!]!))
+  for (const el of people) {
+    const k = el.dataset.who!
+    el.textContent = crew[k === 'boss' ? who : nodes[Number(k)]!.dataset.agent!]!.name
+    el.style.setProperty('--c', `var(--${k === 'boss' ? k : `n${k}`})`)
+  }
 }
 {
   const caller = document.querySelector<HTMLElement>('.caller')!

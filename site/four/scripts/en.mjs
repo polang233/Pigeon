@@ -6,20 +6,20 @@ import path from 'node:path'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // 软件里的叫法照 docs/images/stage.en.png，咖啡店的例子照 promo/film.js
 const words = {
-  'Pigeon：喊一声，几家 AI 来帮忙': 'Pigeon: one shout and your AIs pitch in',
-  '开源桌面小工具。在 Claude Code 里说一句，Pigeon 就叫 Codex、DeepSeek 等别家 AI 帮忙，做完送回原对话。': 'An open source desktop app. Ask in Claude Code and Pigeon gets Codex, DeepSeek and other AIs to help, then brings the results back to your chat.',
-  'Pigeon 官网首屏：在 Claude Code 里喊一声，Codex、Antigravity 和 DeepSeek 一起帮忙': 'Pigeon home: one shout in Claude Code and Codex, Antigravity and DeepSeek pitch in',
+  'Pigeon 信鸽：给多个 Agent 派活': 'Pigeon: Dispatch tasks across coding agents',
+  '开源桌面工具。在 Claude Code 或 Codex 里派活给本机或另一台电脑上的 Agent，结果回到原对话。': 'Open source desktop app. Hand off tasks from Claude Code or Codex to agents on this or another computer, and get the results back in your chat.',
+  'Pigeon 官网首屏：指挥台里 Claude 把活派给 Codex、Antigravity 和 DeepSeek，右边是协作时间线': 'Pigeon home: Claude hands tasks to Codex, Antigravity and DeepSeek, with the activity timeline on the right', 'Pigeon 信鸽': 'Pigeon',
   'Pigeon 首页': 'Pigeon home', '翻页': 'Pages', '在 GitHub 看源码': 'Source on GitHub',
-  '叫人': 'Call', '说一句': 'Ask', '送回来': 'Return', '看进度': 'Track', '下载': 'Get',
-  '喊一声，': 'One shout,', '几家 AI': 'your AIs', '来帮忙。': 'pitch in.',
+  '交回': 'Return', '进度': 'Track', '下载': 'Get',
+  '托信鸽': 'Send work', '去派活，': 'by pigeon.', '等回信。': 'Get it back.',
   '还有更多 AI 在路上': 'More AIs on the way', '更多在路上': 'More to come',
-  '指挥台': 'Overview', '3 进行中': '3 Active', '派活': 'Assign',
-  '协作时间线': 'Activity timeline', '晨屿咖啡新品页': 'Isle & Dawn launch page',
+  '指挥台': 'Overview', '2 进行中': '2 Active', '1 回信': '1 Reply', '进行中': 'Active', '最近派发': 'Recent', '已交回': 'Returned', '这台 Mac': 'This Mac', '工作室的 Mac': 'Studio Mac', '空闲': 'Idle', '派活': 'Assign',
+  '协作时间线': 'Activity timeline', '文案写好了': 'Copy is ready', '现在': 'Now', '等': 'awaiting', '、': ', ', '回信': '', '晨屿咖啡新品页': 'Isle & Dawn launch page',
   '画主图': 'Hero image', '写文案': 'Copy', '搭页面': 'Page',
   '点谁，谁来当指挥。': 'Click one: it leads.', '拖进窗口，换它干活。': 'Drag one in: it works.',
-  '帮个忙！': 'Help!', '在': 'Ask in', '里说一句，Pigeon 就叫别家 AI 来做，做完送回来。': 'and Pigeon gets other AIs to do it, then brings it back.',
+  '带个活去': 'Take this.', '在': 'Ask in', '里交代一句，Pigeon 把活派给别的 Agent，做完送回原对话。': 'and Pigeon hands it to other agents, then brings the result back.',
   '下载 macOS 版': 'Download for macOS',
-  '说一句，': 'Say it,', '活就派': 'and it’s ', '出去了。': 'sent.',
+  '写好要求，': 'Write it,', '信鸽起飞。': 'it flies.',
   '今天做点什么？': 'What are we making today?', '再说点什么…': 'Say more…',
   '给「晨屿咖啡」做个新品页，主图让 Codex 画，文案让 Antigravity 写，页面让 DeepSeek 搭。': 'Make a launch page for Isle & Dawn Coffee. Codex draws, Antigravity writes, DeepSeek builds.',
   'Claude：': 'Claude:', '好，分给三家，做完我来拼。': 'On it. Splitting it three ways.', '已派出': 'Sent',
@@ -33,7 +33,7 @@ const words = {
   'Pigeon 刘海界面：三家都刚完成。': 'Pigeon in the notch: all three are done.',
   '谁接的、几时交回，': 'Who took it, when it’s back:', '频道里一条条都连着。': 'one channel shows it all.',
   '0:48 交回': 'back in 0:48', '1:52 交回': 'back in 1:52', '2:36 交回': 'back in 2:36', '拖动看进度': 'Drag to see progress',
-  '已送达': 'DONE', '下载 Pigeon，': 'Get Pigeon,', '喊一声试试。': 'give a shout.',
+  '已送达': 'DONE', '下载 Pigeon，': 'Get Pigeon,', '寄出第一单。': 'send a task.',
   'Windows 预览版': 'Windows guide (Chinese)', '源码': 'Source',
   '免费开源，MIT 许可。': 'Free and open source, MIT license.', '需要 macOS 14+ 和 Node.js 22.15+': 'Needs macOS 14+ and Node.js 22.15+',
   '能接的 AI': 'AIs you can connect',
@@ -59,7 +59,7 @@ const jsonLdEn = JSON.stringify({
       name: 'Pigeon',
       url: 'https://pigeonai.dev/en/',
       inLanguage: 'en',
-      description: 'An open source desktop app. Ask in Claude Code and Pigeon gets Codex, DeepSeek and other AIs to help, then brings the results back to your chat.',
+      description: 'Open source desktop app. Hand off tasks from Claude Code or Codex to agents on this or another computer, and get the results back in your chat.',
     },
     {
       '@type': 'SoftwareApplication',
@@ -95,6 +95,7 @@ html = html
   .replaceAll('https://pigeonai.dev/og-zh.png', 'https://pigeonai.dev/og-en.png')
   .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, `<script type="application/ld+json">\n${jsonLdEn}\n</script>`)
   .replace(/<a class="lang".*?<\/a>/, '<a class="lang" href="../" hreflang="zh-CN" aria-label="切换到中文"><span lang="zh-CN">§</span><span class="now">EN</span></a>')
+  .replace('<span>交回</span><b data-who="boss">', '<span>to</span><b data-who="boss">')
   .replace(/(notch-\d)\.png/g, '$1-en.png')
 const keep = '切换到中文'
 html = html
