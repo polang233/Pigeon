@@ -203,6 +203,24 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   const demo = createDemo(ctx); // 只借它改规则表的那几个方法：打字时先改界面，再由这里存
   const writer = settingsWriter(api);
   let enablingMagpie = 0;
+  let themeSeq = 0;
+  async function changeTheme(body) {
+    const n = ++themeSeq;
+    const put = r => { if (typeof r?.theme === 'string') { themeSeq++; st.THEMES = { theme: r.theme, plugin: r.plugin || 'none', err: '' }; emit('THEMES'); } };
+    try { put(await api('/api/themes', { method: 'POST', body })); }
+    catch (e) {
+      put(e.body);
+      // 没等到回话，应用可能已经换好了，读一次实际状态
+      if (!e.body && n === themeSeq) await readThemes();
+      throw e;
+    }
+  }
+  // 切换和读取可能交错，只收最后一次发起的结果，晚到的旧状态不要
+  function readThemes() {
+    const n = ++themeSeq, put = v => { if (n === themeSeq) { st.THEMES = v; emit('THEMES'); } };
+    return get('/api/themes').then(r => put({ theme: r.theme || '', plugin: r.plugin || 'none', err: '' }),
+      e => put({ theme: '', plugin: 'ready', ...st.THEMES, err: e.message }));
+  }
 
   /* ---------- 整份换一遍：只发真的变了的话题；正在打字的地方先不重画 ---------- */
   const sigs = {};
@@ -736,19 +754,16 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     async loadExtensions() {
       const read = async () => { const v = readCatalog((await get('/api/extensions')).catalog); if (!v) throw new Error(); if (v.rev !== st.EXT?.rev) { st.EXT = v; emit('EXT'); } };
       try { await read(); st.EXT_ERR = ''; } catch { st.EXT_ERR = '1'; emit('EXT_ERR'); }
-      try { if ((await api('/api/extensions/refresh', { method: 'POST', body: {} })).updated) { await read(); st.EXT_ERR = ''; } } catch { /* 留着现在这份 */ }
+      try { if ((await api('/api/extensions/refresh', { method: 'POST', body: {} })).updated) { await read(); st.EXT_ERR = ''; } }
+      // 留着现在这份。没等到回话时应用可能已经换好了，再读一次
+      catch (e) { if (!e.body) await read().catch(() => {}); }
     },
     // Claude 主题：GET /api/themes 回 { theme, plugin }。theme 是正用着的名字，plugin 是 Claude 里的 Pigeon 插件能不能实时换。没读到时留着上次的
-    loadThemes() {
-      return get('/api/themes').then(r => { st.THEMES = { theme: r.theme || '', plugin: r.plugin || 'none', err: '' }; emit('THEMES'); },
-        e => { st.THEMES = { theme: '', plugin: 'ready', ...st.THEMES, err: e.message }; emit('THEMES'); });
-    },
+    loadThemes: readThemes,
     // 只开这一个主题，空字符串是停用。没成时应用会退回原样，回的也是改完后的真实状态
-    async setTheme(theme) {
-      const put = r => { if (typeof r?.theme === 'string') { st.THEMES = { theme: r.theme, plugin: r.plugin || 'none', err: '' }; emit('THEMES'); } };
-      try { put(await api('/api/themes', { method: 'POST', body: { theme } })); }
-      catch (e) { put(e.body); throw e; }
-    },
+    setTheme(theme) { return changeTheme({ theme }); },
+    // 撤回上一次切换，连同那时关掉的 BackdropKit 插件一起放回去
+    undoTheme() { return changeTheme({ undo: true }); },
     async reviewTask(id, accepted) {
       const result = await api(`/api/tasks/${encodeURIComponent(id)}/review`, { method: 'POST', body: { accepted } });
       if (result?.ok !== true || result.id !== id || result.review?.accepted !== accepted || !Number.isSafeInteger(result.review.updated)) {

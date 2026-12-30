@@ -15,6 +15,8 @@ const MOTION = '--m:0s'
 const EPOCH = Date.UTC(2026, 0, 1)
 // Claude 能收的画面长度上限
 const LIMIT = 131072
+// 整个文件的上限，超过的不读，和应用一致
+const FILE_LIMIT = 16 * 1024 * 1024
 
 /** 读出选中的主题。空的、停用的、格式不对的都算没有 */
 export function parseTheme(text: string): Theme | undefined {
@@ -58,40 +60,68 @@ export const register: Register = on => {
   let source = ''
   let version = ''
   let busy = false
+  let logged = ''
 
   on('session.start', async ($, e, next) => {
-    const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? ''
-    const file = ((await $.env.get('CLAUDE_CONFIG_DIR')) || home + '/.claude') + '/pigeon-theme.json'
-
-    const check = async () => {
+    // 同一个错误只记一次，每秒重试时不刷屏
+    const log = (error: unknown) => {
+      const text = 'Pigeon theme: ' + String(error)
+      if (text !== logged) $.ui.log(text)
+      logged = text
+    }
+    const check = async (file: string) => {
       if (busy) return
       busy = true
       try {
         const stat = await $.fs.stat(file).catch(() => undefined)
         const v = stat === undefined ? '' : stat.size + ':' + stat.mtimeMs
         if (v !== version) {
-          theme = stat === undefined ? undefined : parseTheme(await $.fs.read(file))
+          const text = stat === undefined ? undefined : stat.size <= FILE_LIMIT ? await $.fs.read(file) : ''
+          // 读到了就记下这一版。内容读不懂时留着现在的主题，等文件再变
           version = v
-          // 只收自己放上去的，不动别的插件设的主题
-          if (theme === undefined && shown !== undefined) await $.theme.clear()
-          shown = undefined
+          try {
+            theme = text === undefined ? undefined : parseTheme(text)
+          } catch (error) {
+            log(error)
+          }
         }
-        if (theme === undefined) return
+        if (theme === undefined) {
+          // 只收自己放上去的，不动别的插件设的主题。没收成的下一秒再收
+          if (shown !== undefined) await $.theme.clear()
+          shown = undefined
+          return
+        }
         const now = await $.clock.now()
         const m = momentAt(theme, now)
         if (m === undefined || m === shown) return
+        const old = { shown, source }
         source = sourceOf(m.svg, now)
         shown = m
-        await $.theme.set(lookOf(theme.id, m))
+        try {
+          await $.theme.set(lookOf(theme.id, m))
+        } catch (error) {
+          // 没换成，画面退回原来那张，下一秒再试
+          shown = old.shown
+          source = old.source
+          throw error
+        }
+        logged = ''
         $.ui.invalidate('ui.render')
       } catch (error) {
-        $.ui.log('Pigeon theme: ' + String(error))
+        log(error)
       } finally {
         busy = false
       }
     }
-    await check()
-    $.clock.every(POLL_MS, () => void check())
+    // 换主题出什么错都不能挡住对话启动
+    try {
+      const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? ''
+      const file = ((await $.env.get('CLAUDE_CONFIG_DIR')) || home + '/.claude') + '/pigeon-theme.json'
+      await check(file)
+      $.clock.every(POLL_MS, () => void check(file))
+    } catch (error) {
+      log(error)
+    }
     return next(e)
   })
 

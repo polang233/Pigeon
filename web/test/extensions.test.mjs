@@ -37,6 +37,14 @@ test('网上来的目录：坏的那件跳过，整份读不懂时不用', () =>
   for (const id of ['petdex', 'context7', 'harbor', 'sunfield']) assert.ok(!got.items[id], id);
   assert.ok(got.items.blender);
   assert.ok(!itemsOf(got, shelfOf(agentOf(got, 'claude'), 'theme')).some(y => !y || y.id === 'harbor'));
+  // 类型不对的也不能混过去：数组会被正则当成字符串
+  const y = copy();
+  y.date = '2026-13-01';
+  y.items.harbor.thumb.file = [y.items.harbor.thumb.file];
+  y.items.sunfield.moments[0].start = 24;
+  y.agents[0].sites = [{ 0: 'x', 1: 'https://a.example' }, ['好的', 'https://a.example']];
+  const loose = readCatalog(y);
+  assert.deepEqual([loose.date, loose.items.harbor, loose.items.sunfield, loose.agents[0].sites.length], ['', undefined, undefined, 1]);
   for (const v of [null, {}, { ...raw, version: 2 }, { ...raw, agents: [] }, { ...raw, rev: '3' }]) assert.equal(readCatalog(v), null);
 });
 
@@ -97,7 +105,7 @@ test('应用里切换主题和取目录带令牌，失败时留着真实状态',
     if (old === undefined) delete globalThis.pigeonSnoozeToken; else globalThis.pigeonSnoozeToken = old;
   });
   const sent = [], calls = [];
-  let rev = 1, offline = false;
+  let rev = 1, offline = false, hold = null, drop = false;
   let reply = { ok: true, theme: 'harbor', plugin: 'ready' }, status = 200;
   ctx.mock.method(globalThis, 'fetch', async (path, opts = {}) => {
     if (path.startsWith('/api/extensions')) {
@@ -109,7 +117,9 @@ test('应用里切换主题和取目录带令牌，失败时留着真实状态',
     }
     if (path !== '/api/themes') return { ok: true, status: 200, json: async () => ({}) };
     sent.push([opts.method, opts.body, opts.headers?.['x-pigeon-snooze']]);
-    return { ok: status < 300, status, json: async () => reply };
+    if (drop && opts.method === 'POST') { drop = false; throw new TypeError('断了'); }
+    const wait = hold;
+    return { ok: status < 300, status, json: async () => (wait ? await wait : reply) };
   });
   const { connectLive, waitOf } = await import('../src/backend/live.js');
   const { createStore } = await import('../src/store.js');
@@ -125,6 +135,22 @@ test('应用里切换主题和取目录带令牌，失败时留着真实状态',
   reply = { ok: false, code: 'failed', theme: 'harbor', plugin: 'ready' }; status = 503;
   await assert.rejects(store.setTheme('sunfield'), e => e.body.code === 'failed');
   assert.equal(store.state.THEMES.theme, 'harbor');
+
+  // 撤回走同一个接口。先发的读取晚到时，不能把新状态盖回去
+  reply = { ok: true, theme: 'harbor', plugin: 'ready' }; status = 200;
+  await store.undoTheme();
+  assert.equal(sent.at(-1)[1], '{"undo":true}');
+  let release; hold = new Promise(done => { release = done; });
+  const late = store.loadThemes();
+  hold = null; reply = { ok: true, theme: 'sunfield', plugin: 'ready' };
+  await store.setTheme('sunfield');
+  release({ ok: true, theme: 'harbor', plugin: 'ready' });
+  await late;
+  assert.equal(store.state.THEMES.theme, 'sunfield');
+  // 没等到回话时读一次实际状态
+  drop = true; reply = { ok: true, theme: 'moon-keep', plugin: 'ready' };
+  await assert.rejects(store.setTheme('moon-keep'));
+  assert.equal(store.state.THEMES.theme, 'moon-keep');
 
   // 先显示本机的，网上有更新再换上；没网时留着现在这份
   await store.loadExtensions();

@@ -16,6 +16,15 @@ let on = recall()
 let ctx: AudioContext | null = null
 const buffers = new Map<string, AudioBuffer>()
 const last = new Map<string, number>()
+// 已经排上、还没响完的。关声音或离开页面时全部取消，免得回来后补响
+const pending = new Set<AudioBufferSourceNode>()
+
+function hush() {
+  for (const source of pending) source.stop()
+  pending.clear()
+  last.clear()
+  void ctx?.suspend().catch(() => {})
+}
 
 function wake() {
   if (!on) return
@@ -42,6 +51,8 @@ export function play(name: Sound, { after = 0, rate = 1 } = {}) {
   source.playbackRate.value = rate
   gain.gain.value = volume
   source.connect(gain).connect(ctx.destination)
+  pending.add(source)
+  source.onended = () => pending.delete(source)
   source.start(at)
 }
 
@@ -51,14 +62,14 @@ export function setupSound(button: HTMLButtonElement) {
   button.hidden = false
   for (const type of ['pointerup', 'keydown', 'click']) addEventListener(type, wake, { capture: true, passive: true })
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) void ctx?.suspend().catch(() => {})
+    if (document.hidden) hush()
     else if (on) void ctx?.resume().catch(() => {})
   })
   button.addEventListener('click', () => {
     on = !on
     try { localStorage.setItem(KEY, on ? 'on' : 'off') } catch { /* 存不了就只管这一次 */ }
     show()
-    if (!on) return void ctx?.suspend().catch(() => {})
+    if (!on) return hush()
     wake()
     // 刚打开时应一声，让人知道多大声
     window.setTimeout(() => play('pick'), 120)

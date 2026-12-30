@@ -44,6 +44,8 @@ export const paths = () => {
     gemini: path.join(h, '.gemini/config/mcp_config.json'),
     cursor: path.join(h, '.cursor/mcp.json'),
     claude: process.env.CLAUDE_CONFIG_DIR || path.join(h, '.claude'),
+    // 应用写的 Claude 主题，插件盯着它换背景
+    theme: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(h, '.claude'), 'pigeon-theme.json'),
   };
 };
 
@@ -175,7 +177,7 @@ export function inventory() {
     items.push({ id: 'legacy-entry', group: 'ours', title: t('data.item.legacyEntry'), paths: leg.paths, action: 'delete', exists: true, size: sz, count: leg.paths.length, detail: t('cli.data.legacyEntry') });
   }
   const sm = measure(P.settings);
-  items.push({ id: 'settings', group: 'ours', title: t('data.item.settings'), paths: [P.settings], action: 'delete', exists: exists(P.settings), size: sm.size, count: sm.files });
+  items.push({ id: 'settings', group: 'ours', title: t('data.item.settings'), paths: [P.settings, ...(exists(P.theme) ? [P.theme] : [])], action: 'delete', exists: exists(P.settings) || exists(P.theme), size: sm.size, count: sm.files });
   const ledger = countIn(changesDir(), '.json');
   items.push({ id: 'changes', group: 'ours', title: t('data.item.changes'), paths: [changesDir()], action: 'delete', exists: exists(changesDir()), count: ledger,
     detail: ledger ? t('cli.data.changes', { n: ledger }) : '' });
@@ -304,6 +306,8 @@ export async function resetLocal({ claudePlugin = false, devLeftover = false } =
   if (devLeftover) del.push(...P.dev);
   if (realHome()) spawnSync('/usr/bin/defaults', ['delete', BUNDLE], { stdio: 'ignore' });
   for (const p of del) rm(p);
+  // Claude 的设置目录可以指到 HOME 外面。这个文件是 Pigeon 自己写的，只删它一个
+  try { fs.unlinkSync(P.theme); } catch (e) { if (e.code !== 'ENOENT') note('delete', false, t('data.done.deleteFailed', { path: P.theme, error: e.message })); }
   // 自定义数据目录：必须带 .pigeon-data 标记才动手；只删清单里 Pigeon 自己的文件和子目录，目录里还有别的东西就留着，永远不整个删掉用户指定的目录
   if (isCustom) {
     if (cleanCustom) rmOwnEntries(customDir);

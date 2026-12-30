@@ -6,6 +6,7 @@ import Testing
 @Suite struct ExtensionCatalogTests {
     private let web = Paths.packageDir.appendingPathComponent("../web").standardizedFileURL
     private let source = URL(string: "http://127.0.0.1:9/")!
+    private let jpg = Data([0xFF, 0xD8, 0xFF, 0xE0])
     private func temp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
     private func bundledRev() throws -> Int { try #require(ExtensionCatalog.current(webRoot: web, cache: temp())).catalog.rev }
 
@@ -16,10 +17,14 @@ import Testing
         x["moments"] = [["id": "all", "name": "全天", "start": 0, "dark": false, "tint": "#102030", "opacity": 0.5,
                          "file": "art/themes/new-one-all.svg", "sha256": sha ?? ExtensionCatalog.sha(svg)] as [String: Any]]
         items["new-one"] = x
-        // 缩略图借用渔港的会重名，这里换掉
-        x["thumb"] = nil
+        x["thumb"] = ["file": "art/themes/new-one.jpg", "sha256": ExtensionCatalog.sha(jpg)]
         items["new-one"] = x
         root["items"] = items
+        // 放进第一栏，和真的新主题一样
+        var agents = try #require(root["agents"] as? [[String: Any]]), shelves = try #require(agents[0]["shelves"] as? [[String: Any]])
+        shelves[0]["items"] = (shelves[0]["items"] as? [String] ?? []) + ["new-one"]
+        agents[0]["shelves"] = shelves
+        root["agents"] = agents
         root["rev"] = rev
         return jsonBytes(root)
     }
@@ -53,6 +58,7 @@ import Testing
             return try await ExtensionCatalog.refresh(from: source, webRoot: web, cache: cache) { url, _ in
                 asked.withLock { $0.append(url.path) }
                 if url.path == "/ext/catalog.json" { return catalog }
+                if url.path == "/art/themes/new-one.jpg" { return jpg }
                 guard let svg else { throw ExtensionCatalog.Failure.unavailable }
                 return svg
             }
@@ -71,7 +77,9 @@ import Testing
         #expect(now()! == (rev, false))
 
         #expect(try await refresh(next(svg: good, rev: rev + 1), good))
-        #expect(asked.withLock { $0 } == ["/ext/catalog.json", "/art/themes/new-one-all.svg"], "自带的素材不重复下载")
+        // 缩略图在前面没成的几次里可能已经取好了
+        let got = asked.withLock { Set($0) }.subtracting(["/art/themes/new-one.jpg"])
+        #expect(got == ["/ext/catalog.json", "/art/themes/new-one-all.svg"], "自带的素材不重复下载")
         #expect(now()! == (rev + 1, true))
         let body = json(try #require(ClaudeThemes.content("new-one", webRoot: web, cache: cache)))
         #expect((body["moments"] as? [[String: Any]])?.first?["svg"] as? String == String(decoding: good, as: UTF8.self))
@@ -79,11 +87,55 @@ import Testing
 
         // 换了画面后，旧的那份清掉
         let newer = Data("<svg xmlns='http://www.w3.org/2000/svg'><circle/></svg>".utf8)
+        let files = cache.appendingPathComponent("files"), mine = files.appendingPathComponent("我的.txt")
+        try Data("别删".utf8).write(to: mine)
         #expect(try await refresh(next(svg: newer, rev: rev + 2), newer))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: cache.appendingPathComponent("files").path) == ["\(ExtensionCatalog.sha(newer)).svg"])
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: files.path)) == ["\(ExtensionCatalog.sha(newer)).svg", "\(ExtensionCatalog.sha(jpg)).jpg", "我的.txt"], "只清应用自己放的")
         // 缓存的素材坏了就不用
         try Data("坏的".utf8).write(to: cache.appendingPathComponent("files/\(ExtensionCatalog.sha(newer)).svg"))
         #expect(ClaudeThemes.content("new-one", webRoot: web, cache: cache) == nil)
+        // 同一版重新看一次就补回来，补好以后不再重复下载
+        #expect(try await refresh(next(svg: newer, rev: rev + 2), newer))
+        #expect(ClaudeThemes.content("new-one", webRoot: web, cache: cache) != nil)
+        #expect(try await refresh(next(svg: newer, rev: rev + 2), newer) == false)
+    }
+
+    /// 高版本目录里渔港的画面坏了，用自带的那份
+    @Test func brokenCacheFallsBackToBundled() throws {
+        let cache = temp()
+        defer { try? FileManager.default.removeItem(at: cache) }
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        var root = json(try Data(contentsOf: web.appendingPathComponent("ext/catalog.json")))
+        var items = try #require(root["items"] as? [String: Any]), x = try #require(items["harbor"] as? [String: Any])
+        x["moments"] = try #require(x["moments"] as? [[String: Any]]).map { $0.merging(["sha256": String(repeating: "0", count: 64)]) { $1 } }
+        items["harbor"] = x
+        root["items"] = items
+        root["rev"] = 9999
+        try jsonBytes(root).write(to: cache.appendingPathComponent("catalog.json"))
+        #expect(ExtensionCatalog.current(webRoot: web, cache: cache)?.cached == true)
+        #expect(ClaudeThemes.content("harbor", webRoot: web, cache: cache) == ClaudeThemes.content("harbor", webRoot: web, cache: temp()))
+    }
+
+    @Test func refusesCatalogWithNothingToShow() throws {
+        var root = json(try Data(contentsOf: web.appendingPathComponent("ext/catalog.json")))
+        #expect(ExtensionCatalog.parse(jsonBytes(root)) != nil)
+        root["agents"] = [["id": "claude", "name": "Claude", "shelves": [["kind": "theme", "items": ["nope"]]]]]
+        #expect(ExtensionCatalog.parse(jsonBytes(root)) == nil)
+        root["agents"] = [1]
+        #expect(ExtensionCatalog.parse(jsonBytes(root)) == nil)
+    }
+
+    @Test func linkedCacheIsRefused() async throws {
+        let cache = temp(), other = temp(), fm = FileManager.default, svg = Data("<svg xmlns='http://www.w3.org/2000/svg'/>".utf8)
+        defer { try? fm.removeItem(at: cache); try? fm.removeItem(at: other) }
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: cache.appendingPathComponent("files"), withDestinationURL: other)
+        let catalog = try next(svg: svg, rev: bundledRev() + 1)
+        await #expect(throws: ExtensionCatalog.Failure.unavailable) {
+            try await ExtensionCatalog.refresh(from: source, webRoot: web, cache: cache) { url, _ in url.path == "/ext/catalog.json" ? catalog : svg }
+        }
+        #expect(try fm.contentsOfDirectory(atPath: other.path).isEmpty)
     }
 }
 
@@ -104,6 +156,9 @@ extension HubHTTPTests {
         for bad in ["catalog.json", "README.md", "..%2f..%2fapp.css", ""] {
             #expect(try await client.request("GET", "/api/extensions/file/\(bad)").0 != 200, "\(bad)")
         }
+        #expect(try await client.request("GET", "/api/extensions/xxxx/harbor-day.svg").0 == 404, "前缀不对的不给")
+        #expect(try await client.request("HEAD", "/api/extensions").1.isEmpty)
+        #expect(try await client.request("GET", "/api/extensions").0 == 200, "HEAD 之后同一条连接还能用")
         #expect(try await client.request("POST", path, body: Data("{}".utf8), headers: ["Content-Type": "application/json"]).0 == 403)
         #expect(try await client.request("POST", path, body: Data(#"{"url":"x"}"#.utf8), headers: page).0 == 400)
         func refresh() async throws -> String? { json(try await client.request("POST", path, body: Data("{}".utf8), headers: page).1)["code"] as? String }

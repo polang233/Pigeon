@@ -532,9 +532,11 @@ enum DataReset {
         // 默认目录：在 HOME 里面就整个删；XDG_CONFIG_HOME 把它指到 HOME 外面时只删 Pigeon 自己的那几样。
         // 旧默认目录 ~/.pigeon：还有数据或真的入口脚本就整个删（和以前一样）；只剩转发脚本和跳转标记就删这几个，目录空了再删目录
         let outside = !deletable(pigeonDir)
-        var after: [URL] = (outside ? [] : [pigeonDir]) + (leg?.paths ?? []) + [settingsDir, prefsFile, ClaudeThemes.file] + webData + backups
+        var after: [URL] = (outside ? [] : [pigeonDir]) + (leg?.paths ?? []) + [settingsDir, prefsFile] + webData + backups
         if opt.devLeftover { after += devLeftovers }
         after = after.filter { deletable($0) }
+        // Claude 的设置目录可以指到 HOME 外面。这个文件是 Pigeon 自己写的，只删它一个
+        after.append(ClaudeThemes.file)
         if outside { after += ownEntries(inDefault: pigeonDir) }
         // 自定义数据目录：必须带 .pigeon-data 标记才动手；只删清单里 Pigeon 自己的文件和子目录，目录本身和里面的别的文件永远不删
         if let d = customDataDir {

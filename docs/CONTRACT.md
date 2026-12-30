@@ -895,13 +895,13 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 | 请求 | 说明 |
 |---|---|
 | `GET /api/themes` | 回 `{ ok, code, theme, plugin }`。`theme` 是正用着的主题名，没有时为空字符串。`plugin` 是 Claude 里的 Pigeon 插件能不能实时换：`ready` 能，`old` 是旧版，`none` 没装或停用了 |
-| `POST /api/themes` | 请求体 `{ "theme": "harbor" }`。空字符串是停用 |
+| `POST /api/themes` | 请求体 `{ "theme": "harbor" }`，空字符串是停用。`{ "undo": true }` 撤回最近一次切换，连同那时关掉的 BackdropKit 插件一起放回去，只在应用这次运行期间有效 |
 
 - 应用把选中的主题写进 Claude 设置目录（`CLAUDE_CONFIG_DIR`，默认 `~/.claude`）的 `pigeon-theme.json`：`{ version: 1, id, moments: [{ id, start, dark, tint, opacity, svg }] }`。`start` 是这一段从几点开始，`tint` 和 `opacity` 是面板毛玻璃的颜色和浓度，`svg` 是完整画面，最长 131072 个字符。停用时 `id` 为空。清除 Pigeon 数据时一起删掉。
 - 插件的 `hooks/theme` 每秒看一次这个文件，变了就给对话换背景，对所有项目生效。它在对话启动时加载，所以装上或更新插件前就开着的对话要新开一次，之后换主题不用再新开。画面全在文件里，加新主题不用更新插件。
 - 能选的主题来自扩展目录（见下一节），画面写入前核对校验值。用户不需要另装 BackdropKit 插件。
-- 用户自己启用着的 BackdropKit 插件会抢背景，切换时用 `claude plugin disable <名字>@backdropkit-<名字> --scope user` 关掉，不直接写 Claude 的设置。成没成看设置里的实际状态，不看退出码。关不掉就退回原样。
-- `POST` 须来自本机页面，并携带原生窗口注入的 `X-Pigeon-Snooze` 令牌，不符回 `403`。格式不对回 `400` 和 `invalid`。没有这个主题回 `409` 和 `missing`，要关旧插件但没找到 Claude Code 回 `409` 和 `cli`，上一次切换或插件更新没结束回 `409` 和 `busy`，没切换成回 `503` 和 `failed`。失败时同样带回当前状态。
+- 用户自己启用着的 BackdropKit 插件会抢背景，切换时用 `claude plugin disable <名字>@backdropkit-<名字> --scope user` 关掉，不直接写 Claude 的设置。成没成看设置里的实际状态，不看退出码。关不掉，或中途读不出设置，就退回原样，再核对一遍。
+- `POST` 须来自本机页面，并携带原生窗口注入的 `X-Pigeon-Snooze` 令牌，不符回 `403`。格式不对回 `400` 和 `invalid`。没有这个主题回 `409` 和 `missing`，插件不是 `ready` 时不能启用，回 `409` 和 `plugin`，读不出 Claude 的设置回 `409` 和 `config`，没有可撤回的回 `409` 和 `undo`，要关旧插件但没找到 Claude Code 回 `409` 和 `cli`，上一次切换或插件更新没结束回 `409` 和 `busy`，没切换成、已退回原样回 `503` 和 `failed`，没能确认退回原样回 `503` 和 `stuck`。失败时同样带回当前状态。
 - 切换期间算作有任务在执行，应用更新会等它结束。
 
 ### 扩展目录
@@ -915,9 +915,9 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 | `GET /api/extensions/file/<文件名>` | 目录里列着的主题画面和缩略图，别的一律 `404`。响应带 `Content-Security-Policy: sandbox`，单独打开也不能跑脚本 |
 
 - 打开扩展页才联网，不在后台定时看。看成后一小时内回 `recent`，没看成的隔一分钟。没有配置地址时回 `off`，不联网。上一次没结束回 `409` 和 `busy`。
-- 取回的目录不能大于 512 KB，`version` 要是 1，`rev` 要比现在的高。新素材全部下载完，校验值和内容都合规才换上。格式或校验不对回 `503` 和 `invalid`，网络不通回 `503` 和 `unavailable`，两种情况都留着原来那份。
+- 取回的目录不能大于 512 KB，`version` 要是 1，`rev` 要比现在的高，至少有一栏能显示。版本一样时，只在缓存的素材缺了或坏了才重新取。新素材全部下载完，校验值和内容都合规才换上。格式或校验不对回 `503` 和 `invalid`，网络不通回 `503` 和 `unavailable`，两种情况都留着原来那份。
 - 请求只取公开文件，不带 Cookie、登录信息和本机信息，不跟跳转。
-- 缓存在 `~/Library/Application Support/Pigeon/extensions/`：`catalog.json` 和 `files/<校验值>.<后缀>`。清除 Pigeon 数据时一起删掉。
+- 缓存在 `~/Library/Application Support/Pigeon/extensions/`：`catalog.json` 和 `files/<校验值>.<后缀>`。缓存的素材坏了时先用自带的那份。清除 Pigeon 数据时一起删掉。
 - `POST` 的来源和令牌要求与切换主题相同。
 
 ### 谁能调本机服务

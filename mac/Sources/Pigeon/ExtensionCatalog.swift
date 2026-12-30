@@ -36,16 +36,22 @@ enum ExtensionCatalog {
         func moments(_ id: String) -> [(fields: [String: Any], file: File)]? {
             guard let x = items[id], x["type"] as? String == "scene", id.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) != nil,
                   (x["acts"] as? [Any])?.contains(where: { $0 as? String == "claude-theme" }) == true,
+                  (x["thumb"] as? [String: Any]).flatMap(ExtensionCatalog.file) != nil,
                   let list = x["moments"] as? [[String: Any]], !list.isEmpty, list.count <= 24 else { return nil }
             var out: [(fields: [String: Any], file: File)] = []
             for m in list {
-                guard let key = m["id"] as? String, let start = m["start"] as? Int, (0..<24).contains(start), let dark = m["dark"] as? Bool,
+                guard let key = m["id"] as? String, ExtensionCatalog.isID(key), ExtensionCatalog.words(m["name"]), let start = m["start"] as? Int, (0..<24).contains(start), let dark = m["dark"] as? Bool,
                       let tint = m["tint"] as? String, tint.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil,
                       let opacity = (m["opacity"] as? NSNumber)?.doubleValue, (0...1).contains(opacity),
                       let file = ExtensionCatalog.file(m), file.ext == "svg" else { return nil }
                 out.append((["id": key, "start": start, "dark": dark, "tint": tint, "opacity": opacity], file))
             }
             return out
+        }
+        /// 网页会不会显示这一件，和网页的 readItem 一致
+        func shows(_ id: String) -> Bool {
+            guard ExtensionCatalog.isID(id), let x = items[id], ExtensionCatalog.words(x["name"]), ExtensionCatalog.isLink(x["url"]) else { return false }
+            return x["type"] as? String == "scene" ? moments(id) != nil : ExtensionCatalog.isLink(x["img"])
         }
         /// 目录用到的全部素材
         var files: [File] {
@@ -62,11 +68,31 @@ enum ExtensionCatalog {
         return File(path: path, sha256: sha)
     }
 
+    static func isID(_ s: String) -> Bool { s.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) != nil }
+    static func isLink(_ raw: Any?) -> Bool {
+        (raw as? String)?.range(of: #"^https://[^\s"'()<>\\]{1,500}$"#, options: .regularExpression) != nil
+    }
+    /// 一句话，或按语言分开写
+    static func words(_ raw: Any?) -> Bool {
+        if let s = raw as? String { return !s.isEmpty && s.utf16.count <= 300 }
+        guard let all = raw as? [String: Any], !all.isEmpty else { return false }
+        return all.values.allSatisfy { ($0 as? String).map { $0.utf16.count <= 300 } == true }
+    }
+
+    /// 至少有一栏能显示才算数，免得一份空壳目录盖掉好的
     static func parse(_ data: Data) -> Catalog? {
         guard data.count <= catalogLimit, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               root["version"] as? Int == 1, let rev = root["rev"] as? Int, rev > 0,
               let agents = root["agents"] as? [Any], !agents.isEmpty, let items = root["items"] as? [String: Any], !items.isEmpty else { return nil }
-        return Catalog(rev: rev, data: data, items: items.compactMapValues { $0 as? [String: Any] })
+        let catalog = Catalog(rev: rev, data: data, items: items.compactMapValues { $0 as? [String: Any] })
+        let usable = agents.contains { raw in
+            guard let a = raw as? [String: Any], let id = a["id"] as? String, isID(id), words(a["name"]) else { return false }
+            return (a["shelves"] as? [Any] ?? []).contains { raw in
+                guard let s = raw as? [String: Any], let kind = s["kind"] as? String, isID(kind) else { return false }
+                return (s["items"] as? [Any] ?? []).contains { ($0 as? String).map(catalog.shows) == true }
+            }
+        }
+        return usable ? catalog : nil
     }
 
     // MARK: 本机
@@ -74,11 +100,15 @@ enum ExtensionCatalog {
     static var cacheDir: URL { Paths.settingsFile.deletingLastPathComponent().appendingPathComponent("extensions", isDirectory: true) }
 
     /// 自带的和缓存的，用版本高的那份。应用更新后自带的可能更新
-    static func current(webRoot: URL, cache: URL = cacheDir) -> (catalog: Catalog, cached: Bool)? {
+    static func current(webRoot: URL, cache: URL = cacheDir) -> (catalog: Catalog, cached: Bool)? { all(webRoot: webRoot, cache: cache).first }
+
+    /// 能用的几份，先用的在前。缓存的素材坏了时，后面自带的那份能顶上
+    static func all(webRoot: URL, cache: URL = cacheDir) -> [(catalog: Catalog, cached: Bool)] {
         let bundled = (try? Data(contentsOf: webRoot.appendingPathComponent("ext/catalog.json"))).flatMap(parse)
         let saved = (try? Data(contentsOf: cache.appendingPathComponent("catalog.json"))).flatMap(parse)
-        if let saved, saved.rev > bundled?.rev ?? 0 { return (saved, true) }
-        return bundled.map { ($0, false) }
+        var out = bundled.map { [(catalog: $0, cached: false)] } ?? []
+        if let saved, saved.rev > bundled?.rev ?? 0 { out.insert((saved, true), at: 0) }
+        return out
     }
 
     static func sha(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
@@ -113,12 +143,16 @@ enum ExtensionCatalog {
     /// 看一次网上的目录。更新了回 true。素材都取齐、核对过才换上，中途出错时原来那份不动
     static func refresh(from source: URL, webRoot: URL, cache: URL = cacheDir, fetch: @escaping Fetch) async throws -> Bool {
         guard let next = parse(try await fetch(source.appendingPathComponent("ext/catalog.json"), catalogLimit)) else { throw Failure.invalid }
-        guard next.rev > current(webRoot: webRoot, cache: cache)?.catalog.rev ?? 0 else { return false }
-        let files = next.files
+        let now = current(webRoot: webRoot, cache: cache), files = next.files
+        // 版本一样时，只在缓存的素材缺了或坏了才重新取
+        let broken = now?.cached == true && now?.catalog.rev == next.rev && files.contains { data($0, webRoot: webRoot, cache: cache) == nil }
+        guard next.rev > now?.catalog.rev ?? 0 || broken else { return false }
         guard files.count <= filesLimit, Set(files.map(\.name)).count == files.count else { throw Failure.invalid }
         let missing = files.filter { data($0, webRoot: webRoot, cache: cache) == nil }
         let fm = FileManager.default, dir = cache.appendingPathComponent("files", isDirectory: true)
         do { try fm.createDirectory(at: dir, withIntermediateDirectories: true) } catch { throw Failure.unavailable }
+        // 只往真的目录里写和删，不跟着链接去别处
+        for d in [cache, dir] where (try? fm.attributesOfItem(atPath: d.path))?[.type] as? FileAttributeType != .typeDirectory { throw Failure.unavailable }
         try await withThrowingTaskGroup(of: Void.self) { group in
             var rest = missing.makeIterator()
             func add() {
@@ -133,9 +167,10 @@ enum ExtensionCatalog {
             while try await group.next() != nil { add() }
         }
         do { try next.data.write(to: cache.appendingPathComponent("catalog.json"), options: .atomic) } catch { throw Failure.unavailable }
-        // 新目录用不到的旧素材清掉
+        // 新目录用不到的旧素材清掉。只删名字是校验值的，别的不是应用放的
         let keep = Set(files.map { cacheFile($0, in: cache).lastPathComponent })
-        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(name) { try? fm.removeItem(at: dir.appendingPathComponent(name)) }
+        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(name)
+            && name.range(of: "^[0-9a-f]{64}\\.(svg|jpg)$", options: .regularExpression) != nil { try? fm.removeItem(at: dir.appendingPathComponent(name)) }
         return true
     }
 
@@ -181,16 +216,20 @@ extension Hub {
         let head = req.method == "HEAD"
         if req.path == ExtensionCatalog.refreshPath { return refreshExtensions(req, conn: conn, keepAlive: keepAlive) }
         guard req.method == "GET" || head else { return methodNotAllowed(conn, keepAlive: keepAlive) }
-        let now = ExtensionCatalog.current(webRoot: webRoot)
+        let all = ExtensionCatalog.all(webRoot: webRoot)
         if req.path == ExtensionCatalog.path {
-            guard let now, let body = try? JSONSerialization.jsonObject(with: now.catalog.data) else {
-                return respondStatus(conn, 503, Self.jsonData(["ok": false, "code": "missing"]), keepAlive: keepAlive)
+            guard let now = all.first, let body = try? JSONSerialization.jsonObject(with: now.catalog.data) else {
+                return respondStatus(conn, 503, Self.jsonData(["ok": false, "code": "missing"]), keepAlive: keepAlive, headOnly: head)
             }
-            return respondStatus(conn, 200, Self.jsonData(["ok": true, "cached": now.cached, "catalog": body]), keepAlive: keepAlive)
+            return respondStatus(conn, 200, Self.jsonData(["ok": true, "cached": now.cached, "catalog": body]), keepAlive: keepAlive, headOnly: head)
         }
-        let name = String(req.path.dropFirst(ExtensionCatalog.filePrefix.count))
-        guard let file = now?.catalog.files.first(where: { $0.name == name }), let data = ExtensionCatalog.data(file, webRoot: webRoot) else {
-            return respondStatus(conn, 404, Self.jsonData(["ok": false, "code": "missing"]), keepAlive: keepAlive)
+        let name = req.path.hasPrefix(ExtensionCatalog.filePrefix) ? String(req.path.dropFirst(ExtensionCatalog.filePrefix.count)) : ""
+        // 缓存的那份取不出这张图时，用自带目录里同名的
+        let found = all.lazy.compactMap { [webRoot] x in
+            x.catalog.files.first { $0.name == name }.flatMap { file in ExtensionCatalog.data(file, webRoot: webRoot).map { (file, $0) } }
+        }.first
+        guard let (file, data) = found else {
+            return respondStatus(conn, 404, Self.jsonData(["ok": false, "code": "missing"]), keepAlive: keepAlive, headOnly: head)
         }
         // 单独打开这张图时也不许跑脚本、不许联网
         conn.respond(status: 200, headers: [("Cache-Control", "no-cache"), ("X-Content-Type-Options", "nosniff"),
@@ -199,7 +238,7 @@ extension Hub {
     }
 
     private func refreshExtensions(_ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
-        guard req.method == "POST" else { return methodNotAllowed(conn, keepAlive: keepAlive) }
+        guard req.method == "POST" else { return methodNotAllowed(conn, keepAlive: keepAlive, headOnly: req.method == "HEAD") }
         func reply(_ status: Int, _ code: String, updated: Bool = false) {
             respondStatus(conn, status, Self.jsonData(["ok": status == 200, "code": code, "updated": updated]), keepAlive: keepAlive)
         }

@@ -74,6 +74,8 @@ final class Hub: @unchecked Sendable {
     var updateRestarting = false
     var pluginUpdating = false
     var themeSwitching = false
+    /// 上一次切换前的样子，给“撤回”用
+    var themeUndo: ClaudeThemes.Before?
     var extensionChecking = false
     var extensionNextCheck: TimeInterval = 0
 
@@ -538,14 +540,14 @@ final class Hub: @unchecked Sendable {
         ["http://127.0.0.1:\(port)", "http://localhost:\(port)", "http://[::1]:\(port)"]
     }
 
-    func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool) {
+    func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool, headOnly: Bool = false) {
         conn.respond(status: 405, headers: Self.cors, body: Data("Method Not Allowed".utf8),
-                     contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
+                     contentType: "text/plain; charset=utf-8", keepAlive: keepAlive, headOnly: headOnly)
     }
 
-    func respondStatus(_ conn: HTTPConnection, _ status: Int, _ body: Data, keepAlive: Bool) {
+    func respondStatus(_ conn: HTTPConnection, _ status: Int, _ body: Data, keepAlive: Bool, headOnly: Bool = false) {
         conn.respond(status: status, headers: Self.cors + [("Cache-Control", "no-store")], body: body,
-                     contentType: "application/json; charset=utf-8", keepAlive: keepAlive)
+                     contentType: "application/json; charset=utf-8", keepAlive: keepAlive, headOnly: headOnly)
     }
 
     static func jsonData(_ obj: Any) -> Data {

@@ -3,16 +3,19 @@
 
 // 目录来自网上，字段会拼进样式和地址里：格式不对的那一件整个跳过，不认识的字段不理
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/, URL_OK = /^https:\/\/[^\s"'()<>\\]{1,500}$/, COLOR = /^#[0-9a-f]{6}$/i, FILE = /^art\/themes\/[a-z0-9-]+\.(svg|jpg)$/;
-const url = v => typeof v === 'string' && URL_OK.test(v);
-const words = v => (typeof v === 'string' ? !!v && v.length <= 300 : !!v && typeof v === 'object' && Object.values(v).length > 0 && Object.values(v).every(x => typeof x === 'string' && x.length <= 300));
+const fits = (re, v) => typeof v === 'string' && re.test(v);
+const url = v => fits(URL_OK, v), isID = v => fits(ID, v);
+const words = v => (typeof v === 'string' ? !!v && v.length <= 300 : !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).length > 0 && Object.values(v).every(x => typeof x === 'string' && x.length <= 300));
 const list = v => (Array.isArray(v) ? v : []);
-const file = v => FILE.test(v?.file || '') && /^[0-9a-f]{64}$/.test(v.sha256);
-const moment = m => ID.test(m?.id || '') && words(m.name) && Number.isFinite(m.start) && COLOR.test(m.tint || '') && m.opacity >= 0 && m.opacity <= 1 && file(m);
+const file = v => fits(FILE, v?.file) && fits(/^[0-9a-f]{64}$/, v.sha256);
+const moment = m => isID(m?.id) && words(m.name) && Number.isInteger(m.start) && m.start >= 0 && m.start < 24 && typeof m.dark === 'boolean' && fits(COLOR, m.tint) && typeof m.opacity === 'number' && m.opacity >= 0 && m.opacity <= 1 && file(m) && m.file.endsWith('.svg');
+// 真有这一天才算，2026-13-01 这种显示时会出错
+const day = v => (fits(/^\d{4}-\d\d-\d\d$/, v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v) ? v : '');
 
 function readItem(id, x) {
-  if (!ID.test(id) || !x || !words(x.name) || !url(x.url)) return null;
+  if (!isID(id) || !x || !words(x.name) || !url(x.url)) return null;
   const base = { id, name: x.name, url: x.url, by: words(x.by) ? x.by : '', acts: list(x.acts).filter(a => typeof a === 'string') };
-  if (x.type === 'scene') return file(x.thumb) && list(x.moments).length && x.moments.every(moment) ? { ...base, type: 'scene', thumb: x.thumb, moments: x.moments } : null;
+  if (x.type === 'scene') return file(x.thumb) && list(x.moments).length && x.moments.length <= 24 && x.moments.every(moment) ? { ...base, type: 'scene', thumb: x.thumb, moments: x.moments } : null;
   if (!url(x.img)) return null;
   if (x.type === 'pet') return { ...base, type: 'pet', img: x.img };
   // 以后的新类型，老版本按普通卡片显示
@@ -23,12 +26,12 @@ export function readCatalog(raw) {
   if (raw?.version !== 1 || !Number.isInteger(raw.rev) || !raw.items || typeof raw.items !== 'object') return null;
   const items = {};
   for (const [id, x] of Object.entries(raw.items)) { const y = readItem(id, x); if (y) items[id] = y; }
-  const agents = list(raw.agents).filter(a => ID.test(a?.id || '') && words(a.name)).map(a => ({
+  const agents = list(raw.agents).filter(a => isID(a?.id) && words(a.name)).map(a => ({
     id: a.id, name: a.name,
-    shelves: list(a.shelves).filter(s => ID.test(s?.kind || '')).map(s => ({ kind: s.kind, name: words(s.name) ? s.name : '', items: list(s.items).filter(id => Object.hasOwn(items, id)) })).filter(s => s.items.length),
-    sites: list(a.sites).filter(s => words(s?.[0]) && url(s[1])),
+    shelves: list(a.shelves).filter(s => isID(s?.kind)).map(s => ({ kind: s.kind, name: words(s.name) ? s.name : '', items: list(s.items).filter(id => typeof id === 'string' && Object.hasOwn(items, id)) })).filter(s => s.items.length),
+    sites: list(a.sites).filter(s => Array.isArray(s) && words(s[0]) && url(s[1])),
   })).filter(a => a.shelves.length);
-  return agents.length ? { rev: raw.rev, date: /^\d{4}-\d\d-\d\d$/.test(raw.date) ? raw.date : '', agents, items } : null;
+  return agents.length ? { rev: raw.rev, date: day(raw.date), agents, items } : null;
 }
 
 // 目录里的名字和介绍：一种写法通用，或按语言分开写

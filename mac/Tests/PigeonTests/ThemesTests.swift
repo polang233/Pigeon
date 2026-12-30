@@ -11,7 +11,9 @@ import Testing
         """
         let settings = #"{"enabledPlugins":{"harbor@backdropkit-harbor":true,"sunfield@backdropkit-sunfield":false,"pigeon@pigeon":true}}"#
         #expect(ClaudeThemes.parse(installed: installed, settings: settings) == ["harbor": true, "sunfield": false])
-        #expect(ClaudeThemes.parse(installed: "坏的", settings: "{") == [:])
+        #expect(ClaudeThemes.parse(installed: "坏的", settings: "{") == nil, "读不懂不能当成都没开")
+        #expect(ClaudeThemes.parse(installed: "", settings: "") == [:], "没有这两个文件时是没装")
+        #expect(ClaudeThemes.parse(installed: installed, settings: nil) == nil)
     }
 
     @Test func pluginStateLooksForThemeModule() throws {
@@ -49,7 +51,7 @@ import Testing
     @Test func turnsOffSeparateThemePluginsOrRollsBack() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        func apply(_ text: String, _ start: [String: Bool], stuck: String = "") -> (Bool, [String: Bool], [String]) {
+        func apply(_ text: String, _ start: [String: Bool], stuck: String = "") -> (ClaudeThemes.Outcome, [String: Bool], [String]) {
             var state = start, log: [String] = []
             let ok = ClaudeThemes.apply(Data(text.utf8), file: file, read: { state }) { verb, id in
                 let name = String(id.prefix { $0 != "@" })
@@ -58,12 +60,45 @@ import Testing
             }
             return (ok, state, log)
         }
-        #expect(apply("x", ["a": true, "b": true], stuck: "b") == (false, ["a": true, "b": true], ["disable a", "disable b", "enable a"]))
+        #expect(apply("x", ["a": true, "b": true], stuck: "b") == (.failed, ["a": true, "b": true], ["disable a", "disable b", "enable a"]))
         #expect(!FileManager.default.fileExists(atPath: file.path), "没成时不留下新文件")
-        #expect(apply("一", ["a": true, "b": false]) == (true, ["a": false, "b": false], ["disable a"]))
-        #expect(apply("二", ["a": false]) == (true, ["a": false], []))
-        #expect(apply("三", ["a": true], stuck: "a").0 == false)
+        #expect(apply("一", ["a": true, "b": false]) == (.done(.init(file: nil, plugins: ["a"])), ["a": false, "b": false], ["disable a"]))
+        #expect(apply("二", ["a": false]) == (.done(.init(file: Data("一".utf8), plugins: [])), ["a": false], []))
+        #expect(apply("三", ["a": true], stuck: "a").0 == .failed)
         #expect(try String(contentsOf: file, encoding: .utf8) == "二")
+    }
+
+    /// 配置中途读不出来、恢复命令没起作用时，都不能报成功
+    @Test func reportsUnreadableSettingsAndFailedRollback() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("原来的".utf8).write(to: file)
+        func now() throws -> String { try String(contentsOf: file, encoding: .utf8) }
+        #expect(ClaudeThemes.apply(Data("新".utf8), file: file, read: { nil }, run: { _, _ in Issue.record("读不出来时不该动插件") }) == .config)
+        #expect(try now() == "原来的")
+
+        // 关掉以后有一次读不出来：退回去，并确认回到了原样
+        var on = true, reads = 0
+        #expect(ClaudeThemes.apply(Data("新".utf8), file: file, read: { reads += 1; return reads == 2 ? nil : ["a": on] }, run: { verb, _ in on = verb == "enable" }) == .failed)
+        #expect(try on && now() == "原来的")
+
+        // 关得掉一个、关不掉另一个，恢复命令也没起作用
+        var state = ["a": true, "b": true]
+        #expect(ClaudeThemes.apply(Data("新".utf8), file: file, read: { state }, run: { verb, id in if verb == "disable", id.hasPrefix("a@") { state["a"] = false } }) == .stuck)
+        #expect(try now() == "原来的")
+    }
+
+    @Test func undoPutsBackFileAndPlugins() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var state = ["a": true, "b": false]
+        func apply(_ body: Data?, keep: [String] = []) -> ClaudeThemes.Outcome {
+            ClaudeThemes.apply(body, keep: keep, file: file, read: { state }, run: { verb, id in state[String(id.prefix { $0 != "@" })] = verb == "enable" })
+        }
+        guard case .done(let before) = apply(Data("新".utf8)) else { Issue.record("没换成"); return }
+        #expect(state == ["a": false, "b": false])
+        #expect(apply(before.file, keep: before.plugins) == .done(.init(file: Data("新".utf8), plugins: [])))
+        #expect(state == ["a": true, "b": false] && !FileManager.default.fileExists(atPath: file.path))
     }
 }
 
@@ -76,6 +111,10 @@ extension HubHTTPTests {
             .write(to: claude.appendingPathComponent("plugins/installed_plugins.json"), atomically: true, encoding: .utf8)
         try #"{"enabledPlugins":{"harbor@backdropkit-harbor":true}}"#
             .write(to: claude.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
+        func install(_ extra: String) throws {
+            try #"{"plugins":{"harbor@backdropkit-harbor":[{"scope":"user"}]\#(extra)}}"#
+                .write(to: claude.appendingPathComponent("plugins/installed_plugins.json"), atomically: true, encoding: .utf8)
+        }
         // 退出码是 0 但什么都没做
         try fakeCLI(cli, script: "#!/bin/sh\nexit 0\n")
         let web = Paths.packageDir.appendingPathComponent("../web").standardizedFileURL
@@ -95,6 +134,22 @@ extension HubHTTPTests {
         #expect(try await post(["theme": "sunfield", "x": 1], page).0 == 400)
         let missing = try await post(["theme": "../x"], page)
         #expect(missing.0 == 409 && missing.1["code"] as? String == "missing")
+        let gap = try await post(["theme": "sunfield"], page)
+        #expect(gap.0 == 409 && gap.1["code"] as? String == "plugin", "插件没装好时不换，也不关用户自己的主题")
+        #expect(ClaudeThemes.read() == ["harbor": true] && !fm.fileExists(atPath: ClaudeThemes.file.path))
+        #expect(try await post(["undo": true], page).1["code"] as? String == "undo", "没换过，没有可撤回的")
+        let module = claude.appendingPathComponent("pigeon/hooks/theme")
+        try fm.createDirectory(at: module, withIntermediateDirectories: true)
+        try Data().write(to: module.appendingPathComponent("register.tsx"))
+        try install(#","pigeon@pigeon":[{"scope":"user","installPath":"\#(claude.path)/pigeon"}]"#)
+
+        let settings = claude.appendingPathComponent("settings.json"), saved = try Data(contentsOf: settings)
+        try Data("{".utf8).write(to: settings)
+        let unreadable = try await post(["theme": "sunfield"], page)
+        #expect(unreadable.0 == 409 && unreadable.1["code"] as? String == "config")
+        #expect(!fm.fileExists(atPath: ClaudeThemes.file.path))
+        try saved.write(to: settings)
+
         let failed = try await post(["theme": "sunfield"], page)
         #expect(failed.0 == 503 && failed.1["theme"] as? String == "harbor", "旧插件没关掉，不算成功")
         #expect(!fm.fileExists(atPath: ClaudeThemes.file.path))
@@ -109,6 +164,11 @@ extension HubHTTPTests {
         #expect(on.0 == 200 && on.1["theme"] as? String == "sunfield")
         #expect(ClaudeThemes.read() == ["harbor": false])
         #expect((json(try Data(contentsOf: ClaudeThemes.file))["moments"] as? [Any])?.count == 4)
+        let undone = try await post(["undo": true], page)
+        #expect(undone.0 == 200 && undone.1["theme"] as? String == "harbor")
+        #expect(ClaudeThemes.read() == ["harbor": true] && !fm.fileExists(atPath: ClaudeThemes.file.path), "自己装的主题重新开着")
+        #expect(try await post(["undo": true], page).0 == 409)
+        #expect(try await post(["theme": "sunfield"], page).0 == 200)
         let off = try await post(["theme": ""], page)
         #expect(off.0 == 200 && off.1["theme"] as? String == "")
     }

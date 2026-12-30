@@ -38,3 +38,43 @@ test('开着的对话跟着 Pigeon 的选择换主题', async ($, on) => {
   await choose(undefined) // 文件被清掉也恢复原样
   expect(calls.slice(3)).toEqual(['clear', 'harbor:dark', 'clear'])
 })
+
+test('设置或清除出错时画面不变，下一秒再试，坏文件不反复读', async ($, on) => {
+  let text = pick('harbor'), mtimeMs = 1, reads = 0, broken = true
+  const calls: string[] = [], logs: string[] = []
+  const clock = mock.clock(on, { now: new Date(2026, 11, 29, 12).getTime() })
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('fs.stat', () => ({ value: { kind: 'file' as const, size: text.length, mtimeMs, isLink: false } }))
+  on('fs.read', () => { reads++; return { value: text } })
+  on('theme.set', (_, e) => { if (broken) throw new Error('set'); calls.push((e.backdrop as { scene: string }).scene); return { value: { isDrawn: true as const, requestId: 't' } } })
+  on('theme.clear', () => { if (broken) throw new Error('clear'); calls.push('clear'); return { value: { isDrawn: false as const, reason: 'cleared' } } })
+  on('ui.log', (_, e) => { logs.push(JSON.stringify(e)); return { value: undefined } })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3000)
+  expect(calls).toEqual([])
+  expect(reads).toBe(1)
+  broken = false
+  await clock.advance(1100)
+  expect(calls).toEqual(['harbor'])
+  text = '写坏了'; mtimeMs++; reads = 0
+  await clock.advance(5000)
+  expect(reads).toBe(1)
+  text = pick(''); mtimeMs++; broken = true
+  await clock.advance(3000)
+  broken = false
+  await clock.advance(1100)
+  expect(calls).toEqual(['harbor', 'clear'])
+  expect(logs.length <= 3).toBe(true)
+})
+
+test('读不到环境变量也不挡住对话启动', async ($, on) => {
+  let started = false
+  mock.clock(on, { now: 0 })
+  on('env.get', () => { throw new Error('env') })
+  on('session.start', (_, e) => { started = true; return { cwd: e.cwd } })
+  on('ui.log', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(started).toBe(true)
+})

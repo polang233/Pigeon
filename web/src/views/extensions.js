@@ -52,7 +52,8 @@ function actionsHTML(x) {
   if (!theme(x)) return link(x.url, t('ext.visit'), 'btn');
   const on = isOn(x), s = store.state.THEMES;
   if (real(x) && s?.err) return html`<button class="ghost" type="button" data-action="ext-reload" data-focus="ext-go">${t('ext.reload')}</button>`;
-  const wait = real(x) && (!!ui.ext.busy || !s);
+  // 插件用不了时不给启用：选了也显示不出来。已经启用的随时能停用
+  const wait = real(x) && (!!ui.ext.busy || !s || (!on && !!pluginGap(x)));
   return html`<button class="${on ? 'ghost' : 'btn'}" type="button" data-action="ext-use" data-focus="ext-go" ${wait ? 'disabled' : ''}>${real(x) && ui.ext.busy ? t('ext.switching') : t(on ? 'ext.off' : 'ext.on')}</button>`;
 }
 function noteOf(x) {
@@ -60,6 +61,12 @@ function noteOf(x) {
   if (real(x) && s?.err) return t('ext.readError', { error: s.err });
   if (pluginGap(x)) return t(`ext.plugin.${pluginGap(x)}`);
   return theme(x) ? t('ext.scope') : '';
+}
+// 正在用的主题不在目录里（目录更新时去掉了，或是用户自己装的），卡片上点不到，在这里停用
+function lostHTML(agent) {
+  const id = sceneOn();
+  if (!live() || agent.id !== 'claude' || !id || (Object.hasOwn(cat().items, id) && theme(cat().items[id]))) return '';
+  return html`<p class="ext-note">${t('ext.lost', { name: id })} <button class="linkbtn" type="button" data-action="ext-stop" ${ui.ext.busy ? 'disabled' : ''}>${t('ext.off')}</button></p>`;
 }
 function heroHTML(x) {
   return html`<section class="ext-preview" aria-label="${t('ext.preview', { name: nameOf(x) })}">
@@ -96,7 +103,7 @@ function bodyHTML() {
       <div class="seg" role="group" aria-label="${t('ext.agents')}">${cat().agents.map(a => html`<button type="button" data-action="ext-agent" data-v="${a.id}" aria-pressed="${bool(a === agent)}">${brand(a.id)}${say(a.name, lang())}</button>`)}</div>
       <div class="ext-kinds" role="group" aria-label="${t('ext.kinds')}">${agent.shelves.map(s => html`<button type="button" data-action="ext-kind" data-v="${s.kind}" aria-pressed="${bool(s === shelf)}">${icon(KIND_IC[s.kind] || 'puzzle')}${kindName(s)}</button>`)}</div>
     </div>
-    ${x ? heroHTML(x) : ''}
+    ${lostHTML(agent)}${x ? heroHTML(x) : ''}
     ${small.length ? html`${group(small, 'small')}<h2 class="ext-more">${t('ext.more')}</h2>` : ''}
     ${group(big, !small.length && big.length > 2 ? 'lead' : '', submitHTML())}
     ${agent.sites.length ? html`<p class="ext-sites"><span>${t('ext.sites')}</span>${agent.sites.map(([n, u]) => link(u, say(n, lang())))}</p>` : ''}
@@ -130,19 +137,23 @@ export function mountExtensions(main) {
   return () => { off(); clearInterval(clock); main.removeEventListener('error', noImg, true); };
 }
 
+const ERRORS = ['busy', 'cli', 'missing', 'failed', 'stuck', 'config', 'plugin', 'undo'];
 // 应用里真的切换。成没成以应用回来的状态为准
-async function switchTheme(id, undo = true) {
+async function switchTheme(id) {
   if (ui.ext.busy) return;
   const before = sceneOn(), x = cat().items[id || before];
   store.set('ui.ext.busy', id || before);
   try {
     await store.setTheme(id);
-    toast(t(id ? 'ext.live.on' : 'ext.live.off', { name: x ? nameOf(x) : id || before }), undo ? { label: t('conn.toast.undo'), run: () => switchTheme(before, false) } : undefined);
-  } catch (e) {
-    const code = e.body?.code;
-    toast(['busy', 'cli', 'missing', 'failed'].includes(code) ? t(`ext.err.${code}`) : e.message);
-  } finally { store.set('ui.ext.busy', ''); }
+    toast(t(id ? 'ext.live.on' : 'ext.live.off', { name: x ? nameOf(x) : id || before }), { label: t('conn.toast.undo'), run: undoTheme });
+  } catch (e) { failed(e); } finally { store.set('ui.ext.busy', ''); }
 }
+async function undoTheme() {
+  if (ui.ext.busy) return;
+  store.set('ui.ext.busy', 'undo');
+  try { await store.undoTheme(); toast(t('ext.live.undone')); } catch (e) { failed(e); } finally { store.set('ui.ext.busy', ''); }
+}
+const failed = e => toast(ERRORS.includes(e.body?.code) ? t(`ext.err.${e.body.code}`) : e.message);
 
 export function initExtensions(s) {
   store = s; ui = s.state.ui;
@@ -159,6 +170,7 @@ export function initExtensions(s) {
     },
     'ext-reload': () => store.loadThemes(),
     'ext-load': load,
+    'ext-stop': () => switchTheme(''),
     // 有新版就当场更新，没装或更新不了的去接入页处理
     'ext-plugin': async () => {
       if (!canUpdatePlugin(st)) return store.setView('conn');

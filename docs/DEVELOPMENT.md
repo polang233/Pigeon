@@ -53,6 +53,7 @@ node tools/i18n.mjs check      # 三语词表
 node --test tools/preview.test.mjs  # 离线预览
 node --test web/test          # 网页的纯逻辑
 node --test plugin/tests      # 插件和命令行
+PIGEON_TEST_CLAUDE=<claude 的路径> node --test plugin/tests/theme.test.mjs  # 换主题的插件，claude 在 PATH 里时不用写路径，都没有就跳过
 (cd mac && swift test)        # 应用的本机服务
 (cd mac/Notch && swift test)  # 原生刘海面板
 (cd mac && swift build) && node --test tests/e2e  # 真实本机服务和 CLI，模拟接收方

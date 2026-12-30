@@ -10,6 +10,8 @@ import { check, load, stamp } from './ext-catalog.mjs';
 
 const from = path.resolve(process.argv[2] || path.join(os.homedir(), '.claude/backdropkit'));
 const web = path.resolve(import.meta.dirname, '../web'), out = path.join(web, 'art/themes');
+// 先在旁边全部生成好，都成了再换上，中途出错时原来的素材不动
+const made = path.join(web, 'art/.themes-new'), was = path.join(web, 'art/.themes-old');
 const read = file => import(pathToFileURL(file));
 
 // Sunfield 的画面按当天日出日落连续变化，别的主题分好了时段。这里给它取四个时刻
@@ -21,27 +23,41 @@ async function sunfield(hooks) {
   });
 }
 
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
+if (fs.existsSync(was)) throw new Error(`上次没换完，先看看 ${was} 里的旧素材要不要放回去`);
+const ids = fs.readdirSync(from).filter(x => fs.existsSync(path.join(from, x, 'preview.png'))).sort();
+if (!ids.length) throw new Error(`${from} 里没有主题`);
+fs.rmSync(made, { recursive: true, force: true });
+fs.mkdirSync(made, { recursive: true });
+process.on('exit', () => fs.rmSync(made, { recursive: true, force: true }));
 const cat = load(), before = JSON.stringify(cat);
-for (const id of fs.readdirSync(from).filter(x => fs.existsSync(path.join(from, x, 'preview.png'))).sort()) {
+for (const id of ids) {
   const hooks = path.join(from, id, 'mod/hooks'), file = path.join(hooks, 'theme.js'), old = cat.items[id];
   const moments = fs.existsSync(file) ? (await read(file)).THEME.moments : await sunfield(hooks);
-  execFileSync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '80', '-z', '300', '480', path.join(from, id, 'preview.png'), '--out', path.join(out, `${id}.jpg`)], { stdio: 'ignore' });
+  execFileSync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '80', '-z', '300', '480', path.join(from, id, 'preview.png'), '--out', path.join(made, `${id}.jpg`)], { stdio: 'ignore' });
   const keep = f => f?.sha256 || '';
   cat.items[id] = { type: 'scene', name: old?.name || id, acts: ['claude-theme'], url: 'https://github.com/winchxyz/backdropkit', by: 'BackdropKit',
     thumb: { file: `art/themes/${id}.jpg`, sha256: keep(old?.thumb) },
     moments: moments.map(m => {
-      const key = m.id || 'all', was = old?.moments.find(y => y.id === key), name = `art/themes/${id}-${key}.svg`;
-      fs.writeFileSync(path.join(web, name), m.svg);
-      return { id: key, name: was?.name || key, start: m.start || 0, dark: !!m.dark, tint: m.tint, opacity: m.opacity, file: name, sha256: keep(was) };
+      const key = m.id || 'all', prev = old?.moments.find(y => y.id === key), name = `art/themes/${id}-${key}.svg`;
+      if (typeof m.svg !== 'string' || !m.svg.startsWith('<svg')) throw new Error(`${id} 的 ${key} 没有画面`);
+      fs.writeFileSync(path.join(made, path.basename(name)), m.svg);
+      return { id: key, name: prev?.name || key, start: m.start || 0, dark: !!m.dark, tint: m.tint, opacity: m.opacity, file: name, sha256: keep(prev) };
     }) };
 }
-fs.writeFileSync(path.join(out, 'README.md'), `# 主题预览
+fs.writeFileSync(path.join(made, 'README.md'), `# 主题预览
 
 画面来自 BackdropKit 社区项目（https://github.com/winchxyz/backdropkit），各主题包声明的许可是 MIT。不是 Anthropic 出品。
 
 用 \`node tools/theme-previews.mjs\` 从本机装好的主题重新生成。
 `);
-stamp(cat, JSON.stringify(cat) !== before);
+if (fs.existsSync(out)) fs.renameSync(out, was);
+try {
+  fs.renameSync(made, out);
+  stamp(cat, JSON.stringify(cat) !== before);
+} catch (e) {
+  fs.rmSync(out, { recursive: true, force: true });
+  if (fs.existsSync(was)) fs.renameSync(was, out);
+  throw e;
+}
+fs.rmSync(was, { recursive: true, force: true });
 console.log(check().join('\n') || `第 ${load().rev} 版`);
