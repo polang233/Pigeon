@@ -1,5 +1,5 @@
 // 扩展页的纯逻辑：把目录（ext/catalog.json，应用里可能是联网取来的新版）收拾成能放心显示的样子，再挑出现在看的那一栏、那一件。
-// 不碰 DOM（测试见 test/extensions.test.mjs）。目录的格式和三级能力见 docs/EXTENSIONS.md。
+// 不碰 DOM（测试见 test/extensions.test.mjs）。目录的格式和怎么加见 docs/EXTENSIONS.md。
 
 // 目录来自网上，字段会拼进样式和地址里：格式不对的那一件整个跳过，不认识的字段不理
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/, URL_OK = /^https:\/\/[^\s"'()<>\\]{1,500}$/, COLOR = /^#[0-9a-f]{6}$/i, FILE = /^art\/themes\/[a-z0-9-]+\.(svg|jpg)$/;
@@ -11,13 +11,12 @@ const moment = m => ID.test(m?.id || '') && words(m.name) && Number.isFinite(m.s
 
 function readItem(id, x) {
   if (!ID.test(id) || !x || !words(x.name) || !url(x.url)) return null;
-  const acts = list(x.acts).filter(a => typeof a === 'string');
-  const base = { id, name: x.name, url: x.url, by: words(x.by) ? x.by : '', acts, how: ['official', 'script', 'patch'].includes(x.how) ? x.how : '' };
+  const base = { id, name: x.name, url: x.url, by: words(x.by) ? x.by : '', acts: list(x.acts).filter(a => typeof a === 'string') };
   if (x.type === 'scene') return file(x.thumb) && list(x.moments).length && x.moments.every(moment) ? { ...base, type: 'scene', thumb: x.thumb, moments: x.moments } : null;
   if (!url(x.img)) return null;
   if (x.type === 'pet') return { ...base, type: 'pet', img: x.img };
   // 以后的新类型，老版本按普通卡片显示
-  return { ...base, type: 'item', about: words(x.about) ? x.about : '', img: x.img, full: url(x.full) ? x.full : x.img, fit: x.fit === 'contain' ? 'contain' : 'cover', stars: Number.isFinite(x.stars) ? x.stars : 0 };
+  return { ...base, type: 'item', about: words(x.about) ? x.about : '', img: x.img, fit: x.fit === 'contain' ? 'contain' : 'cover', stars: Number.isFinite(x.stars) ? x.stars : 0 };
 }
 
 export function readCatalog(raw) {
@@ -36,12 +35,10 @@ export function readCatalog(raw) {
 export const say = (v, lang) => (typeof v === 'string' ? v : v?.[lang] || v?.en || Object.values(v || {})[0] || '');
 
 /* ---------- 怎么用 ---------- */
-// 目录按优先顺序写这一件可以怎么用，应用挑第一个自己会的。ask（把话写好交给 agent）和 open（打开网页）一直会，
-// 别的要应用在 capabilities 里声明了对应的能力才算会。给应用加新动作时，在这里登记一行，已有的卡片就自动变成能直接用。
-export const NATIVE = { 'claude-theme': 'claudeThemes', 'codex-pet': 'codexPets' };
-export const actOf = (x, caps = {}) => x.acts.find(a => a === 'ask' || a === 'open' || (Object.hasOwn(NATIVE, a) && caps[NATIVE[a]] === true)) || 'open';
-// 三级：use 应用自己做，ask 交给 agent，open 只能去看
-export const levelOf = act => (act === 'ask' || act === 'open' ? act : 'use');
+// 多数只是图和地址，点了去它的主页。应用自己会做的写在目录的 acts 里，还要应用在 capabilities 里声明了对应的能力才算会。
+// 给应用加新动作时在这里登记一行，见 docs/EXTENSIONS.md。
+export const NATIVE = { 'claude-theme': 'claudeThemes' };
+export const actOf = (x, caps = {}) => x.acts.find(a => Object.hasOwn(NATIVE, a) && caps[NATIVE[a]] === true) || 'open';
 
 /* ---------- 现在看哪一件 ---------- */
 export const agentOf = (cat, id) => cat.agents.find(a => a.id === id) || cat.agents[0];

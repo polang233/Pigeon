@@ -1,8 +1,8 @@
-// 扩展页：目录合规、三级能力、选中和时段，以及应用里切换主题和取目录。
+// 扩展页：目录合规、哪些能直接用、选中和时段，以及应用里切换主题和取目录。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { readCatalog, say, actOf, levelOf, agentOf, shelfOf, itemsOf, pickedOf, momentAt, momentOf, starText } from '../src/core/extensions.js';
+import { readCatalog, say, actOf, agentOf, shelfOf, itemsOf, pickedOf, momentAt, momentOf, starText } from '../src/core/extensions.js';
 import { check, filesOf, format, load } from '../../tools/ext-catalog.mjs';
 
 const words = JSON.parse(fs.readFileSync(new URL('../i18n/zh-Hans.json', import.meta.url)));
@@ -14,7 +14,6 @@ test('自带的目录合规，素材都在，每一件都放进了某一栏', ()
   assert.equal(Object.values(cat.items).filter(x => x.type === 'scene').length, 15);
   assert.equal(filesOf(raw).length, new Set(filesOf(raw).map(f => f.file)).size);
   assert.equal(fs.readFileSync(new URL('../ext/catalog.json', import.meta.url), 'utf8'), format(raw));
-  for (const x of Object.values(cat.items)) if (x.type === 'item' && x.how) assert.ok(words[`ext.how.${x.how}`], x.id);
   for (const a of cat.agents) for (const s of a.shelves) assert.ok(words[`ext.kind.${s.kind}`], s.kind);
 });
 
@@ -49,16 +48,13 @@ test('只改目录就能加新的 agent、类别和不认识的类型', () => {
   assert.deepEqual([a.name, say(a.shelves[0].name, 'zh-Hans'), say(y.name, 'zh-Hans'), y.type, actOf(y)], ['Newbie', '声音', 'Chime', 'item', 'open']);
 });
 
-test('三级能力：应用会的直接用，不会的退到交给 agent 或去看', () => {
-  const boba = cat.items.boba, caps = { claudeThemes: true };
-  assert.equal(levelOf(actOf(harbor, caps)), 'use');
-  assert.equal(levelOf(actOf(harbor, {})), 'open');
-  assert.equal(levelOf(actOf(boba, caps)), 'ask');
-  assert.equal(actOf(boba, { codexPets: true }), 'codex-pet');
-  assert.equal(levelOf(actOf(cat.items.petdex, caps)), 'open');
-  assert.equal(actOf({ acts: ['constructor'] }, { constructor: true }), 'open');
-  // 现在能直接用的只有 Claude 主题
-  assert.ok(Object.values(cat.items).every(x => (levelOf(actOf(x, caps)) === 'use') === (x.type === 'scene')));
+test('能直接用的只有 Claude 主题，别的都是去主页', () => {
+  const caps = { claudeThemes: true, codexPets: true, constructor: true };
+  for (const x of Object.values(cat.items)) {
+    assert.equal(actOf(x, caps), x.type === 'scene' ? 'claude-theme' : 'open', x.id);
+    assert.equal(actOf(x, {}), 'open', x.id);
+  }
+  assert.equal(actOf({ acts: ['constructor', 'open'] }, caps), 'open');
 });
 
 test('主题按时钟换时段，凌晨算前一天的夜里', () => {
@@ -76,7 +72,8 @@ test('手动选的时段优先，换到没有这个时段的主题时跟着时�
 });
 
 test('换到另一家时退回它有的那一栏和第一件', () => {
-  assert.equal(shelfOf(agentOf(cat, 'dsh'), 'theme').kind, 'plugin');
+  assert.equal(shelfOf(agentOf(cat, 'dsh'), 'mcp').kind, 'plugin');
+  assert.equal(itemsOf(cat, shelfOf(agentOf(cat, 'dsh'), ''))[0].id, 'dsh-open-market');
   assert.equal(shelfOf(agentOf(cat, 'claude'), 'mcp').kind, 'mcp');
   assert.equal(agentOf(cat, 'gone').id, 'claude');
   const items = itemsOf(cat, shelfOf(agentOf(cat, 'codex'), 'pet'));

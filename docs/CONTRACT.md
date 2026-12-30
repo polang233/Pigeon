@@ -890,7 +890,7 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 
 ### Claude 主题
 
-给 Claude Code 桌面版换背景。仅 Mac 应用提供，由 `GET /api/setup` 的 `capabilities.claudeThemes` 声明。扩展页里哪些能直接用、哪些交给 agent，见 [EXTENSIONS.md](EXTENSIONS.md)。
+给 Claude Code 桌面版换背景。仅 Mac 应用提供，由 `GET /api/setup` 的 `capabilities.claudeThemes` 声明。扩展页里还有什么、怎么加，见 [EXTENSIONS.md](EXTENSIONS.md)。
 
 | 请求 | 说明 |
 |---|---|
