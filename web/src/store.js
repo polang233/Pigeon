@@ -30,7 +30,7 @@
 //   NOTES      频道里的留言
 //   SETUP      连接检查（应用的 GET /api/setup；演示里是示例）
 //   ui.*       界面状态：ui.view 当前页（打开时按连接检查定，见 core/setup.js 的 landingView）、ui.open 远程设备展开、ui.stage.page/sel、ui.tasks、ui.chan、ui.route.try/hit、
-//              ui.conn.plan/mp/ap/dp/rdel/sheet/rm/up/um（up、um 是用量看哪段时间、按什么算）、ui.hud、ui.set（设置页：cat 哪一类，tab 外观里看界面还是刘海，dev、scene 刘海预览的机型和场面）；
+//              ui.conn.plan/mp/ap/dp/rdel/sheet/rm/up/um（up、um 是用量看哪段时间、按什么算）、ui.hud、ui.ext（扩展页）、ui.set（设置页：cat 哪一类，tab 外观里看界面还是刘海，dev、scene 刘海预览的机型和场面）；
 //              sheetText、draft 是输入框打字（不重画输入框本身），hudTarget 是打字时按规则自动换了派活对象；
 //              ui.chan.picks 是每个频道输入框里 @ 了谁（picksOf），打字本身不发话题；ui.chan.draft 是草稿被清掉了（发完），输入框跟着清
 //   art        有图片加载失败，要退回像素标志
@@ -97,6 +97,8 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
         undoIds: [],
         demoStage: 0,
       },
+      // 扩展页：字段说明见 views/extensions.js
+      ext: { agent: 'claude', kind: 'theme', pick: 'harbor', moment: 'auto', scene: '', busy: '' },
       petBad: {},
     },
   };

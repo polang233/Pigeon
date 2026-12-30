@@ -252,7 +252,8 @@ enum DataReset {
         }
         let sm = measure(settingsDir)
         items.append(Item(id: "settings", group: "ours", title: tr("data.item.settings"), what: tr("data.item.settings.what"),
-                          paths: [settingsDir.path], action: .delete, exists: exists(settingsDir), size: sm.size, count: sm.files))
+                          paths: [settingsDir.path] + (exists(ClaudeThemes.file) ? [ClaudeThemes.file.path] : []), action: .delete,
+                          exists: exists(settingsDir) || exists(ClaudeThemes.file), size: sm.size, count: sm.files))
         if let ch = fp?["changes"] as? [String: Any] {
             let n = ch["count"] as? Int ?? 0, d = ch["dir"] as? String ?? Ledger.dir.path
             items.append(Item(id: "changes", group: "ours", title: tr("data.item.changes"), what: tr("data.item.changes.what"),
@@ -534,6 +535,8 @@ enum DataReset {
         var after: [URL] = (outside ? [] : [pigeonDir]) + (leg?.paths ?? []) + [settingsDir, prefsFile] + webData + backups
         if opt.devLeftover { after += devLeftovers }
         after = after.filter { deletable($0) }
+        // Claude 的设置目录可以指到 HOME 外面。这个文件是 Pigeon 自己写的，只删它一个
+        after.append(ClaudeThemes.file)
         if outside { after += ownEntries(inDefault: pigeonDir) }
         // 自定义数据目录：必须带 .pigeon-data 标记才动手；只删清单里 Pigeon 自己的文件和子目录，目录本身和里面的别的文件永远不删
         if let d = customDataDir {

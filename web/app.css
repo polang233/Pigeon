@@ -1105,7 +1105,7 @@ mark.masked { background: color-mix(in srgb, var(--ok) 16%, transparent); color:
 
 /* 底部提示带“撤回” */
 .toast { display: flex; align-items: center; gap: 12px; }
-.toast.act { pointer-events: auto; }
+.toast.toast-more { pointer-events: auto; }
 .toast-act { border: 1px solid rgba(255,255,255,.3); background: none; color: #fff; border-radius: 7px; padding: 2px 10px; font-weight: 600; }
 .toast-act:hover { background: rgba(255,255,255,.12); }
 

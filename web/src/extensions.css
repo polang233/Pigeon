@@ -1,0 +1,83 @@
+/* 扩展页（views/extensions.js） */
+.nav-cap { margin: 12px 9px 3px; font-size: 11px; color: var(--faint); }
+@media (max-width: 1010px) { .nav-cap { height: 1px; margin: 7px 8px; background: var(--line2); font-size: 0; } }
+
+.ext { container: ext / inline-size; display: grid; gap: 16px; align-content: start; width: 100%; max-width: 1000px; margin: 0 auto; box-sizing: border-box; }
+.ext-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.ext-tabs .seg { flex-wrap: wrap; }
+.ext-tabs button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ext-tabs svg { width: 14px; height: 14px; flex: none; }
+.ext-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
+.ext-kinds button { border: 0; background: none; color: var(--mut); border-radius: 7px; padding: 5px 9px; }
+.ext-kinds button:hover { color: var(--text); }
+.ext-kinds button[aria-pressed="true"] { background: var(--sel); color: var(--text); font-weight: 550; }
+
+/* 示意的 Claude 窗口：画面铺满，侧栏和输入框是毛玻璃，颜色和浓度来自主题 */
+.ext-win { --ink: #0c2140; position: relative; height: clamp(260px, 44vh, 420px); border-radius: 12px; overflow: hidden; display: grid; grid-template-columns: 22% 1fr; background: var(--tint); color: var(--ink); box-shadow: 0 0 0 1px var(--line2); }
+.ext-win[data-dark="true"] { --ink: #eef1fb; }
+.ext-win > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.ext-side, .ext-chat p, .ext-box { background: color-mix(in srgb, var(--tint) var(--glass), transparent); -webkit-backdrop-filter: blur(28px); backdrop-filter: blur(28px); }
+.ext-side { position: relative; padding: 16px 14px; display: flex; flex-direction: column; gap: 13px; }
+.ext-side b { font-size: 13px; margin-bottom: 3px; }
+.ext-side i { height: 7px; width: 82%; border-radius: 4px; background: var(--ink); opacity: .22; }
+.ext-side i:nth-of-type(2n) { width: 60%; }
+.ext-chat { position: relative; padding: 18px 7%; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
+.ext-chat p { padding: 8px 12px; border-radius: 11px; max-width: 80%; }
+.ext-chat .me { align-self: flex-end; }
+.ext-box { align-self: stretch; margin-top: auto; padding: 13px 14px; border-radius: 13px; }
+.ext-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; }
+.ext .ext-bar h2 { color: var(--text); font-size: 15px; font-weight: 650; margin: 0; }
+.ext .sp { flex: 1; }
+.ext-bar .btn, .ext-bar a { display: inline-flex; align-items: center; gap: 6px; }
+.ext-bar .btn { text-decoration: none; }
+.ext-bar svg { width: 13px; height: 13px; }
+.ext-note { color: var(--mut); font-size: 12px; }
+.ext-preview > .ext-note { margin-top: 8px; max-width: 68ch; }
+
+/* 宠物：六帧横排的图，每帧 192 × 208 */
+.ext-pet { display: block; aspect-ratio: 192 / 208; background-size: 600% 100%; background-repeat: no-repeat; image-rendering: pixelated; animation: ext-pet 1.1s steps(6, jump-none) infinite; }
+@keyframes ext-pet { from { background-position: 0 0; } to { background-position: 100% 0; } }
+@media (prefers-reduced-motion: reduce) { .ext-pet { animation: none; } }
+
+/* 图墙：主题和宠物用小格，别的用大图。.lead 的第一件占两列两行 */
+.ext-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 20px 16px; align-items: start; }
+.ext-grid.small { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 12px; }
+.ext .ext-more { font-size: 13px; font-weight: 600; color: var(--text); margin: 6px 0 -4px; }
+.ext-card { position: relative; display: block; border: 0; background: none; padding: 0; text-align: left; color: var(--mut); min-width: 0; text-decoration: none; }
+.ext-card > img, .ext-pic { display: block; width: 100%; aspect-ratio: 8 / 5; object-fit: cover; object-position: top; border-radius: 9px; margin-bottom: 7px; background: var(--card2); box-shadow: 0 0 0 1px var(--line2); overflow: hidden; }
+.ext-pic { position: relative; display: grid; place-items: center; border-radius: 11px; aspect-ratio: 16 / 9; }
+.ext-pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: transform .35s var(--ease); }
+.ext-pic > img[hidden] { display: none; }
+/* 整张放的（标志、长图），四周用同一张图的模糊版补齐，太深太浅都垫一层中间色 */
+.ext-pic[data-fit="contain"]::before { content: ""; position: absolute; inset: -40px; background: var(--shot, none) center / cover; filter: blur(30px); opacity: .5; }
+.ext-pic[data-fit="contain"] > img { object-fit: contain; object-position: center; }
+.ext-pic > b { font-size: 26px; font-weight: 650; color: var(--faint); }
+.ext-pic > svg { width: 22px; height: 22px; }
+.ext-pic[data-type="pet"] { aspect-ratio: 1; --pet: #7aa7e8; background: linear-gradient(160deg, color-mix(in srgb, var(--pet) 20%, var(--card2)), color-mix(in srgb, var(--pet) 42%, var(--card2))); box-shadow: none; }
+.ext-card:nth-child(4n+2) > .ext-pic[data-type="pet"] { --pet: #f0b45a; }
+.ext-card:nth-child(4n+3) > .ext-pic[data-type="pet"] { --pet: #e58aa8; }
+.ext-card:nth-child(4n) > .ext-pic[data-type="pet"] { --pet: #6fc3a0; }
+.ext-pic .ext-pet { height: 74%; transition: transform .35s var(--ease); }
+.ext-go { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: rgba(0,0,0,.62); color: #fff; opacity: 0; transition: opacity .15s; }
+.ext-go svg { width: 13px; height: 13px; }
+.ext-card:is(:hover, :focus-visible) .ext-go { opacity: 1; }
+.ext-card:hover > .ext-pic > :is(img, .ext-pet) { transform: scale(1.035); }
+@media (prefers-reduced-motion: reduce) { .ext-card:hover > .ext-pic > :is(img, .ext-pet) { transform: none; } }
+.ext-name { display: block; overflow-wrap: anywhere; }
+a.ext-card .ext-name { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--text); font-weight: 550; }
+.ext-star { flex: none; font-size: 12px; font-weight: 400; color: var(--mut); font-variant-numeric: tabular-nums; }
+.ext-card small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; font-weight: 400; color: var(--mut); }
+.ext-card:hover { color: var(--text); }
+.ext-card[aria-pressed="true"] { color: var(--text); font-weight: 600; }
+.ext-card[aria-pressed="true"] > img { box-shadow: 0 0 0 2px var(--win), 0 0 0 4px var(--accent); }
+.ext-card em { position: absolute; right: 7px; top: 7px; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); }
+.ext-submit .ext-pic { background: none; box-shadow: none; border: 1.5px dashed var(--line2); box-sizing: border-box; }
+@container ext (min-width: 540px) {
+  .ext-grid.lead > :first-child { grid-column: span 2; grid-row: span 2; align-self: stretch; display: flex; flex-direction: column; }
+  .ext-grid.lead > :first-child > .ext-pic { flex: 1; aspect-ratio: auto; min-height: 260px; }
+  .ext-grid.lead > :first-child > .ext-name { font-size: 15px; }
+}
+
+.ext-sites { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--mut); }
+.ext-sites a, .ext-bar .extl { display: inline-flex; align-items: center; gap: 4px; }
+.ext-sites svg { width: 12px; height: 12px; }

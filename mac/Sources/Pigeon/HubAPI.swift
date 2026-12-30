@@ -422,7 +422,8 @@ extension Hub {
         let payload: [String: Any] = [
             "version": versionInfo(installedPlugins: installedPlugins),
             "capabilities": ["versionCheck": true, "versionInstall": releaseUpdater != nil,
-                             "claudePluginUpdate": releaseUpdater != nil && DataReset.claudeCLI() != nil],
+                             "claudePluginUpdate": releaseUpdater != nil && DataReset.claudeCLI() != nil,
+                             "claudeThemes": true],
             "node": ["ok": node.ok, "path": node.path, "version": node.version, "zstd": node.zstd,
                      "manager": Detector.nodeManager(path: node.path),
                      "hint": node.ok ? "" : tr("setup.node.hint")],

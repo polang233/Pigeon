@@ -50,10 +50,11 @@ function makeHome() {
   return home;
 }
 
-const run = (home, ...args) => spawnSync(process.execPath, [PIGEON, 'data', ...args], {
+const runWith = (env, home, ...args) => spawnSync(process.execPath, [PIGEON, 'data', ...args], {
   encoding: 'utf8',
-  env: { ...process.env, HOME: home, PIGEON_PORT: '1', PIGEON_HOME: '', CODEX_HOME: '', CLAUDE_CONFIG_DIR: '', PATH: '/usr/bin:/bin' },
+  env: { ...process.env, HOME: home, PIGEON_PORT: '1', PIGEON_HOME: '', CODEX_HOME: '', CLAUDE_CONFIG_DIR: '', PATH: '/usr/bin:/bin', ...env },
 });
+const run = (home, ...args) => runWith({}, home, ...args);
 
 test('pigeon data 列出全部东西，不加 --yes 不动', () => {
   const home = makeHome();
@@ -248,4 +249,23 @@ test('外部同名服务没有指向 Pigeon 入口，清理时不列为待删除
     assert.equal(run(home, '--reset', '--yes').status, 0);
     assert.equal(fs.readFileSync(file, 'utf8'), before);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('应用没开时也清掉写给 Claude 的主题，Claude 设置目录在 HOME 外面也一样', () => {
+  const home = makeHome(), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-claude-'));
+  try {
+    for (const dir of [path.join(home, '.claude'), outside]) {
+      const file = path.join(dir, 'pigeon-theme.json');
+      fs.writeFileSync(file, '{}'); fs.writeFileSync(path.join(dir, 'settings.json'), '{}');
+      const env = dir === outside ? { CLAUDE_CONFIG_DIR: outside } : {};
+      const inv = JSON.parse(runWith(env, home, '--json').stdout);
+      assert.ok(inv.items.find(i => i.id === 'settings').paths.includes(file), '清单里要列出来');
+      const r = runWith(env, home, '--reset', '--yes');
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(fs.existsSync(file), false, file);
+      assert.ok(fs.existsSync(path.join(dir, 'settings.json')), '用户的设置不动');
+    }
+  } finally {
+    for (const d of [home, outside]) fs.rmSync(d, { recursive: true, force: true });
+  }
 });

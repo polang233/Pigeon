@@ -66,7 +66,7 @@ enum StaticFiles {
             return
         }
         let ext = (resolved as NSString).pathExtension.lowercased()
-        conn.respond(status: 200, headers: [("Cache-Control", "no-cache")], body: data,
+        conn.respond(status: 200, headers: [("Cache-Control", "no-cache"), ("Referrer-Policy", "same-origin")], body: data,
                      contentType: types[ext] ?? "application/octet-stream", keepAlive: keepAlive, headOnly: head)
     }
 

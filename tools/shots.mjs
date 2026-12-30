@@ -60,7 +60,7 @@ await cdp('Emulation.setLocaleOverride', { locale: lang });
 const fresh = async name => {
   await cdp('Storage.clearDataForOrigin', { origin: address.origin, storageTypes: 'local_storage' });
   // 交回详情展开时保留上方的并行分支和下方仍在执行的任务。
-  await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: name === 'channels' ? 992 : H, deviceScaleFactor: 2, mobile: false });
+  await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: { channels: 992, usage: 1080 }[name] || H, deviceScaleFactor: 2, mobile: false });
   const url = new URL(address);
   if (['channels', 'details', 'notch-overview', 'notch-bars', 'notch-aurora', 'notch-pixel', 'notch-off'].includes(name)) url.searchParams.set('example', 'export');
   await cdp('Page.navigate', { url: url.href }); await sleep(800);
@@ -104,7 +104,8 @@ const steps = [
     await click('[data-action=msg-section][data-k="csv:files"]');
     await js(`(() => {
       const select = document.querySelector('#co-agent-0');
-      select.value = JSON.stringify(['codex@mac', '']);
+      // 值里带着工作目录，取“新开对话”里的那个 Codex
+      select.value = [...select.options].map(o => o.value).find(v => v.startsWith('["codex@mac","",')) || '';
       if (!select.value) throw Error('找不到 Codex');
       select.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -123,6 +124,15 @@ const steps = [
   }],
   ['rules', async () => { await click('[data-action=nav][data-v=route]'); await sleep(1500); }],
   ['connect', async () => { await click('[data-action=nav][data-v=conn]'); await sleep(1500); }],
+  // 扩展页的图从各项目的网站取，等它们都到了再截；取不到的会显示名字开头，截完看一眼
+  ...[['ext-themes', 'claude', 'theme'], ['ext-pets', 'codex', 'pet'], ['ext-plugins', 'dsh', 'plugin']].map(([name, agent, kind]) => [name, async () => {
+    await click('[data-action=nav][data-v=ext]'); await sleep(400);
+    await click(`[data-action=ext-agent][data-v=${agent}]`); await sleep(200);
+    await click(`[data-action=ext-kind][data-v=${kind}]`); await sleep(300);
+    if (kind === 'theme') { await click('[data-action=ext-moment][data-v=day]'); await sleep(200); }
+    for (let i = 0; i < 100 && !(await js("[...document.querySelectorAll('.main img, main img')].filter(e => e.getBoundingClientRect().top < innerHeight).every(e => e.complete)")); i++) await sleep(200);
+    await sleep(800);
+  }]),
   ['changes', async () => {
     await click('[data-action=nav][data-v=conn]'); await sleep(700);
     await js("document.querySelector('[data-action=chg-toggle][aria-expanded=false]')?.click()");
@@ -140,7 +150,14 @@ const steps = [
     await click('[data-action=nav][data-v=stage]'); await sleep(650);
   }, 'hud']),
   ['notch-overview', async () => { await js("document.querySelector('.hud-top').dispatchEvent(new MouseEvent('mouseenter'))"); await sleep(1200); }, 'hud'],
-  ['notch-approve', async () => { await click('#ear-r .need'); await sleep(1200); }, 'hud'],
+  // “拆活前问你”还没做，先把示例里的那件拦掉再截
+  ['notch-approve', async () => {
+    await click('#ear-r .need'); await sleep(800);
+    await js("document.querySelector('#hud .qk.split').closest('button').click()"); await sleep(400);
+    await js("document.querySelector('#hud .qi.on [data-action=qno]').click()"); await sleep(5000);
+    if (!await js("!!document.querySelector('#hud .qi')")) { await click('#ear-r .need'); await sleep(800); }
+    await js("document.querySelector('#hud .qi:not(.on) .qk.relay')?.closest('button').click()"); await sleep(800);
+  }, 'hud'],
   ['notch-compose', async () => { await notchDemo('compose'); }, 'hud'],
 ];
 const only = args[2]?.split(',');

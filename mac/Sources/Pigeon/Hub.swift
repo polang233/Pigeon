@@ -73,9 +73,17 @@ final class Hub: @unchecked Sendable {
     var releaseUpdater: ReleaseUpdate?
     var updateRestarting = false
     var pluginUpdating = false
+    var themeSwitching = false
+    /// 上一次切换前的样子，给“撤回”用
+    var themeUndo: ClaudeThemes.Before?
+    var extensionChecking = false
+    var extensionNextCheck: TimeInterval = 0
 
     // 测试里可以换掉的外部依赖
     var pluginScriptsOverride: URL?
+    var claudeCLIFinder: @Sendable () -> String? = { DataReset.claudeCLI() }
+    var extensionSource: () -> URL? = { ExtensionCatalog.source() }
+    var extensionFetch: ExtensionCatalog.Fetch = ExtensionCatalog.download
     var opener: @Sendable ([String]) -> (Bool, String) = Hub.defaultOpener
     var magpieFetch: (@Sendable (String) async throws -> Data)?
     var antigravityUsageRun: AntigravityQuota.Run = { AntigravityQuota.run(executable: Hub.agyPath()) }
@@ -250,7 +258,7 @@ final class Hub: @unchecked Sendable {
         ids.formUnion(Self.releaseWatchedIDs(Self.readJournal()))
         ids.formUnion(pendingSends.keys)
         ids.formUnion(asks.items.map { $0.band.isEmpty ? $0.id : $0.band })
-        return ids.count + (storageMove.running ? 1 : 0) + (pluginUpdating ? 1 : 0)
+        return ids.count + (storageMove.running ? 1 : 0) + (pluginUpdating ? 1 : 0) + (themeSwitching ? 1 : 0)
     }
 
     // MARK: 路由
@@ -447,6 +455,10 @@ final class Hub: @unchecked Sendable {
         case (_, "/api/version/update/start"), (_, "/api/version/update/status"),
              (_, "/api/version/update/cancel"), (_, "/api/version/plugin/update"):
             methodNotAllowed(conn, keepAlive: keepAlive)
+        case (_, ClaudeThemes.path):
+            handleThemes(req, conn: conn, keepAlive: keepAlive)
+        case (_, _) where path == ExtensionCatalog.path || path.hasPrefix(ExtensionCatalog.path + "/"):
+            handleExtensions(req, conn: conn, keepAlive: keepAlive)
         case ("GET", "/api/version"):
             respondJSON(conn, versionBody(), keepAlive: keepAlive)
         case ("GET", "/api/lang"):
@@ -528,14 +540,14 @@ final class Hub: @unchecked Sendable {
         ["http://127.0.0.1:\(port)", "http://localhost:\(port)", "http://[::1]:\(port)"]
     }
 
-    func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool) {
+    func methodNotAllowed(_ conn: HTTPConnection, keepAlive: Bool, headOnly: Bool = false) {
         conn.respond(status: 405, headers: Self.cors, body: Data("Method Not Allowed".utf8),
-                     contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
+                     contentType: "text/plain; charset=utf-8", keepAlive: keepAlive, headOnly: headOnly)
     }
 
-    func respondStatus(_ conn: HTTPConnection, _ status: Int, _ body: Data, keepAlive: Bool) {
+    func respondStatus(_ conn: HTTPConnection, _ status: Int, _ body: Data, keepAlive: Bool, headOnly: Bool = false) {
         conn.respond(status: status, headers: Self.cors + [("Cache-Control", "no-store")], body: body,
-                     contentType: "application/json; charset=utf-8", keepAlive: keepAlive)
+                     contentType: "application/json; charset=utf-8", keepAlive: keepAlive, headOnly: headOnly)
     }
 
     static func jsonData(_ obj: Any) -> Data {

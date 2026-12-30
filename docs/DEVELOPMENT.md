@@ -53,6 +53,7 @@ node tools/i18n.mjs check      # 三语词表
 node --test tools/preview.test.mjs  # 离线预览
 node --test web/test          # 网页的纯逻辑
 node --test plugin/tests      # 插件和命令行
+PIGEON_TEST_CLAUDE=<claude 的路径> node --test plugin/tests/theme.test.mjs  # 换主题的插件，claude 在 PATH 里时不用写路径，都没有就跳过
 (cd mac && swift test)        # 应用的本机服务
 (cd mac/Notch && swift test)  # 原生刘海面板
 (cd mac && swift build) && node --test tests/e2e  # 真实本机服务和 CLI，模拟接收方
@@ -87,10 +88,10 @@ node tools/shots.mjs http://127.0.0.1:5189/
 ```
 
 ```bash
-node tools/shots.mjs http://127.0.0.1:5189/ docs/images stage,channels,rules,connect,usage,changes,notch-overview,notch-approve,notch-compose --lang=en
+node tools/shots.mjs http://127.0.0.1:5189/ docs/images stage,channels,rules,connect,usage,changes,ext-themes,ext-pets,ext-plugins,notch-overview,notch-approve,notch-compose --lang=en
 ```
 
-`tools/shots.mjs` 默认用无界面的 Microsoft Edge（可用 `PIGEON_SHOTS_BROWSER` 指向已安装的 Chromium 或 Headless Shell 可执行文件）打开演示页、点几下、存成 PNG（窗口截图缩到 1600 宽），默认写进 `docs/images/`；第三个参数能只截其中几张，比如 `node tools/shots.mjs http://127.0.0.1:5189/ docs/images stage,rules`；`--lang=en`（或 `--lang=zh-Hant`）让演示页以为系统是这种语言，文件名后面带上语言。`relay` 只用在中文的使用说明里，英文不用截。`layout` 截取布局菜单，`notch-bars,notch-aurora,notch-pixel,notch-off` 生成两份 README 共用的四种灯效图。提交前检查图片中的文字、裁切和隐私信息。
+`tools/shots.mjs` 默认用无界面的 Microsoft Edge（可用 `PIGEON_SHOTS_BROWSER` 指向已安装的 Chromium 或 Headless Shell 可执行文件）打开演示页、点几下、存成 PNG（窗口截图缩到 1600 宽），默认写进 `docs/images/`；第三个参数能只截其中几张，比如 `node tools/shots.mjs http://127.0.0.1:5189/ docs/images stage,rules`；`--lang=en`（或 `--lang=zh-Hant`）让演示页以为系统是这种语言，文件名后面带上语言。`relay` 只用在中文的使用说明里，英文不用截。`layout` 截取布局菜单，`notch-bars,notch-aurora,notch-pixel,notch-off` 生成使用说明里的四种灯效图。`ext-themes,ext-pets,ext-plugins` 截扩展页，图片从各项目的网站取，要联网。提交前检查图片中的文字、裁切和隐私信息。
 
 ## 目录
 

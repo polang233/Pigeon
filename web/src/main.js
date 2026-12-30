@@ -34,6 +34,7 @@ import { initTasks } from './views/tasks.js';
 import { initChannels, mountChannels } from './views/channels.js';
 import { initRoute, mountRoute } from './views/route.js';
 import { initConn, mountConn, escTop } from './views/conn.js';
+import { initExtensions, mountExtensions } from './views/extensions.js';
 import { initGuide, mountGuide } from './views/guide.js';
 import { scheduleAutoCheck, watchRelease, openAbout } from './views/release.js';
 
@@ -210,15 +211,15 @@ onKey(e => {
 });
 
 /* ---------- 各页 ---------- */
-const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, settings: mountSettings };
-[initSnooze, initStage, initTasks, initChannels, initRoute, initConn, initGuide, initSettings].forEach(f => f(store));
+const PAGES = { stage: mountStage, tasks: mountChannels, route: mountRoute, conn: mountConn, ext: mountExtensions, settings: mountSettings };
+[initSnooze, initStage, initTasks, initChannels, initRoute, initConn, initExtensions, initGuide, initSettings].forEach(f => f(store));
 mountTooltip();
 mountNav(store);
 if (!live) mountHud(store); // 应用里的刘海是原生的
 
 const main = $('#main');
 let unmount = null, shown = null, paging = null, navSeq = 0;
-// 设置在侧栏最底下，排在四页后面
+// 设置在侧栏最底下，排在各页后面
 const ORDER = [...NAV.map(([v]) => v), 'settings'];
 const quiet = matchMedia('(prefers-reduced-motion: reduce)');
 // 换页：往下翻（侧栏里更靠下的一页）新页从下面滑进来，往上翻从上面；减少动态效果时直接换

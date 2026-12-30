@@ -42,9 +42,14 @@ class Preview(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
 
+class Server(ThreadingHTTPServer):
+    # 默认只排 5 个连接，页面一次要几十个脚本，偶尔会有一个被拒掉、整页空白
+    request_queue_size = 128
+
+
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 5189
-    with ThreadingHTTPServer(('127.0.0.1', port), Preview) as server:
+    with Server(('127.0.0.1', port), Preview) as server:
         print(f'Pigeon 演示 http://127.0.0.1:{server.server_port}/?workspace=1', flush=True)
         try:
             server.serve_forever()
