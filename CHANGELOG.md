@@ -2,7 +2,7 @@
 
 只记每个版本对用户来说有什么不同。没做完的见 [docs/TODO.md](docs/TODO.md)。
 
-## 1.2.0（未发布）
+## 1.2.0（2026-12-31）
 
 - Mac 版新增扩展页，按 Claude Code、Codex、Antigravity、OpenCode 和 DeepSeek Harness 分开，用图看各家的主题、宠物、插件、Skills、状态栏和 MCP。
 - 可以直接给 Claude Code 桌面版换背景，有 15 个主题，多数会随早晚变化，随时能停用。对所有项目生效，开着的对话会跟着换，没换的新开一个就好。要先装好或更新 Claude 里的 Pigeon 插件，旧版插件会在页面上提示。
