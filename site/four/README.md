@@ -12,6 +12,8 @@ npm run build    # 生成英文页、类型检查并输出到 dist/
 
 注意：`en/index.html` 由 `scripts/en.mjs` 从 `index.html` 自动生成，不要手改。改动 `index.html` 里的中文文案后，需要同步更新 `scripts/en.mjs` 里的对照表。
 
+音效由 `npm run sfx` 合成到 `src/assets/sfx/`，不用外部采样。访客点过或按过键之后才加载，右上角可以关，选择记在浏览器里。
+
 ## 发布上线
 
 首次发布需要先登录 Cloudflare（会打开浏览器授权，不保存密钥到仓库）：

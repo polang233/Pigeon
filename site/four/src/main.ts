@@ -1,5 +1,6 @@
 import { Flight } from './flight'
 import { setupTurn } from './turn'
+import { play, setupSound } from './sfx'
 
 declare global {
   interface Window { pigeonReady?: boolean }
@@ -74,7 +75,10 @@ function wire(who = sender) {
   // 从下往上画，共用的那一段留给最上面一家
   wires.innerHTML = lines.map((l, i) => `<g stroke="${inks[nodes[i]!.dataset.agent!]}">${l.run ? `<path class="run" d="${l.d}"/>` : `<path d="${l.stub}"/>`}<path d="M${l.x1 - 6} ${l.y1 - 5}l6 5-6 5"/></g>`).reverse().join('')
   mail.innerHTML = lines.filter((l) => l.run).map((l, i) => `<img src="${art(`${who}-fly`)}" alt="" style="offset-path:path('${l.d}');animation-delay:${i * 1.3}s">`).join('')
-  // 时间线跟着现在的指挥和三家换名字、换颜色
+  cast(who)
+}
+// 时间线跟着现在的指挥和三家换名字、换颜色
+function cast(who = sender) {
   trail.style.setProperty('--boss', inks[who]!)
   nodes.forEach((n, i) => trail.style.setProperty(`--n${i}`, inks[n.dataset.agent!]!))
   for (const el of people) {
@@ -140,6 +144,7 @@ function wire(who = sender) {
     const who = slot.dataset.agent!
     const text = label(slot)
     slot.classList.add('no')
+    play('pick', { rate: 0.7 })
     text.textContent = slot.matches('.far') ? say('我只接活，拖我进窗口', 'I don’t lead. Drag me in!') : say('我只接活', 'I don’t lead')
     status.textContent = say(`${crew[who]!.name} 只接活，不当指挥`, `${crew[who]!.name} takes tasks but can’t lead`)
     window.setTimeout(() => {
@@ -156,9 +161,11 @@ function wire(who = sender) {
     if (still.matches) {
       put(slot, old)
       crown(who)
+      play('drop')
       return
     }
     busy = true
+    if (!start) play('pick')
     const mark = slot.querySelector<HTMLElement>('.who')!
     const home = mark.getBoundingClientRect()
     const from = start ?? home
@@ -174,6 +181,8 @@ function wire(who = sender) {
     mark.style.opacity = ''
     body.style.opacity = ''
     up.cancel()
+    // 工帽落到头上的那一下
+    play('drop', { after: 230 })
     hat.animate([{ translate: '0 -16%', easing: 'ease-in' }, { translate: '0 0', offset: 0.55 }, { translate: '0 -9%', offset: 0.75 }, { translate: '0 0' }], { duration: 420 })
     body.animate([{ transform: 'none', offset: 0.5 }, { transform: 'scale(1.08,.9)', offset: 0.62 }, { transform: 'none' }], { duration: 420 })
     caller.classList.remove('swap')
@@ -188,6 +197,7 @@ function wire(who = sender) {
     const mark = src.querySelector<HTMLElement>('.who')!
     put(to, a)
     wire()
+    play('drop', { rate: 1.15 })
     pop(to.querySelector('.tile') ?? to.querySelector('.hover')!)
     status.textContent = say(`${crew[a]!.name} 换下 ${crew[b]!.name}`, `${crew[a]!.name} replaces ${crew[b]!.name}`)
     if (!still.matches) {
@@ -216,6 +226,7 @@ function wire(who = sender) {
   const lift = () => {
     const { src, x, y } = hold!
     dragged = true
+    play('pick')
     const who = src === boss ? chief : src.dataset.agent!
     ghost = document.createElement('div')
     ghost.className = 'held'
@@ -310,10 +321,22 @@ function playChat() {
   typed.textContent = ''
   // 英文字数多，打字总时长封顶
   const key = Math.min(30, 1700 / line.length)
-  for (let i = 1; i <= line.length; i++) later(250 + i * key, () => (typed.textContent = line.slice(0, i)))
+  for (let i = 1; i <= line.length; i++) later(250 + i * key, () => {
+    typed.textContent = line.slice(0, i)
+    if (i % 3 === 1) play('key', { rate: 0.94 + Math.random() * 0.14 })
+  })
   const sent = 250 + line.length * key + 260
-  later(sent, () => ((typed.textContent = ''), talk(1)))
-  ;[800, 1350, 1700, 2050].forEach((ms, i) => later(sent + ms, () => talk([2, 2.1, 2.2, 4][i]!)))
+  later(sent, () => {
+    typed.textContent = ''
+    talk(1)
+    play('pick')
+    chat.querySelector('.composer b')!.animate([{ transform: 'scale(.82)' }, { transform: 'none' }], { duration: 220, easing: 'ease-out' })
+  })
+  // 三只鸽子一只比一只调高
+  ;[800, 1350, 1700, 2050].forEach((ms, i) => later(sent + ms, () => {
+    talk([2, 2.1, 2.2, 4][i]!)
+    if (i) play('send', { rate: [1, 1.12, 1.26][i - 1]! })
+  }))
 }
 
 // 进度页：时间走到哪，分支线画到哪，刘海跟着换
@@ -335,7 +358,8 @@ const rows = jobs.map((j) => {
 })
 // 横向位置对应的真实时刻（10 点过后的秒数），取自频道截图
 const marks: [number, number][] = [[0, 2260], [0.05, 2280], [0.2, 2340], [0.46, 2388], [0.5, 2392], [0.54, 2400], [0.95, 2556], [1, 2570]]
-const setTime = (t: number) => {
+const trunk = graph.querySelector('.trunk')!
+const setTime = (t: number, live = false) => {
   graph.style.setProperty('--t', String(t))
   scrub.value = String(Math.round(t * 1000))
   const k = Math.max(1, marks.findIndex((m) => m[0] >= t))
@@ -347,6 +371,11 @@ const setTime = (t: number) => {
   jobs.forEach((j, i) => {
     const [from, to] = [Number(j.dataset.from), Number(j.dataset.to)]
     const back = t >= to
+    if (live && back && !j.classList.contains('back')) {
+      // 交回了：响一声，等着的指挥跳一下
+      play('done')
+      if (!still.matches) trunk.animate([{ transform: 'none' }, { transform: 'translateY(-28%)', offset: 0.4 }, { transform: 'none' }], { duration: 360, easing: 'steps(6)' })
+    }
     for (const el of [j, rows[i]!]) {
       el.classList.toggle('out', t >= from)
       el.classList.toggle('back', back)
@@ -364,12 +393,12 @@ const playTime = () => {
   const t0 = performance.now()
   const tick = (now: number) => {
     const t = Math.min(1, Math.max(0, (now - t0 - 450) / 6500))
-    setTime(t)
+    setTime(t, true)
     if (t < 1) run = requestAnimationFrame(tick)
   }
   run = requestAnimationFrame(tick)
 }
-scrub.addEventListener('input', () => (stopRun(), setTime(Number(scrub.value) / 1000)))
+scrub.addEventListener('input', () => (stopRun(), setTime(Number(scrub.value) / 1000, true)))
 scrub.addEventListener('pointerdown', stopRun)
 
 // 第 3 页：进来时散着，往下滑先拼好，再滑才翻页；往回滑反过来
@@ -377,12 +406,20 @@ const work = document.querySelector<HTMLElement>('.work')!
 const join = document.querySelector<HTMLButtonElement>('.join')!
 join.hidden = false
 let moving = 0
+// 三下扣响，最后一下对上最后一块落位
+const JOIN_AT = 300
 const setApart = (on: boolean, move = !still.matches) => {
   if (move && work.classList.contains('apart') !== on) {
     clearTimeout(moving)
     work.classList.add('moving')
-    moving = window.setTimeout(() => work.classList.remove('moving'), 1150)
+    moving = window.setTimeout(() => {
+      work.classList.remove('moving')
+      if (on) return
+      // 拼好了，三只鸽子挨个蹦一下
+      $$('.rest', work).forEach((b, i) => b.animate([{ translate: '0 0' }, { translate: '0 -18%', offset: 0.4 }, { translate: '0 0' }], { duration: 300, delay: i * 90, easing: 'steps(5)' }))
+    }, 1150)
   }
+  if (work.classList.contains('apart') !== on && (move || still.matches) && work.closest('.on')) play(on ? 'pick' : 'join', { after: on || still.matches ? 0 : JOIN_AT })
   work.classList.toggle('apart', on)
   join.textContent = on ? say('拼起来', 'Put together') : say('拆开看', 'Take apart')
   signpost()
@@ -411,6 +448,11 @@ function enter(n: number) {
   if (n === 1) {
     if (slow) playChat()
     else talk(4)
+  }
+  // 邮票拍下，再盖戳
+  if (n === 4) {
+    if (slow) (play('drop', { after: 240 }), play('drop', { after: 660, rate: 0.8 }))
+    else play('drop')
   }
   if (n === 3) {
     // 新页扫过刘海就展开，不等整页落定
@@ -494,6 +536,7 @@ async function go(n: number, push = true) {
   if (still.matches) enter(n)
   else {
     to.classList.add('shown', 'incoming')
+    play('flap')
     await flight.run(to, dir > 0 ? -1 : 1, getComputedStyle(to).backgroundColor, () => enter(n))
   }
   settle(n)
@@ -655,6 +698,9 @@ addEventListener('keydown', (e) => {
   if (!e.repeat) act()
 })
 addEventListener('resize', () => (measure(), wire(), unfold(current === 3 && !flight.busy)))
+
+cast()
+setupSound(document.querySelector<HTMLButtonElement>('.sound')!)
 
 // ---------- 开场 ----------
 mark(current, false)

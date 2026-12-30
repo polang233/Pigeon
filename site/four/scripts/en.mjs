@@ -9,7 +9,7 @@ const words = {
   'Pigeon 信鸽：给多个 Agent 派活': 'Pigeon: Dispatch tasks across coding agents',
   '开源桌面工具。在 Claude Code 或 Codex 里派活给本机或另一台电脑上的 Agent，结果回到原对话。': 'Open source desktop app. Hand off tasks from Claude Code or Codex to agents on this or another computer, and get the results back in your chat.',
   'Pigeon 官网首屏：指挥台里 Claude 把活派给 Codex、Antigravity 和 DeepSeek，右边是协作时间线': 'Pigeon home: Claude hands tasks to Codex, Antigravity and DeepSeek, with the activity timeline on the right', 'Pigeon 信鸽': 'Pigeon',
-  'Pigeon 首页': 'Pigeon home', '翻页': 'Pages', '在 GitHub 看源码': 'Source on GitHub',
+  'Pigeon 首页': 'Pigeon home', '翻页': 'Pages', '在 GitHub 看源码': 'Source on GitHub', '声音': 'Sound',
   '交回': 'Return', '进度': 'Track', '下载': 'Get',
   '托信鸽': 'Send work', '去派活，': 'by pigeon.', '等回信。': 'Get it back.',
   '还有更多 AI 在路上': 'More AIs on the way', '更多在路上': 'More to come',
