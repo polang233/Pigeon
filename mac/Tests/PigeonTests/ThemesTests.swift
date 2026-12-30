@@ -27,6 +27,17 @@ import Testing
         try Data().write(to: module.appendingPathComponent("register.tsx"))
         #expect(ClaudeThemes.pluginState(installed: installed, settings: "{}") == "ready")
         #expect(ClaudeThemes.pluginState(installed: installed, settings: #"{"enabledPlugins":{"pigeon@pigeon":false}}"#) == "none")
+
+        // 从文件夹装的以文件夹里的为准，和装好的副本新旧无关
+        func from(_ dir: URL) -> String { #"{"pigeon":{"source":{"source":"directory","path":"\#(dir.path)"}}}"# }
+        let market = root.appendingPathComponent("market")
+        #expect(ClaudeThemes.pluginState(installed: installed, settings: "{}", marketplaces: from(market)) == "old")
+        let live = market.appendingPathComponent("plugin/hooks/theme")
+        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
+        try Data().write(to: live.appendingPathComponent("register.tsx"))
+        let stale = installed.replacingOccurrences(of: root.path, with: "/nowhere")
+        #expect(ClaudeThemes.pluginState(installed: stale, settings: "{}", marketplaces: from(market)) == "ready")
+        #expect(ClaudeThemes.pluginState(installed: installed, settings: "{}", marketplaces: #"{"pigeon":{"source":{"source":"github","repo":"a/b"}}}"#) == "ready")
     }
 
     /// 应用带的每个主题都能写成插件认得的样子

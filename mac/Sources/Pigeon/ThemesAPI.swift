@@ -37,7 +37,9 @@ enum ClaudeThemes {
         catch CocoaError.fileReadNoSuchFile { return "" } catch { return nil }
     }
     static func read() -> [String: Bool]? { parse(installed: text("plugins/installed_plugins.json"), settings: text("settings.json")) }
-    static func pluginState() -> String { pluginState(installed: text("plugins/installed_plugins.json"), settings: text("settings.json")) }
+    static func pluginState() -> String {
+        pluginState(installed: text("plugins/installed_plugins.json"), settings: text("settings.json"), marketplaces: text("plugins/known_marketplaces.json"))
+    }
 
     // MARK: 选中的主题
 
@@ -105,14 +107,21 @@ enum ClaudeThemes {
     }
 
     /// Claude 里的 Pigeon 插件能不能实时换主题：ready 能，old 是旧版，none 没装或停用了
-    static func pluginState(installed: String?, settings: String?) -> String {
+    /// 从本机文件夹装的（应用自带的就是），Claude 每次直接读那个文件夹，不读装好的副本，所以看文件夹里的
+    static func pluginState(installed: String?, settings: String?, marketplaces: String? = "") -> String {
         guard let root = object(installed), let flags = object(settings) else { return "none" }
         let plugins = root["plugins"] as? [String: Any] ?? root
         let raw = plugins[ClaudePluginUpdate.id]
         let entries = raw as? [[String: Any]] ?? (raw as? [String: Any]).map { [$0] } ?? []
         let on = (flags["enabledPlugins"] as? [String: Any])?[ClaudePluginUpdate.id] as? Bool
         guard on != false, let entry = entries.first(where: { $0["scope"] == nil || $0["scope"] as? String == "user" }) else { return "none" }
-        let module = (entry["installPath"] as? String ?? "") + "/hooks/theme/register.tsx"
+        var dir = entry["installPath"] as? String ?? ""
+        let market = object(marketplaces)?[String(ClaudePluginUpdate.id.split(separator: "@")[1])] as? [String: Any]
+        if let source = market?["source"] as? [String: Any], source["source"] as? String == "directory", let path = source["path"] as? String {
+            let relative = (entry["entryDeclarations"] as? [String: Any])?["relativeSource"] as? String ?? "./plugin"
+            dir = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(relative).standardizedFileURL.path
+        }
+        let module = dir + "/hooks/theme/register.tsx"
         return FileManager.default.fileExists(atPath: module) ? "ready" : "old"
     }
 

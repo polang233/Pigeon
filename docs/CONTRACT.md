@@ -894,7 +894,7 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 
 | 请求 | 说明 |
 |---|---|
-| `GET /api/themes` | 回 `{ ok, code, theme, plugin }`。`theme` 是正用着的主题名，没有时为空字符串。`plugin` 是 Claude 里的 Pigeon 插件能不能实时换：`ready` 能，`old` 是旧版，`none` 没装或停用了 |
+| `GET /api/themes` | 回 `{ ok, code, theme, plugin }`。`theme` 是正用着的主题名，没有时为空字符串。`plugin` 是 Claude 里的 Pigeon 插件能不能实时换：`ready` 能，`old` 是旧版，`none` 没装或停用了。插件从本机文件夹装时，看的是那个文件夹，因为 Claude 直接从那里读 |
 | `POST /api/themes` | 请求体 `{ "theme": "harbor" }`，空字符串是停用。`{ "undo": true }` 撤回最近一次切换，连同那时关掉的 BackdropKit 插件一起放回去，只在应用这次运行期间有效 |
 
 - 应用把选中的主题写进 Claude 设置目录（`CLAUDE_CONFIG_DIR`，默认 `~/.claude`）的 `pigeon-theme.json`：`{ version: 1, id, moments: [{ id, start, dark, tint, opacity, svg }] }`。`start` 是这一段从几点开始，`tint` 和 `opacity` 是面板毛玻璃的颜色和浓度，`svg` 是完整画面，最长 131072 个字符。停用时 `id` 为空。清除 Pigeon 数据时一起删掉。
