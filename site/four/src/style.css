@@ -47,12 +47,13 @@ h1, h2 { font-size: calc(var(--u) * 12); line-height: 1.17; white-space: nowrap;
 .tools { right: calc(var(--m) + 3px); gap: 16px; }
 
 /* 像素按钮：四边各一道 3 像素的边，四角自然缺一格；底下一道暗边是厚度，按下去就没了 */
-.lang, .source, .join, .tube { --edge: var(--ink); --deep: #1c1d2126; position: relative; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 0; background: #fff; color: var(--ink); font: 400 24px/1 Pixel, Sans, sans-serif; -webkit-font-smoothing: none; white-space: nowrap; text-decoration: none; cursor: pointer;
+.lang, .source, .sound, .join, .tube { --edge: var(--ink); --deep: #1c1d2126; position: relative; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 0; background: #fff; color: var(--ink); font: 400 24px/1 Pixel, Sans, sans-serif; -webkit-font-smoothing: none; white-space: nowrap; text-decoration: none; cursor: pointer;
   box-shadow: 0 -3px var(--edge), 0 3px var(--edge), -3px 0 var(--edge), 3px 0 var(--edge), inset 0 -4px var(--deep);
   &:active { translate: 0 3px; --deep: #0000; }
   &:focus-visible { outline-offset: 6px; }
 }
-.lang, .source { height: 36px; }
+.lang, .source, .sound { height: 36px; }
+.sound { width: 36px; padding: 0; &[hidden] { display: none; } & svg { width: 28px; } &[aria-pressed=true] .mute, &[aria-pressed=false] .wave { display: none; } }
 /* 语言两格，墨块压在当前这格上，点了一格一格挪过去 */
 .lang { --at: 0px; --lean: 4px;
   html:lang(en) & { --at: 40px; --lean: -4px; }
@@ -66,6 +67,7 @@ h1, h2 { font-size: calc(var(--u) * 12); line-height: 1.17; white-space: nowrap;
 .links .gh { width: 26px; height: 26px; }
 @media (hover: hover) {
   .lang:hover:not(.flip)::before { translate: calc(var(--at) + var(--lean)) 0; }
+  .sound:hover { background: var(--ink); color: #fff; }
   .source:hover { background: var(--ink); color: #fff; & .gh { animation: hop .4s steps(4); } }
 }
 @keyframes hop { 40% { translate: 0 -6px; } }
@@ -130,7 +132,7 @@ html:not(.js) .notch a::before { display: none; }
 @media (hover: hover) { .tube:hover svg { animation: drop .4s steps(4); } }
 @keyframes drop { 50% { translate: 0 4px; } }
 
-/* 1 喊一声：天色分三段，用棋盘格过渡；下面一道屋檐 */
+/* 1 指挥台：天色分三段，用棋盘格过渡；下面一道屋檐 */
 .p1 { --ledge: calc(var(--u) * 20);
   --dot: calc(var(--u) * 2);
   padding-bottom: 0;
@@ -166,34 +168,51 @@ html:not(.js) .notch a::before { display: none; }
     & b { margin-left: 10px; font-weight: 500; }
   }
 }
-.desk { position: absolute; z-index: 1; left: calc(var(--u) * 65); right: var(--m); top: calc(var(--u) * 24); bottom: 0; border-radius: 14px 14px 0 0; container-type: inline-size; display: grid; grid-template-rows: auto minmax(0, 1fr);
+.desk { position: absolute; z-index: 1; left: calc(var(--u) * 65); right: var(--m); top: calc(var(--u) * 24); bottom: 0; border-radius: 14px 14px 0 0; container-type: inline-size; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   & em { margin-left: 10px; font-style: normal; font-size: 14px; color: #5e6067; &::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #c4851a; } }
   & .send { margin-left: auto; padding: 3px 16px; border-radius: 8px; background: var(--ink); color: #fff; font-size: 14px; text-decoration: none; &:hover { background: #000; } }
 }
+.desk em + em { margin-left: 4px; } .desk em.ok::before { background: #1f9d70; }
 .room { display: flex; min-height: 0; }
-.stage { flex: 1; display: grid; grid-template-rows: repeat(3, minmax(0, 1fr)); padding-block: calc(var(--u) * .5) calc(var(--u) * 2); background: linear-gradient(#e9f2f7, #fbfbf9 70%); }
-.node { justify-self: start; margin-left: 44cqw; display: flex; align-items: end; gap: 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
-  & .tile { position: relative; display: grid; place-items: center; width: calc(var(--u) * 10.5); aspect-ratio: 1; background: #fff; border-radius: 24%; box-shadow: 0 0 0 1px #dcddd9, 0 4px 12px #1c1d2114; transition: box-shadow .2s; }
+.stage { position: relative; flex: 1; min-width: 0; display: grid; grid-template-rows: auto repeat(3, minmax(0, 1fr)) auto; padding: 0 18px 14px; background: linear-gradient(#e9f2f7, #fbfbf9 70%); }
+.place { display: flex; align-items: center; gap: 8px; height: 44px; font-size: 15px; white-space: nowrap;
+  & svg { width: 18px; } & b { margin-right: auto; font-weight: 500; }
+  & .key { display: flex; align-items: center; gap: 6px; margin-left: 8px; font-size: 13px; color: #5e6067; &::before { content: ''; width: 18px; border-top: 2px solid currentColor; } &.run::before { border-top-style: dashed; } }
+}
+.node { justify-self: start; align-self: end; margin-left: 40cqw; display: flex; align-items: center; gap: 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  & .tile { position: relative; flex: none; display: grid; place-items: center; width: calc(var(--u) * 9); aspect-ratio: 1; background: #fff; border-radius: 24%; box-shadow: 0 0 0 1px #dcddd9, 0 4px 12px #1c1d2114; transition: box-shadow .2s; }
   & .who { width: 60%; }
-  & .perch { --p: calc(var(--u) * .46); position: absolute; bottom: 100%; left: calc(50% - var(--p) * 11.5); & .fly { opacity: 0; } }
-  & .tag { display: block; padding-bottom: calc(var(--u) * 2); font-size: 17px; line-height: 1.4; }
-  & small { display: block; font-size: 15px; color: #5e6067; }
+  & .perch { --p: calc(var(--u) * .36); position: absolute; bottom: 100%; left: calc(50% - var(--p) * 11.5); & .fly { opacity: 0; } }
+  & .tag { display: block; font-size: 16px; line-height: 1.35; white-space: nowrap; }
+  & small { display: block; font-size: 14px; color: #5e6067; }
+  & .state::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #c4851a; vertical-align: .1em; }
+  &[data-state=done] .state::before { background: #1f9d70; }
   &:is(:hover, :focus-visible) .tile { box-shadow: 0 0 0 3px var(--ink); }
   &:focus-visible { outline: none; }
 }
-.trail { display: none; width: 276px; padding: 18px 18px 0 20px; border-left: 1px solid #e4e5e2; font-size: 15px;
-  & .trail-title { font-size: 16px; font-weight: 500; padding-bottom: 12px; border-bottom: 1px solid #e4e5e2; }
-  & strong { display: block; margin: 14px 0 8px; font-weight: 500; }
-  & ol { list-style: none; }
-  & li { position: relative; padding: 0 0 18px 24px; line-height: 1.6;
-    &::before { content: ''; position: absolute; left: 4px; top: 8px; bottom: -8px; width: 3px; background: var(--from, #d97757); }
-    &:last-child::before { bottom: 50%; }
-    &::after { content: ''; position: absolute; left: 0; top: 6px; width: 11px; height: 11px; border-radius: 50%; border: 3px solid var(--to, #12916f); background: #fff; box-sizing: border-box; }
-    & b { font-weight: 500; } & .from { color: color-mix(in srgb, var(--from, #d97757), #000 28%); } & .to { color: color-mix(in srgb, var(--to, #12916f), #000 18%); }
-    & time { float: right; color: #6a6c73; font-size: 14px; }
-  }
+.remote { justify-self: start; margin: 16px 0 0 40cqw; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px #dcddd9; font-size: 14px; white-space: nowrap;
+  & p { display: flex; align-items: center; gap: 6px; } & svg { width: 17px; } & b { font-weight: 500; } & img { width: 20px; } & small { font-size: 13px; color: #5e6067; }
 }
-@container (width >= 760px) { .trail { display: block; } .node { margin-left: 27cqw; } }
+/* 竖着的分支时间线，和应用右侧那条同一种画法 */
+.trail { display: none; flex: none; width: 322px; overflow: hidden; padding: 0 16px 0 18px; border-left: 1px solid #e4e5e2; font-size: 14px;
+  & .trail-title { display: flex; align-items: center; height: 44px; font-size: 15px; font-weight: 500; border-bottom: 1px solid #e4e5e2; }
+  & strong { display: block; margin: 12px 0 10px; font-size: 15px; font-weight: 500; }
+  & .tree { position: relative; & svg { position: absolute; left: 0; top: 0; overflow: visible; } & .gap { stroke: #fbfbf9; stroke-width: 7; } }
+  & ol { list-style: none; }
+  & li { height: 52px; padding: 6px 0 0 66px; line-height: 1.5; white-space: nowrap;
+    & p { display: flex; gap: 6px; } & p:first-child span { color: #6a6c73; }
+    & time, & em { margin-left: auto; color: #6a6c73; font-size: 13px; } & em { color: #93600a; font-style: normal; &::before { content: none; } }
+    &.back p:last-child { color: #5e6067; }
+  }
+  & b { font-weight: 500; color: color-mix(in srgb, var(--c, #1c1d21), #000 22%); }
+  & .wait { display: flex; gap: 8px; height: 36px; align-items: center; padding-left: 66px; color: #5e6067; font-size: 13px; white-space: nowrap; & span:last-child { overflow: hidden; text-overflow: ellipsis; } }
+  & .heads { animation: heads 1.6s steps(5) infinite alternate; }
+}
+@keyframes heads { to { opacity: .35; } }
+@container (width >= 720px) { .trail { display: block; } :is(.node, .remote) { margin-left: 20cqw; } }
+@container (width >= 860px) { :is(.node, .remote) { margin-left: 25cqw; } }
+/* 大屏上窗口里的字跟着放大；不动 .tile，连线要量它 */
+@media (width >= 1700px) and (height >= 950px) { .desk .bar, .place, .trail, .remote, .node .tag { zoom: 1.25; } .desk .remote { margin-left: 20cqw; } }
 .wires { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; pointer-events: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; & .run { stroke-dasharray: 9 8; } }
 .mail { position: absolute; z-index: 2; inset: 0; pointer-events: none;
   & img { position: absolute; left: 0; top: 0; width: calc(var(--u) * 5.4); offset-rotate: 0deg; offset-distance: 60%; opacity: 0; }
@@ -301,10 +320,11 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
 .apart {
   & .photo { transform: translate(calc(var(--out) * -1), 2cqw) scale(.52); }
   & .words { transform: translate(28cqw, 15cqw) scale(.88); &::before { opacity: 1; } }
-  & .frame { transform: translate(calc(var(--out) + 48cqw), 3cqw) scale(.52); }
+  /* 右边让出翻页鸽子探头的地方 */
+  & .frame { transform: translate(calc(var(--out) + 48cqw - var(--u) * 2.5), 3cqw) scale(.52); }
   & .b1 { transform: translate(calc(var(--out) * -1 + 8cqw), 8.4cqw); }
   & .b2 { transform: translate(0, 26cqw); }
-  & .b3 { transform: translate(calc(var(--out) - 8cqw), 3cqw); }
+  & .b3 { transform: translate(calc(var(--out) - 8cqw - var(--u) * 2.5), 3cqw); }
 }
 
 /* 4 看进度：上面刘海，下面频道的分支线，同一根时间轴 */
@@ -396,6 +416,7 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
   .js .page:not(.on) :is(.desk, .far, .caller .shout, .stamp, .mark, .roost .perch) { opacity: 0; }
   .js .scene:not(.wired) :is(.wires, .mail) { opacity: 0; }
   .js .wires { transition: opacity .3s; }
+  .js .tree :is(path, circle) { transition: stroke .3s steps(4), fill .3s steps(4); }
   .js .leave .fly { transition: translate .7s var(--land); }
   .js .chat[data-step]:not([data-step='0']) :is(.me, .bot, li > *) { transition: opacity .2s, transform .35s var(--land); }
   /* 拼图：来回都用同一套过渡，依次落位 */
@@ -408,6 +429,11 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
     & .far { animation: from-far 1.5s var(--land) backwards; }
     & .f1 { animation-delay: .4s; } & .f2 { animation-delay: .5s; } & .f3 { animation-delay: .6s; } & .f4 { animation-delay: .7s; } & .f5 { animation-delay: .8s; } & .f6 { animation-delay: .9s; } & .f7 { animation-delay: 1s; }
     & .roost .more .fly { animation: none; }
+    /* 时间线从上往下长出来，每一行跟着线头出现 */
+    & .tree > svg { animation: grow 1.2s linear .9s backwards; }
+    & .tree :is(li, .wait) { animation: show .2s steps(3) backwards; }
+    & .tree li:nth-child(1) { animation-delay: 1s; } & .tree li:nth-child(2) { animation-delay: 1.25s; } & .tree li:nth-child(3) { animation-delay: 1.5s; } & .tree li:nth-child(4) { animation-delay: 1.75s; } & .tree .wait { animation-delay: 2s; }
+    & .post { animation: thud .24s steps(4) .7s; }
     & .desk { animation: rise .8s var(--land) .1s backwards; }
     & .node .perch { animation: from-right 1s var(--land) backwards; & .fly { animation: aloft 1s backwards; } & .rest { animation: aloft 1s reverse backwards; } }
     & .node:nth-child(1) .perch, & .node:nth-child(1) .perch img { animation-delay: .6s; } & .node:nth-child(2) .perch, & .node:nth-child(2) .perch img { animation-delay: .75s; } & .node:nth-child(3) .perch, & .node:nth-child(3) .perch img { animation-delay: .9s; }
@@ -418,6 +444,9 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
     & .mark { animation: press .18s steps(3) .62s backwards; }
   }
 }
+@keyframes grow { from { clip-path: inset(-10px -10px 100%); } to { clip-path: inset(-10px); } }
+@keyframes show { from { opacity: 0; } }
+@keyframes thud { 40% { transform: translateY(var(--u)); } }
 @keyframes pop { from { transform: scale(0); } }
 @keyframes from-right { from { transform: translate(60vw, -24vh) scale(.6); } }
 @keyframes from-left { from { transform: translate(-115vw, -40vh) scale(1.4); } }
@@ -431,7 +460,7 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
 
 /* 底栏放不下提示时，挪进窗口左上角 */
 @media (width <= 1000px) {
-  .hint { z-index: 2; left: calc(var(--u) * 65 + 16px); right: auto; top: calc(var(--u) * 24 + 60px); height: auto; color: var(--ink); font-size: 14px; line-height: 1.6; }
+  .hint { z-index: 2; left: calc(var(--u) * 65 + 16px); right: auto; top: calc(var(--u) * 24 + 98px); height: auto; color: var(--ink); font-size: 14px; line-height: 1.6; }
 }
 /* 中等窗口：给刘海让位 */
 @media (width <= 960px) {
@@ -444,7 +473,9 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
   .logo { left: 12px; & span { display: none; } }
   /* 窄屏：语言只留要换去的那格，GitHub 只留图标；刘海里只写当前页，色条还是五段 */
   .tools { top: 2px; right: 15px; gap: 12px; }
-  .lang, .source { width: 32px; height: 32px; }
+  .lang, .source, .sound { width: 32px; height: 32px; }
+  /* 右边放不下，挪到标志旁边 */
+  .sound { position: fixed; left: 60px; top: 8px; }
   .lang { &::before, & .now { display: none; } & span { width: auto; } }
   .gh { width: 28px; height: 28px; }
   .notch { padding: 0 12px; --w: 30px;
@@ -465,7 +496,8 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
   .hint { z-index: 2; left: 24px; right: auto; height: auto; top: calc(var(--bar) + var(--u) * 54 + 43px); color: var(--ink); font-size: 13px; line-height: 1.5; }
   .caller { left: 16px; bottom: 0; }
   .caller .shout { left: calc(var(--u) * 3); bottom: calc(var(--u) * 28.5); background: var(--ink); color: #fff; &::before { background: var(--ink); box-shadow: var(--u) 0 var(--ink), 0 var(--u) var(--ink); } }
-  .node { margin-left: 50cqw; gap: 10px; & .tile { width: calc(var(--u) * 12); } & .tag { font-size: 15px; padding-bottom: 2px; } & small { font-size: 14px; } }
+  .stage { grid-template-rows: repeat(3, minmax(0, 1fr)); padding: calc(var(--u) * 5) 0 calc(var(--u) * 2); } .place, .remote { display: none; } .desk em.ok { margin-left: 10px; }
+  .node { margin-left: 50cqw; gap: 10px; & .tile { width: calc(var(--u) * 12); } & .perch { --p: calc(var(--u) * .46); } & .tag { font-size: 15px; } & small { font-size: 14px; } & .state { font-size: 13px; } }
   .wires { stroke-width: 2.5; & .run { stroke-dasharray: 7 7; } }
   .mail img { width: calc(var(--u) * 7); }
   .far { top: calc(var(--y) / 170 * 100%); }
@@ -548,7 +580,8 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
 
 /* 英文字窄但句子长：标题按宽度各自定大小，其余只放宽几处 */
 html:lang(en) {
-  & .p1 h1 { font-size: calc(var(--u) * 10.5); line-height: 1.2; }
+  & .p1 h1 { font-size: calc(var(--u) * 9.6); line-height: 1.25; }
+  & .notch a { font-size: 13px; }
   & .p2 h2 { font-size: calc(var(--u) * 12); }
   & .p3 h2 { font-size: calc(var(--u) * 10); }
   & .sight h2 { font-size: calc(var(--u) * 7); }
@@ -574,6 +607,8 @@ html:lang(en) {
 @media (width <= 380px) {
   html:lang(en) {
     & .p2 h2 { font-size: calc(var(--u) * 10); }
+    & .p3 h2 { font-size: calc(var(--u) * 8); }
+    & .join { padding-inline: 8px; font-size: 15px; }
     & .bot li { gap: 7px; font-size: 14px; & b { min-width: 5.4em; } }
     & .take .links { font-size: 16px; gap: 18px; white-space: nowrap; }
   }
