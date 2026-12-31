@@ -143,6 +143,21 @@ actor ReleaseCheck {
         let draft: Bool
         let prerelease: Bool
         let assets: [Asset]
+        let body: Notes?
+
+        // 正文格式不对不影响检查版本和验证附件。
+        struct Notes: Decodable {
+            let text: String?
+            init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                guard let body = try? value.decode(String.self) else { text = nil; return }
+                var bytes = 0
+                text = String(body.prefix { character in
+                    bytes += character.utf8.count
+                    return bytes <= 16 * 1024
+                })
+            }
+        }
 
         struct Asset: Decodable {
             let name: String
@@ -187,6 +202,7 @@ actor ReleaseCheck {
         var result: [String: Any] = [
             "ok": true, "status": status, "latestVersion": version, "releaseURL": "\(roots[0])/tag/\(tag)",
         ]
+        if let notes = release.body?.text { result["notes"] = notes }
         let name = "Pigeon-\(version).dmg"
         let matches = release.assets.filter { $0.name == name }
         guard status == "available", matches.count == 1, let asset = matches.first, asset.state == "uploaded",

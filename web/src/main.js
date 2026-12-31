@@ -36,7 +36,7 @@ import { initRoute, mountRoute } from './views/route.js';
 import { initConn, mountConn, escTop } from './views/conn.js';
 import { initExtensions, mountExtensions } from './views/extensions.js';
 import { initGuide, mountGuide } from './views/guide.js';
-import { scheduleAutoCheck, watchRelease, openAbout } from './views/release.js';
+import { scheduleAutoCheck, releaseNotice, watchRelease, openAbout } from './views/release.js';
 
 /* ---------- 谁打开的页面 ---------- */
 let hostPost = () => {};
@@ -262,7 +262,7 @@ let cancelAutoRelease = () => {};
 const armAutoRelease = () => {
   cancelAutoRelease();
   cancelAutoRelease = scheduleAutoCheck(store, {
-    onFound: r => toast(t('about.release.available', { version: r.version }), { label: t('about.release.view'), run: () => openAbout(store) }),
+    onFound: r => toast(releaseNotice(r), { singleLine: true, label: t('about.release.view'), run: () => openAbout(store) }),
   });
 };
 store.on(['SRV', 'SETUP'], armAutoRelease);

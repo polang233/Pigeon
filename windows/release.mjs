@@ -16,7 +16,17 @@ export function releaseInfo(raw, current) {
       ![page, page.replace('/Pigeon/', '/pigeon/')].includes(raw.html_url)) return invalid;
   const compare = numeric(current) && latest.split('.').map((n, i) => BigInt(n) - BigInt(current.split('.')[i])).find(Boolean);
   const status = compare === false ? 'unknown' : !compare ? 'current' : compare > 0n ? 'available' : 'ahead';
-  return { ok: true, status, latestVersion: latest, releaseURL: page };
+  const result = { ok: true, status, latestVersion: latest, releaseURL: page };
+  if (typeof raw.body === 'string') {
+    let bytes = 0, end = 0;
+    for (const { segment } of new Intl.Segmenter().segment(raw.body)) {
+      bytes += Buffer.byteLength(segment);
+      if (bytes > 16 * 1024) break;
+      end += segment.length;
+    }
+    result.notes = raw.body.slice(0, end);
+  }
+  return result;
 }
 
 function fetchRelease() {

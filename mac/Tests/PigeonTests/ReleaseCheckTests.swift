@@ -29,7 +29,7 @@ private final class ReleaseStub: URLProtocol, @unchecked Sendable {
     private func release(tag: String = "v1.10.0", url: String? = nil, assets: [[String: Any]] = [],
                          draft: Bool = false, prerelease: Bool = false) -> Data {
         jsonBytes(["tag_name": tag, "html_url": url ?? "\(root)/tag/\(tag)", "draft": draft,
-                   "prerelease": prerelease, "assets": assets, "body": "PRIVATE", "author": ["login": "PRIVATE"]])
+                   "prerelease": prerelease, "assets": assets, "body": "- 更新内容", "author": ["login": "PRIVATE"]])
     }
 
     private var dmg: [String: Any] {
@@ -73,7 +73,7 @@ private final class ReleaseStub: URLProtocol, @unchecked Sendable {
         #expect(count.withLock { $0 } == 1)
         #expect(Hub.jsonData(result) == Hub.jsonData([
             "ok": true, "status": "available", "latestVersion": "1.10.0", "releaseURL": "\(root)/tag/v1.10.0",
-            "installable": true,
+            "installable": true, "notes": "- 更新内容",
         ]))
     }
 
@@ -157,6 +157,18 @@ private final class ReleaseStub: URLProtocol, @unchecked Sendable {
         #expect(redirect["code"] as? String == "unavailable")
         let result = await checker { $0.reply(data, url: other) }.check()
         #expect(result["code"] as? String == "invalid")
+    }
+
+    @Test func releaseNotes() throws {
+        var raw = try #require(try JSONSerialization.jsonObject(with: release()) as? [String: Any])
+        let prefix = String(repeating: "文", count: 5461)
+        for body: Any? in [nil, NSNull(), 123, ["body": "x"], prefix + "🕊️", prefix + "e\u{301}", prefix + "!x"] {
+            raw["body"] = body
+            let (result, _) = ReleaseCheck.summary(jsonBytes(raw), currentVersion: "1.0.0")
+            #expect(result["status"] as? String == "available")
+            let expected = (body as? String).map { $0.hasSuffix("!x") ? prefix + "!" : prefix }
+            #expect(result["notes"] as? String == expected)
+        }
     }
 
     @Test func bodyLimitsAndErrors() async {

@@ -100,6 +100,29 @@ mac/scripts/build-app.sh && PIGEON_TEST_APP="$PWD/build/Pigeon.app" node --test 
 
 规则匹配（`tests/fixtures/dispatch-cases.json`）和诊断脱敏（`tests/fixtures/secrets-cases.json`）各有一份共用用例，几处实现都要跑过。这些测试都不碰真的 Codex 应用，也不替代在真机上试。
 
+### 发布说明里的更新内容
+
+在 GitHub Release 正文开头放下面的块，换成实际改动。每种语言写一到五条，每条一行，尽量短。块要放在正文前 16 KiB 内。启动提示只用第一条，关于页每条最多显示 100 字。
+
+```markdown
+<!-- whatsnew:zh-Hans -->
+- 任务多时，打开任务列表更快。
+- 修复回信偶尔显示不全的问题。
+<!-- /whatsnew -->
+
+<!-- whatsnew:zh-Hant -->
+- 任務多時，開啟任務列表更快。
+- 修正回覆偶爾顯示不全的問題。
+<!-- /whatsnew -->
+
+<!-- whatsnew:en -->
+- Long task lists open faster.
+- Fixed replies that sometimes appeared incomplete.
+<!-- /whatsnew -->
+```
+
+优先用界面语言。繁中缺失时先找简中，再找英文，最后用任意可用块。没有可用块时从普通列表提取，跳过安装、校验等小节。预览只显示文字，完整说明仍在发布页。演示页打开「设置 → 关于」，点「检查更新」即可预览。
+
 ### README 的截图
 
 文档截图放在 `docs/images/`。`tools/shots.mjs` 从演示页生成中英文截图，例如 `stage.png` 和 `stage.en.png`。Windows 项目选择的两张图不在脚本的截图清单里。先开演示服务，再在另一个终端运行截图命令。示例及语言参数见[网页预览](../web/README.md#怎么看)。

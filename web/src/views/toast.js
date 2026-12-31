@@ -4,6 +4,7 @@ import { $ } from '../dom.js';
 let timer;
 export function toast(msg, action) {
   const t = $('#toast');
+  t.classList.toggle('toast-line', !!action?.singleLine);
   t.replaceChildren(Object.assign(document.createElement('span'), { textContent: msg }));
   if (action) {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'toast-act', textContent: action.label });

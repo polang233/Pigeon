@@ -7,7 +7,7 @@ import { connectLive } from '../src/backend/live.js';
 import { createStore } from '../src/store.js';
 import { createMock } from '../src/data/mock.js';
 import { t, LANGS, lang, setLang } from '../src/i18n.js';
-import { checkRelease, releaseHTML, startRelease, cancelRelease, canUpdatePlugin, updatePlugin, releaseIndicator, watchRelease } from '../src/views/release.js';
+import { releaseNotice, checkRelease, releaseHTML, startRelease, cancelRelease, canUpdatePlugin, updatePlugin, releaseIndicator, watchRelease } from '../src/views/release.js';
 
 const media = globalThis.matchMedia;
 globalThis.matchMedia ??= () => ({ matches: false });
@@ -55,6 +55,11 @@ liveCase('关于页和刷新仅读本机版本；点击只发一次空 JSON，�
   ctx.after(mountSettings(main));
   const draw = () => { store.emit('VERSION', 'lang'); store.flush(); return main.innerHTML; };
   await tick();
+  store.set('ui.set.cat', 'safe');
+  const fallback = draw();
+  assert.match(fallback, /id="setcat-look"[^>]*aria-selected="true"/);
+  assert.doesNotMatch(fallback, /setcat-safe|set-secrets/);
+  store.set('ui.set.cat', 'about');
   const initial = draw();
   assert.match(initial, /v1\.9\.0/);
   assert.ok(initial.includes(t('about.release.privacy')));
@@ -159,6 +164,7 @@ test('演示不调用后端、不联网也不提供外链', async ctx => {
   await checkRelease(store);
   assert.ok(render(store).includes(t('about.release.available', { version: '1.2.1' })));
   assert.doesNotMatch(render(store), /https?:|href=|<details/);
+  assert.ok(render(store).includes(t('about.release.sample1')));
   assert.equal(check.mock.callCount() + fetch.mock.callCount(), 0);
 });
 
@@ -337,4 +343,51 @@ test('Gatekeeper 拒绝时主按钮打开本次发布页，拒绝状态不再发
   assert.doesNotMatch(text, /install-release/);
   await startRelease(store);
   assert.deepEqual(requests, ['start']);
+});
+
+test('更新内容只按文字显示，等待、下载、失败、取消仍能查看同一版的说明', async ctx => {
+  nativeToken(ctx);
+  const store = fixture({ ...release, notes: '- [检查](javascript:alert(1)) <svg onload=alert(1)> 2 < 3 & "引号"\n- 下一条' });
+  store.state.SETUP = { capabilities: { versionInstall: true } };
+  await checkRelease(store);
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  let phase = 'available';
+  store.updateRelease = async () => ({ update: { phase, version: '1.10.0' } });
+  watchRelease(store, () => {});
+  await tick();
+  for (phase of ['available', 'waiting', 'downloading', 'failed']) {
+    if (phase === 'waiting') await startRelease(store);
+    else if (phase !== 'available') ctx.mock.timers.tick(650);
+    await tick();
+    const text = render(store);
+    assert.equal(store.state.ui.set.release.status, phase);
+    assert.match(text, /<li>检查 2 &lt; 3 &amp; &quot;引号&quot;<\/li>/);
+    assert.doesNotMatch(text, /javascript:|<svg|onload/);
+    assert.ok(text.indexOf(url) > text.indexOf('下一条'));
+  }
+  store.updateRelease = async () => ({ update: { phase: 'waiting', version: '1.11.0' } });
+  await startRelease(store);
+  assert.doesNotMatch(render(store), /下一条/);
+});
+
+test('无列表时只显示发布页链接，已是最新版时不展示更新列表', async () => {
+  for (const patch of [{ notes: '普通段落' }, { notes: null }, { notes: 42 }, { notes: '- 不显示', status: 'current' }]) {
+    const store = fixture({ ...release, ...patch });
+    await checkRelease(store);
+    assert.ok(render(store).includes(url));
+    assert.doesNotMatch(render(store), /release-notes|普通段落|不显示/);
+  }
+});
+
+test('启动提示只用当前语言的第一条，保留版本号，长内容截断', async ctx => {
+  const original = lang();
+  ctx.after(() => setLang(original));
+  const notes = '<!-- whatsnew:zh-Hans -->\n- ' + '好'.repeat(90) + '\n- 第二条\n<!-- /whatsnew -->\n<!-- whatsnew:en -->\n- Fix\n<!-- /whatsnew -->';
+  const store = fixture({ ...release, notes });
+  await checkRelease(store);
+  setLang('zh-Hant');
+  assert.match(releaseNotice(store.state.ui.set.release), /1\.10\.0.*好{39}…$/);
+  setLang('en');
+  assert.match(releaseNotice(store.state.ui.set.release), /1\.10\.0.*Fix$/);
+  assert.doesNotMatch(render(store), /第二条/);
 });

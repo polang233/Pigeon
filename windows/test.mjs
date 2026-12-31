@@ -485,6 +485,11 @@ test('Windows 能力、目录校验和检查更新均不依赖启动外网请求
   const { checker, releaseInfo } = await mod('windows/release.mjs');
   let calls = 0, now = 0;
   const item = { draft:false, prerelease:false, tag_name:'v1.10.0', html_url:'https://github.com/polang233/Pigeon/releases/tag/v1.10.0' };
+  const prefix = '文'.repeat(5461);
+  for (const body of [undefined, null, 3, [], {}]) assert.ok(!('notes' in releaseInfo({ ...item, body }, '1.0.0')));
+  for (const [body, expected] of [['- 说明\n', '- 说明\n'], [prefix + '🕊️', prefix], [prefix + 'e\u0301', prefix], [prefix + '!?', prefix + '!']]) {
+    assert.equal(releaseInfo({ ...item, body }, '1.0.0').notes, expected);
+  }
   const check = checker(async () => { calls++; return releaseInfo(item, '1.9.9'); }, () => now);
   assert.equal(calls, 0);
   const pending = check();
