@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n.mjs';
 import { spawnJob } from '../windows.mjs';
 import os from 'node:os';
 import { LOCAL, sleep, oneLine, HOME, childAgentEnv } from '../common.mjs';
@@ -21,9 +22,9 @@ import type { AdoptChild, Packet } from './delivery.mjs';
 export async function watchAgyCli(note: DiskNote, d: Packet<'agycli'>, adoptChild: AdoptChild) {
   const band = note.band!, t = note.track!;
   const message = d && d.message || '';
-  if (!message.trim()) { await failExecution(note, '缺少任务正文', { error: '看护进程没收到消息内容，没有发送。' }); return 1; }
+  if (!message.trim()) { await failExecution(note, undefined, { error: tr('cli.post.missingBody') }); return 1; }
   const bin = agyCliBin();
-  if (!bin) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 Antigravity 的命令行 agy。' }); return 0; }
+  if (!bin) { await move(band, { state: 'refused', reason: 'offline', error: tr('cli.post.noAgy') }); return 0; }
   const cwd = t.cwd || HOME;
   // 设置里写了超时才传给 agy；没写（0）不限，让它做完
   const mins = t.limit ? Math.max(1, Math.ceil((t.deadline! - Date.now()) / 60000)) : 0;
@@ -49,7 +50,7 @@ export async function watchAgyCli(note: DiskNote, d: Packet<'agycli'>, adoptChil
       if (e.conversation) tee.line(raw);
       const id = e.conversation || e.result?.conversation;
       if (id && !note.to!.session) { note.to!.session = id; pending = pending.then(() => move(band, { state: 'delivered', to: { session: id } })); }
-      if (e.step) { steps++; prog.set(`${e.step}（第 ${steps} 步）`); }
+      if (e.step) { steps++; prog.set(tr('cli.post.agyStep', { what: e.step, step: steps })); }
       if (e.result) {
         // 同一进程可能重复输出 result。仍沿用最后一条回信，计数或会话冲突时放弃这一笔。
         if (result && (result.totalTokens !== e.result.totalTokens || result.conversation !== id)) e.result.totalTokens = null;
@@ -77,17 +78,17 @@ export async function watchAgyCli(note: DiskNote, d: Packet<'agycli'>, adoptChil
     await finishOther(band, result.response.trimEnd() + note2, local ? result.totalTokens : null);
     return 0;
   }
-  const why = result ? (result.error || `状态 ${result.status || '不明'}${denied.length ? `；被跳过的操作：${denied.join('；')}` : ''}`) : (err.trim().split('\n').at(-1) || `agy 退出码 ${code}`);
-  await failExecution(note, (result?.failure?.code !== 'unknown' ? result?.failure : null) || result?.error || err || why, {
+  const why = result ? (result.error || tr('cli.post.agyStatus', { status: result.status || tr('cli.post.unknown') }) + (denied.length ? tr('cli.post.agyDenied', { ops: denied.join(tr('cli.sep')) }) : '')) : (err.trim().split('\n').at(-1) || tr('cli.post.exitCode', { name: 'agy', code }));
+  await failExecution(note, (result?.failure?.code !== 'unknown' ? result?.failure : null) || result?.error || err, {
     code: timedOut ? 'timeout' : (result?.failure?.code !== 'unknown' ? result?.failure?.code : undefined) || (denied.length && !result?.error ? 'permission' : undefined),
-    error: timedOut ? timedOutMsg(note) : `Antigravity 没有正常结束：${oneLine(maskSecrets(why).text, 200)}` });
+    error: timedOut ? timedOutMsg(note) : tr('cli.post.agentFailed', { name: 'Antigravity', why: oneLine(maskSecrets(why).text, 200) }) });
   return 0;
 }
 
 export async function watchAgy(note: DiskNote, d: Packet<'agy'>) {
   const band = note.band!, t = note.track!;
   const message = d && d.message || '';
-  if (!message.trim()) { await failExecution(note, '缺少任务正文', { error: '看护进程没收到消息内容，没有发送。' }); return 1; }
+  if (!message.trim()) { await failExecution(note, undefined, { error: tr('cli.post.missingBody') }); return 1; }
   const hub = agyHub();
   if (!hub) { await move(band, { state: 'refused', reason: 'offline', error: HINT_AGY }); return 0; }
   const session = d.session || '';
@@ -111,7 +112,7 @@ export async function watchAgy(note: DiskNote, d: Packet<'agy'>) {
     const s = (agyList(h) || []).find(x => x.id === id);
     if (s && s.running) {
       // 停着等你批准（比如读工作区外的文件）：Pigeon 不替你点，写进任务里，等你在 Antigravity 里处理
-      const w = agyWaiting(agySteps(h, id), base), msg = w ? `Antigravity 在等你批准：${w}。去 Antigravity 里点同意或拒绝。` : '';
+      const w = agyWaiting(agySteps(h, id), base), msg = w ? tr('cli.post.agyWaiting', { what: w }) : '';
       if (msg !== said) { said = msg; await patchNote(band, { error: msg }); await report(getNote(band)!); }
       quiet = 0; continue;
     }
@@ -126,7 +127,7 @@ export async function watchAgy(note: DiskNote, d: Packet<'agy'>) {
     // 停着却没有回复：可能还没开始，多等几次；一直这样就算没回音
     if (++quiet > 30) break;
   }
-  await move(band, { state: 'lost', error: Date.now() >= t.deadline! ? timedOutMsg(note) + '可以去 Antigravity 里看看。' : 'Antigravity 停下了，但没读到回复。去 Antigravity 里看看。' });
+  await move(band, { state: 'lost', error: Date.now() >= t.deadline! ? timedOutMsg(note) + tr('cli.post.agyCheck') : tr('cli.post.agyStopped') });
   return 0;
 }
 

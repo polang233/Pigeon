@@ -243,11 +243,15 @@ test('SSH 两端各查临时停用，这次照派只覆盖发起端', { timeout:
   const completed = await done(a, allowed.band);
   assert.equal(completed.state, 'home', completed.error);
   assert.deepEqual(ssh.starts(), [allowed.band]);
-  await snooze(b, 'receiver is away');
+  const why = 'receiver is away ' + 'x'.repeat(23);
+  await snooze(b, why);
   const blocked = await send({ snoozeOk: true });
   const refused = await done(a, blocked.band);
   assert.equal(refused.reason, 'snoozed');
   assert.match(refused.error, /Receiving Mac.*receiver is away/);
+  assert.ok(refused.error.includes(why));
+  assert.match(refused.error, /恢复使用。$|恢復使用。$|on that computer\.$/);
+  assert.doesNotMatch(refused.error, /这次照派|這次照派|Send anyway/);
   assert.deepEqual(ssh.starts(), [allowed.band]);
 
   await api(b, '/api/settings', { snooze: { copilot: null } }, 'PATCH');

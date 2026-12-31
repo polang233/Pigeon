@@ -210,7 +210,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
     if (!noJournal && isBand(s)) {
         const n = getNote(s);
         if (!n)
-            return { ok: false, notFound: true, error: `任务记录里没有 ${s}。` };
+            return { ok: false, notFound: true, error: tr('cli.post.missingNote', { id: s }) };
         if (isPeer(n.to?.loft))
             return { ok: false, error: tr('cli.remote.single') };
         if (n.to?.agent === 'opencode' && aliasOf(n))
@@ -231,7 +231,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
         if (loft?.error)
             return { ok: false, ambiguousDevice: true, error: loft.error };
         if (!loft)
-            return { ok: false, notFound: true, error: `没找到设备「${where}」。先跑 pigeon lofts 看看有哪些；远程设备要先 pigeon lofts --refresh` };
+            return { ok: false, notFound: true, error: tr('cli.post.missingDevice', { where }) };
         if (isPeer(loft.id))
             return { ok: false, error: tr('cli.remote.single') };
         if (loft.id !== LOCAL) {
@@ -243,7 +243,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
             // 缓存里没有，但看起来是完整的对话 id：照样交给中继站，让对方那边判断
             if (/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(who))
                 return { ok: true, target: { loft: loft.id, loft_name: loft.name, session: who, title: '', cwd: '' } };
-            return { ok: false, notFound: true, error: `${loft.name} 上没找到对话「${who}」。缓存可能旧了，可以 pigeon lofts --refresh（有 token 成本）` };
+            return { ok: false, notFound: true, error: tr('cli.post.missingRemote', { name: loft.name, who }) };
         }
     }
     // 本机：Codex 的对话，加上 DSH、Antigravity 的
@@ -273,7 +273,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
                 return { ok: false, error: `「${who}」对上了 ${hit.length} 条 Pigeon 开过的对话，请用任务编号或对话 id`, candidates: hit.map(n => ({ id: n.to.session, title: `${n.to.title}（${n.band}）` })) };
         }
     }
-    return { ok: false, notFound: true, error: `本机没找到对话「${who}」。用 pigeon lofts 看看有哪些，也可以写任务编号（b-…）；远程对话写成 <对话>@<设备>` };
+    return { ok: false, notFound: true, error: tr('cli.post.missingLocal', { who }) };
 }
 // 解析 new 的 --project
 export function resolveProject(loft, term, { exact = false } = {}) {

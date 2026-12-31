@@ -30,4 +30,5 @@ export function snoozeDetail(s: Snooze, now = Date.now()) {
   return [until, s.reason].filter(Boolean).join(t('cli.snooze.sep'));
 }
 export const snoozeName: (agent: string) => string = agent => familyOf(agent)?.name || agent;
-export const snoozeMessage = (agent: string, s: Snooze) => t('cli.snooze.refused', { name: snoozeName(agent), detail: snoozeDetail(s) });
+// 发起方的「这次照派」管不到接收方的停用，所以对方看到的说明不提它。
+export const snoozeMessage = (agent: string, s: Snooze, remote = false) => t(remote ? 'cli.snooze.refusedThere' : 'cli.snooze.refused', { name: snoozeName(agent), detail: snoozeDetail(s) });

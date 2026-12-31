@@ -149,7 +149,7 @@ export async function sendCmd(args: PostArgs) {
   const resting = snoozeBlock(raw, note.to.agent, snoozeOK);
   if (resting) return o.notReady(note, resting, 1, 'snoozed');
   if (overHops(count, post.maxHops)) {
-    const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，为防止 agent 互相无限传话，不再发送。`;
+    const err = tr('cli.post.hopsSend', { count: count - 1, max: post.maxHops });
     await refuseNew(note, err, 'max_hops', messageHead(text, 80)); return o.refused(note, err, 'max_hops');
   }
   if (to.agent === CLAUDE) {
@@ -158,7 +158,7 @@ export async function sendCmd(args: PostArgs) {
   }
   if (to.agent === DSH || to.agent === AGY || to.agent === 'opencode') return launchOther(o, note, { agent: to.agent, session: to.session, cwd: to.cwd || '', via: to.via || '', mode: sandboxArg(args), snoozeApproval: snoozeOK }, post, args, text);
   const bin = codexBin();
-  if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
+  if (!bin) return o.notReady(note, tr('cli.post.noCodex'));
 
   // codex exec 开的对话（pigeon run、本机 pigeon new 开的）：Codex 桌面应用不替这种对话接排队的消息（实测排进去就一直躺在
   // 队列里，2026-12-16），所以不走 codex queue，由看护进程接着这条对话跑一轮（exec resume），和本机新开对话一样能等到回信、能停
@@ -166,7 +166,7 @@ export async function sendCmd(args: PostArgs) {
   if (args.sandbox !== undefined) return o.usage(64, tr('cli.codex.sandboxResume'));
   if (via === 'queue') {
     if (isRelay(post, to.session!)) return o.usage(64, '这条是中继站对话，不能直接给它发消息。');
-    if (to.archived) { const e = `对话「${to.title}」已归档，对方收不到。`; await refuseNew(note, e, 'no_target', messageHead(text, 80)); return o.refused(note, e, 'no_target'); }
+    if (to.archived) { const e = tr('cli.post.archived', { title: to.title }); await refuseNew(note, e, 'no_target', messageHead(text, 80)); return o.refused(note, e, 'no_target'); }
     if (to.source === 'exec') {
       const r = runOfThread(to.session!);
       // 那件 run 还在跑：两边同时往一条对话里写会乱，先等它做完或停掉
@@ -313,7 +313,7 @@ export async function newCmd(args: PostArgs, verification: NoteVerification | nu
   const resting = snoozeBlock(raw, agent, snoozeOK);
   if (resting) return o.notReady(note, resting, 1, 'snoozed');
   if (overHops(count, post.maxHops)) {
-    const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，不再发送。`;
+    const err = tr('cli.post.hops', { count: count - 1, max: post.maxHops });
     await refuseNew(note, err, 'max_hops', messageHead(text, 80)); return o.refused(note, err, 'max_hops');
   }
   if (agent === CLAUDE) return launchOther(o, note, { agent, ...claude, snoozeApproval: snoozeOK }, post, args, text);
@@ -325,7 +325,7 @@ export async function newCmd(args: PostArgs, verification: NoteVerification | nu
     return launchOther(o, note, { agent, session: '', cwd, model, effort, title, mode: sandboxArg(args), snoozeApproval: snoozeOK }, post, args, text);
   }
   const bin = codexBin();
-  if (!bin) return o.notReady(note, 'Codex 不可用：没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
+  if (!bin) return o.notReady(note, tr('cli.post.noCodex'));
 
   let cwd = '';
   if (via === 'queue') {
@@ -381,15 +381,15 @@ async function launchOther(o: Output, note: NewNote, d: OtherDraft, post: PostSe
   const band = note.band, name = AGENT_NAME[d.agent];
   if (d.mode && d.agent !== DSH) return o.usage(64, '--sandbox 只对 DeepSeek Harness 有用。');
   if (d.mode && !DSH_MODES.includes(d.mode)) return o.usage(64, `--sandbox 只能是 ${DSH_MODES.join(' / ')}，收到「${d.mode}」。`);
-  if (d.agent === MMX && !mmxBin()) return o.notReady(note, '没找到 MiniMax CLI。请安装 mmx 并登录。');
+  if (d.agent === MMX && !mmxBin()) return o.notReady(note, tr('cli.post.noMmx'));
   if (d.agent === DSH) {
     const bin = dshBin();
-    if (!bin) return o.notReady(note, windows ? '没找到 dsh 命令。先在终端运行 npm install -g @deepseek-ai/dsh@latest，再重试。' : '没找到 DeepSeek Harness 的命令行：/Applications/DeepSeek Harness.app 装了吗？');
+    if (!bin) return o.notReady(note, windows ? tr('cli.post.dshWin') : tr('cli.post.dshMac'));
     const { error } = dshRuntime(bin, childAgentEnv(DSH, band));
     if (error) return o.notReady(note, error);
     if (d.model || d.effort) {
       const cfg = dshModels(childAgentEnv(DSH, band));
-      if (!cfg) return o.notReady(note, '读不到 DeepSeek Harness 的模型配置，没法指定模型和思考强度，没有发送。');
+      if (!cfg) return o.notReady(note, tr('cli.post.dshConfig'));
       const pick = pickDshModel(cfg, d);
       if (pick.error) return o.usage(64, pick.error);
       d.dshModel = pick as DshSelection;
@@ -399,7 +399,7 @@ async function launchOther(o: Output, note: NewNote, d: OtherDraft, post: PostSe
         .sort((a, b) => b.created! - a.created!)[0]?.track!.dshModel as DshSelection | undefined;
       // 原来的模型可能已经从 DSH 里删掉。读不到配置时照旧发，由 DSH 自己核对
       const cfg = d.dshModel && dshModels(childAgentEnv(DSH, band)), bad = cfg && pickDshModel(cfg, d.dshModel).error;
-      if (bad) return o.notReady(note, `这条对话原来用的模型或思考强度现在用不了，没有发送。${bad} 请新开一件。`, 1, 'blocked');
+      if (bad) return o.notReady(note, tr('cli.post.dshChanged', { why: bad }), 1, 'blocked');
     }
     if (d.dshModel) { note.track.dshModel = d.dshModel; note.model = d.dshModel.model; note.effort = d.dshModel.effort; }
   }
@@ -409,8 +409,8 @@ async function launchOther(o: Output, note: NewNote, d: OtherDraft, post: PostSe
     const { raw: r0 } = await loadSettings(), want = String(agentCfg(r0, AGY).via || 'auto');
     if (windows) d.via = 'cli'; // agentapi 只有 Mac 有
     if (!d.via) d.via = d.session ? (agyCliSessions({ limit: 200 }).some(s => s.id === d.session) ? 'cli' : 'app') : want === 'app' ? 'app' : want === 'cli' || agyCliBin() ? 'cli' : 'app';
-    if (d.via === 'cli' && !agyCliBin()) return o.notReady(note, windows ? '没找到 agy 命令。先在终端运行 winget install Google.AntigravityCLI，再重试。' : '没找到 Antigravity 的命令行 agy（~/.local/bin/agy）。装上它，或者在接入页把 Antigravity 改成“经 Antigravity 应用”。');
-    if (d.via === 'app' && !agentapiBin()) return o.notReady(note, '没找到 Antigravity 的 agentapi（~/.gemini/antigravity/bin/agentapi）。Antigravity 装了吗？');
+    if (d.via === 'cli' && !agyCliBin()) return o.notReady(note, windows ? tr('cli.post.agyWin') : tr('cli.post.agyMac'));
+    if (d.via === 'app' && !agentapiBin()) return o.notReady(note, tr('cli.post.agyApi'));
     if (d.via === 'app' && !agyHub()) return o.notReady(note, HINT_AGY);
     if (d.via === 'cli' && d.session && !d.cwd) d.cwd = (agyCliSessions({ limit: 200 }).find(s => s.id === d.session) || {}).cwd || '';
   }
@@ -518,7 +518,7 @@ async function newRemote(o: Output, args: PostArgs, { band, agent, loft, text, m
   const snoozeOK = await snoozeApproval(raw, agent, from);
   const resting = snoozeBlock(raw, agent, snoozeOK);
   if (resting) return o.notReady(note, resting, 1, 'snoozed');
-  if (overHops(count, post.maxHops)) return o.notReady(note, `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，不再发送。`, 1, 'max_hops');
+  if (overHops(count, post.maxHops)) return o.notReady(note, tr('cli.post.hops', { count: count - 1, max: post.maxHops }), 1, 'max_hops');
   note.why = await whyOf(safeLabel(args.reason, 200), text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
   const askKind = askKindOf(SSH, from, raw, post, note.why);
   const approved = await queueDispatch(note, post, text, askKind, project, o);

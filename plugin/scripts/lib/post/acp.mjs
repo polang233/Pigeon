@@ -18,7 +18,7 @@ export async function watchAcp(note, d, signal, adoptChild) {
     const remote = to.loft !== LOCAL;
     if (!profile || changed || remote || !d?.message?.trim()) {
         const error = !enabled ? tr('cli.acp.disabled') : !profile ? routeError : changed ? grokAcpError('changed')
-            : remote ? grokAcpError('local') : '缺少任务正文，没有发送。';
+            : remote ? grokAcpError('local') : tr('cli.post.missingBody');
         await move(band, { state: 'refused', reason: enabled ? 'offline' : 'blocked', error });
         return 1;
     }
@@ -73,9 +73,8 @@ export async function watchAcp(note, d, signal, adoptChild) {
     if (signal.aborted || getNote(band)?.state === 'stopped')
         return 0;
     if (!result) {
-        await failExecution(note, failure?.failure || failure || readyError, {
-            code: failure?.failure?.code || (failure?.code === 'too_large' ? 'too_long' : undefined),
-            error: readyError || failure?.message || 'ACP 没有返回回答。'
+        await failExecution(note, failure?.failure, {
+            error: readyError || failure?.message || tr('cli.acp.transport.empty')
         });
         return 1;
     }

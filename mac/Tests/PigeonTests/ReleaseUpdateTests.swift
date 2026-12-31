@@ -7,8 +7,8 @@ import Testing
 struct ReleaseUpdateTests {
     private let fm = FileManager.default
 
-    private func temp() throws -> URL {
-        let root = TestEnv.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString, isDirectory: true)
+    private func temp(in directory: URL = TestEnv.temporaryDirectory) throws -> URL {
+        let root = directory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }
@@ -69,7 +69,8 @@ struct ReleaseUpdateTests {
     }
 
     @Test func checksBundleIDExactNewVersionAndSigningTeam() throws {
-        let root = try temp()
+        // 这里专测系统临时目录。macOS 上 Foundation 返回的目录可能与验证脚本传给 TestEnv 的 TMPDIR 不同。
+        let root = try temp(in: fm.temporaryDirectory)
         defer { try? fm.removeItem(at: root) }
         let tx = try transaction(root)
         let commands = OSAllocatedUnfairLock(initialState: [[String]]())

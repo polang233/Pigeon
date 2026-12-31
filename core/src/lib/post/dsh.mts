@@ -19,9 +19,9 @@ import type { AdoptChild, Packet } from './delivery.mjs';
 export async function watchDsh(note: DiskNote, d: Packet<'dsh'>, adoptChild: AdoptChild) {
   const band = note.band!, t = note.track!;
   const message = d && d.message || '';
-  if (!message.trim()) { await failExecution(note, '缺少任务正文', { error: '看护进程没收到消息内容，没有发送。' }); return 1; }
+  if (!message.trim()) { await failExecution(note, undefined, { error: tr('cli.post.missingBody') }); return 1; }
   const bin = dshBin(), dsh = dshCommand();
-  if (!bin || !dsh) { await move(band, { state: 'refused', reason: 'offline', error: '没找到 DeepSeek Harness 的命令行。' }); return 0; }
+  if (!bin || !dsh) { await move(band, { state: 'refused', reason: 'offline', error: tr('cli.post.noDsh') }); return 0; }
   const cwd = t.cwd || HOME;
   // 暂停或等放行期间，命令、链接和包声明都可能变动。按即将启动的入口和环境复查。
   const env = childAgentEnv(DSH, band);
@@ -47,7 +47,7 @@ export async function watchDsh(note: DiskNote, d: Packet<'dsh'>, adoptChild: Ado
       }
       modelPatch = path.join(tmpDir(), `dsh-model-${band}.yml`);
       fs.writeFileSync(modelPatch, dshModelYaml(d.dshModel), { mode: 0o600 });
-    } catch (e) { await move(band, { state: 'refused', reason: 'offline', error: `没能写入模型设置，没有发送：${oneLine((e as Error)?.message || e, 120)}` }); return 0; }
+    } catch (e) { await move(band, { state: 'refused', reason: 'offline', error: tr('cli.post.dshWrite', { why: oneLine((e as Error)?.message || e, 120) }) }); return 0; }
   }
   const child = spawnJob(dsh.command, [...dsh.args, ...dshArgs({ session: d.session || '', mode: d.mode || '', patch: [patch, modelPatch] })], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true, env });
   const closed = new Promise<number | null>(r => { child.on('close', r); child.on('error', () => r(-1)); }); // 先接住退出（同 watchExec）
@@ -85,8 +85,8 @@ export async function watchDsh(note: DiskNote, d: Packet<'dsh'>, adoptChild: Ado
   await pending;
   const answer = final != null && final !== '' ? final : last;
   if (code === 0 && !timedOut && !failed && answer) { await finishOther(band, answer); return 0; }
-  const why = failed || err.trim().split('\n').at(-1) || `dsh 退出码 ${code}`;
-  await failExecution(note, failure || why, { code: timedOut ? 'timeout' : failure?.code,
-    error: timedOut ? timedOutMsg(note) : `DeepSeek Harness 没有正常结束：${oneLine(maskSecrets(why).text, 160)}` });
+  const why = failed || err.trim().split('\n').at(-1) || tr('cli.post.exitCode', { name: 'dsh', code });
+  await failExecution(note, failure || err.trim().split('\n').at(-1), { code: timedOut ? 'timeout' : failure?.code,
+    error: timedOut ? timedOutMsg(note) : tr('cli.post.agentFailed', { name: 'DeepSeek Harness', why: oneLine(maskSecrets(why).text, 160) }) });
   return 0;
 }

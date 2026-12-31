@@ -216,7 +216,7 @@ export function cleanHello(h: WireReply): RemoteHello {
     version: safeLabel(h.version, 20), accept: ACCEPT.includes(h.accept!) ? h.accept! : 'off', app: h.app === true,
     agents: list(h.agents, 40).filter(a => typeof a?.id === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(a.id)).map(a => ({
       id: a.id, name: safeLabel(a.name) || a.id, ready: a.ready === true, how: safeLabel(a.how, 120),
-      ...(a.snoozeError ? { snoozeError: safeLabel(a.snoozeError, 200) } : {}),
+      ...(a.snoozeError ? { snoozeError: safeLabel(a.snoozeError, 400) } : {}),
     })),
     projects: list(h.projects, 100).filter(p => typeof p?.path === 'string' && p.path.length <= 1000 && !maskSecrets(p.path).kinds.length).map(p => ({ id: p.path!, name: safeLabel(p.name) || p.path!, path: p.path! })),
   };
@@ -244,7 +244,7 @@ export const STATES: NoteState[] = ['asking', 'queued', 'flying', 'delivered', '
 export function cleanStatus(r: Omit<WireReply, 'reason'> & { reason?: Refusal | '' }): RemoteStatus {
   return { found: r.found === true, void: r.void === true, state: STATES.includes(r.state as NoteState) ? r.state as NoteState : '', reason: ['blocked', 'timeout', 'no_target', 'max_hops', 'offline', 'snoozed'].includes(r.reason!) ? r.reason as Refusal : 'offline',
     ...(r.state === 'failed' && { failure: cleanFailure(r.failure) || { code: 'unknown' } }),
-    error: safeLabel(r.error, 300), progress: safeLabel(r.progress, 200), model: safeLabel(r.model, 80),
+    error: safeLabel(r.error, 400), progress: safeLabel(r.progress, 200), model: safeLabel(r.model, 80),
     answer: maskSecrets(typeof r.answer === 'string' ? r.answer : '').text, outcome: cleanLabel(r.outcome, 40) };
 }
 export { isPeer };

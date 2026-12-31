@@ -42,7 +42,7 @@ export async function watchClaude(note, d, signal, adoptChild) {
         if (result.refused)
             await move(band, { state: 'refused', reason: 'offline', error: result.error });
         else
-            await failExecution(note, result.failure || result.error, { code: result.failure?.code, error: result.error });
+            await failExecution(note, result.failure, { code: result.failure?.code, error: result.error });
         return 1;
     }
     // 带目录的可以用这张任务编号接着聊。会话留在用户自己的 Claude Code 里，编号只记在 track

@@ -257,31 +257,31 @@ const tail: (list: TrailStep[]) => Pick<Trail, "steps" | "total"> = list => ({ s
 // 一件任务的过程。返回 { source, steps, total, note? }：source 说是从哪读的；读不到过程时 note 说为什么
 const ENDED: Partial<Record<NoteState, 'ok' | 'err'>> = { home: 'ok', lost: 'err', refused: 'err', stopped: 'err', failed: 'err' };
 // 还没输出过程时说什么：还没发出去的、在排队的、刚起来的、已经结束却没有记录的（多半是记录过程以前派的）
-const noTrailYet: (note: DiskNote) => string = note => note.state === 'asking' ? '还没放行，没开始'
-  : note.state === 'refused' ? '没发出去，没有过程'
-  : note.state === 'queued' ? '在排队，还没开始'
-  : ENDED[note.state!] ? '没有记下过程（可能是记录过程以前派的）' : '刚开始，还没有输出';
+const noTrailYet: (note: DiskNote) => string = note => note.state === 'asking' ? tr('cli.trail.ask')
+  : note.state === 'refused' ? tr('cli.trail.refused')
+  : note.state === 'queued' ? tr('cli.trail.queue')
+  : ENDED[note.state!] ? tr('cli.trail.none') : tr('cli.trail.start');
 export function trailOf(note: DiskNote): Trail {
   const t = note.track || {}, m = t.method || '', end = ENDED[note.state!] || '';
-  if (note.via === 'relay' || note.via === 'ssh') return { source: note.via, steps: [], total: 0, note: '另一台电脑上的活，这里只看得到进度' };
+  if (note.via === 'relay' || note.via === 'ssh') return { source: note.via, steps: [], total: 0, note: tr('cli.trail.remote') };
   if (note.to?.agent === 'claude') return { source: 'claude-code', steps: [], total: 0, note: tr('cli.claude.trail') };
   if (m === 'acp') return { source: 'acp', steps: [], total: 0, note: tr('cli.acp.trail') };
-  if (note.to?.agent === 'minimax') return { source: 'mmx', steps: [], total: 0, note: 'MiniMax 单次文本任务只返回最终回答。' };
+  if (note.to?.agent === 'minimax') return { source: 'mmx', steps: [], total: 0, note: tr('cli.trail.mmx') };
   if (m === 'dsh' || m === 'agycli') {
     const ev = readTee(note.band!);
     if (!ev) return { source: m, steps: [], total: 0, note: noTrailYet(note) };
     return { source: m, ...tail(settle(m === 'dsh' ? dshSteps(ev) : agyCliSteps(ev), end)) };
   }
-  if (m === 'agy') return { source: m, steps: [], total: 0, note: '经 Antigravity 应用派的活，过程在 Antigravity 里看' };
+  if (m === 'agy') return { source: m, steps: [], total: 0, note: tr('cli.trail.agy') };
   if (!note.to || !note.to.session) return { source: 'codex', steps: [], total: 0, note: noTrailYet(note) };
   const file = t.rollout || (getThread(note.to.session) || {} as { rollout?: string }).rollout || findRollout(note.to.session);
   const r = file ? readFrom(file, t.offset || 0) : null;
-  if (!r) return { source: 'codex', steps: [], total: 0, note: '没找到 Codex 的对话记录' };
+  if (!r) return { source: 'codex', steps: [], total: 0, note: end ? tr('cli.trail.missing') : tr('cli.trail.live') };
   const c = codexSteps(r.lines, note.band!);
-  return { source: 'codex', ...tail(settle(c.steps, end)), ...(c.found ? {} : { note: end ? '没在 Codex 的对话记录里找到这一轮' : '还在排队，Codex 还没开始这一轮' }) };
+  return { source: 'codex', ...tail(settle(c.steps, end)), ...(c.found ? {} : { note: end ? tr('cli.trail.noTurn') : tr('cli.trail.pending') }) };
 }
 export function runTrailOf(id: string): Trail {
   let text = '';
-  try { text = fs.readFileSync(path.join(runsDir(), id + '.jsonl'), 'utf8'); } catch { return { source: 'run', steps: [], total: 0, note: `还没有输出，或者记录已经清掉了（超过 ${keepDays()} 天会清）` }; }
+  try { text = fs.readFileSync(path.join(runsDir(), id + '.jsonl'), 'utf8'); } catch { return { source: 'run', steps: [], total: 0, note: tr('cli.trail.noOutput', { days: keepDays() }) }; }
   return { source: 'run', ...tail(runSteps(parseLines(text))) };
 }

@@ -320,3 +320,30 @@ test('删掉的分派规则能原位撤回，重复撤回不会多出一条', as
   restore(gone, 1); restore(gone, 1);
   assert.deepEqual(st.RULES.map(r => r.id), ['a', 'b', 'c']);
 });
+
+test('重开后没有新事件时，任务详情按创建时间继续计时，终态保留原时长', async ctx => {
+  const { initShared } = await import('../src/views/shared.js');
+  const doc = makeDoc();
+  let now = NOW, tick, cells = [];
+  doc.querySelectorAll = selector => selector === '[data-task-start]' ? cells : [];
+  globalThis.document = doc;
+  ctx.after(() => { delete globalThis.document; });
+  ctx.mock.method(globalThis, 'setInterval', fn => { tick = fn; });
+  const s = createStore(createMock(NOW), {}, { clock: () => now });
+  initTasks(s);
+  initChannels(s);
+  initShared(s);
+  s.state.mode = 'live';
+  const task = { ...s.state.T.find(x => x.id === 't-8f2c'), created: NOW - 33000, dur: '0:33', state: 'delivered' };
+  const render = () => String(taskCardHTML(task, { inTimeline:true }));
+  const card = render();
+  assert.match(card, /data-task-start=/);
+  cells = [...card.matchAll(/data-task-start="(\d+)"/g)].map(m => ({ dataset: { taskStart:m[1] }, textContent:'0:33' }));
+  assert.ok(cells.length);
+  now += 10000;
+  tick();
+  assert.ok(cells.every(el => el.textContent === '0:43'));
+  task.state = 'failed';
+  assert.doesNotMatch(render(), /data-task-start=/);
+  assert.match(render(), /0:33/);
+});

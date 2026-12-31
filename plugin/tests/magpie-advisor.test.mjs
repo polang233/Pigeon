@@ -51,6 +51,8 @@ async function setup(t) {
     POST: res => res.end(JSON.stringify(completion)),
   };
   const port = await listen(t, async (req, res) => {
+    // 云机的开发环境会用 HEAD / 探测新端口，不算 Pigeon 发的请求。
+    if (req.method === 'HEAD' && req.url === '/') return res.end();
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     calls.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString() });

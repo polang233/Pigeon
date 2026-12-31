@@ -274,6 +274,13 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   // agent 列表（GET /api/agents）：添加、移除、设置变了以后重读。同时来几次只认最后一次
   const obj0 = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   let lastAgentsSig = JSON.stringify(obj0(raw.settings.agents));
+  // 数据目录可能是命令行或自动恢复换掉的：设置里的路径一变就重读存储信息，还在搬就等搬完再读
+  const dirsOf = s => { const v = obj0(s.storage); return JSON.stringify([v.dataDir || '', v.tmpDir || '']); };
+  let lastDirs = dirsOf(raw.settings), dirsTimer = 0;
+  function reloadDirs(left = 30) {
+    clearTimeout(dirsTimer);
+    be.reloadStorage().then(cur => { if (cur?.moving && left > 0) dirsTimer = setTimeout(reloadDirs, 1000, left - 1); });
+  }
   const reloadAgents = async () => {
     const pending = hook.catalog();
     if (!raw.agents) rebuild();
@@ -377,6 +384,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         if (magpieEnabled(s) !== sigs.magpieEnabled) rebuild(); else rebuildSoon();
         // 已添加、能不能派活这些记在设置里：变了就重读 agent 列表（它要合上配置文件现在的样子）
         if (JSON.stringify(obj0(s.agents)) !== lastAgentsSig) { lastAgentsSig = JSON.stringify(obj0(s.agents)); reloadAgents(); }
+        if (dirsOf(s) !== lastDirs) { lastDirs = dirsOf(s); reloadDirs(); }
         break;
       }
       case 'hook': {

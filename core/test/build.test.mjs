@@ -124,3 +124,17 @@ test('类型错误使两种命令都失败，不更新任何产物', t => {
   for (const cmd of ['build', 'check']) run(cmd, /TS7006/);
   assert.deepEqual(fs.readFileSync(hook), original);
 });
+
+test('Windows 源码归档没有 Git 仓库仍校验内容，只跳过执行位', t => {
+  const { file, hook } = fixture(t);
+  const root = path.dirname(file('core'));
+  if (win) fs.renameSync(file('.git'), file('private-git'));
+  const check = () => spawnSync(process.execPath, ['--import', 'data:text/javascript,Object.defineProperty(process,"platform",{value:"win32"})', 'core/build.mjs', 'check'],
+    { cwd: root, encoding: 'utf8', env: { ...process.env, TMP: root, TEMP: root, GIT_CEILING_DIRECTORIES: path.dirname(root) } });
+  const r = check();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout + r.stderr, /跳过.*执行/);
+  assert.doesNotMatch(r.stderr, /fatal:/);
+  fs.appendFileSync(hook, '// changed');
+  assert.match(check().stderr, /内容不符/);
+});

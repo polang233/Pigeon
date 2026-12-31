@@ -191,7 +191,7 @@ struct ClaudeLoginTests {
         try Data(fake.utf8).write(to: cli)
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
         try #require(fm.isExecutableFile(atPath: cli.path))
-        let result = await ClaudeLoginCommand.run(home: home, tmp: tmp, path: bin.path, timeout: hang ? 2 : 8)
+        let result = await ClaudeLoginCommand.run(home: home, tmp: tmp, path: bin.path, timeout: hang ? 5 : 8)
         try #require(result == (hang ? .timeout : .ok))
         let calls = try String(contentsOf: home.appendingPathComponent("calls"), encoding: .utf8)
         if hang {

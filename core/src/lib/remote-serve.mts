@@ -114,7 +114,7 @@ export function checkTask(raw: RawSettings, req: RemoteRequest, resolveDirectory
   const agent = typeof req.agent === 'string' && agentOfArg(req.agent);
   if (!agent || !raw?.agents?.[agent]?.added || disabledAgent(raw, agent)) return { ...bad(t('cli.remote.in.agent')), reason: 'blocked' };
   const resting = snoozeOf(raw, agent);
-  if (resting) return { ...bad(snoozeMessage(agent, resting)), reason: 'snoozed' };
+  if (resting) return { ...bad(snoozeMessage(agent, resting, true)), reason: 'snoozed' };
   const text = req.text;
   if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > MAX_TEXT) return bad(t('cli.remote.in.text'));
   const project = agent === 'claude' ? '' : req.project;
@@ -159,7 +159,7 @@ export async function describeReceiver(): Promise<ReceiverInfo> {
   info.agents = agents.filter(a => agentOfArg(a.id)).map(a => ({
     id: a.id, name: safeLabel(a.name), ready: a.canTakeWork
       && (a.id !== 'minimax' || !!mmxBin()) && (a.id !== 'claude' || !!claudeCommand()), how: safeLabel(a.how, 120),
-    ...(a.snoozed ? { snoozeError: safeLabel(snoozeMessage(a.id, a.snoozed), 200) } : {}),
+    ...(a.snoozed ? { snoozeError: safeLabel(snoozeMessage(a.id, a.snoozed, true), 400) } : {}),
   }));
   info.projects = listProjects().filter(p => !maskSecrets(p.path).kinds.length).slice(0, 100).map(p => ({ name: safeLabel(p.name), path: p.path }));
   return info;

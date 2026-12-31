@@ -118,17 +118,19 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
     journal: () => JSON.parse(fs.readFileSync(path.join(env.PIGEON_HOME, 'journal.json'), 'utf8')),
     calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
     confirms: () => (fs.existsSync(confirmLog) ? fs.readFileSync(confirmLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []),
-    cleanup: () => {
+    cleanup: ({ wait = false } = {}) => {
       fixtureRoots.delete(root);
       // 若测试结束时还有后台 _watch 子进程未退出，先温和停掉再删临时目录，并重试避免 macOS ENOTEMPTY
       // 发信号前用 ps 确认命令行/环境里确有 _watch 且属于本次测试临时根目录，绝不误杀 PID 复用后的无关进程
+      const watchers = new Set();
       try {
         let realRoot = root;
         try { realRoot = fs.realpathSync(root); } catch {}
         const j = JSON.parse(fs.readFileSync(path.join(env.PIGEON_HOME, 'journal.json'), 'utf8'));
         for (const n of Array.isArray(j?.notes) ? j.notes : []) {
           const wp = Number(n?.track?.watcher);
-          if (wp > 1 && wp !== process.pid) {
+          if (Number.isSafeInteger(wp) && wp > 1 && wp !== process.pid) {
+            watchers.add(wp);
             try {
               const cmd = execFileSync('/bin/ps', ['eww', '-o', 'command=', '-p', String(wp)], {
                 encoding: 'utf8',
@@ -142,7 +144,15 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
           }
         }
       } catch {}
-      fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+      const remove = () => fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+      if (!wait || !watchers.size) return remove();
+      // SIGTERM 后看护还要停子进程、写完账本。仅等待登记过的 PID，不对未经核实的进程发信号。
+      return until(() => {
+        for (const pid of watchers) {
+          try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') watchers.delete(pid); }
+        }
+        return watchers.size === 0;
+      }, 4000, 25).then(remove, remove);
     } };
 }
 

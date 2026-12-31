@@ -1,5 +1,5 @@
 // 终态只存类别和明确的重置时刻。未分类时保留适配器的简短诊断。
-import { locale, t } from './i18n.mjs';
+import { lang, locale, t } from './i18n.mjs';
 import { maskSecrets } from './secrets.mjs';
 
 export type FailureCode = keyof typeof SIGNALS | 'unknown';
@@ -68,7 +68,8 @@ export function failureText(failure: Failure | null | undefined, diagnostic = ''
   if (code === 'unknown' && diagnostic) {
     const text = maskSecrets(String(diagnostic)).text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
     const detail = Array.from(text).slice(0, 240).join('').replace(/[.!?。！？]+$/, '');
-    if (detail) return t('task.failure.detailNext', { detail });
+    // 英文诊断以冒号、分号收尾时，不再叠加一个句号。
+    if (detail) return t('task.failure.detailNext', { detail: lang() === 'en' ? detail.replace(/[:;：；]+$/, '') : detail });
   }
   return t(`task.failure.${code}`);
 }

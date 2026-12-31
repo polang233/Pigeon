@@ -1,6 +1,6 @@
 // 由 core/src/lib/post/progress.mts 生成，请勿直接修改。
 import os from 'node:os';
-import { sleep, oneLine, fmtDur, pidAlive } from '../common.mjs';
+import { sleep, oneLine, pidAlive } from '../common.mjs';
 import { getNote, readJournal, canMove, TERMINAL } from '../journal.mjs';
 import { readTurns, findRollout, localProgress } from '../rollout.mjs';
 import { relayProgress } from '../relay.mjs';
@@ -9,7 +9,7 @@ import { t as tr } from '../i18n.mjs';
 import { groupAlive, ownsGroup, killGroupSync } from '../proc.mjs';
 import { discardChanges } from '../changes.mjs';
 import { VIA as SSH } from '../remote.mjs';
-import { pollMs, OTHER_WATCH, OWN_CODEX, move, failExecution, finishReply, unsureStop } from './state.mjs';
+import { pollMs, elapsed, OTHER_WATCH, OWN_CODEX, move, failExecution, finishReply, unsureStop } from './state.mjs';
 /* ---------- 看进展 ---------- */
 // 读记录，算出这条消息现在的进展（不写日志）
 export function progressOf(note) {
@@ -35,7 +35,7 @@ export function progressOf(note) {
         // Codex 的 task_complete 也可能带本轮终态错误。
         const unsuccessful = r.failures.get(p.turn);
         if (unsuccessful) {
-            return { state: 'lost', turn: p.turn, error: unsuccessful.error?.message || unsuccessful.reason || 'Codex 报告本轮失败', detail: unsuccessful.error };
+            return { state: 'lost', turn: p.turn, error: unsuccessful.error?.message || unsuccessful.reason || tr('cli.post.turnFailed'), detail: unsuccessful.error || unsuccessful.reason };
         }
         if (typeof p.answer !== 'string' || !p.answer.trim())
             return { state: '', turn: p.turn };
@@ -53,7 +53,7 @@ export async function applyProgress(note, p) {
         return note;
     const patch = { state: p.state };
     if (p.state === 'lost' && note.kind === 'new' && note.track?.method === 'exec')
-        return failExecution(note, p.detail || p.error, { error: p.error });
+        return failExecution(note, p.detail, { error: p.error });
     if (p.error)
         patch.error = p.error;
     if (p.state === 'refused')
@@ -119,10 +119,10 @@ export async function reapOrphan(note, now = Date.now()) {
         current.track?.watcher === t.watcher && current.track?.asker === t.asker && current.track?.machine === t.machine &&
         current.track?.handoff === expected.track?.handoff);
     if (kind === 'asking') {
-        return finish({ state: 'refused', reason: 'timeout', error: '发送的命令在用户确认之前就退出了，消息没有发送。不要自动重发。' });
+        return finish({ state: 'refused', reason: 'timeout', error: tr('cli.post.askGone') });
     }
     if (kind === 'paused') {
-        return finish({ state: 'refused', reason: 'timeout', paused: false, error: '暂停期间后台进程退出了，消息没有发送。不要自动重发，需要的话请用户决定。' });
+        return finish({ state: 'refused', reason: 'timeout', paused: false, error: tr('cli.post.pauseGone') });
     }
     discardChanges(note.band);
     // 看护进程没了，它起的进程（codex exec、dsh、agy）却还在跑：没人收结果了，整组停掉，记成已停止
@@ -134,7 +134,7 @@ export async function reapOrphan(note, now = Date.now()) {
     }
     // 还在排队就没了：正文没交出去，算没发出，不算没回音
     if (note.state === 'queued' && !t.handoff)
-        return finish({ state: 'refused', reason: 'timeout', error: '还没送出去，发送的进程就不在了，消息没有发送。不要自动重发，需要的话请用户决定。' });
+        return finish({ state: 'refused', reason: 'timeout', error: tr('cli.post.sendGone') });
     if (note.via === SSH)
         return finish({ state: 'lost', progress: '', error: tr('cli.remote.orphan', { id: note.band }) });
     let n = note;
@@ -144,7 +144,7 @@ export async function reapOrphan(note, now = Date.now()) {
     catch { }
     if (TERMINAL.has(n.state))
         return n;
-    return finish({ state: 'lost', error: '后台跟进的进程不在了，没等到结果，没有自动重发。可以去对方那边看看，或者稍后 pigeon read 再查。' }, n);
+    return finish({ state: 'lost', error: tr('cli.post.watchGone') }, n);
 }
 // 把整本任务记录里没人管了的消息都收一遍（命令行每次读记录前、应用定时都会跑）
 export async function reapAll(now = Date.now()) {
@@ -174,7 +174,7 @@ export async function followQueued(band, deadline) {
         if (!note || TERMINAL.has(note.state))
             return 0;
         if (Date.now() > deadline) {
-            await move(band, { state: 'lost', error: `等了 ${fmtDur(Date.now() - note.created)} 还没有结果，没有自动重发。可以去 Codex 里看看，或者稍后 pigeon read ${band} 再查。` });
+            await move(band, { state: 'lost', error: tr('cli.post.wait', { time: elapsed(note), id: band }) });
             return 0;
         }
         await sleep(pollMs());

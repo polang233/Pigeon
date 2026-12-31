@@ -10,7 +10,7 @@ async function setup(opts = {}) {
   const e = makeEnv(opts);
   const app = await fakeApp({ settings: opts.appSettings || null });
   e.env.PIGEON_PORT = String(app.port);
-  return { e, app, done: async () => { await app.close(); e.cleanup(); } };
+  return { e, app, done: async () => { await app.close(); await e.cleanup({ wait:true }); } };
 }
 const notes = (app, band) => app.events.filter(x => x.hook_event_name === 'PigeonNote' && x.band === band);
 const bandOf = s => (/b-[0-9a-f]{10}/.exec(s) || [])[0];

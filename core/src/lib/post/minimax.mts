@@ -9,7 +9,7 @@ export async function watchMiniMax(note: DiskNote, d: Packet<'mmx'>, adoptChild:
   const { band } = note as Pick<NewNote, 'band'>;
   const bin = mmxBin();
   if (!bin || !d?.message?.trim()) {
-    await move(band, { state: 'refused', reason: 'offline', error: '缺少 mmx 命令或任务正文，没有发送。' });
+    await move(band, { state: 'refused', reason: 'offline', error: tr('cli.post.noMmxInput') });
     return 1;
   }
   const active = await move(band, { state: 'flying' });
@@ -21,7 +21,7 @@ export async function watchMiniMax(note: DiskNote, d: Packet<'mmx'>, adoptChild:
     await finishReply(band, r.answer, { model: r.model || note.model });
   } else {
     const code = ({ max_tokens: 'too_long', too_large: 'too_long', cli_timeout: 'timeout' } as Record<string, string | undefined>)[r.error!];
-    await failExecution(note, r.failure || r.error, { code: r.failure?.code || code, error: tr('cli.minimax.' + r.error) });
+    await failExecution(note, r.failure || { code: r.error }, { code: r.failure?.code || code, error: tr('cli.minimax.' + r.error) });
   }
   return 0;
 }

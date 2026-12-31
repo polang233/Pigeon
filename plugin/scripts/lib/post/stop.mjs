@@ -133,7 +133,7 @@ export async function stopNote(band) {
         else if (outcome === 'remote_unknown')
             await move(band, { error: detail }, undefined, true);
     }
-    return { ok: true, id: band, state: getNote(band)?.state || 'stopped', outcome, detail, killed };
+    return { ok: true, id: band, state: getNote(band)?.state || 'stopped', outcome, detail, killed: outcome === 'killed' };
 }
 async function stopRemote(note) {
     const name = note.to.loft_name, { raw } = await loadSettings(), device = deviceOf(raw, note.to.loft);

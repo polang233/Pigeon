@@ -1,6 +1,7 @@
 // 由 core/src/lib/rollout.mts 生成，请勿直接修改。
 // 读 Codex 的对话记录（~/.codex/sessions/年/月/日/rollout-*-<threadId>.jsonl），每行一个 JSON。
 // 只读。用编号在用户消息里认出“我们那一轮”，再看那一轮有没有结束、最终回复是什么。
+import { t as tr } from './i18n.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { codexHome } from './common.mjs';
@@ -240,6 +241,6 @@ export function localProgress(events, band) {
     if (t.done)
         return { state: 'home', turn: t.id, answer: t.answer };
     if (t.aborted)
-        return { state: 'lost', turn: t.id, error: `对方这一轮被中断了（${t.reason || '原因不明'}），没有回信` };
+        return { state: 'lost', turn: t.id, detail: t.reason, error: tr('cli.post.aborted', { why: t.reason || tr('cli.post.noReason') }) };
     return { state: 'delivered', turn: t.id };
 }

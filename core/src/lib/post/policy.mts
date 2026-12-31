@@ -84,11 +84,11 @@ export async function askUser(note: ApprovalNote, post: PostSettings, text: stri
   });
   // 正文超过交给应用的上限：面板里只看得到前面一截。新版应用这时只给拦下；旧版应用可能照样回放行，这里也不认
   if (act === 'release' && Array.from(text).length > ASK_MAX_CHARS) {
-    return { ok: false, reason: 'blocked', error: `正文有 ${Array.from(text).length} 字，超过确认面板能显示的 ${ASK_MAX_CHARS} 字，看不全不能放行，没有发送。拆短一些再发。` };
+    return { ok: false, reason: 'blocked', error: tr('cli.post.cut', { n: Array.from(text).length, max: ASK_MAX_CHARS }) };
   }
   if (act === 'release') return { ok: true };
   if (act === 'block') return { ok: false, reason: 'blocked', error: deniedError() };
-  if (act === 'timeout' || isPeer(note.from.loft) || note.via === SSH) return { ok: false, reason: 'timeout', error: timeoutError(post.crossTimeoutSec, 'Pigeon 里') };
+  if (act === 'timeout' || isPeer(note.from.loft) || note.via === SSH) return { ok: false, reason: 'timeout', error: timeoutError(post.crossTimeoutSec, tr('cli.post.app')) };
   // 应用没开、请求失败或连接断了：退回系统对话框
   const c = confirmRemote({ band: note.band, from: note.from, kind: note.kind, ask: kind, to, project, text }, post.crossTimeoutSec);
   if (c.ok) return { ok: true };
@@ -120,8 +120,8 @@ export async function queueDispatch(note: NewNote, post: PostSettings, text: str
   return a;
 }
 
-export const blockedMessage = '接入设置禁止这个发件人继续派活。';
-export const disabledMessage = '收件方未添加或已停用。请在接入页检查该设备和 agent。';
+export const blockedMessage = tr('cli.post.blocked');
+export const disabledMessage = tr('cli.post.disabled');
 // 暂时停用中的收件方不接新活，返回给派活方看的原因；用户在应用里点了“这次照派”就放行。
 // 只在派活的入口判断：已经在跑、在等回信的不受影响
 function snoozeKey(raw: Settings, agent: string, s: Snooze) {
@@ -149,7 +149,7 @@ export async function authorizeRun({ taskId, from, brief, cwd, title, post, raw,
 }
 
 /* ---------- 真正送出 ---------- */
-export const stoppedDispatch: Refused = { ok: false, reason: 'blocked', error: '这件任务已经停下，没有发送。' };
+export const stoppedDispatch: Refused = { ok: false, reason: 'blocked', error: tr('cli.post.stopped') };
 
 export async function receiverAllowed(note: DiskNote, raw: Settings) {
   if (!disabledAgent(raw, note.to!.agent!, note.to!.loft) &&

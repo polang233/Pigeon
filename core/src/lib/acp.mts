@@ -62,10 +62,13 @@ const packet: (message: Outgoing) => string = message => JSON.stringify({ jsonrp
 // 只给看护进程固定提示。对端的报错、诊断流、工具参数和思考内容都可能带密钥。
 class AcpError extends Error {
   declare code: AcpErrorCode;
-  declare failure?: Failure;
+  declare failure: Failure;
   constructor(code: AcpErrorCode, message = t('cli.acp.transport.' + code)) {
     super(message);
     this.code = code;
+    // 本地提示只给用户看，不能靠它猜故障类别。
+    this.failure = { code: code === 'timeout' || code === 'auth' ? code
+      : ['too_large', 'max_tokens', 'max_turn_requests'].includes(code) ? 'too_long' : 'unknown' };
   }
 }
 
@@ -150,9 +153,16 @@ function readLines(receive: (msg: Incoming) => void): (chunk: Buffer) => void {
   };
 }
 
+function rpcDetail(error?: RpcError): Failure {
+  const detail = classifyFailure({ ...error?.data, ...error });
+  const data = error?.data ? classifyFailure(error.data) : detail;
+  return detail.code === 'unknown' || data.code === 'quota' ? data : detail;
+}
+
 function rpcFailure(error?: RpcError) {
   if (!Number.isInteger(error?.code) || typeof error!.message !== 'string') return 'protocol';
-  if (error!.code === -32000) return 'auth';
+  // -32000 也是 JSON-RPC 通用的服务端错误，对方写明额度不足时不能说成没登录。
+  if (error!.code === -32000) return rpcDetail(error).code === 'quota' ? 'failed' : 'auth';
   if (error!.code === -32800) return 'cancelled';
   if (error!.code === -32601 || error!.code === -32602) return 'capabilities';
   return 'failed';
@@ -285,8 +295,8 @@ async function run(options: AcpProbeOptions & Partial<AcpPromptOptions>, probe: 
       const grokAuthFailed = grokCachedAuth && code !== 'protocol' && (pending!.method === 'authenticate' || code === 'auth');
       const grokTurnFailed = grokCachedAuth && code === 'failed' && pending!.method === 'session/prompt';
       const error = grokAuthFailed ? grokError('authFailed') : grokTurnFailed ? grokError('turnFailed') : new AcpError(code);
-      const detail = classifyFailure({ ...msg.error?.data, ...msg.error }, code === 'auth' ? 'auth' : undefined);
-      if (detail.code !== 'unknown') error.failure = detail;
+      const detail = code === 'auth' ? { code } as Failure : rpcDetail(msg.error);
+      if (detail.code !== 'unknown' || msg.error?.data) error.failure = detail;
       fail(code, error);
       pending = null;
       return;

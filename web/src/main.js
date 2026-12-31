@@ -262,7 +262,7 @@ let cancelAutoRelease = () => {};
 const armAutoRelease = () => {
   cancelAutoRelease();
   cancelAutoRelease = scheduleAutoCheck(store, {
-    onFound: r => toast(releaseNotice(r), { singleLine: true, label: t('about.release.view'), run: () => openAbout(store) }),
+    onFound: r => toast(releaseNotice(r), { singleLine: true, ms: 15000, label: t('about.release.view'), run: () => openAbout(store) }),
   });
 };
 store.on(['SRV', 'SETUP'], armAutoRelease);

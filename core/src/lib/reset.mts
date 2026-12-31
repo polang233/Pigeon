@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
-  request, pigeonDir, entryDir, defaultDataDir, legacyDefaultDir, legacyDirState, usesLegacyDefault, sameDirPath,
+  request, settingsFiles, pigeonDir, entryDir, defaultDataDir, legacyDefaultDir, legacyDirState, usesLegacyDefault, sameDirPath,
   codexHome, journalFile, runsDir, validateStorageDir, hasDataMarker, readMovingMarker, isIgnorableDataDirEntry,
   DSH_PATCH_FILE, MOVED_MARKER_FILE, DATA_MARKER_FILE, ENTRY_SCRIPTS, isForwardingStub,
 } from './common.mjs';
@@ -374,8 +374,11 @@ function printStorage(st: StorageSnapshot) {
       reason: st.interruptedMove.reason || '',
     })}`);
   }
-  for (const line of legacyNotices(st)) lines.push(`! ${line}`);
-  lines.push(t('cli.data.entryMeta', { dir: st.entryDirDisplay }));
+  if (process.platform === 'win32') lines.push(t('cli.data.winSettings', { file: settingsFiles()[0] }));
+  else {
+    for (const line of legacyNotices(st)) lines.push(`! ${line}`);
+    lines.push(t('cli.data.entryMeta', { dir: st.entryDirDisplay }));
+  }
   for (const it of st.items) {
     const title = t(`conn.storage.item.${it.id}`);
     const what = t(`conn.storage.item.${it.id}.what`);
@@ -388,6 +391,18 @@ function printStorage(st: StorageSnapshot) {
 
 export async function dataCmd(args: ParsedArgs) {
   const [sub] = args._ || [];
+  if (process.platform === 'win32') {
+    if (args.reset || (sub && sub !== 'storage') || args.to || args.default || args.recover || args.abandon) {
+      const error = t(args.reset ? 'cli.data.winReset' : 'cli.data.winMove');
+      if (args.json) console.log(JSON.stringify({ ok: false, error }));
+      else console.error(error);
+      return 1;
+    }
+    const st = storageSnapshot();
+    if (args.json) console.log(JSON.stringify({ ...st, settingsFile: settingsFiles()[0] }));
+    else printStorage(st);
+    return 0;
+  }
   // 应用启动时调：把旧默认目录 ~/.pigeon 迁到新默认目录（平时任何 pigeon 命令开头也会自己试一次）。迁不了不算失败。
   // message 是给人看的那句话，应用原样写进它的日志，所以跟着界面语言走（和 pigeon agents … --json 里的说明一样）
   if (sub === 'migrate-default') {

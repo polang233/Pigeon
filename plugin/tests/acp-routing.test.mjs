@@ -214,3 +214,30 @@ for (const [id, args, mode, place, rel, container] of [
     assert.doesNotMatch(JSON.stringify(e.journal()), /fake-secret/);
   });
 }
+
+for (const language of ['zh-Hans', 'zh-Hant', 'en']) {
+  for (const mode of ['failed', 'disconnect']) {
+    test('ACP 分类不读提示 ' + language + ' ' + mode, async t => {
+      const e = sandbox(t, mode);
+      e.install('opencode');
+      await e.json('agents', 'add', 'opencode');
+      fs.writeFileSync(e.settingsFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(e.settingsFile)), language }));
+      const { band } = await e.json('new', '--agent', 'opencode', '--cwd', e.cwd, 'test');
+      const n = await until(() => e.journal().notes.find(n => n.band === band && n.state === 'failed'));
+      assert.deepEqual(n.failure, { code: 'unknown' }, n.error);
+      assert.doesNotMatch(n.error, /quota|额度|額度|network|网络|網路|fake-secret/i);
+      if (mode === 'disconnect') assert.match(n.error, /中途退出|中途結束|exited/i);
+    });
+  }
+}
+
+for (const [mode, code] of [['quota', 'quota'], ['quotaText', 'quota'], ['quotaData', 'quota'], ['authPrompt', 'auth']]) {
+  test('ACP 分类按对方的错误内容 ' + mode, async t => {
+    const e = sandbox(t, mode);
+    e.install('opencode');
+    await e.json('agents', 'add', 'opencode');
+    const { band } = await e.json('new', '--agent', 'opencode', '--cwd', e.cwd, 'test');
+    await until(() => e.journal().notes.find(n => n.band === band && n.state === 'failed'));
+    assert.equal(e.journal().notes.find(n => n.band === band).failure.code, code);
+  });
+}

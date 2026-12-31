@@ -9,7 +9,6 @@ import { receiverAllowed, refuseIfSnoozed } from './policy.mjs';
 import type { DiskNote, NewNote } from '../journal.mjs';
 import type { Failure } from '../failure.mjs';
 import type { AcpId } from '../acp-agents.mjs';
-import type { AcpErrorCode } from '../acp.mjs';
 import type { AdoptChild, Packet } from './delivery.mjs';
 
 export async function watchAcp(note: DiskNote, d: Packet<'acp'>, signal: AbortSignal, adoptChild: AdoptChild) {
@@ -23,7 +22,7 @@ export async function watchAcp(note: DiskNote, d: Packet<'acp'>, signal: AbortSi
   const remote = to.loft !== LOCAL;
   if (!profile || changed || remote || !d?.message?.trim()) {
     const error = !enabled ? tr('cli.acp.disabled') : !profile ? routeError : changed ? grokAcpError('changed')
-      : remote ? grokAcpError('local') : '缺少任务正文，没有发送。';
+      : remote ? grokAcpError('local') : tr('cli.post.missingBody');
     await move(band, { state: 'refused', reason: enabled ? 'offline' : 'blocked', error });
     return 1;
   }
@@ -36,7 +35,7 @@ export async function watchAcp(note: DiskNote, d: Packet<'acp'>, signal: AbortSi
     return 1;
   }
   const progress = progressReporter(band);
-  let result, failure: { failure?: Failure; code?: AcpErrorCode; message?: string } | undefined, readyError: string | undefined;
+  let result, failure: { failure?: Failure; message?: string } | undefined, readyError: string | undefined;
   try {
     result = await acpPrompt({ ...profile, ...(binding ? {resumeId:binding.id} : {}),
       cwd: track.cwd, text: d.message, env: childAgentEnv(to.agent, band),
@@ -72,9 +71,8 @@ export async function watchAcp(note: DiskNote, d: Packet<'acp'>, signal: AbortSi
   await progress.done();
   if (signal.aborted || getNote(band)?.state === 'stopped') return 0;
   if (!result) {
-    await failExecution(note, failure?.failure || failure || readyError, {
-      code: failure?.failure?.code || (failure?.code === 'too_large' ? 'too_long' : undefined),
-      error: readyError || failure?.message || 'ACP 没有返回回答。' });
+    await failExecution(note, failure?.failure, {
+      error: readyError || failure?.message || tr('cli.acp.transport.empty') });
     return 1;
   }
   const answer = result.permissionDenied ? result.answer.trimEnd() + '\n\n' + tr('cli.acp.reply.permission') : result.answer;

@@ -18,6 +18,9 @@ class AcpError extends Error {
     constructor(code, message = t('cli.acp.transport.' + code)) {
         super(message);
         this.code = code;
+        // 本地提示只给用户看，不能靠它猜故障类别。
+        this.failure = { code: code === 'timeout' || code === 'auth' ? code
+                : ['too_large', 'max_tokens', 'max_turn_requests'].includes(code) ? 'too_long' : 'unknown' };
     }
 }
 function grokError(kind) {
@@ -108,11 +111,17 @@ function readLines(receive) {
         }
     };
 }
+function rpcDetail(error) {
+    const detail = classifyFailure({ ...error?.data, ...error });
+    const data = error?.data ? classifyFailure(error.data) : detail;
+    return detail.code === 'unknown' || data.code === 'quota' ? data : detail;
+}
 function rpcFailure(error) {
     if (!Number.isInteger(error?.code) || typeof error.message !== 'string')
         return 'protocol';
+    // -32000 也是 JSON-RPC 通用的服务端错误，对方写明额度不足时不能说成没登录。
     if (error.code === -32000)
-        return 'auth';
+        return rpcDetail(error).code === 'quota' ? 'failed' : 'auth';
     if (error.code === -32800)
         return 'cancelled';
     if (error.code === -32601 || error.code === -32602)
@@ -288,8 +297,8 @@ async function run(options, probe) {
             const grokAuthFailed = grokCachedAuth && code !== 'protocol' && (pending.method === 'authenticate' || code === 'auth');
             const grokTurnFailed = grokCachedAuth && code === 'failed' && pending.method === 'session/prompt';
             const error = grokAuthFailed ? grokError('authFailed') : grokTurnFailed ? grokError('turnFailed') : new AcpError(code);
-            const detail = classifyFailure({ ...msg.error?.data, ...msg.error }, code === 'auth' ? 'auth' : undefined);
-            if (detail.code !== 'unknown')
+            const detail = code === 'auth' ? { code } : rpcDetail(msg.error);
+            if (detail.code !== 'unknown' || msg.error?.data)
                 error.failure = detail;
             fail(code, error);
             pending = null;

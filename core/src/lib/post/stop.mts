@@ -116,7 +116,7 @@ export async function stopNote(band: string): Promise<StopResult> {
     else if (outcome === 'remote_unknown')
       await move(band, { error: detail }, undefined, true);
   }
-  return { ok: true, id: band, state: getNote(band)?.state || 'stopped', outcome, detail, killed };
+  return { ok: true, id: band, state: getNote(band)?.state || 'stopped', outcome, detail, killed: outcome === 'killed' };
 }
 
 async function stopRemote(note: DiskNote): Promise<StopInfo> {

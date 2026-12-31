@@ -72,7 +72,7 @@ async function mcp(t, args, askRelay = false) {
     for (let nl; (nl = buf.indexOf('\n')) >= 0; buf = buf.slice(nl + 1)) { const m = JSON.parse(buf.slice(0, nl)); waits.get(m.id)?.(m.result); }
   });
   const rpc = (method, params) => new Promise(r => { waits.set(++id, r); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
-  t.after(async () => { child.kill(); await app.close(); e.cleanup(); });
+  t.after(async () => { child.kill(); await app.close(); await e.cleanup({ wait:true }); });
   await rpc('initialize', { protocolVersion: '2025-03-26', clientInfo: { name: 'codex-mcp-client' } });
   const create = (_meta, extra = {}) => rpc('tools/call', { name: 'pigeon_new', arguments: { agent: 'dsh', title: '转派', cwd: e.root, message: '看看', ...extra }, ...(_meta ? { _meta } : {}) });
   return { e, app, rpc, create, last: () => e.journal().notes.at(-1), all: () => e.journal().notes };
@@ -126,7 +126,7 @@ async function appSend(t, { origins = {}, settings = {} } = {}) {
   const e = makeEnv({ settings }), app = await fakeApp({ ask: 'release', origins });
   const { CLAUDE_CODE_SESSION_ID, ...env } = e.env;
   Object.assign(env, { PIGEON_PORT: String(app.port), PIGEON_DSH_BIN: fakeDsh(e) });
-  t.after(async () => { await app.close(); e.cleanup(); });
+  t.after(async () => { await app.close(); await e.cleanup({ wait:true }); });
   const note = band => e.journal().notes.find(n => n.band === band);
   const json = async (args, more) => {
     const r = await pigeon([...args, '--json'], { ...env, ...more });

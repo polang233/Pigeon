@@ -1,12 +1,12 @@
 // 由 core/src/lib/post/exec.mts 生成，请勿直接修改。
 import { windows, spawnJob } from '../windows.mjs';
-import { oneLine, fmtDur, loadSettings, codexBin, HOME, childAgentEnv } from '../common.mjs';
+import { oneLine, loadSettings, codexBin, HOME, childAgentEnv } from '../common.mjs';
 import { getNote, TERMINAL } from '../journal.mjs';
 import { maskSecrets } from '../secrets.mjs';
 import { t as tr } from '../i18n.mjs';
 import { groupAlive, killGroup } from '../proc.mjs';
 import { canLaunchDispatchCheck } from '../verification.mjs';
-import { move, failExecution } from './state.mjs';
+import { move, failExecution, elapsed } from './state.mjs';
 import { launchSandbox } from './policy.mjs';
 import { deliver } from './delivery.mjs';
 import { progressOf, applyProgress, followQueued } from './progress.mjs';
@@ -14,7 +14,7 @@ export async function watchExec(note, d, { codex: s, raw }, adoptChild) {
     const band = note.band;
     const message = d && d.message || '';
     if (!message.trim()) {
-        await failExecution(note, '缺少任务正文', { error: '看护进程没收到消息内容，没有发送。' });
+        await failExecution(note, undefined, { error: tr('cli.post.missingBody') });
         return 1;
     }
     const bin = codexBin();
@@ -122,8 +122,9 @@ export async function watchExec(note, d, { codex: s, raw }, adoptChild) {
         await applyProgress(fresh, { state: 'home', answer: last });
         return 0;
     }
-    const why = turnError || p.error || streamError || errTail.split('\n').map(x => x.trim()).filter(x => x && !/unrecognized configuration|rmcp/i.test(x)).at(-1)
-        || (failedTurn ? 'Codex 报告本轮失败' : code === 0 ? '没读到最终回信' : code === null ? 'Codex 中途被结束' : `codex 退出码 ${code}`);
+    const stderr = errTail.split('\n').map(x => x.trim()).filter(x => x && !/unrecognized configuration|rmcp/i.test(x)).at(-1);
+    const why = turnError || p.error || streamError || stderr
+        || (failedTurn ? tr('cli.post.turnFailed') : code === 0 ? tr('cli.post.noReply') : code === null ? tr('cli.post.exited') : tr('cli.post.exitCode', { name: 'codex', code }));
     // 这条对话正被 Codex 桌面应用占着（比如 run 做完后在应用里打开了它）：接着跑不了，但这时应用会接排队的消息，改走队列送进去，照常等回信
     if (resume && !timedOut && !started && !completed && !failedTurn && !p.turn && !TERMINAL.has(fresh.state) && /active writer/i.test(why)) {
         const { post } = await loadSettings();
@@ -131,12 +132,12 @@ export async function watchExec(note, d, { codex: s, raw }, adoptChild) {
         const q = await deliver(fresh, { type: 'local', session: note.to.session, message, track: { method: '', pgid: 0, deadline } }, post);
         return q.ok ? await followQueued(band, deadline) : 0;
     }
-    const err = timedOut ? `等了 ${fmtDur(Date.now() - note.created)} 还没完成，已经停下，没有自动重发。`
-        : resume ? tr('cli.send.resumeFailed', { why: oneLine(maskSecrets(why).text, 160) }) : `新对话没有正常结束：${oneLine(maskSecrets(why).text, 160)}`;
+    const err = timedOut ? tr('cli.post.timeout', { time: elapsed(note) })
+        : resume ? tr('cli.send.resumeFailed', { why: oneLine(maskSecrets(why).text, 160) }) : tr('cli.post.execFailed', { why: oneLine(maskSecrets(why).text, 160) });
     // 记住明确的失败，随后 read / step 也不能凭对话记录把这一轮翻成已回信。
     const track = failedTurn ? { exec_failed: true } : undefined;
     if (timedOut || failedTurn || code !== 0 || completed)
-        await failExecution(fresh, turnDetail || p.detail || why, { code: timedOut ? 'timeout' : undefined, error: err, track });
+        await failExecution(fresh, turnDetail || p.detail || turnError || streamError || stderr, { code: timedOut ? 'timeout' : undefined, error: err, track });
     else
         await move(band, { state: 'lost', error: err });
     return 0;

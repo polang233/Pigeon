@@ -9,6 +9,7 @@ import { leadSessions, outboundPolicy } from '../core/pages.js';
 import { cwdOf, singleTurn, doingOf } from '../core/channels.js';
 import { stageFlow, matchesScope, pending, needsApproval } from '../core/stage-flow.js';
 import { mdPreview } from '../core/md.js';
+import { taskDuration } from './parts.js';
 import { graphHTML, trackPitch, runParty } from './timeline.js';
 import { g, devIc, stTag } from './parts.js';
 import { snoozeTag, snoozeBtn } from './snooze.js';
@@ -134,7 +135,7 @@ function pathHTMLForFlow(st, flow) {
       <div class="si-focus-head">${g(actor.agent, 'sm')}
         <b>${name(actor)}</b>
         <span>${statusText(step)}</span>
-        ${task.dur ? html`<time class="num">${task.dur}</time>` : ''}
+        ${task.dur ? html`<time class="num">${taskDuration(st, task)}</time>` : ''}
       </div>
       ${note ? html`<p class="si-note">${note}</p>` : ''}
       ${taskPath(st, step)}

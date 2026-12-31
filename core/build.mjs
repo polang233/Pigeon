@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const core = fileURLToPath(new URL('.', import.meta.url));
@@ -38,9 +38,20 @@ function output(name, dir) {
   return Buffer.from(js.slice(0, pos) + header + js.slice(pos));
 }
 
-function verify(file, bytes, mode) {
+function checkModes() {
+  if (process.platform !== 'win32') return true;
+  // 源码包没有 Git 索引。工作树里 Git 损坏或不可用时仍要报错。
+  if (fs.existsSync(path.join(root, '.git'))) return true;
+  const r = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: root, encoding: 'utf8' });
+  if (r.stdout?.trim() === 'true') return true;
+  console.log('未找到 Git 仓库，跳过执行权限检查，仍核对清单和内容。');
+  return false;
+}
+
+function verify(file, bytes, mode, modes) {
   const rel = path.relative(root, file).split(path.sep).join('/');
   if (!fs.readFileSync(file).equals(bytes)) throw new Error('产物内容不符 ' + rel);
+  if (!modes) return;
   // Windows 工作树没有 POSIX 执行位，核对 Git 将要交付的模式。
   const actual = process.platform === 'win32'
     ? parseInt(execFileSync('git', ['ls-files', '--stage', '--error-unmatch', '--', rel], { cwd: root, encoding: 'utf8' }), 8)
@@ -75,8 +86,9 @@ function build(dir, check) {
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('产物必须是独立的普通文件 ' + file);
   }
+  const modes = check && checkModes();
   for (const [file, { bytes, mode }] of outputs) {
-    if (check) verify(file, bytes, mode);
+    if (check) verify(file, bytes, mode, modes);
     else {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, bytes, { mode });

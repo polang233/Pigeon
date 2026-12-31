@@ -12,9 +12,9 @@ import { VIA as SSH } from '../remote.mjs';
 import { OWN_WATCH, move } from './state.mjs';
 import { disabledMessage, stoppedDispatch, receiverAllowed, refuseIfSnoozed } from './policy.mjs';
 export const PIGEON_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'pigeon.mjs');
-export const HINT_APP = 'Codex 桌面应用没开：请先打开 ChatGPT 应用（里面的 Codex），再重新发送。';
-export const HINT_RELAY_UNSET = '还没有设置中继站：请在 Codex 应用里手动新建一条对话（随便发一句“中转用”），然后运行 pigeon relay use latest。';
-export const HINT_RELAY_NEVER = '中继站对话的审批策略是 never（多半是 codex exec 建的），不能替你发到远程。请在 Codex 应用里手动新建一条对话，再运行 pigeon relay use <对话id>。';
+export const HINT_APP = tr('cli.post.noApp');
+export const HINT_RELAY_UNSET = tr('cli.post.noRelay');
+export const HINT_RELAY_NEVER = tr('cli.post.relayNever');
 /* ---------- 跑 codex queue ---------- */
 // 排进队列的消息，只有 Codex 桌面应用已经载入那条对话时才会被接手。
 // 实测（2026-11-11）：没在应用里打开过的对话会一直排着；用唤醒链接让应用载入它，十几秒内就会开工。
@@ -47,8 +47,8 @@ export function codexQueue(bin, threadId, message, { band, rollout, offset } = {
         catch { } // 记录暂时读不到，仍可稍后按原编号查。
         return { ok: false, uncertain: true, error: tr('cli.codex.queueUncertain') };
     }
-    const why = (r.error && r.error.message) || out.split('\n').map(s => s.trim()).filter(s => s && !/unrecognized configuration|rmcp/i.test(s)).slice(-1)[0] || `退出码 ${r.status}`;
-    return { ok: false, error: 'codex queue 没排上：' + oneLine(why, 200) };
+    const why = (r.error && r.error.message) || out.split('\n').map(s => s.trim()).filter(s => s && !/unrecognized configuration|rmcp/i.test(s)).slice(-1)[0] || tr('cli.post.exitCode', { name: 'codex', code: r.status });
+    return { ok: false, error: tr('cli.post.queue', { why: oneLine(why, 200) }) };
 }
 // 后台看护进程。body 是要交给它的东西（JSON 文字，只走标准输入，不落盘）：暂停中排着的、本机新开对话的，都靠它。
 function spawnWatcher(band, body, agent) {
@@ -75,9 +75,9 @@ export function relayStatus(post, host = '') {
         return { ok: false, error: HINT_RELAY_UNSET };
     const t = getThread(id);
     if (!t)
-        return { ok: false, error: `中继站对话 ${id} 在本机没找到（可能删了）。` + HINT_RELAY_UNSET.slice(HINT_RELAY_UNSET.indexOf('请')) };
+        return { ok: false, error: tr('cli.post.relayGone', { id }) };
     if (t.archived)
-        return { ok: false, thread: t, error: `中继站对话「${t.title}」已经归档。请换一条：pigeon relay use <对话id>` };
+        return { ok: false, thread: t, error: tr('cli.post.relayArchived', { title: t.title }) };
     if (t.approval === 'never')
         return { ok: false, thread: t, error: HINT_RELAY_NEVER };
     return { ok: true, thread: t };
@@ -111,7 +111,7 @@ export async function deliver(note, d, post) {
     const fail = async (reason, error) => { await move(band, { state: 'refused', reason, error }); return { ok: false, reason, error }; };
     const bin = codexBin();
     if (!bin)
-        return fail('offline', '没找到 codex 命令（ChatGPT 应用里自带的也没有）。');
+        return fail('offline', tr('cli.post.noBin'));
     const local = d.type === 'local';
     let threadId = d.session, rollout;
     if (local)
@@ -143,7 +143,7 @@ export async function deliver(note, d, post) {
 }
 // 看护进程没起来（或者没收下正文）：正文还没交出去，记成没发出
 async function noWatcher(band, paused = false) {
-    const error = '后台看护进程没起来，消息没有发送。不要自动重发，需要的话请用户决定。';
+    const error = tr('cli.post.watchStart');
     await move(band, { state: 'refused', reason: 'offline', ...(paused ? { paused: false } : {}), error });
     return { ok: false, reason: 'offline', error };
 }

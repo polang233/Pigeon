@@ -1,4 +1,5 @@
 // 由 core/src/lib/post/agy.mts 生成，请勿直接修改。
+import { t as tr } from '../i18n.mjs';
 import { spawnJob } from '../windows.mjs';
 import os from 'node:os';
 import { LOCAL, sleep, oneLine, HOME, childAgentEnv } from '../common.mjs';
@@ -15,12 +16,12 @@ export async function watchAgyCli(note, d, adoptChild) {
     const band = note.band, t = note.track;
     const message = d && d.message || '';
     if (!message.trim()) {
-        await failExecution(note, '缺少任务正文', { error: '看护进程没收到消息内容，没有发送。' });
+        await failExecution(note, undefined, { error: tr('cli.post.missingBody') });
         return 1;
     }
     const bin = agyCliBin();
     if (!bin) {
-        await move(band, { state: 'refused', reason: 'offline', error: '没找到 Antigravity 的命令行 agy。' });
+        await move(band, { state: 'refused', reason: 'offline', error: tr('cli.post.noAgy') });
         return 0;
     }
     const cwd = t.cwd || HOME;
@@ -57,7 +58,7 @@ export async function watchAgyCli(note, d, adoptChild) {
             }
             if (e.step) {
                 steps++;
-                prog.set(`${e.step}（第 ${steps} 步）`);
+                prog.set(tr('cli.post.agyStep', { what: e.step, step: steps }));
             }
             if (e.result) {
                 // 同一进程可能重复输出 result。仍沿用最后一条回信，计数或会话冲突时放弃这一笔。
@@ -92,10 +93,10 @@ export async function watchAgyCli(note, d, adoptChild) {
         await finishOther(band, result.response.trimEnd() + note2, local ? result.totalTokens : null);
         return 0;
     }
-    const why = result ? (result.error || `状态 ${result.status || '不明'}${denied.length ? `；被跳过的操作：${denied.join('；')}` : ''}`) : (err.trim().split('\n').at(-1) || `agy 退出码 ${code}`);
-    await failExecution(note, (result?.failure?.code !== 'unknown' ? result?.failure : null) || result?.error || err || why, {
+    const why = result ? (result.error || tr('cli.post.agyStatus', { status: result.status || tr('cli.post.unknown') }) + (denied.length ? tr('cli.post.agyDenied', { ops: denied.join(tr('cli.sep')) }) : '')) : (err.trim().split('\n').at(-1) || tr('cli.post.exitCode', { name: 'agy', code }));
+    await failExecution(note, (result?.failure?.code !== 'unknown' ? result?.failure : null) || result?.error || err, {
         code: timedOut ? 'timeout' : (result?.failure?.code !== 'unknown' ? result?.failure?.code : undefined) || (denied.length && !result?.error ? 'permission' : undefined),
-        error: timedOut ? timedOutMsg(note) : `Antigravity 没有正常结束：${oneLine(maskSecrets(why).text, 200)}`
+        error: timedOut ? timedOutMsg(note) : tr('cli.post.agentFailed', { name: 'Antigravity', why: oneLine(maskSecrets(why).text, 200) })
     });
     return 0;
 }
@@ -103,7 +104,7 @@ export async function watchAgy(note, d) {
     const band = note.band, t = note.track;
     const message = d && d.message || '';
     if (!message.trim()) {
-        await failExecution(note, '缺少任务正文', { error: '看护进程没收到消息内容，没有发送。' });
+        await failExecution(note, undefined, { error: tr('cli.post.missingBody') });
         return 1;
     }
     const hub = agyHub();
@@ -136,7 +137,7 @@ export async function watchAgy(note, d) {
         const s = (agyList(h) || []).find(x => x.id === id);
         if (s && s.running) {
             // 停着等你批准（比如读工作区外的文件）：Pigeon 不替你点，写进任务里，等你在 Antigravity 里处理
-            const w = agyWaiting(agySteps(h, id), base), msg = w ? `Antigravity 在等你批准：${w}。去 Antigravity 里点同意或拒绝。` : '';
+            const w = agyWaiting(agySteps(h, id), base), msg = w ? tr('cli.post.agyWaiting', { what: w }) : '';
             if (msg !== said) {
                 said = msg;
                 await patchNote(band, { error: msg });
@@ -166,7 +167,7 @@ export async function watchAgy(note, d) {
         if (++quiet > 30)
             break;
     }
-    await move(band, { state: 'lost', error: Date.now() >= t.deadline ? timedOutMsg(note) + '可以去 Antigravity 里看看。' : 'Antigravity 停下了，但没读到回复。去 Antigravity 里看看。' });
+    await move(band, { state: 'lost', error: Date.now() >= t.deadline ? timedOutMsg(note) + tr('cli.post.agyCheck') : tr('cli.post.agyStopped') });
     return 0;
 }
 /* ---------- 模型列表 ---------- */

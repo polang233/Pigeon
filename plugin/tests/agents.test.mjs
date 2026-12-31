@@ -493,7 +493,7 @@ test('设置里的默认：DSH 的权限、在 Pigeon 应用里派活时的目�
     band = bandOf(r.stdout);
     await until(() => e.journal().notes.find(n => n.band === band)?.state === 'home');
     assert.equal(e.journal().notes.find(x => x.band === band).model, 'pro');
-  } finally { await agy.close(); await app.close(); e.cleanup(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { await agy.close(); await app.close(); await e.cleanup({ wait:true }); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // 假的 agy：读标准输入那一行，回 init、step_update、result；--conversation 接着说；FAKE_AGY_DENY 时在错误输出里说跳过了一个操作

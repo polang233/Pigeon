@@ -4,6 +4,7 @@
 // 弹不出框、超时、被拦下，都算没同意，不发。
 // 现在这个系统框只在 Pigeon 应用没开（或问不通）时才用，平时是在应用自己的面板里问（见 meta.mjs 的 askApp）。
 // 这是护栏，不是安全边界：有 shell 权限的 agent 仍然能改设置文件或脚本绕过。
+import { t as tr } from './i18n.mjs';
 import { spawnSync } from 'node:child_process';
 
 import type { NoteKind, NoteSender, NoteTarget } from './journal.mjs';
@@ -72,8 +73,8 @@ export function confirmText({ band, from, kind, ask = 'cross', to, project, text
 }
 
 // 被拦下、没人点的说明文字。应用里的面板和系统框共用，所以写在这里。
-export const deniedError = () => '用户在确认框里拦下了这条消息，没有发送。不要重发，也不要换别的办法发；需要的话先问用户。';
-export const timeoutError = (waitS: number, where = '确认框') => `${where}等了 ${waitS} 秒没人点，消息没有发送。用户可能不在电脑前，不要自动重发。`;
+export const deniedError = () => tr('cli.post.denied');
+export const timeoutError = (waitS: number, where = tr('cli.post.confirm')) => tr('cli.post.confirmTimeout', { where, s: waitS });
 
 // 返回 { ok: true } 或 { ok: false, reason: 'denied' | 'timeout' | 'unavailable', error }
 export function confirmRemote(info: Confirmation, waitS = CONFIRM_WAIT_S): ConfirmResult {
@@ -83,7 +84,7 @@ export function confirmRemote(info: Confirmation, waitS = CONFIRM_WAIT_S): Confi
   const script = cut ? SCRIPT_BLOCK : SCRIPT;
   const custom = process.env.PIGEON_CONFIRM_BIN; // 只给测试用
   if (!custom && process.platform !== 'darwin') {
-    return { ok: false, reason: 'unavailable', error: '这台电脑上弹不出确认框，跨电脑的消息没有发送。' };
+    return { ok: false, reason: 'unavailable', error: tr('cli.post.noDialog') };
   }
   const r = custom
     ? spawnSync(custom, [text, wait], { encoding: 'utf8', timeout: (waitS + 15) * 1000 })
@@ -98,5 +99,5 @@ export function confirmRemote(info: Confirmation, waitS = CONFIRM_WAIT_S): Confi
     return { ok: false, reason: 'denied', error: deniedError() };
   }
   const why = (r.error && r.error.message) || String(r.stderr || '').trim().split('\n').pop() || `退出码 ${r.status}`;
-  return { ok: false, reason: 'unavailable', error: `确认框没能弹出来（${why.slice(0, 120)}），消息没有发送。` };
+  return { ok: false, reason: 'unavailable', error: tr('cli.post.dialogError', { why: why.slice(0, 120) }) };
 }

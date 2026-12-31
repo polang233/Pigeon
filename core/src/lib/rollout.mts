@@ -1,5 +1,6 @@
 // 读 Codex 的对话记录（~/.codex/sessions/年/月/日/rollout-*-<threadId>.jsonl），每行一个 JSON。
 // 只读。用编号在用户消息里认出“我们那一轮”，再看那一轮有没有结束、最终回复是什么。
+import { t as tr } from './i18n.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { codexHome } from './common.mjs';
@@ -31,7 +32,7 @@ type RolloutCursor = {
   byId: Map<string, Turn>; current: Turn | null; turns: Turn[]; failures: Failures;
 };
 export type LocalProgress = { turn: string } & (
-  | { state: '' | 'delivered' } | { state: 'home'; answer: string } | { state: 'lost'; error: string }
+  | { state: '' | 'delivered' } | { state: 'home'; answer: string } | { state: 'lost'; error: string; detail?: string }
 );
 
 export function parseLines(text: unknown): RolloutEvent[] {
@@ -198,6 +199,6 @@ export function localProgress(events: TurnInput, band: string): LocalProgress {
   const t = turnForBand(events, band);
   if (!t) return { state: '', turn: '' };
   if (t.done) return { state: 'home', turn: t.id, answer: t.answer };
-  if (t.aborted) return { state: 'lost', turn: t.id, error: `对方这一轮被中断了（${t.reason || '原因不明'}），没有回信` };
+  if (t.aborted) return { state: 'lost', turn: t.id, detail: t.reason, error: tr('cli.post.aborted', { why: t.reason || tr('cli.post.noReason') }) };
   return { state: 'delivered', turn: t.id };
 }

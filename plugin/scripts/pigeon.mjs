@@ -39,6 +39,9 @@ async function whoami(args) {
 export async function main(argv) {
     const [cmd, ...rest] = argv;
     const args = parseArgs(rest, cmd === 'check' ? [...BOOL_FLAGS, 'ok'] : BOOL_FLAGS);
+    // Windows 的 data 不能先自动搬家或恢复上一次搬家。
+    if (cmd === 'data' && process.platform === 'win32')
+        return (await import('./lib/reset.mjs')).dataCmd(args);
     if (cmd === 'whoami')
         return whoami(args);
     // 开头先试一次把旧默认目录 ~/.pigeon 迁到 ~/.config/pigeon（lib/storage.mjs 的 autoMigrateDefaultDir：设了 PIGEON_HOME、有活在路上等情况不迁，

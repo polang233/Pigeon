@@ -306,3 +306,13 @@ test('未收到安装器启动许可时，维护进程不能写入原安装目�
   assert.equal(result.status, 13);
   assert.equal(f.read(), 'old');
 });
+
+test('安装器转交的系统语言也用于维护失败弹窗', () => {
+  for (const [lang, message] of [['zh-Hans', /安装器/], ['zh-Hant', /安裝程式/], ['en', /installer/i]]) {
+    const r = spawnSync(process.execPath, [fileURLToPath(source), 'remove', '--managed'], {
+      env: { ...process.env, PIGEON_INSTALL_LANG:lang }, input:'', encoding:'utf8', windowsHide:true, timeout:3000,
+    });
+    assert.equal(r.status, 13, r.stderr);
+    assert.match(r.stdout, message);
+  }
+});

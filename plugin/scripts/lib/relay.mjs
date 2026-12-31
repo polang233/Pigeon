@@ -2,6 +2,7 @@
 // 中继站：本机 Codex 桌面应用里专门用来转发的那条对话。远程设备只能经它的 codex_app 工具到达。
 // 这里只负责两件事：写给中继站的指令，以及从中继站那一轮的记录里读出结果。
 // 读结果时优先用记录里工具调用的原始返回（准确），模型最后给的 JSON 只当补充。
+import { t as tr } from './i18n.mjs';
 import { randomBytes } from 'node:crypto';
 import { turnForBand } from './rollout.mjs';
 // 正文前后的一对标记。每条消息随机生成、并且不在正文里出现：正文里写一行“结束标记”关不上这一段，
@@ -146,7 +147,7 @@ export function toolFacts(tools, threadId = '') {
         if (t.tool === 'send_message_to_thread' || t.tool === 'create_thread') {
             if (failed) {
                 f.sent = false;
-                f.sendError = t.error || (t.result && t.result.text) || '发送失败';
+                f.sendError = t.error || (t.result && t.result.text) || tr('cli.post.relayFailed');
             }
             else {
                 f.threadId ||= t.arguments?.threadId || '';
@@ -221,33 +222,33 @@ export function relayProgress(events, band, { fetched = false, threadId: target 
     if (!t.done && !t.aborted)
         return { ...base, state: f.sent ? 'delivered' : 'flying' };
     if (t.aborted)
-        return { ...base, state: 'lost', error: `中继站这一轮被中断了（${t.reason || '原因不明'}）${f.sent ? '，消息已经发出，但没取回回信' : ''}` };
+        return { ...base, state: 'lost', error: tr('cli.post.relayInterrupted', { why: t.reason || tr('cli.post.noReason') }) + (f.sent ? tr('cli.post.relaySent') : '') };
     // 中继站这一轮结束了
     const sent = f.sent ?? (j.sent === true ? true : j.sent === false ? false : null);
     const threadId = f.threadId || j.thread_id || '';
     const hostId = f.hostId || j.host_id || '';
     if (sent === false) {
-        const why = [f.sendError, j.error].filter(Boolean).join('；') || '中继站说没发出去';
-        return { ...base, threadId, hostId, state: 'refused', reason: refusedCode(why), error: refusedReason(f.sendError || j.error || '中继站说没发出去') };
+        const why = [f.sendError, j.error].filter(Boolean).join('；') || tr('cli.post.relayNo');
+        return { ...base, threadId, hostId, state: 'refused', reason: refusedCode(why), error: refusedReason(f.sendError || j.error || tr('cli.post.relayNo')) };
     }
     if (sent == null)
-        return { ...base, state: 'lost', error: '中继站结束了这一轮，但看不出消息有没有发出去，没有自动重发' };
+        return { ...base, state: 'lost', error: tr('cli.post.relayUnknown') };
     const timedOut = f.timedOut ?? !!j.timed_out;
     if (timedOut || !answer) {
-        return { ...base, threadId, hostId, state: 'lost', error: timedOut ? '消息已经送到，但在等待时限内没等到回信；可以去 Codex 里看对方的对话' : '消息已经送到，但没取回回信' };
+        return { ...base, threadId, hostId, state: 'lost', error: timedOut ? tr('cli.post.relayTimeout') : tr('cli.post.relayEmpty') };
     }
     return { ...base, threadId, hostId, state: 'home', answer };
 }
 function refusedReason(msg) {
     const m = String(msg || '');
     if (/approval policy is never/i.test(m))
-        return '中继站对话的审批策略是 never，不能替你发。请在 Codex 应用里手动新建一条对话，再运行 pigeon relay use <对话id>';
+        return tr('cli.post.relayPolicy');
     if (/archived|已归档/i.test(m))
-        return '对方那条对话已经归档了，没有发送。要发的话先在那台电脑的 Codex 里取消归档，或者 pigeon lofts --refresh 后换一条对话。原话：' + m;
+        return tr('cli.post.relayTarget', { why: m });
     if (/not found|未找到|没有找到/i.test(m))
-        return '对方不存在或主机没连上：' + m;
+        return tr('cli.post.relayOffline', { why: m });
     if (/denied|rejected|拒绝/i.test(m))
-        return '发送被拒（审批没通过）：' + m;
+        return tr('cli.post.relayDenied', { why: m });
     return m;
 }
 // 没发出的原因：对方对话归档了、不存在了算 no_target（对方不在了），其余算 offline（那边连不上或不收）

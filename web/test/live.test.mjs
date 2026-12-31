@@ -388,6 +388,27 @@ test('moveStorage：应用搬家中途重启导致轮询拿不到 result，重�
   assert.equal(res.toDisplay, '~/my-pigeon');
 });
 
+test('别处换了数据目录：设置推送来时重读存储信息，搬家途中先读到旧状态也会等到搬完', async t => {
+  const r = BASE();
+  let reads = 0;
+  const at = (dir, moving) => ({ dataDirDisplay: dir, items: [], ...(moving && { moving: { done: 1, total: 2 } }) });
+  r['/api/storage'] = () => at('~/.config/pigeon');
+  const { st, push } = await boot(r);
+  const base = r['/api/settings'];
+  r['/api/storage'] = () => ++reads === 1 ? at('~/.config/pigeon', true) : at('~/数据 目录');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  push({ type: 'settings', settings: { ...base, storage: { ...base.storage, dataDir: '~/数据 目录' } } });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  t.mock.timers.tick(1000);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  t.mock.timers.reset();
+  assert.equal(reads, 2);
+  assert.equal(st.STORAGE.dataDirDisplay, '~/数据 目录');
+  push({ type: 'settings', settings: { ...base, storage: { ...base.storage, dataDir: '~/数据 目录' }, language: 'en' } });
+  await settle();
+  assert.equal(reads, 2, '目录没变就不重读');
+});
+
 test('R5-必须修 #3：recoverStorageMove 与 abandonStorageMove 分别调 POST /api/storage/recover 与 /api/storage/abandon 并刷新存储状态', async () => {
   const r = BASE();
   let interrupted = {

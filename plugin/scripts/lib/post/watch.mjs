@@ -35,7 +35,7 @@ async function waitResume(band) {
         if (!isPaused(cur.to.loft))
             return true;
         if (Date.now() > ((cur.track && cur.track.pause_until) || 0)) {
-            await move(band, { state: 'refused', reason: 'timeout', paused: false, error: '暂停了太久一直没继续，这条消息没有发送。不要自动重发，需要的话请用户决定。' });
+            await move(band, { state: 'refused', reason: 'timeout', paused: false, error: tr('cli.post.pause') });
             return false;
         }
         await sleep(pollMs());
@@ -137,7 +137,7 @@ export async function watch(band) {
         }
         if (note.paused) {
             if (!d) {
-                await move(band, { state: 'refused', reason: 'offline', paused: false, error: '看护进程没收到消息内容，没有发送。' });
+                await move(band, { state: 'refused', reason: 'offline', paused: false, error: tr('cli.post.missingBody') });
                 return 1;
             }
             if (!await waitResume(band))
@@ -225,7 +225,7 @@ export async function watch(band) {
         return await followQueued(band, (getNote(band).track && getNote(band).track.deadline) || note.created + POST_DEFAULTS.waitTimeoutMin * 60000);
     }
     catch (e) {
-        await failExecution(note, e, { error: '看护进程出错：' + oneLine(maskSecrets(e.message).text, 160) });
+        await failExecution(note, undefined, { error: tr('cli.post.watcherFailed', { why: oneLine(maskSecrets(e.message).text, 160) }) });
         return 1;
     }
     finally {

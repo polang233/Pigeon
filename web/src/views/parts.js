@@ -5,6 +5,7 @@ import { t, tk, lazy } from '../i18n.js';
 import { svg, IC, icon, brand, agentColor } from '../icons.js';
 import { ST, TH, TS, tsOf, LIVE, REASON, ACCESS, ACCESS_TIP } from '../core/labels.js';
 import { by, secsLeft, isCut, cutNote } from '../core/names.js';
+import { durZh } from '../core/time.js';
 import { qc, qTip } from '../core/quota.js';
 
 // 一行能复制的命令（复制的动作 copy-cmd 在 conn.js 注册，哪一页都能用）
@@ -38,6 +39,12 @@ export const icOf = x => (typeof x.ic === 'function' ? x.ic() : x.ic);
 // agent 的标记：一个小方块里放标志或缩写，state 有值时外面套一圈状态框
 export const g = (a, cls = '', state) => html`<span class="g ${cls} ${state ? 'ring ' + state : ''}" style="--c:${agentColor(a)}${state ? `;--s:${ST[state][1]}` : ''}">${brand(a)}</span>`;
 // 任务的状态：没发出的写原因，暂停中的标出来
+// 数据推送忽略纯时长变化。运行中的任务只更新计时文字，避免重绘卡片和打断输入。
+export function taskDuration(st, task, now = Date.now()) {
+  if (st.mode !== 'live' || !task.created || !(LIVE.includes(task.state) || task.state === 'asking')) return task.dur || '';
+  return html`<span data-task-start="${task.created}">${durZh(now - task.created)}</span>`;
+}
+
 export const taskSt = task => {
   const [label, color] = tsOf(task) || TS.queued;
   const state = task.state === 'refused' && REASON[task.reason] ? REASON[task.reason] : label;

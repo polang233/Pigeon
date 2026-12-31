@@ -15,7 +15,8 @@ export { autoMigrateDefaultDir } from './storage/default.mjs';
 export { resetStorageDataDir, abandonInterruptedMove } from './storage/repair.mjs';
 export { PIGEON_ENTRIES, isPigeonBackupFile, isPigeonLockOrTemp };
 export function storageSnapshot(raw = readSettingsFile().raw) {
-    const rec = recoverInterruptedMoveSync();
+    const windows = process.platform === 'win32';
+    const rec = windows ? null : recoverInterruptedMoveSync();
     const cfg = storageConfig(raw);
     const state = dataDirState(raw);
     const dataDir = state.dir;
@@ -27,7 +28,7 @@ export function storageSnapshot(raw = readSettingsFile().raw) {
         : tmpDir();
     const imageDir = (raw?.codex?.imageDir && String(raw.codex.imageDir).trim()) || CODEX_DEFAULTS.imageDir;
     // 老的默认目录如果还没有标记文件，顺手补上
-    if (!state.unmounted && !hasDataMarker(dataDir) && isLegacyDefaultDataDir(dataDir)) {
+    if (!windows && !state.unmounted && !hasDataMarker(dataDir) && isLegacyDefaultDataDir(dataDir)) {
         try {
             writeDataMarker(dataDir);
         }
@@ -76,9 +77,9 @@ export function storageSnapshot(raw = readSettingsFile().raw) {
         corrupt: !!mv.corrupt,
     } : null;
     // 默认目录迁到 ~/.config/pigeon 以后：还有没有配置指着旧位置、旧位置里还剩没剩东西、是不是还没迁成
-    const legacyPathRefs = findLegacyPathRefs();
-    const legacyDirRemaining = findLegacyDirRemaining();
-    const legacyPending = findLegacyPending();
+    const legacyPathRefs = windows ? [] : findLegacyPathRefs();
+    const legacyDirRemaining = windows ? null : findLegacyDirRemaining();
+    const legacyPending = windows ? null : findLegacyPending();
     return {
         ok: true,
         dataDir,

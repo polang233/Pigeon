@@ -1,6 +1,6 @@
 // 由 core/src/lib/post/state.mts 生成，请勿直接修改。
 import { classifyFailure, failureText } from '../failure.mjs';
-import { fmtDur, loadSettings } from '../common.mjs';
+import { loadSettings } from '../common.mjs';
 import { getNote, patchNote, TERMINAL } from '../journal.mjs';
 import { relayIds } from '../relays.mjs';
 import { AGENT_NAME } from '../agents.mjs';
@@ -109,9 +109,14 @@ export async function finishOther(band, answer, agyTotalTokens = null) {
     }
     catch { }
 }
-export const timedOutMsg = note => note.track && note.track.limit
-    ? `到了设置里的 ${note.track.limit} 分钟还没完成，已经停下，没有自动重发。要它做更久，在接入页把这一家的超时调大或改成 0（不限）。`
-    : `等了 ${fmtDur(Date.now() - note.created)} 还没完成，已经停下，没有自动重发。`;
+export function elapsed(note) {
+    const ms = Date.now() - note.created;
+    return ms < 60000 ? tr('cli.post.seconds', { s: Math.round(ms / 1000) })
+        : tr('cli.post.minutes', { m: Math.floor(ms / 60000), s: Math.round((ms % 60000) / 1000) });
+}
+export const timedOutMsg = (note) => note.track?.limit
+    ? tr('cli.post.limit', { min: note.track.limit })
+    : tr('cli.post.timeout', { time: elapsed(note) });
 // 在做什么：写进任务，指挥台和任务页上看得到。几秒最多报一次
 export function progressReporter(band) {
     let last = '', at = 0, timer = null, pending = Promise.resolve();

@@ -1,4 +1,5 @@
 // 由 core/src/lib/agents.mts 生成，请勿直接修改。
+import { t as tr } from './i18n.mjs';
 import { classifyFailure } from './failure.mjs';
 import { maskSecrets } from './secrets.mjs';
 import { mcpArgs, replaceFile } from './windows.mjs';
@@ -140,10 +141,10 @@ export function pickDshModel(cfg, { model = '', effort = '' } = {}) {
     const id = model || cfg.model, same = cfg.models.filter(m => m.id === id);
     const known = same.find(m => m.provider === cfg.provider) || same[0];
     if (model && !known && cfg.models.some(m => m.provider === cfg.provider))
-        return { error: `DeepSeek Harness 里没有模型「${model}」。能用的：${cfg.models.map(m => m.id).join('、')}` };
+        return { error: tr('cli.post.dshMissingModel', { model, list: cfg.models.map(m => m.id).join(tr('cli.post.listSep')) }) };
     const want = effort === 'none' ? 'off' : effort;
     if (want && known?.efforts.length && !known.efforts.includes(want))
-        return { error: `${id} 的思考强度只能是 ${known.efforts.join(' / ')}，收到「${effort}」。` };
+        return { error: tr('cli.post.dshEffort', { id, list: known.efforts.join(' / '), effort }) };
     const kept = known?.efforts.length ? known.efforts.includes(cfg.effort) : id === cfg.model;
     return { provider: known?.provider || cfg.provider, model: id, effort: want || (kept ? cfg.effort : '') };
 }
@@ -262,12 +263,12 @@ export function dshEvent(line) {
         // 原因可能在 reason.message，也可能在 reason.error.message（比如没配模型的 key：code 是 MISSING_CREDENTIAL）
         const r = e.reason || {}, msg = r.message || (r.error && r.error.message) || '', code = r.error && r.error.code;
         const error = code === 'MISSING_CREDENTIAL'
-            ? '还没配模型的 API key：打开 DeepSeek Harness，在模型页填上 key 再试'
-            : `没有正常结束（${r.kind}${msg ? '：' + msg : ''}）`;
+            ? tr('cli.post.dshKey')
+            : tr('cli.post.dshEnd', { why: [r.kind, msg].filter(Boolean).join(tr('cli.post.colon')) });
         return { final: String(e.text || ''), session: e.sessionId || '', ...(ok ? {} : { error, failure: classifyFailure({ ...r, ...r.error, code: code || r.kind, message: msg }) }) };
     }
     if (e.type === 'error')
-        return { error: String(e.message || e.error?.message || e.error || '出错了'),
+        return { error: String(e.message || e.error?.message || e.error || tr('cli.post.error')),
             failure: classifyFailure({ ...e.error, message: e.message || e.error?.message || e.error }) };
     return null;
 }
@@ -286,8 +287,8 @@ export function agyCliArgs({ session = '', model = '', mode = '', timeoutMin = 0
         '--print-timeout', Number(timeoutMin) > 0 ? `${Math.max(1, Math.round(timeoutMin))}m` : '0'];
 }
 // 一步在做什么，写成一句给人看的话（任务上的“正在”）。工具名照 agy 的叫法；不认识的照原样
-export const AGY_TOOL = { read_file: '读', view_file: '读', list_dir: '看目录', write_file: '写', write_to_file: '写', edit_file: '改', replace_file_content: '改', multi_replace_file_content: '改',
-    run_command: '跑命令', grep_search: '搜', find_by_name: '找文件', search_web: '搜网页', read_url_content: '读网页', generate_image: '生图' };
+export const AGY_TOOL = { read_file: tr('cli.post.read'), view_file: tr('cli.post.read'), list_dir: tr('cli.post.list'), write_file: tr('cli.post.write'), write_to_file: tr('cli.post.write'), edit_file: tr('cli.post.edit'), replace_file_content: tr('cli.post.edit'), multi_replace_file_content: tr('cli.post.edit'),
+    run_command: tr('cli.post.run'), grep_search: tr('cli.post.search'), find_by_name: tr('cli.post.find'), search_web: tr('cli.post.web'), read_url_content: tr('cli.post.url'), generate_image: tr('cli.post.image') };
 export function agyStepText(p) {
     if (!p || p.state !== 'ACTIVE')
         return '';
@@ -298,7 +299,7 @@ export function agyStepText(p) {
         return `${AGY_TOOL[t] || t}${short ? ' ' + short.slice(0, 80) : ''}`;
     }
     if (p.step_type === 'agent_response' || p.step_type === 'planner_response')
-        return '在想';
+        return tr('cli.post.think');
     return '';
 }
 export const agyCliInput = text => JSON.stringify({ event: 'user', message: { content: String(text) } }) + '\n';
@@ -427,7 +428,7 @@ export function agyHub() {
     }
     return null;
 }
-export const HINT_AGY = 'Antigravity 没开：请先打开 Antigravity 应用，再重新发送。';
+export const HINT_AGY = tr('cli.post.agyOpen');
 const agyEnv = hub => ({ ...receiverEnv(AGY), ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${hub.port}`, ANTIGRAVITY_CSRF_TOKEN: hub.token });
 // 调它本机服务的接口。用 curl，令牌经标准输入给（不出现在进程列表里）。读不到回 null
 function agyRequest(hub, method, body) {
@@ -454,7 +455,7 @@ export function agyRpc(hub, method, body = {}) {
 function agentapi(hub, args) {
     const bin = agentapiBin();
     if (!bin)
-        return { ok: false, error: '没找到 Antigravity 的 agentapi（~/.gemini/antigravity/bin/agentapi）。Antigravity 装了吗？' };
+        return { ok: false, error: tr('cli.post.agyApi') };
     const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 60000, env: agyEnv(hub), stdio: ['ignore', 'pipe', 'pipe'] });
     let j = null;
     try {
@@ -463,8 +464,8 @@ function agentapi(hub, args) {
     catch { }
     if (r.status === 0 && j && j.response)
         return { ok: true, response: j.response };
-    const why = (j && j.error) || (r.error && r.error.message) || String(r.stderr || '').trim().split('\n').at(-1) || `退出码 ${r.status}`;
-    return { ok: false, error: 'agentapi 没成功：' + maskSecrets(why).text.slice(0, 200),
+    const why = (j && j.error) || (r.error && r.error.message) || String(r.stderr || '').trim().split('\n').at(-1) || tr('cli.post.exitCode', { name: 'agentapi', code: r.status });
+    return { ok: false, error: tr('cli.post.agyFail', { why: maskSecrets(why).text.slice(0, 200) }),
         ...(j?.error && { failure: classifyFailure(j.error) }) };
 }
 export function agyNew(hub, { prompt, model = '', title = '' }) {
@@ -472,7 +473,7 @@ export function agyNew(hub, { prompt, model = '', title = '' }) {
     if (!r.ok)
         return r;
     const id = r.response?.newConversation?.conversationId;
-    return id ? { ok: true, id } : { ok: false, error: 'agentapi 没给出对话编号' };
+    return id ? { ok: true, id } : { ok: false, error: tr('cli.post.agyNoId') };
 }
 export function agySend(hub, id, content) {
     const r = agentapi(hub, ['send-message', id, content]);
@@ -597,7 +598,7 @@ export function agyWaiting(steps, from = 0) {
     if (!s)
         return '';
     const p = s.requestedInteraction.permission || {}, r = p.resource || {};
-    return [p.actionDescription || r.action || '一个操作', r.target].filter(Boolean).join('：');
+    return [p.actionDescription || r.action || tr('cli.post.action'), r.target].filter(Boolean).join(tr('cli.post.colon'));
 }
 // 从第 from 步起，模型最后一段非空的回复
 export function agyAnswer(steps, from = 0) {
