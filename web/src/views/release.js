@@ -11,7 +11,7 @@ const validVersion = n => typeof n === 'string' && stable.test(n)
   && n.split('.').every(x => BigInt(x) <= 18446744073709551615n);
 const native = st => st.SETUP?.capabilities?.versionInstall === true && !!globalThis.pigeonSnoozeToken;
 const active = r => ['starting', 'waiting', 'downloading', 'installing', 'restarting', 'cancelling'].includes(r?.status);
-const demoVersion = '1.2.1';
+const demoVersion = '1.2.4';
 const releases = 'https://github.com/polang233/Pigeon/releases';
 export const openAbout = store => { store.set('ui.set.cat', 'about'); store.setView('settings'); };
 
@@ -92,7 +92,7 @@ export function scheduleAutoCheck(store, { delay = 5000, onFound = () => {} } = 
 export const resetAutoCheck = () => { autoDone = false; };
 
 const errors = new Set(['check', 'asset', 'location', 'download', 'checksum', 'image', 'bundle',
-  'signature', 'gatekeeper', 'gatekeeperUnavailable', 'copy', 'restart', 'rollback', 'restore', 'network']);
+  'signature', 'copy', 'restart', 'rollback', 'restore', 'network']);
 
 function applyUpdate(store, body) {
   const current = store.state.ui.set.release;
@@ -104,7 +104,7 @@ function applyUpdate(store, body) {
     const code = errors.has(r.code) ? r.code : undefined;
     store.set(path, { status: r.phase, version,
       ...(version === current?.version && current?.notes ? { notes: current.notes } : {}),
-      installable: code !== 'gatekeeper', code,
+      installable: true, code,
       count: Number.isSafeInteger(r.count) && r.count > 0 ? r.count : 0,
       received: Number.isSafeInteger(r.received) && r.received >= 0 ? r.received : 0,
       total: Number.isSafeInteger(r.total) && r.total > 0 ? r.total : undefined });
@@ -272,7 +272,6 @@ export function releaseNotice(r) {
 
 export function releaseHTML(st, ext) {
   const r = st.ui.set.release, live = st.mode === 'live';
-  const blockedBySystem = r?.status === 'failed' && r.code === 'gatekeeper';
   const install = (!live || native(st)) && r?.installable && ['available', 'failed'].includes(r.status);
   const block = native(st) && r?.status === 'available' && !r.installable;
   const plugin = st.ui.set.releasePlugin;
@@ -280,7 +279,7 @@ export function releaseHTML(st, ext) {
   const showNotes = r?.status === 'available' || active(r) || r?.status === 'failed';
   const notes = !showNotes ? [] : live ? releaseNotes(r.notes, lang())
     : [t('about.release.sample1'), t('about.release.sample2'), t('about.release.sample3')];
-  const link = live && !blockedBySystem && (r?.version || r?.status === 'failed')
+  const link = live && (r?.version || r?.status === 'failed')
     ? ext(page, t(r?.status === 'failed' || block ? 'about.release.openPage' : 'about.release.notes')) : '';
   return html`<div class="srow" data-part="release">
     <div class="sl" style="display:grid;overflow-wrap:anywhere">
@@ -297,8 +296,7 @@ export function releaseHTML(st, ext) {
     <div class="sc">
       ${r?.status === 'waiting' ? button('cancel-release', 'cancel') : ''}
       ${install ? button('install-release', r.status === 'failed' ? 'retry' : 'install', { primary: true }) : ''}
-      ${blockedBySystem ? ext(page, t('about.release.openPage'), true) : ''}
-      ${!blockedBySystem && !install && !active(r) ? button('check-release', r?.status === 'failed' ? 'retry' : 'check', { disabled: r?.status === 'checking' || !!r?.retryAt }) : ''}
+      ${!install && !active(r) ? button('check-release', r?.status === 'failed' ? 'retry' : 'check', { disabled: r?.status === 'checking' || !!r?.retryAt }) : ''}
       ${canUpdatePlugin(st) && plugin !== 'done' && !active(r)
         ? button('update-release-plugin', 'plugin.update', { disabled: plugin === 'working' }) : ''}
     </div>

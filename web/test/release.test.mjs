@@ -162,7 +162,7 @@ test('演示不调用后端、不联网也不提供外链', async ctx => {
   const check = ctx.mock.method(store, 'checkRelease');
   assert.ok(render(store).includes(t('about.release.demo')));
   await checkRelease(store);
-  assert.ok(render(store).includes(t('about.release.available', { version: '1.2.1' })));
+  assert.ok(render(store).includes(t('about.release.available', { version: '1.2.4' })));
   assert.doesNotMatch(render(store), /https?:|href=|<details/);
   assert.ok(render(store).includes(t('about.release.sample1')));
   assert.equal(check.mock.callCount() + fetch.mock.callCount(), 0);
@@ -320,29 +320,9 @@ test('演示可取消等待、显示进度、失败后重试并模拟重启', as
   assert.ok(render(store).includes(t('about.release.retry')));
   await startRelease(store, { delay });
   assert.deepEqual([...new Set(phases)], ['waiting', 'downloading', 'installing', 'restarting']);
-  assert.ok(render(store).includes(t('about.release.updated', { version: '1.2.1' })));
+  assert.ok(render(store).includes(t('about.release.updated', { version: '1.2.4' })));
   assert.match(render(store), /update-release-plugin/);
   assert.equal(fetch.mock.callCount(), 0);
-});
-
-test('Gatekeeper 拒绝时主按钮打开本次发布页，拒绝状态不再发送安装请求', async ctx => {
-  nativeToken(ctx);
-  const store = fixture(release);
-  store.state.SETUP = { capabilities: { versionInstall: true } };
-  await checkRelease(store);
-  const requests = [];
-  store.updateRelease = async action => {
-    requests.push(action);
-    return { ok: true, update: { phase: 'failed', version: '1.10.0', code: 'gatekeeper' } };
-  };
-  await startRelease(store);
-  const links = [];
-  const text = String(releaseHTML(store.state, (href, label, primary) => { links.push([href, label, primary]); }));
-  assert.ok(text.includes(t('about.release.error.gatekeeper')));
-  assert.deepEqual(links, [[url, t('about.release.openPage'), true]]);
-  assert.doesNotMatch(text, /install-release/);
-  await startRelease(store);
-  assert.deepEqual(requests, ['start']);
 });
 
 test('更新内容只按文字显示，等待、下载、失败、取消仍能查看同一版的说明', async ctx => {

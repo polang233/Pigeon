@@ -40,8 +40,8 @@ jobs:
       - name: 从上一个正式版就地升级验收
         shell: pwsh
         env:
-          PREVIOUS_URL: https://github.com/polang233/Pigeon/releases/download/v1.1.5/PigeonSetup.exe
-          PREVIOUS_SHA256: c19cf78fbe3b9c87b0de91dbcd416ea3e182cd5a71ea3b0b2e20e9da6c1b11d0
+          PREVIOUS_URL: https://github.com/polang233/Pigeon/releases/download/v1.2.0/PigeonSetup.exe
+          PREVIOUS_SHA256: b829f7b64fc91da28fe55bb7d3184b9e895231b3db5042d584b431c382402aef
         run: |
           # 只运行与固定 SHA256 一致的已发布安装包，下载内容不符就失败
           $previous = Join-Path $env:RUNNER_TEMP 'previous\PigeonSetup.exe'
