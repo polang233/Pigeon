@@ -5,7 +5,6 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { registerHooks } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { PIGEON } from './helpers.mjs';
 import { journalFile, dispatchPermission, ensureDataDir } from '../scripts/lib/common.mjs';
@@ -142,14 +141,7 @@ describe('旧记录与权限', () => {
   });
 
   test('进度写入后读不到记录，事件仍带编号、状态和进度', { timeout: 5000 }, async t => {
-    // 只在测试进程暴露计时器入口，实际写账本和事件上报都走原代码。
-    const url = new URL('../scripts/lib/post.mjs?progress', import.meta.url).href;
-    const hooks = registerHooks({ load(id, ctx, next) {
-      const result = next(id, ctx);
-      return id === url ? { ...result, source: result.source + '\nexport { progressReporter };' } : result;
-    } });
-    t.after(() => hooks.deregister());
-    const { progressReporter } = await import(url);
+    const { progressReporter } = await import('../scripts/lib/post/state.mjs');
     saveNote({ state: 'flying' });
     const file = journalFile(), read = fs.readFileSync;
     t.mock.method(fs, 'readFileSync', (name, ...args) => {

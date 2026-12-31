@@ -2,7 +2,6 @@
 // 网页的 GET /api/storage、POST /api/storage/move 和命令行的 pigeon data、pigeon agents <id> 都走这里。
 // 入口脚本（pigeon-mcp、codex-hook.sh、dsh-mcp.patch.yml）与全局搬家标记（.pigeon-moving.json）固定留在默认入口目录（~/.config/pigeon 或 $XDG_CONFIG_HOME/pigeon），不在搬家清单里，免得别的应用的配置断掉。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
