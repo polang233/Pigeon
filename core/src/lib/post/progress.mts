@@ -1,7 +1,7 @@
 import os from 'node:os';
 import { sleep, oneLine, fmtDur, pidAlive } from '../common.mjs';
 import { getNote, readJournal, canMove, TERMINAL } from '../journal.mjs';
-import { readFrom, findRollout, localProgress } from '../rollout.mjs';
+import { readTurns, findRollout, localProgress } from '../rollout.mjs';
 import { relayProgress } from '../relay.mjs';
 import { getThread } from '../codex-state.mjs';
 import { t as tr } from '../i18n.mjs';
@@ -26,21 +26,18 @@ export function progressOf(note: DiskNote): Progress {
   if (OTHER_WATCH.includes(t.method!)) return { state: '' };
   if (note.via === 'relay') {
     const file = t.relay_rollout || (getThread(t.relay_thread!) || {}).rollout || findRollout(t.relay_thread);
-    const r = file ? readFrom(file, t.relay_offset || 0) : null;
+    const r = file ? readTurns(file, t.relay_offset || 0) : null;
     if (!r) return { state: '' };
-    return relayProgress(r.lines, t.fetch_band || note.band!, { fetched: !!t.fetch_band, threadId: note.to!.session });
+    return relayProgress(r, t.fetch_band || note.band!, { fetched: !!t.fetch_band, threadId: note.to!.session });
   }
   if (!note.to!.session || t.exec_failed) return { state: '' };
   const file = t.rollout || (getThread(note.to!.session) || {}).rollout || findRollout(note.to!.session);
-  const r = file ? readFrom(file, t.offset || 0) : null;
+  const r = file ? readTurns(file, t.offset || 0) : null;
   if (!r) return { state: '' };
-  const p = localProgress(r.lines, note.band!);
+  const p = localProgress(r, note.band!);
   if (OWN_CODEX.includes(t.method!) && p.state === 'home') {
     // Codex 的 task_complete 也可能带本轮终态错误。
-    const unsuccessful = r.lines.find(ev => {
-      const entry = ev?.payload;
-      return entry?.turn_id === p.turn && (entry.type === 'turn_aborted' || (entry.type === 'task_complete' && entry.error));
-    })?.payload;
+    const unsuccessful = r.failures.get(p.turn);
     if (unsuccessful) {
       return { state: 'lost', turn: p.turn, error: unsuccessful.error?.message || unsuccessful.reason || 'Codex 报告本轮失败', detail: unsuccessful.error };
     }
@@ -77,48 +74,61 @@ export async function applyProgress(note: DiskNote, p: ReadProgress): Promise<Di
 
 // 看护进程刚起来、刚写完状态的那一小会儿不收尸
 const REAP_GRACE_MS = 15000, ASKER_GRACE_MS = 120000;
+// 整本扫描只筛候选。真正回收前仍用最新记录检查一次。
+function orphanKind(note: DiskNote, now: number) {
+  const t = note.track || {};
+  if (t.machine && t.machine !== os.hostname()) return;
+  if (note.state === 'asking') return t.asker && !pidAlive(t.asker) ? 'asking' : undefined;
+  if (!['queued', 'flying', 'delivered'].includes(note.state!)) return;
+  // 看护还没登记时才看发件进程，给它更久的启动时间。
+  const age = now - (note.updated || note.created || 0);
+  const keeper = t.watcher || (age > ASKER_GRACE_MS ? t.asker : 0);
+  if (!keeper || keeper === process.pid) return;
+  if (note.paused) return note.state === 'queued' && !pidAlive(keeper) ? 'paused' : undefined;
+  if (age > REAP_GRACE_MS && !pidAlive(keeper)) return 'running';
+}
+
 // 发送的进程或看护进程没了，消息却还停着：
 // - 停在“等确认”“暂停排着”：正文只在那个进程的内存里，已经发不出去了，记成没发出；
 // - 已经送出、还在路上：先照记录看一眼有没有结果，还没有就记成没回音（之后真等到回信，还能改成已回信）。
 export async function reapOrphan(note: DiskNote, now = Date.now()): Promise<DiskNote | null> {
-  note = getNote(note.band!) || note; // 用最新的：看护进程可能刚登记上
+  const latest = getNote(note.band!);
+  if (!latest) return null;
+  note = latest;
+  const kind = orphanKind(note, now);
+  if (!kind) return note;
   const t = note.track || {};
-  if (t.machine && t.machine !== os.hostname()) return note;
-  if (note.state === 'asking' && t.asker && !pidAlive(t.asker)) {
-    return move(note.band!, { state: 'refused', reason: 'timeout', error: '发送的命令在用户确认之前就退出了，消息没有发送。不要自动重发。' });
+  // 等日志锁期间可能又登记了看护或已交接。锁内不覆盖新进展，留给下一轮重查。
+  const finish = (patch: NotePatch, expected = note) => move(note.band!, patch, undefined, false, current =>
+    current.state === expected.state && current.updated === expected.updated && current.paused === expected.paused &&
+    current.track?.watcher === t.watcher && current.track?.asker === t.asker && current.track?.machine === t.machine &&
+    current.track?.handoff === expected.track?.handoff);
+  if (kind === 'asking') {
+    return finish({ state: 'refused', reason: 'timeout', error: '发送的命令在用户确认之前就退出了，消息没有发送。不要自动重发。' });
   }
-  // 暂停排着却没有看护进程：看护进程死了，或者发件的命令在“记下暂停”和“起看护进程”之间被杀了
-  const pausedKeeper = t.watcher || (now - (note.updated || note.created || 0) > ASKER_GRACE_MS ? t.asker : 0);
-  if (note.state === 'queued' && note.paused && pausedKeeper && !pidAlive(pausedKeeper)) {
-    return move(note.band!, { state: 'refused', reason: 'timeout', paused: false, error: '暂停期间后台进程退出了，消息没有发送。不要自动重发，需要的话请用户决定。' });
+  if (kind === 'paused') {
+    return finish({ state: 'refused', reason: 'timeout', paused: false, error: '暂停期间后台进程退出了，消息没有发送。不要自动重发，需要的话请用户决定。' });
   }
-  // 看护进程会自己登记；还没登记时才看发件的命令，而且要等更久（它可能刚把看护进程起来）
-  const age = now - (note.updated || note.created || 0);
-  const keeper = t.watcher || (age > ASKER_GRACE_MS ? t.asker : 0);
-  if (['queued', 'flying', 'delivered'].includes(note.state!) && !note.paused && keeper && keeper !== process.pid
-      && !pidAlive(keeper) && age > REAP_GRACE_MS) {
-    discardChanges(note.band!);
-    // 看护进程没了，它起的进程（codex exec、dsh、agy）却还在跑：没人收结果了，整组停掉，记成已停止
-    if (ownsGroup({ pgid: t.pgid, updated: t.spawnedAt || note.updated })) {
-      killGroupSync(t.pgid);
-      if (groupAlive(t.pgid)) return move(note.band!, unsureStop(note)) || note;
-      return move(note.band!, { state: 'stopped', progress: '', error: tr('cli.stop.orphan') }) || note;
-    }
-    // 还在排队就没了：正文没交出去，算没发出，不算没回音
-    if (note.state === 'queued' && !t.handoff) return move(note.band!, { state: 'refused', reason: 'timeout', error: '还没送出去，发送的进程就不在了，消息没有发送。不要自动重发，需要的话请用户决定。' }) || note;
-    if (note.via === SSH) return move(note.band!, { state: 'lost', progress: '', error: tr('cli.remote.orphan', { id: note.band! }) }) || note;
-    let n = note;
-    try { n = await applyProgress(note, progressOf(note)) || note; } catch {}
-    if (TERMINAL.has(n.state)) return n;
-    return move(note.band!, { state: 'lost', error: '后台跟进的进程不在了，没等到结果，没有自动重发。可以去对方那边看看，或者稍后 pigeon read 再查。' }) || n;
+  discardChanges(note.band!);
+  // 看护进程没了，它起的进程（codex exec、dsh、agy）却还在跑：没人收结果了，整组停掉，记成已停止
+  if (ownsGroup({ pgid: t.pgid, updated: t.spawnedAt || note.updated })) {
+    killGroupSync(t.pgid);
+    if (groupAlive(t.pgid)) return finish(unsureStop(note));
+    return finish({ state: 'stopped', progress: '', error: tr('cli.stop.orphan') });
   }
-  return note;
+  // 还在排队就没了：正文没交出去，算没发出，不算没回音
+  if (note.state === 'queued' && !t.handoff) return finish({ state: 'refused', reason: 'timeout', error: '还没送出去，发送的进程就不在了，消息没有发送。不要自动重发，需要的话请用户决定。' });
+  if (note.via === SSH) return finish({ state: 'lost', progress: '', error: tr('cli.remote.orphan', { id: note.band! }) });
+  let n = note;
+  try { n = await applyProgress(note, progressOf(note)) || note; } catch {}
+  if (TERMINAL.has(n.state)) return n;
+  return finish({ state: 'lost', error: '后台跟进的进程不在了，没等到结果，没有自动重发。可以去对方那边看看，或者稍后 pigeon read 再查。' }, n);
 }
 // 把整本任务记录里没人管了的消息都收一遍（命令行每次读记录前、应用定时都会跑）
 export async function reapAll(now = Date.now()) {
   let n = 0;
   for (const note of readJournal().notes) {
-    if (TERMINAL.has(note.state)) continue;
+    if (TERMINAL.has(note.state) || !orphanKind(note, now)) continue;
     const after = await reapOrphan(note, now);
     if (after && after.state !== note.state) n++;
   }

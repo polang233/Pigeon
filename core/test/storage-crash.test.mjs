@@ -6,6 +6,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ENTRY_SCRIPTS, isIgnorableDataDirEntry } from '../../plugin/scripts/lib/common.mjs';
 
 const worker = fileURLToPath(new URL('./fixtures/storage-crash.mjs', import.meta.url));
 const current = fileURLToPath(new URL('../../plugin/scripts/lib/', import.meta.url));
@@ -115,9 +116,32 @@ function run(home, scenario, phase, side, [writer, reader]) {
   if (forward) assert.equal(json(path.join(from, '.pigeon-moved')).to, active);
   else assert.ok(!fs.existsSync(path.join(from, '.pigeon-moved')));
   const rows = manifest(home);
+  if (scenario === 'default-entry-error' && reader === current) {
+    const leftover = fs.readdirSync(to).find(n => /^codex-hook\.sh\.\d+\.\d+\.tmp$/.test(n));
+    assert.ok(leftover);
+    const temp = path.join(to, leftover), before = fs.readFileSync(temp);
+    const retry = child(reader, 'retry');
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.deepEqual(fs.readFileSync(temp), before);
+    assert.equal(json(config).mcpServers.pigeon.command, path.join(to, 'pigeon-mcp'));
+    for (const [rel, data] of Object.entries(files)) assert.deepEqual(fs.readFileSync(path.join(to, rel)), Buffer.from(data));
+  }
   assert.ok(!rows.some(([p]) => /(?:\.pigeon-moving\.json|\.pigeon-moving-.*\.log|\.lock)$/.test(p)), JSON.stringify(rows));
   return { action: recovered.stdout, persisted, rows };
 }
+
+test('入口临时文件只在默认目录精确匹配脚本名、进程号和时间', () => {
+  for (const script of ENTRY_SCRIPTS) {
+    const name = script + '.12.345.tmp';
+    assert.equal(isIgnorableDataDirEntry(name, { isDefault: true }), true);
+    assert.equal(isIgnorableDataDirEntry(name), false);
+    assert.equal(isIgnorableDataDirEntry(name, { isDefault: true, forReset: true }), false);
+    for (const other of ['my-' + name, name + '.bak', name + '\n', script + '.tmp', script + '.1.tmp',
+      script + '.a.1.tmp', script + '.1.a.tmp', script + '.1.2.3.tmp', script + '.1..tmp', script + 'x.1.2.tmp'])
+      assert.equal(isIgnorableDataDirEntry(other, { isDefault: true }), false, other);
+  }
+  assert.equal(isIgnorableDataDirEntry('codex-hookXsh.1.2.tmp', { isDefault: true }), false);
+});
 
 for (const [scenario, steps] of Object.entries(phases)) for (const phase of steps) for (const side of ['before', 'after']) {
   test('搬家中断 ' + scenario + ' ' + phase + ' ' + side, { skip: process.platform === 'win32' }, t => {

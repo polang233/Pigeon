@@ -280,10 +280,10 @@ export const getNote = (band: string, file?: string) => readJournal(file).notes.
 
 // 改一条消息。patch 里有 state 时按 canMove 判断；不允许的状态变化整条丢弃，返回 null。
 // 返回 { note, moved }：moved 表示状态真的变了（只有变了的那一方发事件，避免重复上报）。
-export function patchNote(band: string, patch: NotePatch, file?: string) {
+export function patchNote(band: string, patch: NotePatch, file?: string, onlyIf?: (current: DiskNote) => boolean) {
   return updateJournal(notes => {
     const n = notes.find(x => x.band === band);
-    if (!n) return null;
+    if (!n || (onlyIf && !onlyIf(n))) return null;
     let moved = false;
     if (patch.state && patch.state !== n.state) {
       if (!canMove(n.state, patch.state, n)) return null;

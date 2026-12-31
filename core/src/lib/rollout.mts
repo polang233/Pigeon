@@ -24,6 +24,12 @@ export type Turn = {
   id: string; trigger: string; users: string[]; done: boolean; aborted: boolean;
   reason: string; answer: string; tools: ToolCall[]; order: number;
 };
+export type TurnInput = RolloutEvent[] | { turns: Turn[] };
+type Failures = Map<string, NonNullable<RolloutEvent['payload']>>;
+type RolloutCursor = {
+  file: string; offset: number; stat: fs.BigIntStats; head: Buffer; tail: Buffer; partial: Buffer[];
+  byId: Map<string, Turn>; current: Turn | null; turns: Turn[]; failures: Failures;
+};
 export type LocalProgress = { turn: string } & (
   | { state: '' | 'delivered' } | { state: 'home'; answer: string } | { state: 'lost'; error: string }
 );
@@ -72,7 +78,11 @@ const textOf: (content?: TextContent) => string = content => (Array.isArray(cont
 // turns: Map<turnId, { id, trigger, users:[text], done, aborted, answer, tools:[{tool, arguments, status, result, error}] }>
 export function digest(events: RolloutEvent[]) {
   const turns = new Map<string, Turn>();
-  let current: Turn | null = null;
+  appendEvents(events, turns, null);
+  return { turns: [...turns.values()].sort((a, b) => a.order - b.order) };
+}
+
+function appendEvents(events: RolloutEvent[], turns: Map<string, Turn>, current: Turn | null, failures?: Failures) {
   const get: (id?: string) => Turn | null = id => {
     if (!id) return null;
     if (!turns.has(id)) turns.set(id, { id, trigger: '', users: [], done: false, aborted: false, reason: '', answer: '', tools: [], order: turns.size });
@@ -81,6 +91,9 @@ export function digest(events: RolloutEvent[]) {
   for (const ev of events) {
     const p = ev && ev.payload;
     if (!p || typeof p !== 'object') continue;
+    // exec 的第一条终态错误可能早于最后一条 task_complete。
+    if (failures && p.turn_id && (p.type === 'turn_aborted' || (p.type === 'task_complete' && p.error)) && !failures.has(p.turn_id))
+      failures.set(p.turn_id, p);
     const tid = p.turn_id || p.internal_chat_message_metadata_passthrough?.turn_id || '';
     if (p.type === 'task_started') { current = get(p.turn_id); if (current) current.trigger = p.turn_attribution?.turn_trigger || ''; continue; }
     if (p.type === 'task_complete') { const t = get(p.turn_id) || current; if (t) { t.done = true; t.answer = p.last_agent_message || ''; } continue; }
@@ -98,7 +111,61 @@ export function digest(events: RolloutEvent[]) {
       }
     }
   }
-  return { turns: [...turns.values()].sort((a, b) => a.order - b.order) };
+  return current;
+}
+
+// 看护进程一次跟一件任务。只留最近一个文件的轮次摘要和未结束的行，不缓存全部原始事件。
+let lastRollout: RolloutCursor | undefined;
+export function readTurns(file: string, offset = 0) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { lastRollout = undefined; return null; }
+  try {
+    const stat = fs.fstatSync(fd, { bigint: true });
+    let c = lastRollout;
+    if (c && (c.file !== file || c.offset !== offset || c.stat.dev !== stat.dev || c.stat.ino !== stat.ino ||
+        c.stat.birthtimeNs !== stat.birthtimeNs || stat.size < c.stat.size)) c = undefined;
+    if (c && stat.size === c.stat.size) {
+      if (stat.mtimeNs === c.stat.mtimeNs && stat.ctimeNs === c.stat.ctimeNs) return c;
+      c = undefined;
+    }
+    // 两次轮询之间先截短又写长，单看大小会漏掉。增长时核对起点和旧末尾的少量原字节。
+    if (c && c.tail.length) {
+      const matches = (saved: Buffer, at: number) => {
+        const check = Buffer.allocUnsafe(saved.length);
+        return fs.readSync(fd, check, 0, check.length, at) === check.length && check.equals(saved);
+      };
+      const tailAt = Number(c.stat.size) - c.tail.length;
+      if (!matches(c.tail, tailAt) || (tailAt > offset && !matches(c.head, offset))) c = undefined;
+    }
+    let pos = c ? Math.max(offset, Number(c.stat.size)) : offset;
+    c ??= { file, offset, stat, head: Buffer.alloc(0), tail: Buffer.alloc(0), partial: [], byId: new Map(), current: null, turns: [], failures: new Map() };
+    const size = Number(stat.size);
+    while (pos < size) {
+      const buf = Buffer.allocUnsafe(Math.min(size - pos, 16 << 20));
+      const n = fs.readSync(fd, buf, 0, buf.length, pos);
+      if (!n) { lastRollout = undefined; return null; }
+      pos += n;
+      const chunk = buf.subarray(0, n);
+      if (c.head.length < 256) c.head = Buffer.concat([c.head, chunk.subarray(0, 256 - c.head.length)]);
+      c.tail = Buffer.concat([c.tail, chunk.subarray(-256)]).subarray(-256);
+      const end = chunk.lastIndexOf(10) + 1;
+      if (end) {
+        // 到换行才解码。中文、emoji 和一整行 JSON 都可能跨块。
+        const part = chunk.subarray(0, end);
+        const complete = c.partial.length ? Buffer.concat([...c.partial, part]) : part;
+        c.partial = [];
+        c.current = appendEvents(parseLines(complete.toString('utf8')), c.byId, c.current, c.failures);
+      }
+      if (end < n) c.partial.push(Buffer.from(chunk.subarray(end)));
+    }
+    if (c.turns.length !== c.byId.size) c.turns = [...c.byId.values()];
+    c.stat = stat;
+    lastRollout = c;
+    return c;
+  } catch (e) {
+    lastRollout = undefined;
+    throw e;
+  } finally { fs.closeSync(fd); }
 }
 
 // McpToolCall 的 result 是 {content:[{type:'text', text:'<json>'}], isError}；能解析成 JSON 就解析。
@@ -121,13 +188,14 @@ export function toolResult(r?: ToolEnvelope): ToolResult | null {
 }
 
 // 找带着编号的那一轮。同一个编号出现多次时取第一次（我们只发一次）。
-export function turnForBand(digested: { turns: Turn[] }, band: string) {
+export function turnForBand(input: TurnInput, band: string) {
+  const digested = Array.isArray(input) ? digest(input) : input;
   return digested.turns.find(t => t.users.some(u => u.includes(band))) || null;
 }
 
 // 本机对话（直接排队）的进展：没找到这一轮 → 还在排队；找到了 → 已送达；结束 → 回信到了；被打断 → 没回音
-export function localProgress(events: RolloutEvent[], band: string): LocalProgress {
-  const t = turnForBand(digest(events), band);
+export function localProgress(events: TurnInput, band: string): LocalProgress {
+  const t = turnForBand(events, band);
   if (!t) return { state: '', turn: '' };
   if (t.done) return { state: 'home', turn: t.id, answer: t.answer };
   if (t.aborted) return { state: 'lost', turn: t.id, error: `对方这一轮被中断了（${t.reason || '原因不明'}），没有回信` };

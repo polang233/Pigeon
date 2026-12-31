@@ -266,10 +266,10 @@ export const addNote = (note, file) => updateJournal(notes => {
 export const getNote = (band, file) => readJournal(file).notes.find(n => n.band === band) || null;
 // 改一条消息。patch 里有 state 时按 canMove 判断；不允许的状态变化整条丢弃，返回 null。
 // 返回 { note, moved }：moved 表示状态真的变了（只有变了的那一方发事件，避免重复上报）。
-export function patchNote(band, patch, file) {
+export function patchNote(band, patch, file, onlyIf) {
     return updateJournal(notes => {
         const n = notes.find(x => x.band === band);
-        if (!n)
+        if (!n || (onlyIf && !onlyIf(n)))
             return null;
         let moved = false;
         if (patch.state && patch.state !== n.state) {

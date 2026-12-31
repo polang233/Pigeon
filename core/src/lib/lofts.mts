@@ -37,12 +37,12 @@ export type TargetResult = { ok: true; target: Target; ambiguousDevice?: never }
 export type ProjectResult = { ok: true; project: LoftProject | null } | { ok: false; error: string };
 
 // 本机 DSH、Antigravity 的对话。正有消息在等它回的标成在干活（它们没有 hook 告诉 Pigeon）
-export function otherSessions({ limit = 15 } = {}) {
+export function otherSessions({ limit = 15, agy }: { limit?: number; agy?: AgentSession[] } = {}) {
   const busy = new Set(recent(50).filter(n => ['flying', 'delivered'].includes(n.state!) && n.to && n.to!.session).map(n => n.to!.session));
   const mark: (s: AgentSession) => AgentSession = s => (busy.has(s.id) ? { ...s, state: 'run' } : s);
   let out: AgentSession[] = [];
   try { out = out.concat(dshSessions({ limit })); } catch {}
-  try { out = out.concat(agySessions(agyHub(), { limit })); } catch {}
+  try { out = out.concat(agy ?? agySessions(agyHub(), { limit })); } catch {}
   try { out = out.concat(agyCliSessions({ limit })); } catch {}
   return out.map(mark);
 }
@@ -54,13 +54,13 @@ export function readLofts(file = loftsFile()): LoftCache {
 }
 
 // relays：现在在用的中继站对话 id（一个或几个），在对话列表里标出来
-export function localLoft(relays: Relays = []): { loft: Loft; error: string } {
+export function localLoft(relays: Relays = [], agy?: AgentSession[]): { loft: Loft; error: string } {
   const isRelay = new Set(([] as (string | undefined)[]).concat(relays || []).filter(Boolean));
   const t = listThreads({ limit: 40 });
   return {
     loft: {
       id: LOCAL, name: LOCAL_NAME, online: true,
-      sessions: [...t.rows.map(r => ({ id: r.id, agent: 'codex', title: r.title, cwd: r.cwd, updated: r.updated, relay: isRelay.has(r.id) })), ...otherSessions()],
+      sessions: [...t.rows.map(r => ({ id: r.id, agent: 'codex', title: r.title, cwd: r.cwd, updated: r.updated, relay: isRelay.has(r.id) })), ...otherSessions({ agy })],
       projects: listProjects(),
     },
     error: t.ok ? '' : t.error,
@@ -76,8 +76,8 @@ const merge = (old: LoftCache, loft: Loft, remote?: Loft[] | null, peers: Loft[]
   return out;
 };
 // 只读：本机部分现读，远程部分用缓存，不写文件
-export function buildLofts({ relays = [] }: Pick<LoftOptions, 'relays'> = {}, file = loftsFile()) {
-  const { loft, error } = localLoft(relays);
+export function buildLofts({ relays = [], agy }: Pick<LoftOptions, 'relays'> & { agy?: AgentSession[] } = {}, file = loftsFile()) {
+  const { loft, error } = localLoft(relays, agy);
   return { lofts: merge(readLofts(file), loft, null), error };
 }
 // 写缓存：本机部分每次重建，远程部分用传进来的（没传就沿用旧缓存）。

@@ -12,7 +12,7 @@ import { mcpArgs, replaceFile } from './windows.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawnSync, execFileSync, execFile } from 'node:child_process';
 import { HOME, homeDir, pidAlive, pigeonDir, entryDir, DSH_PATCH_FILE, readJson, writeJsonAtomic, waitIfStorageMovingSync, ensureDataDir, receiverEnv, } from './common.mjs';
 import { ensureWrapper, wrapperPath, agyHome, agyCliBin, agentapiBin } from './connect.mjs';
 import { dshCommand } from './connect.mjs';
@@ -430,12 +430,17 @@ export function agyHub() {
 export const HINT_AGY = 'Antigravity 没开：请先打开 Antigravity 应用，再重新发送。';
 const agyEnv = hub => ({ ...receiverEnv(AGY), ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${hub.port}`, ANTIGRAVITY_CSRF_TOKEN: hub.token });
 // 调它本机服务的接口。用 curl，令牌经标准输入给（不出现在进程列表里）。读不到回 null
+function agyRequest(hub, method, body) {
+    const cfg = `header = "x-codeium-csrf-token: ${hub.token}"\nheader = "content-type: application/json"\n`;
+    const args = ['-q', '--noproxy', '*', '-s', '-m', '15', '-X', 'POST', '-K', '-', '--data-binary', JSON.stringify(body),
+        `http://127.0.0.1:${hub.port}/exa.language_server_pb.LanguageServerService/${method}`];
+    return { cfg, args, options: { env: receiverEnv(AGY), encoding: 'utf8', timeout: 20000 } };
+}
 export function agyRpc(hub, method, body = {}) {
     if (!hub)
         return null;
-    const cfg = `header = "x-codeium-csrf-token: ${hub.token}"\nheader = "content-type: application/json"\n`;
-    const r = spawnSync('curl', ['-q', '--noproxy', '*', '-s', '-m', '15', '-X', 'POST', '-K', '-', '--data-binary', JSON.stringify(body),
-        `http://127.0.0.1:${hub.port}/exa.language_server_pb.LanguageServerService/${method}`], { env: receiverEnv(AGY), input: cfg, encoding: 'utf8', timeout: 20000 });
+    const { cfg, args, options } = agyRequest(hub, method, body);
+    const r = spawnSync('curl', args, { ...options, input: cfg });
     if (r.status !== 0)
         return null;
     try {
@@ -473,9 +478,7 @@ export function agySend(hub, id, content) {
     const r = agentapi(hub, ['send-message', id, content]);
     return r.ok ? { ok: true } : r;
 }
-// 全部对话的概况：{ id, title, running, steps, updated }
-export function agyList(hub) {
-    const j = agyRpc(hub, 'GetAllCascadeTrajectories', {});
+function agySummaries(j) {
     if (!j || !j.trajectorySummaries)
         return null;
     return Object.entries(j.trajectorySummaries).map(([id, s]) => ({
@@ -485,6 +488,12 @@ export function agyList(hub) {
         steps: Number(s.stepCount) || 0, updated: Date.parse(s.lastModifiedTime || s.createdTime || '') || 0,
     }));
 }
+export function agyList(hub) {
+    return agySummaries(agyRpc(hub, 'GetAllCascadeTrajectories'));
+}
+function agySession(s, wait) {
+    return { id: s.id, agent: AGY, title: s.title, cwd: '', updated: s.updated, via: 'app', ...(wait ? { state: 'wait', activity: 'waiting', detail: '等你在 Antigravity 里批准：' + wait } : s.running ? { state: 'run' } : {}) };
+}
 export function agySessions(hub, { limit = 15 } = {}) {
     const l = agyList(hub);
     if (!l)
@@ -492,8 +501,39 @@ export function agySessions(hub, { limit = 15 } = {}) {
     return l.sort((a, b) => b.updated - a.updated).slice(0, limit).map(s => {
         // 在跑的再看一眼是不是停着等你批准
         const wait = s.running ? agyWaiting(agySteps(hub, s.id)) : '';
-        return { id: s.id, agent: AGY, title: s.title, cwd: '', updated: s.updated, via: 'app', ...(wait ? { state: 'wait', activity: 'waiting', detail: '等你在 Antigravity 里批准：' + wait } : s.running ? { state: 'run' } : {}) };
+        return agySession(s, wait);
     });
+}
+// MCP 同一连接还要处理 ping 和取消。仍按原顺序查最近 15 条，取消时终止正在等的 curl。
+export async function agySessionsAsync(signal) {
+    const hub = agyHub();
+    if (!hub)
+        return [];
+    const request = (method, body = {}) => new Promise(resolve => {
+        if (signal?.aborted)
+            return resolve(null);
+        const { cfg, args, options } = agyRequest(hub, method, body);
+        const child = execFile('curl', args, { ...options, signal }, (err, stdout) => {
+            if (err)
+                return resolve(null);
+            try {
+                resolve(JSON.parse(stdout));
+            }
+            catch {
+                resolve(null);
+            }
+        });
+        child.stdin?.on('error', () => { }).end(cfg);
+    });
+    const list = agySummaries(await request('GetAllCascadeTrajectories'));
+    const out = [];
+    for (const s of (list || []).sort((a, b) => b.updated - a.updated).slice(0, 15)) {
+        if (signal?.aborted)
+            break;
+        const steps = s.running ? await request('GetCascadeTrajectorySteps', { cascadeId: s.id }) : null;
+        out.push(agySession(s, agyWaiting(steps?.steps || null)));
+    }
+    return out;
 }
 // 它能用的模型：GetAvailableModels。按它自己“推荐”的顺序，同一系列（groupedModels）的几档思考强度并成一个，
 // 别的（Orchestrator、GPT-OSS）单列、不分档。default 是它自己的默认（defaultAgentModelId），拆成系列 + 强度

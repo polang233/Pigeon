@@ -12,6 +12,11 @@ assert.equal(process.env.PIGEON_SETTINGS_FILE, path.join(home, 'settings.json'))
 const load = name => import(pathToFileURL(path.join(lib, name + '.mjs')));
 const common = await load('common');
 const storage = await load('storage');
+if (action === 'retry') {
+  const result = await storage.autoMigrateDefaultDir({ quiet: true });
+  assert.equal(result.status, 'migrated', JSON.stringify(result));
+  process.exit(0);
+}
 if (action === 'recover') {
   const result = common.recoverInterruptedMoveSync({ quiet: true });
   assert.ok(result.recovered || (targetPhase === 'preparing' && side === 'before'), JSON.stringify(result));

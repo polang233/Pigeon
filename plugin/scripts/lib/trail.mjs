@@ -38,6 +38,7 @@ export function trailTee(band, { skip = () => false } = {}) {
             const dir = path.join(ensureDataDir(pigeonDir()), 'trails');
             fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
             fd = fs.openSync(path.join(dir, band + '.jsonl'), 'a', 0o600);
+            bytes = fs.fstatSync(fd).size;
         }
         catch (e) {
             off = true;
@@ -46,17 +47,19 @@ export function trailTee(band, { skip = () => false } = {}) {
     };
     return {
         line(l) {
-            if (off || !l.trim() || skip(l))
-                return;
-            if (bytes + l.length > TEE_MAX)
+            if (off || bytes >= TEE_MAX || !l.trim() || skip(l))
                 return;
             l = maskSecrets(l).text; // 报错和命令输出里可能带着密钥
+            // 按实际写入的 UTF-8 字节计入换行。放不下就跳过整行，不能截坏 JSON。
+            const size = Buffer.byteLength(l) + 1;
+            if (size > TEE_MAX)
+                return;
             open();
-            if (fd == null)
+            if (off || fd == null || bytes + size > TEE_MAX)
                 return;
             try {
-                fs.writeSync(fd, l + '\n');
-                bytes += l.length + 1;
+                fs.writeFileSync(fd, l + '\n');
+                bytes += size;
             }
             catch (e) {
                 off = true;

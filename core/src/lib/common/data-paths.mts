@@ -72,11 +72,13 @@ export const isPigeonLockOrTemp: (name: unknown) => boolean = name => {
   return false;
 };
 
-export function isIgnorableDataDirEntry(name: unknown, { isDefault = false } = {}) {
+export function isIgnorableDataDirEntry(name: unknown, { isDefault = false, forReset = false } = {}) {
   const s = String(name || '');
   if (s === '.DS_Store' || s === MOVED_MARKER_FILE) return true;
   if (isPigeonLockOrTemp(s)) return true;
   if (isDefault) {
+    // 复制入口脚本中断时可能留下临时文件。迁移时跳过，不把它加入重置的删除清单。
+    if (!forReset && ENTRY_SCRIPTS.some(script => s.startsWith(script + '.') && /^\d+\.\d+\.tmp$/.test(s.slice(script.length + 1)))) return true;
     if (ENTRY_SCRIPTS.includes(s) || s === 'pigeon-remote' || s === 'pigeon-remote.cmd' || s === DSH_PATCH_FILE || s === MOVING_MARKER_FILE) return true;
     if (/^\.pigeon-moving\.json\./.test(s)) return true;
     if (/^\.pigeon-moving-[a-z0-9]+\.log$/.test(s)) return true;

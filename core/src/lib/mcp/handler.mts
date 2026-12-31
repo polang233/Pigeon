@@ -115,7 +115,7 @@ export function bindHandler(VERSION: string, runPigeonCli: NonNullable<HandlerOp
           }
           if (uri === 'pigeon://lofts') {
             return reply({
-              contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(await loftsData({ refresh: false, limit: 20 }), null, 2) }],
+              contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(await loftsData({ refresh: false, limit: 20, signal }), null, 2) }],
             });
           }
           return fail(-32602, `Unknown resource: ${uri || ''}`);

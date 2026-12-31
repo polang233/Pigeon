@@ -2,9 +2,9 @@
 // 这里只负责两件事：写给中继站的指令，以及从中继站那一轮的记录里读出结果。
 // 读结果时优先用记录里工具调用的原始返回（准确），模型最后给的 JSON 只当补充。
 import { randomBytes } from 'node:crypto';
-import { digest, turnForBand } from './rollout.mjs';
+import { turnForBand } from './rollout.mjs';
 
-import type { RolloutEvent, ToolCall, Turn } from './rollout.mjs';
+import type { TurnInput, ToolCall, Turn } from './rollout.mjs';
 import type { Loft } from './lofts.mjs';
 
 type Instruction = { band: string; title?: string; loftName?: string; waitMin: number };
@@ -227,8 +227,8 @@ export function relayResult(turn: Turn, band: string, target?: string) {
 // 中继站那一轮的进展 → 消息状态
 // 返回 { state, relayTurn, threadId, hostId, answer, error }；state 为空表示还没有新进展
 // fetched：这一轮是补取回信，没有发送这一步，消息本来就送到了。
-export function relayProgress(events: RolloutEvent[], band: string, { fetched = false, threadId: target }: { fetched?: boolean; threadId?: string } = {}): RelayProgress {
-  const t = turnForBand(digest(events), band);
+export function relayProgress(events: TurnInput, band: string, { fetched = false, threadId: target }: { fetched?: boolean; threadId?: string } = {}): RelayProgress {
+  const t = turnForBand(events, band);
   if (!t) return { state: '' };
   const { f, j, answer } = relayResult(t, band, target);
   if (fetched && f.sent == null) f.sent = true;
@@ -264,8 +264,8 @@ function refusedReason(msg: unknown) {
 export const refusedCode: (msg: unknown) => 'no_target' | 'offline' = msg => /archived|已归档|not found|未找到|没有找到|no such thread|unknown thread/i.test(String(msg || '')) ? 'no_target' : 'offline';
 
 // 刷新设备：从中继站那一轮里取 list_projects / list_threads 的原始返回
-export function loftsProgress(events: RolloutEvent[], band: string): DirectoryProgress {
-  const t = turnForBand(digest(events), band);
+export function loftsProgress(events: TurnInput, band: string): DirectoryProgress {
+  const t = turnForBand(events, band);
   if (!t) return { state: '' };
   if (!t.done && !t.aborted) return { state: 'flying' };
   if (t.aborted) return { state: 'lost', error: '中继站这一轮被中断了' };

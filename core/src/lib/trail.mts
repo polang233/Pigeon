@@ -59,6 +59,7 @@ export function trailTee(band: string, { skip = () => false }: { skip?: (line: s
       const dir = path.join(ensureDataDir(pigeonDir()), 'trails');
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       fd = fs.openSync(path.join(dir, band + '.jsonl'), 'a', 0o600);
+      bytes = fs.fstatSync(fd).size;
     } catch (e) {
       off = true;
       process.stderr.write(`Pigeon 保存过程记录失败（${band}）：${(e as Error)?.message || e}\n`);
@@ -66,11 +67,13 @@ export function trailTee(band: string, { skip = () => false }: { skip?: (line: s
   };
   return {
     line(l: string) {
-      if (off || !l.trim() || skip(l)) return;
-      if (bytes + l.length > TEE_MAX) return;
+      if (off || bytes >= TEE_MAX || !l.trim() || skip(l)) return;
       l = maskSecrets(l).text; // 报错和命令输出里可能带着密钥
-      open(); if (fd == null) return;
-      try { fs.writeSync(fd, l + '\n'); bytes += l.length + 1; } catch (e) {
+      // 按实际写入的 UTF-8 字节计入换行。放不下就跳过整行，不能截坏 JSON。
+      const size = Buffer.byteLength(l) + 1;
+      if (size > TEE_MAX) return;
+      open(); if (off || fd == null || bytes + size > TEE_MAX) return;
+      try { fs.writeFileSync(fd, l + '\n'); bytes += size; } catch (e) {
         off = true;
         process.stderr.write(`Pigeon 写入过程记录失败（${band}）：${(e as Error)?.message || e}\n`);
       }

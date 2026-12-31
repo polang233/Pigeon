@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import {
   LOCAL, sleep, oneLine, newBand, loadSettings, patchSettings, codexBin, codexAppRunning, POST_DEFAULTS,
 } from '../common.mjs';
-import { readFrom, fileSize, findRollout, digest, parseLines } from '../rollout.mjs';
+import { readFrom, readTurns, fileSize, findRollout, digest, parseLines } from '../rollout.mjs';
 import { loftsInstruction, loftsProgress, remoteLofts } from '../relay.mjs';
 import { getThread, latestRelayCandidate } from '../codex-state.mjs';
 import {
@@ -58,9 +58,9 @@ async function refreshRemote(post: PostSettings): Promise<{ ok: true } | { ok: f
   const deadline = Date.now() + 5 * 60000;
   while (Date.now() < deadline) {
     await sleep(pollMs());
-    const r = readFrom(file || findRollout(rs.thread.id), offset);
+    const r = readTurns(file || findRollout(rs.thread.id), offset);
     if (!r) continue;
-    const p = loftsProgress(r.lines, band);
+    const p = loftsProgress(r, band);
     if (p.state === 'lost') return { ok: false, error: '刷新失败：' + p.error };
     if (p.state === 'home') {
       const previous = readLofts().lofts.filter(l => l.id !== LOCAL);

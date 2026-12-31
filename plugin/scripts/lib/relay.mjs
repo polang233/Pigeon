@@ -3,7 +3,7 @@
 // 这里只负责两件事：写给中继站的指令，以及从中继站那一轮的记录里读出结果。
 // 读结果时优先用记录里工具调用的原始返回（准确），模型最后给的 JSON 只当补充。
 import { randomBytes } from 'node:crypto';
-import { digest, turnForBand } from './rollout.mjs';
+import { turnForBand } from './rollout.mjs';
 // 正文前后的一对标记。每条消息随机生成、并且不在正文里出现：正文里写一行“结束标记”关不上这一段，
 // 后面跟的字也就不会被中继站当成指令（固定标记的话，谁都能在正文里先写上它）
 export function bodyMarks(body, kind = 'BODY') {
@@ -209,7 +209,7 @@ export function relayResult(turn, band, target) {
 // 返回 { state, relayTurn, threadId, hostId, answer, error }；state 为空表示还没有新进展
 // fetched：这一轮是补取回信，没有发送这一步，消息本来就送到了。
 export function relayProgress(events, band, { fetched = false, threadId: target } = {}) {
-    const t = turnForBand(digest(events), band);
+    const t = turnForBand(events, band);
     if (!t)
         return { state: '' };
     const { f, j, answer } = relayResult(t, band, target);
@@ -254,7 +254,7 @@ function refusedReason(msg) {
 export const refusedCode = msg => /archived|已归档|not found|未找到|没有找到|no such thread|unknown thread/i.test(String(msg || '')) ? 'no_target' : 'offline';
 // 刷新设备：从中继站那一轮里取 list_projects / list_threads 的原始返回
 export function loftsProgress(events, band) {
-    const t = turnForBand(digest(events), band);
+    const t = turnForBand(events, band);
     if (!t)
         return { state: '' };
     if (!t.done && !t.aborted)

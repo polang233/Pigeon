@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createInterface } from 'node:readline';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const entry = new URL('../../plugin/scripts/mcp.mjs', import.meta.url);
@@ -76,4 +79,58 @@ test('两个 MCP 连接的身份、重新握手和订阅各自独立', t => {
     } finally { a.stop(); b.stop(); }
   `;
   execFileSync(process.execPath, ['--input-type=module', '-e', code], fixture(t));
+});
+
+test('MCP 读取设备期间可 ping 和取消，取消后不再查下一条会话', { skip: process.platform === 'win32', timeout: 12000 }, async t => {
+  const opts = fixture(t), home = opts.cwd;
+  const dir = path.join(home, 'daemon');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'hub_test.json'), '{"httpPort":1,"csrfToken":"fixture"}');
+  fs.writeFileSync(path.join(home, 'curl'), `#!${process.execPath}
+const fs = require('node:fs');
+if (process.argv.at(-1).endsWith('GetAllCascadeTrajectories')) {
+  console.log(JSON.stringify({trajectorySummaries:{
+    first:{status:'RUNNING',summary:'第一条'}, second:{status:'RUNNING',summary:'第二条'}
+  }}));
+} else {
+  const id=JSON.parse(process.argv[process.argv.indexOf('--data-binary')+1]).cascadeId;
+  fs.appendFileSync('calls',id+'\\n');
+  if(fs.existsSync('fast')) console.log(JSON.stringify({steps:[{status:'WAITING',requestedInteraction:{permission:{actionDescription:'读取'}}}]}));
+  else {
+    process.on('SIGTERM',()=>{fs.writeFileSync('stopped','');process.exit(0)});
+    fs.writeFileSync('started','');
+    setTimeout(()=>fs.writeFileSync('expired',''),2000);
+  }
+}
+`, {mode:0o700});
+  const child = spawn(process.execPath, [fileURLToPath(entry),'--probe'], { cwd:home,
+    env:{...opts.env, PATH:home, PIGEON_AGY_HOME:home}, stdio:['pipe','pipe','inherit'] });
+  const closed = once(child,'close');
+  try {
+    const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+    const send = (id,method,params) => child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
+    const wait = async file => {
+      for(let i=0;i<200 && !fs.existsSync(path.join(home,file));i++) await delay(10);
+      assert.ok(fs.existsSync(path.join(home,file)),file);
+    };
+    send(1,'tools/call',{name:'pigeon_lofts'});
+    await wait('started');
+    send(2,'ping');
+    assert.equal(JSON.parse((await lines.next()).value).id,2);
+    assert.ok(!fs.existsSync(path.join(home,'expired')));
+    send(undefined,'notifications/cancelled',{requestId:1});
+    await wait('stopped');
+    assert.equal(fs.readFileSync(path.join(home,'calls'),'utf8'),'first\n');
+    fs.writeFileSync(path.join(home,'fast'),'');
+    send(3,'tools/call',{name:'pigeon_lofts'});
+    child.stdin.end();
+    const next = JSON.parse((await lines.next()).value);
+    assert.equal(next.id,3);
+    const local = JSON.parse(next.result.content[0].text).lofts[0];
+    assert.deepEqual(local.sessions.map(s=>[s.id,s.state]),[['first','wait'],['second','wait']]);
+    assert.ok((await lines.next()).done);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await closed;
+  }
 });

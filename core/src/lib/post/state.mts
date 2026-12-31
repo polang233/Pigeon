@@ -68,12 +68,12 @@ export async function flushSampling(band: string) {
 }
 
 // 状态变了才发事件；force 时即使状态没变（比如只是标上暂停）也发一条
-export async function move(band: string, patch: NotePatch, extra?: EventText, force = false): Promise<DiskNote | null> {
+export async function move(band: string, patch: NotePatch, extra?: EventText, force = false, onlyIf?: (current: DiskNote) => boolean): Promise<DiskNote | null> {
   if (sampling?.id === band && TERMINAL.has(patch.state)) {
     const changes = await endSampling(band);
     if (changes) patch = { ...patch, changes };
   }
-  const r = await patchNote(band, patch);
+  const r = await patchNote(band, patch, undefined, onlyIf);
   // 扫描期间可能已经被外部 stop 抢先标成终态。只补变化，不让迟到的回信改写停止状态。
   if (!r && patch.changes && patch.state) return move(band, { changes: patch.changes }, undefined, true);
   if (r && (r.moved || force)) await report(r.note, extra);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pigeonDir, codexHome, loadSettings, readJson, leadsFromSettings, isPeer } from '../common.mjs';
 import { relayIds } from '../relays.mjs';
 import { buildLofts } from '../lofts.mjs';
+import { agySessionsAsync } from '../agents.mjs';
 import { matchingRules, hitLine } from '../hint.mjs';
 import { smartDispatch } from '../smart-dispatch.mjs';
 import { peerDevices } from '../remote.mjs';
@@ -106,7 +107,9 @@ export function createResources(who, session, cliRunner, notify, watchIntervalMs
         }
         else {
             const { post } = await loadSettings();
-            const saved = buildLofts({ relays: relayIds(post) });
+            const agy = await agySessionsAsync(signal).catch(() => []);
+            signal?.throwIfAborted();
+            const saved = buildLofts({ relays: relayIds(post), agy });
             data = saved.lofts;
             error = saved.error || '';
         }

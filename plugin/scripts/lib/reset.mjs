@@ -400,7 +400,7 @@ export async function resetLocal({ claudePlugin = false, devLeftover = false } =
         }
         const own = new Set(listCustomResetTargets(d));
         for (const name of names) {
-            if (!own.has(name) && !(isDefault && (isIgnorableDataDirEntry(name, { isDefault: true }) || name === DATA_MARKER_FILE)))
+            if (!own.has(name) && !(isDefault && (isIgnorableDataDirEntry(name, { isDefault: true, forReset: true }) || name === DATA_MARKER_FILE)))
                 continue;
             try {
                 fs.rmSync(path.join(d, name), { recursive: true, force: true });
