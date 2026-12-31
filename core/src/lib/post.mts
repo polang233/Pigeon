@@ -70,7 +70,6 @@ type NoteInput = Pick<NewNote, 'band' | 'kind' | 'count' | 'from' | 'via'> & {
 };
 type Route = { chain?: string; count: number; parent_id?: string; warn?: string; error?: never };
 type RouteResult = ReturnType<typeof routeOf> & Partial<Pick<Route, 'chain' | 'count' | 'warn' | 'parent_id'>>;
-type ProgressFallback = NonNullable<Awaited<ReturnType<typeof patchNote>>> & Partial<Record<keyof DiskNote, never>>;
 type EventText = Pick<Partial<NoteEvent>, 'preview' | 'answer_preview'>;
 export type DiskEvent = Omit<Partial<NoteEvent>, 'from' | 'to' | 'verification' | 'failure' | 'why' | 'ctx' | 'changes'> &
   Pick<DiskNote, 'from' | 'to' | 'verification' | 'failure' | 'why' | 'ctx' | 'changes'>;
@@ -249,7 +248,7 @@ export function eventOf(note: DiskNote, extra: EventText = {}): DiskEvent {
     ...extra,
   };
 }
-const report = (note: DiskNote | ProgressFallback, extra?: EventText) => emit('PigeonNote', eventOf(note, extra));
+const report = (note: DiskNote, extra?: EventText) => emit('PigeonNote', eventOf(note, extra));
 
 // DSH、Antigravity 的回信：它们的对话记录不像 Codex 那样好按编号找，看护进程拿到回复时存一份，只在本机、只有自己能读
 export const answersDir = () => path.join(pigeonDir(), 'answers');
@@ -1559,7 +1558,7 @@ const timedOutMsg: (note: DiskNote) => string = note => note.track && note.track
 // 在做什么：写进任务，指挥台和任务页上看得到。几秒最多报一次
 function progressReporter(band: string) {
   let last = '', at = 0, timer: NodeJS.Timeout | null = null, pending = Promise.resolve();
-  const flush = () => { timer = null; at = Date.now(); const v = last; pending = pending.then(async () => { const n = await patchNote(band, { progress: v }); if (n) await report(getNote(band) || n); }).catch(() => {}); };
+  const flush = () => { timer = null; at = Date.now(); const v = last; pending = pending.then(async () => { const n = await patchNote(band, { progress: v }); if (n) await report(getNote(band) || n.note); }).catch(() => {}); };
   return {
     set(text: string) { if (!text || text === last) return; last = text; if (timer) return; const wait = Math.max(0, 3000 - (Date.now() - at)); timer = setTimeout(flush, wait); },
     async done() { if (timer) { clearTimeout(timer); timer = null; } await pending; },

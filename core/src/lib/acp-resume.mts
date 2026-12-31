@@ -77,10 +77,11 @@ export function recordBinding(note: DiskNote, details: { canLoad?: boolean; sess
 // 领取续聊权和检查冲突在同一份任务账本锁里完成。终态自动释放，停止或崩溃时不留独立锁。
 export function claimResume(band: string,root: string) {
   return updateJournal(notes=>{
-    const mine = notes.find(n=>n.band===band);
+    const mine = notes.find(n=>n?.band===band);
     if (!mine || mine.state!=='flying' || !['opencode','claude'].includes(mine.to?.agent!) || mine.to!.session!==root ||
-        notes.some(n=>n.band!==band && n.track?.acpWriter===root && ['flying','delivered'].includes(n.state!))) return false;
-    mine.track!.acpWriter=root;
+        !mine.track || typeof mine.track !== 'object' || Array.isArray(mine.track) ||
+        notes.some(n=>n && n.band!==band && n.track?.acpWriter===root && ['flying','delivered'].includes(n.state!))) return false;
+    mine.track.acpWriter=root;
     return true;
   });
 }

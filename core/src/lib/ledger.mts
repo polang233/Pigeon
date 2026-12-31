@@ -220,7 +220,12 @@ function saveEntry(e: DiskChange) {
 }
 export function loadEntry(id: string): DiskChange | null {
   if (!isId(id)) return null;
-  try { return JSON.parse(fs.readFileSync(path.join(changesDir(), `${id}.json`), 'utf8')); } catch { return null; }
+  try {
+    const e: DiskChange | null = JSON.parse(fs.readFileSync(path.join(changesDir(), `${id}.json`), 'utf8'));
+    if (e?.id !== id || typeof e.real !== 'string' || !path.isAbsolute(e.real) || typeof e.before?.exists !== 'boolean') return null;
+    if (e.op !== 'legacy' && typeof e.after?.exists !== 'boolean') return null;
+    return e;
+  } catch { return null; }
 }
 const blob = (id: string, which: 'before' | 'after') => readBuf(path.join(changesDir(), `${id}.${which}`));
 

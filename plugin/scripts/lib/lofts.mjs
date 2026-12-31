@@ -125,18 +125,19 @@ export function saveLofts({ relays = [], remote = null, peers = null } = {}, fil
 export function findLoft(lofts, term) {
     const t = String(term || '').trim().toLowerCase();
     if (!t || t === LOCAL || t === LOCAL_NAME.toLowerCase())
-        return lofts.find(l => l.id === LOCAL) || { id: LOCAL, name: LOCAL_NAME, sessions: [], projects: [] };
-    return matchDevice(lofts.filter(l => l.id !== LOCAL), term);
+        return lofts.find(l => l?.id === LOCAL) || { id: LOCAL, name: LOCAL_NAME, sessions: [], projects: [] };
+    return matchDevice(lofts.filter(l => l?.id !== LOCAL), term);
 }
 // 完整编号优先。名称和编号尾段一起匹配，同一台只计一次。
 export function matchDevice(devices, term) {
     const t = String(term || '').trim().toLowerCase();
     if (!t)
         return null;
-    const exact = devices.find(d => d.id.toLowerCase() === t);
+    const valid = devices.filter((d) => typeof d?.id === 'string' && !!d.id.trim());
+    const exact = valid.find(d => d.id.toLowerCase() === t);
     if (exact)
         return exact;
-    const hits = devices.filter(d => (d.name || '').toLowerCase() === t || d.id.toLowerCase().endsWith(t));
+    const hits = valid.filter(d => (typeof d.name === 'string' && d.name.toLowerCase() === t) || d.id.toLowerCase().endsWith(t));
     if (hits.length > 1)
         return { error: tr('cli.remote.device.ambiguous', { term, ids: hits.map(d => d.id).join(', ') }) };
     return hits[0] || null;

@@ -301,6 +301,7 @@
   "cli.data.hintCli": "To clean up, add --reset --yes. The app isn't open, so the command line cleans up what it can.",
   "cli.data.hooks": "Only entries pointing to Pigeon's forwarding script are removed",
   "cli.data.images": "Generated images copied into your projects (.local/generated/ by default). They're your work, so they won't be deleted",
+  "cli.data.inventoryFailed": "Could not read the data list from the app. Nothing was removed.",
   "cli.data.legacyEntry": "Forwarding scripts and redirect marker left at the old location after the default folder moved",
   "cli.data.login": "Can't be removed from the command line. Clean up in Pigeon under Settings → Data, or remove Pigeon in System Settings → General → Login Items",
   "cli.data.mcpCodex": "Only the [mcp_servers.pigeon] section is removed",

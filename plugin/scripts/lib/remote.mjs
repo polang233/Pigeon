@@ -200,7 +200,7 @@ export function cleanHello(h) {
     return {
         v: h.v, id: isPeer(h.device?.id) ? h.device.id : '', name: safeLabel(h.device?.name), os: h.device?.os === 'win' ? 'win' : h.device?.os === 'linux' ? 'linux' : 'mac',
         version: safeLabel(h.version, 20), accept: ACCEPT.includes(h.accept) ? h.accept : 'off', app: h.app === true,
-        agents: list(h.agents, 40).filter(a => /^[a-z][a-z0-9-]{0,40}$/.test(a?.id)).map(a => ({
+        agents: list(h.agents, 40).filter(a => typeof a?.id === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(a.id)).map(a => ({
             id: a.id, name: safeLabel(a.name) || a.id, ready: a.ready === true, how: safeLabel(a.how, 120),
             ...(a.snoozeError ? { snoozeError: safeLabel(a.snoozeError, 200) } : {}),
         })),

@@ -286,6 +286,7 @@
   "cli.data.hintCli": "要清理就加 --reset --yes（应用没开：命令行清能清的那部分）。",
   "cli.data.hooks": "只去掉指向 Pigeon 转发脚本的条目",
   "cli.data.images": "派活生成、复制进项目的图（默认在 .local/generated/），是你的成果，不会删",
+  "cli.data.inventoryFailed": "没能从应用读取数据清单，未清理。",
   "cli.data.legacyEntry": "默认目录迁走后留在旧位置的转发脚本和跳转标记",
   "cli.data.login": "命令行取消不了：打开 Pigeon 用“设置 → 数据”清理，或到 系统设置 → 通用 → 登录项 里去掉 Pigeon",
   "cli.data.mcpCodex": "只去掉 [mcp_servers.pigeon] 一段",

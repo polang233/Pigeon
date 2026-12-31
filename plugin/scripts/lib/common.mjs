@@ -2028,11 +2028,13 @@ export function dispatchPermission(from, raw, { viaMcp = process.env.PIGEON_VIA_
     const senderPlace = a === 'claude' && !place ? (viaMcp ? 'desktop' : 'plugin') : place;
     if (receiveOnly(raw, a, senderPlace) || disabledAgent(raw, a))
         return 'no';
+    const send = raw?.agents?.[a]?.mcp?.send;
+    if (send !== undefined && !['ask', 'yes', 'no'].includes(send))
+        return 'no';
     if (!viaMcp && a === 'claude' && !raw?.connect?.v && !raw?.lead && !Object.hasOwn(raw || {}, 'leads'))
         return 'direct';
     if (isLeadAgent(raw, a, LOCAL, { viaMcp, place, source }))
         return 'direct';
-    const send = raw?.agents?.[a]?.mcp?.send;
     if (send === 'no')
         return 'no';
     // 自报名字和环境里的身份都不足以取得 MCP 的免确认权限。

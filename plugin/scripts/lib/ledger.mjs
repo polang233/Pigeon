@@ -240,7 +240,12 @@ export function loadEntry(id) {
     if (!isId(id))
         return null;
     try {
-        return JSON.parse(fs.readFileSync(path.join(changesDir(), `${id}.json`), 'utf8'));
+        const e = JSON.parse(fs.readFileSync(path.join(changesDir(), `${id}.json`), 'utf8'));
+        if (e?.id !== id || typeof e.real !== 'string' || !path.isAbsolute(e.real) || typeof e.before?.exists !== 'boolean')
+            return null;
+        if (e.op !== 'legacy' && typeof e.after?.exists !== 'boolean')
+            return null;
+        return e;
     }
     catch {
         return null;

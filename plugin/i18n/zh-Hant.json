@@ -286,6 +286,7 @@
   "cli.data.hintCli": "要清除的話加上 --reset --yes（App 沒開：命令列會清除它能清的部分）。",
   "cli.data.hooks": "只拿掉指向 Pigeon 轉送腳本的項目",
   "cli.data.images": "派工產生、複製進專案的圖片（預設在 .local/generated/），是你的成果，不會刪除",
+  "cli.data.inventoryFailed": "無法從 App 讀取資料清單，未清除。",
   "cli.data.legacyEntry": "預設目錄遷走後留在舊位置的轉送腳本和跳轉標記",
   "cli.data.login": "命令列取消不了：打開 Pigeon 用「設定 → 資料」清除，或到「系統設定 → 一般 → 登入項目」移除 Pigeon",
   "cli.data.mcpCodex": "只拿掉 [mcp_servers.pigeon] 一段",

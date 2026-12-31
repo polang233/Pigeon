@@ -1760,7 +1760,7 @@ const timedOutMsg = note => note.track && note.track.limit
 function progressReporter(band) {
     let last = '', at = 0, timer = null, pending = Promise.resolve();
     const flush = () => { timer = null; at = Date.now(); const v = last; pending = pending.then(async () => { const n = await patchNote(band, { progress: v }); if (n)
-        await report(getNote(band) || n); }).catch(() => { }); };
+        await report(getNote(band) || n.note); }).catch(() => { }); };
     return {
         set(text) { if (!text || text === last)
             return; last = text; if (timer)

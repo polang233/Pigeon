@@ -15,9 +15,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 // 续聊的是哪条对话、在哪个目录。目录换过、被重建或发件人不是原来那条对话，一律不认。
 export function claudeBinding(root: string, from?: Partial<Sender> | null): ClaudeBinding | null {
   const first = isBand(root) ? getNote(root) : null, track = first?.track, cwd = first?.to?.cwd;
-  if (first?.state !== 'home' || first.kind !== 'new' || first.verification || first.to!.agent !== CLAUDE || first.to!.loft !== LOCAL ||
-      first.to!.acpResume !== true || first.to!.session !== root || track?.method !== CLAUDE_METHOD || track.machine !== os.hostname() ||
+  if (first?.state !== 'home' || first.kind !== 'new' || first.verification || first.to?.agent !== CLAUDE || first.to.loft !== LOCAL ||
+      first.to.acpResume !== true || first.to.session !== root || track?.method !== CLAUDE_METHOD || track.machine !== os.hostname() ||
       !UUID.test(track.claudeSession || '') || !track.cwdStamp || track.cwdStamp !== cwdStamp(cwd!) || !sameDir(track.cwd, cwd) ||
       !sameSender(from, first)) return null;
-  return { id: track.claudeSession, cwd, title: first.to!.title || '' } as ClaudeBinding;
+  return { id: track.claudeSession, cwd, title: first.to.title || '' } as ClaudeBinding;
 }

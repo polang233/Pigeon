@@ -614,7 +614,12 @@ export async function dataCmd(args) {
         console.log(t('cli.data.oldApp'));
         return 2;
     }
-    const inv = appUp ? (await request('GET', '/api/data', null, 5000)).json : inventory();
+    const response = appUp ? await request('GET', '/api/data', null, 5000) : null;
+    const inv = appUp ? response?.json : inventory();
+    if ((appUp && response?.status !== 200) || !Array.isArray(inv?.items)) {
+        console.log(t('cli.data.inventoryFailed'));
+        return 2;
+    }
     if (!args.reset) {
         const st = storageSnapshot();
         if (args.json)

@@ -2,7 +2,7 @@
 // pigeon agents …（添加、移除 agent）和 pigeon changes …（Pigeon 改过的文件：列出来、看对比、还原）。
 // 应用的 /api/agents*、/api/changes* 调的也是这里，都带 --json。
 import { GROK_ACP_PLACE } from './acp-agents.mjs';
-import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore } from './connect.mjs';
+import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore, cleanPrefs } from './connect.mjs';
 import { listChanges, showChange, restoreChange, lineDiff, hunks } from './ledger.mjs';
 import { CATALOG, familyOf, canonId, isCustomId } from './catalog.mjs';
 import { parseArgs, patchSettings, readSettingsFile, isEntryScript } from './common.mjs';
@@ -214,7 +214,8 @@ export async function agentsCmd(args) {
         case 'set': {
             // pigeon agents set <id> --send ask|yes|no --read off|masked
             const cid = canonId(id) || (isCustomId(id) ? id : '');
-            if (!cid) {
+            const prefs = cleanPrefs(args);
+            if (!cid || (args.send !== undefined && prefs.send === undefined) || (args.read !== undefined && prefs.read === undefined)) {
                 console.error(t('cli.agents.usage.set'));
                 return 64;
             }
@@ -222,7 +223,11 @@ export async function agentsCmd(args) {
                 return out(args, { ok: false, agent: cid, error: t('conn.how.minimax.out') }, () => t('conn.how.minimax.out'));
             if (cid === 'opencode')
                 return out(args, { ok: false, agent: cid, error: t('cli.acp.receiveOnly') }, () => t('cli.acp.receiveOnly'));
-            const r = await patchSettings(s => { s.agents = s.agents || {}; const a = (s.agents[cid] = s.agents[cid] || {}); a.mcp = { ...(a.mcp || {}), ...(args.send ? { send: args.send } : {}), ...(args.read ? { read: args.read } : {}) }; });
+            const r = await patchSettings(s => {
+                s.agents = s.agents || {};
+                const a = s.agents[cid] ||= {};
+                a.mcp = { ...a.mcp, ...prefs };
+            });
             return out(args, r, () => (r.ok ? t('cli.agents.set.done') : r.error));
         }
         case 'footprint': {
