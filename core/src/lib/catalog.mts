@@ -172,6 +172,70 @@ export const CATALOG: Family[] = [
     ],
   },
   {
+    id: 'kimi', name: 'Kimi Code', short: 'Kimi', color: '#4a90f7', letter: 'Ki',
+    blurb: 'Kimi Code 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    receive: 'acp', clientNames: ['kimi'], detect: { bins: ['kimi'] },
+    places: [
+      { id: 'config', label: 'Kimi Code · MCP 派活', kind: 'json', surface: 'cli',
+        file: '$KIMI_CODE_HOME/mcp.json', container: ['mcpServers'], privateConfig: true, restart: '重新打开 Kimi Code' },
+      acpPlace('kimi'),
+    ],
+  },
+  {
+    id: 'qoder', name: 'Qoder CLI', short: 'Qoder', color: '#2adb5c', letter: 'Qo',
+    blurb: 'Qoder CLI 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    receive: 'acp', clientNames: ['qoder'], detect: { bins: ['qodercli'] },
+    places: [
+      { id: 'config', label: 'Qoder CLI · MCP 派活', kind: 'json', surface: 'cli',
+        file: '$QODER_CONFIG_DIR/settings.json', container: ['mcpServers'], privateConfig: true, restart: '重新打开 Qoder CLI' },
+      acpPlace('qoder'),
+    ],
+  },
+  {
+    id: 'codebuddy', name: 'CodeBuddy Code', short: 'CodeBuddy', color: '#7b61ff', letter: 'Cb',
+    blurb: 'CodeBuddy Code 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    receive: 'acp', clientNames: ['codebuddy'], detect: { bins: ['codebuddy'] },
+    places: [
+      { id: 'config', label: 'CodeBuddy Code · MCP 派活', kind: 'json', surface: 'cli',
+        file: '$CODEBUDDY_CONFIG_DIR/.mcp.json', container: ['mcpServers'], privateConfig: true, restart: '重新打开 CodeBuddy Code' },
+      acpPlace('codebuddy'),
+    ],
+  },
+  {
+    id: 'goose', name: 'Goose', short: 'Goose', color: '#b9a58c', letter: 'Go',
+    blurb: 'Block 开源的 agent。启用 ACP 后在本机分析任务，每次操作都要询问，Pigeon 一律拒绝。',
+    receive: 'acp', clientNames: [], detect: { bins: ['goose'] },
+    places: [
+      acpPlace('goose'),
+    ],
+  },
+  {
+    id: 'vibe', name: 'Mistral Vibe', short: 'Vibe', color: '#ff8205', letter: 'V',
+    blurb: 'Mistral 开源的编程 agent。启用 ACP 后在本机分析任务，每次操作都要询问，Pigeon 一律拒绝。',
+    receive: 'acp', clientNames: [], detect: { bins: ['vibe-acp'] },
+    places: [
+      acpPlace('vibe'),
+    ],
+  },
+  {
+    id: 'kiro', name: 'Kiro CLI', short: 'Kiro', color: '#9046ff', letter: 'Kr',
+    blurb: 'Kiro CLI 可经 MCP 派活，不接活。',
+    receive: 'none', clientNames: ['kiro'], detect: { bins: ['kiro-cli'] },
+    places: [
+      { id: 'config', label: 'Kiro CLI · MCP 派活', kind: 'json', surface: 'cli',
+        file: '~/.kiro/settings/mcp.json', container: ['mcpServers'], privateConfig: true, restart: '重新打开 Kiro CLI' },
+    ],
+  },
+  {
+    id: 'droid', name: 'Factory Droid', short: 'Droid', color: '#d9763f', letter: 'Dr',
+    blurb: 'Factory Droid 可经 MCP 派活，不接活。',
+    receive: 'none', clientNames: ['droid', 'factory'], detect: { bins: ['droid'] },
+    places: [
+      { id: 'config', label: 'Factory Droid · MCP 派活', kind: 'json', surface: 'cli',
+        file: '~/.factory/mcp.json', container: ['mcpServers'], privateConfig: true, restart: '重新打开 Factory Droid' },
+    ],
+  },
+  {
     id: 'minimax', name: 'MiniMax', short: 'MiniMax', color: '#ec5265', letter: 'M',
     blurb: '仅限本机。mmx text chat 会把这次的文本交给 MiniMax，不能续聊、读写文件或使用工具。',
     receive: 'text', clientNames: [], detect: { bins: ['mmx'] }, places: [],
@@ -189,7 +253,7 @@ export const customId: (name: unknown) => string = name => {
 export const familyOf: (id: unknown) => Family | null = id => CATALOG.find(f => f.id === id) || null;
 // 旧名字：dsh、agy 这些
 const ALIAS: Record<string, string> = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude',
-  vscode: 'copilot', 'qwen-code': 'qwen', kilocode: 'kilo' };
+  vscode: 'copilot', 'qwen-code': 'qwen', kilocode: 'kilo', 'kimi-code': 'kimi', qodercli: 'qoder', 'mistral-vibe': 'vibe', 'kiro-cli': 'kiro', 'factory-droid': 'droid' };
 export const canonId: (v: unknown) => string = v => {
   const s = String(v || '').trim().toLowerCase();
   if (!s) return '';
@@ -211,6 +275,7 @@ export function familyFromClientName(name: unknown) {
 export const codexHomeDir = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 // Claude Code 的配置目录。用户可以用 CLAUDE_CONFIG_DIR 换地方
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR ? path.resolve(process.env.CLAUDE_CONFIG_DIR) : expand('~/.claude');
+const configHomes: Record<string, string> = { KIMI_CODE_HOME: '~/.kimi-code', QODER_CONFIG_DIR: '~/.qoder', CODEBUDDY_CONFIG_DIR: '~/.codebuddy' };
 export function expand(p: string): string {
   const s = String(p || '');
   if (windows && s.startsWith('~/Library/Application Support/')) return path.join(roaming(), s.slice('~/Library/Application Support/'.length));
@@ -234,6 +299,9 @@ export function expand(p: string): string {
     const xdg = process.env.XDG_CONFIG_HOME;
     return path.join(path.isAbsolute(xdg || '') ? xdg! : expand('~/.config'), 'kilo', 'kilo.jsonc');
   }
+  // 这几家的配置目录都能用同名环境变量换地方
+  const own = /^\$(KIMI_CODE_HOME|QODER_CONFIG_DIR|CODEBUDDY_CONFIG_DIR)\/(.+)$/.exec(s);
+  if (own) return path.join(path.resolve(expand(process.env[own[1]]?.trim() || configHomes[own[1]])), own[2]);
   if (s === '~' || s.startsWith('~/')) return path.join(os.homedir(), s.slice(1));
   return s;
 }

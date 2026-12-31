@@ -26,14 +26,24 @@ struct Agents: Codable, Equatable, Sendable {
 /// 与插件 acp-agents.mjs 的固定名单一致。原生只检查文件，命令参数和握手由插件负责。
 enum ACPAgent: String, CaseIterable, Sendable {
     case cursor, gemini, copilot, opencode, cline, qwen, kilo
+    case kimi, qoder, codebuddy, goose, vibe
 
-    var executable: String { self == .cursor ? "cursor-agent" : rawValue }
+    var executable: String {
+        switch self {
+        case .cursor: "cursor-agent"
+        case .qoder: "qodercli"
+        case .vibe: "vibe-acp"
+        default: rawValue
+        }
+    }
+    /// 只能接活，不能当指挥
+    static let receiveOnly: Set<String> = ["opencode", "goose", "vibe"]
 
     func available(env: [String: String] = ProcessInfo.processInfo.environment, settings: [String: Any]? = nil) -> Bool {
         let home = env["HOME"] ?? Paths.home.path
         var dirs = env["PIGEON_BIN_DIRS"]?.split(separator: ":").map(String.init)
             ?? ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.opencode/bin"]
-        if env["PIGEON_BIN_DIRS"] == nil && [.cline, .qwen, .kilo].contains(self) {
+        if env["PIGEON_BIN_DIRS"] == nil && ![.cursor, .gemini, .copilot, .opencode].contains(self) {
             if self == .kilo { dirs.append("\(home)/.kilo/bin") }
             if self == .qwen, let root = env["QWEN_INSTALL_ROOT"], root.hasPrefix("/") { dirs.append("\(root)/bin") }
             dirs += ["\(home)/.npm-global/bin", "\(home)/.volta/bin", "\(home)/.bun/bin", "/usr/bin"]

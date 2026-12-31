@@ -198,9 +198,10 @@ test('没装的几家都给得出安装命令；npm 包名和 Windows 找命令�
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../../plugin/scripts/lib/windows.mjs', import.meta.url), 'utf8');
   const st = createMock(NOW);
-  for (const [bin, pkg] of [['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai'],
-    ['cline', 'cline'], ['qwen', '@qwen-code/qwen-code'], ['kilo', '@kilocode/cli']]) {
-    assert.deepEqual(installOf(st, bin), { bin, cmd: 'npm install -g ' + pkg });
+  for (const [bin, pkg, id = bin] of [['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai'],
+    ['cline', 'cline'], ['qwen', '@qwen-code/qwen-code'], ['kilo', '@kilocode/cli'],
+    ['kimi', '@moonshot-ai/kimi-code'], ['qodercli', '@qoder-ai/qodercli', 'qoder'], ['codebuddy', '@tencent-ai/codebuddy-code']]) {
+    assert.deepEqual(installOf(st, id), { bin, cmd: 'npm install -g ' + pkg });
     assert.ok(src.includes(`['${bin}', '${pkg}']`), bin);
   }
   assert.match(installOf(st, 'dsh').cmd, /@deepseek-ai\/dsh/);

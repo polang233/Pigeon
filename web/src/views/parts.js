@@ -24,14 +24,14 @@ export const HOW = lazy({
   codexapp: { label: tk('parts.how.codexApp'), ic: () => brand('codex'), tip: tk('parts.how.codexApp.tip') },
   cli: { label: tk('parts.how.cli'), ic: icon('term'), tip: tk('parts.how.cli.tip') },
   agentapi: { label: 'agentapi', ic: icon('term'), tip: tk('parts.how.agentApi.tip') },
-  viamagpie: { label: tk('parts.how.viaMagpie'), ic: icon('bird'), tip: tk('parts.how.viaMagpie.tip') },
+  viamagpie: { label: tk('parts.how.viaMagpie'), ic: () => brand('magpie'), tip: tk('parts.how.viaMagpie.tip') },
 });
 // 设备是怎么连上的
 export const LINK = lazy({
   local: { label: tk('device.here'), ic: icon('mac'), tip: tk('parts.link.local.tip') },
   codex: { label: tk('parts.link.codex'), ic: () => brand('codex'), tip: tk('parts.link.codex.tip') },
   ssh: { label: 'SSH', ic: icon('term'), tip: tk('parts.link.ssh.tip') },
-  magpie: { label: tk('parts.how.viaMagpie'), ic: icon('bird'), tip: tk('parts.link.magpie.tip') },
+  magpie: { label: tk('parts.how.viaMagpie'), ic: () => brand('magpie'), tip: tk('parts.link.magpie.tip') },
 });
 // 图标有的要等 art/brand.js 加载完才画得出来，所以可以是函数
 export const icOf = x => (typeof x.ic === 'function' ? x.ic() : x.ic);

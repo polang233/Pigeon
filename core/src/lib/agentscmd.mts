@@ -1,6 +1,6 @@
 // pigeon agents …（添加、移除 agent）和 pigeon changes …（Pigeon 改过的文件：列出来、看对比、还原）。
 // 应用的 /api/agents*、/api/changes* 调的也是这里，都带 --json。
-import { GROK_ACP_PLACE } from './acp-agents.mjs';
+import { acpReceiveOnly, GROK_ACP_PLACE } from './acp-agents.mjs';
 import { list, plan, add, remove, probe, readSeen, migrate, syncAfterRestore, cleanPrefs } from './connect.mjs';
 import { listChanges, showChange, restoreChange, lineDiff, hunks } from './ledger.mjs';
 import { CATALOG, familyOf, canonId, isCustomId } from './catalog.mjs';
@@ -167,7 +167,7 @@ export async function agentsCmd(args: AgentArgs) {
       }
       const grok = places.includes(GROK_ACP_PLACE);
       if (grok && cid !== 'cursor') return out(args, {ok:false, error:t('cli.agents.err.place')}, () => t('cli.agents.err.place'));
-      if (grok || cid === 'opencode' || places.includes('acp')) {
+      if (grok || acpReceiveOnly(cid) || places.includes('acp')) {
         const r = await probe(cid, grok ? GROK_ACP_PLACE : 'acp');
         return out(args, { ...r, agent: cid }, () => r.ok ? [
           t(r.sessionReady ? 'agents.acp.sessionReady' : 'cli.acp.ok'),
@@ -193,7 +193,7 @@ export async function agentsCmd(args: AgentArgs) {
         return 64;
       }
       if (cid === 'minimax') return out(args, { ok: false, agent: cid, error: t('conn.how.minimax.out') }, () => t('conn.how.minimax.out'));
-      if (cid === 'opencode') return out(args, { ok: false, agent: cid, error: t('cli.acp.receiveOnly') }, () => t('cli.acp.receiveOnly'));
+      if (acpReceiveOnly(cid)) return out(args, { ok: false, agent: cid, error: t('cli.acp.receiveOnly') }, () => t('cli.acp.receiveOnly'));
       const r = await patchSettings(s => {
         s.agents = s.agents || {};
         const a = s.agents[cid] ||= {};

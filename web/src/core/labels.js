@@ -7,7 +7,10 @@ import { tk, lazy, t, has } from '../i18n.js';
 export const AGENTS = ['claude', 'codex', 'cursor', 'dsh', 'antigravity'];
 // 命令仅用于显示和演示，不随派活请求发送。
 export const ACP_COMMANDS = { cursor: 'cursor-agent acp', gemini: 'gemini --acp', copilot: 'copilot --acp --stdio',
-  opencode: 'opencode acp', cline: 'cline --acp', qwen: 'qwen --acp --approval-mode plan', kilo: 'kilo acp' };
+  opencode: 'opencode acp', cline: 'cline --acp', qwen: 'qwen --acp --approval-mode plan', kilo: 'kilo acp',
+  kimi: 'kimi acp', qoder: 'qodercli --acp', codebuddy: 'codebuddy --acp', goose: 'goose acp', vibe: 'vibe-acp' };
+// 只能接活、不能当指挥的几家，和插件 acp-agents.mjs 的名单一致（MiniMax 另算文本）
+export const receiveOnly = a => ['minimax', 'opencode', 'goose', 'vibe'].includes(a);
 export const isAcp = a => Object.hasOwn(ACP_COMMANDS, a);
 // 名字和身份色。you 是你自己：指挥可以是你，你在 Pigeon 里派的活发件人也是你
 export const AG = lazy({

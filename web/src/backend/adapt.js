@@ -7,7 +7,7 @@ import { IMAGE_INTENT, imageRuleKeywords } from '../core/route.js';
 //   - DeepSeek Harness：接口里是 deepseek，界面里是 dsh（图片文件名也用 dsh）
 import { LANG_SETTING, t } from '../i18n.js';
 import { FAILURE_CODES, failureText } from '../core/failure.js';
-import { AG, ST, ACT, TH, agentName, registerAgent, isAcp, ACP_COMMANDS } from '../core/labels.js';
+import { AG, ST, ACT, TH, agentName, registerAgent, isAcp, receiveOnly, ACP_COMMANDS } from '../core/labels.js';
 import { mdPreview, briefTitle } from '../core/md.js';
 import { maskSecrets } from '../core/secrets.js';
 import { taskRows } from '../core/timeline.js';
@@ -29,7 +29,7 @@ export function sshConnections(agents = [], off = []) {
   }
   return [...rows.values()];
 }
-const LEAD_KNOWN = new Set(['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'gemini', 'windsurf', 'copilot', 'cline', 'qwen', 'kilo']);
+const LEAD_KNOWN = new Set(['claude', 'codex', 'deepseek', 'antigravity', 'cursor', 'gemini', 'windsurf', 'copilot', 'cline', 'qwen', 'kilo', 'kimi', 'qoder', 'codebuddy', 'kiro', 'droid']);
 const LEAD_ALIAS = { dsh: 'deepseek', 'deepseek-harness': 'deepseek', agy: 'antigravity', 'claude-code': 'claude', 'claude-desktop': 'claude', vscode: 'copilot' };
 const isCustomLeadAgent = s => /^x-[a-z0-9-]{1,24}$/.test(s);
 export const canonWireAgent = v => {
@@ -438,7 +438,7 @@ function liveAgents(raw) {
 
 // 两种模式共用。没有可用的 ACP 时仍保留已核验的 MCP 身份，反过来也一样。
 export function acpConn(f, on) {
-  const send = f.id !== 'opencode' && mcpPresent(f), receive = canReceiveAgent(f.a, [], f);
+  const send = !receiveOnly(f.id) && mcpPresent(f), receive = canReceiveAgent(f.a, [], f);
   return { a: f.a, how: [...(send ? ['mcp'] : []), ...(receive ? ['acp'] : [])], singleTurn: true,
     out: send ? 'yes' : 'nope', inn: receive ? 'yes' : 'nope', on, model: '', think: '' };
 }

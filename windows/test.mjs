@@ -210,21 +210,24 @@ test('Copilot CLI 停用只影响自己的 MCP 自测，保留 VS Code 和第三
 
 const fixture = path.join(repo, 'plugin/tests/fixtures/fake-acp.mjs');
 test('新 ACP 家族的 npm 入口与 Windows 服务路由', async () => {
-  for (const [agent, pkg, entry, args] of [
+  for (const [agent, pkg, entry, args, name = agent] of [
     ['cline', 'cline', './bin/cline', ['--acp']],
     ['qwen', '@qwen-code/qwen-code', 'dist/index.js', ['--acp', '--approval-mode', 'plan']],
     ['kilo', '@kilocode/cli', './bin/kilo', ['acp']],
+    ['kimi', '@moonshot-ai/kimi-code', 'dist/main.mjs', ['acp']],
+    ['qoder', '@qoder-ai/qodercli', 'bundle/qodercli.js', ['--acp'], 'qodercli'],
+    ['codebuddy', '@tencent-ai/codebuddy-code', './bin/codebuddy', ['--acp']],
   ]) {
     const root = path.join(bin, 'node_modules', pkg), script = path.join(root, entry);
-    const shim = path.join(bin, agent + '.cmd'), log = path.join(tmp, agent + '.log');
+    const shim = path.join(bin, name + '.cmd'), log = path.join(tmp, agent + '.log');
     fs.mkdirSync(path.dirname(script), { recursive: true });
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: pkg, bin: { [agent]: entry } }));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: pkg, bin: { [name]: entry } }));
     fs.writeFileSync(script, 'process.env.FAKE_ACP_LOG = ' + JSON.stringify(log) +
       ';process.argv.splice(2, 0, "ask");import(' + JSON.stringify(pathToFileURL(fixture).href) + ');');
     fs.writeFileSync(shim, '@exit /b 77');
-    const found = findCommand(agent, args, [bin]);
+    const found = findCommand(name, args, [bin]);
     assert.deepEqual(found, { command: process.execPath, args: [fs.realpathSync(script), ...args] });
-    if (!win) fs.writeFileSync(path.join(bin, agent), '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 });
+    if (!win) fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 });
 
     const action = verb => api('/api/agents/' + verb, { agent, places: ['acp'] });
     assert.ok((await action('add')).ok);

@@ -11,8 +11,9 @@ export const roaming = () => process.env.APPDATA || path.join(os.homedir(), 'App
 export const mcpArgs = () => windows ? [fileURLToPath(new URL('../mcp.mjs', import.meta.url))] : [];
 const packages = new Map([['copilot', '@github/copilot'], ['gemini', '@google/gemini-cli'], ['opencode', 'opencode-ai'],
     ['cline', 'cline'], ['qwen', '@qwen-code/qwen-code'], ['kilo', '@kilocode/cli'], ['dsh', '@deepseek-ai/dsh'], ['mmx', 'mmx-cli'],
+    ['kimi', '@moonshot-ai/kimi-code'], ['qodercli', '@qoder-ai/qodercli'], ['codebuddy', '@tencent-ai/codebuddy-code'],
     ['claude', '@anthropic-ai/claude-code']]);
-const nodeWrappers = { cline: 'bin/cline', kilo: 'bin/kilo' };
+const nodeWrappers = { cline: 'bin/cline', kilo: 'bin/kilo', codebuddy: 'bin/codebuddy' };
 const isFile = file => { try {
     return fs.statSync(file).isFile();
 }

@@ -133,7 +133,7 @@ extension Hub {
             self?.respondStatus(conn, status, body, keepAlive: keepAlive)
         }
         // 只选 ACP 时不碰 MCP 入口。前三家未指定位置时仍默认添加 config，OpenCode 只接收。
-        let acpOnly = agent == "opencode" || Set(places) == ["acp"] || places == ["grok-acp"]
+        let acpOnly = ACPAgent.receiveOnly.contains(agent) || Set(places) == ["acp"] || places == ["grok-acp"]
         if verb == "add", !invalidPreview, !acpOnly, !claudeManual, agent != "minimax", agent != "other", !agent.hasPrefix("x-") {
             // 先写好入口脚本：指向这个应用（或“应用程序”里那份）的 mcp.mjs，不让命令行自己挑
             if let err = MCPInstall.prepareWrapper(scriptsDir: pluginScriptsOverride ?? PluginScripts.locate()) {

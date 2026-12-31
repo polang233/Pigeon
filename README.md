@@ -111,11 +111,13 @@
 | **Cursor / Grok Build、Gemini CLI** | ✓ MCP | ✓ 单轮 |
 | **GitHub Copilot** | ✓ VS Code 和命令行 | ✓ 命令行，单轮 |
 | **Cline CLI、Qwen Code、Kilo Code CLI** ¹ | ✓ MCP | ✓ 单轮分析 |
+| **Kimi Code、Qoder CLI、CodeBuddy Code** ¹ | ✓ MCP | ✓ 单轮分析 |
+| **Goose、Mistral Vibe** ¹ | — | ✓ 单轮分析 |
 | **OpenCode** | — | ✓ 默认单轮，可以开启续聊 |
 | **MiniMax CLI** | — | ✓ 单次文本 |
-| **Windsurf、Claude 桌面应用、Cline 的 VS Code 插件** | ✓ MCP | — |
+| **Windsurf、Kiro CLI ¹、Factory Droid ¹、Claude 桌面应用、Cline 的 VS Code 插件** | ✓ MCP | — |
 
-¹ 只用模拟程序测过，还没用真实账号派过活。各家的权限和续聊条件见[使用说明](docs/GUIDE.md#通过-acp-接活)。
+¹ 还没用真实账号派过活。各家的权限和续聊条件见[使用说明](docs/GUIDE.md#通过-acp-接活)。
 
 ## 安装
 

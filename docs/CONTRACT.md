@@ -882,7 +882,7 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 - `GET /api/version` 只读本机版本，返回 `{ app, build, plugin, claudePlugin, claudeUserPlugin? }`。最后一项是 Claude Code 用户范围内的标准 `pigeon@pigeon` 安装版本。
 - `updates.autoCheck` 默认开启。支持版本检查的应用模式默认延迟 5 秒检查一次。已手动检查时跳过自动检查。用户点检查或触发自动检查时，网页发送 `POST /api/version/check`。它只查固定 GitHub 仓库的最新正式发布，按三段数字比较，不跟随重定向。成功返回 `{ ok, status, latestVersion, releaseURL, notes?, installable?, installBlock? }`。`notes` 来自同一份响应中的 `body` 字符串，最多 16 KiB，保留完整字符。网页按界面语言提取最多 5 条纯文本。状态是 `available`、`current`、`ahead` 或 `unknown`。Mac 只有在发布附件名称、状态、完整地址和 GitHub SHA-256 都合格时才可能返回 `installable: true`。已匹配附件但不能在当前位置安装时返回 `installBlock: "location"`。附件地址和摘要留在应用内。检查失败回 HTTP `200` 和 `{ ok: false, code, retryAfter? }`，错误码为 `busy`、`rate_limited`、`invalid` 或 `unavailable`，全进程至少间隔 60 秒。
 - 安装能力由 `GET /api/setup` 的 `capabilities.versionInstall` 声明，Claude Code 插件更新由 `capabilities.claudePluginUpdate` 声明。Windows 提供 `versionCheck`。
-- Mac 原生网页仅在用户点击时发 `POST /api/version/update/start`。重试仍由应用选定经过校验的附件。同一进程只接受一份安装意图。退出前用 `spctl --assess --type execute` 预检暂存包。系统拒绝时返回 `gatekeeper`，预检未完成时返回 `gatekeeperUnavailable`，两种情况都保留运行中的旧版。发 `POST /api/version/update/cancel` 可取消等待，任务继续执行。
+- Mac 原生网页仅在用户点击时发 `POST /api/version/update/start`。重试仍由应用选定经过校验的附件。同一进程只接受一份安装意图。下载、暂存和替换前分别核对摘要、应用标识、版本和代码签名。不添加隔离标记，也不用 `spctl` 预检，因为公开包没有公证。发 `POST /api/version/update/cancel` 可取消等待，任务继续执行。
 - `POST /api/version/update/status` 可恢复进度。以上三个接口回 `{ ok, update: { phase, version?, count?, received?, total?, code? }, installedVersion }`。阶段为 `idle`、`starting`、`waiting`、`cancelling`、`downloading`、`installing`、`restarting`、`available`、`failed`。下载量以字节计，未知总量时省略 `total`。等待只计仍可确认的本机进程和未过期的任务状态。本机占位会核对进程启动时间，避免复用的 PID 继续占位。新版启动且原生网页连上本机服务时返回一次非空的 `installedVersion`，随后清理备份。启动失败则回滚，由重开的旧版返回失败状态。
 - `POST /api/version/plugin/update` 仅在用户点击且用户范围内已装插件的版本较旧时执行 `claude plugin update pigeon@pigeon --scope user`，保留 Claude CLI 的确认机制，回 `{ ok, code }`。成功后网页重读本机版本。
 - 所有版本相关的 `POST` 均须来自与 `Host` 匹配的本机 `Origin`，请求体为 JSON 空对象、最多 64 字节且 URL 无查询参数。更新和插件接口还须携带原生窗口注入的 `X-Pigeon-Snooze` 内存令牌。来源或令牌不符回 `403`，格式不符回 `400`，运行环境不支持回 `501`。
@@ -994,6 +994,12 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 | Cline CLI | `cli-config` | 默认 `~/.cline/data/settings/cline_mcp_settings.json` 的 `mcpServers` |
 | Qwen Code | `config` | 默认 `~/.qwen/settings.json` 的 `mcpServers` |
 | Kilo Code CLI | `config` | 默认 `~/.config/kilo/kilo.jsonc` 的 `mcp`，命令为数组。三家路径覆盖见[配置来源](GUIDE.md#clineqwen-和-kilo-的-cli) |
+| Kimi Code | `config` | 默认 `~/.kimi-code/mcp.json` 的 `mcpServers` |
+| Qoder CLI | `config` | 默认 `~/.qoder/settings.json` 的 `mcpServers` |
+| CodeBuddy Code | `config` | 默认 `~/.codebuddy/.mcp.json` 的 `mcpServers` |
+| Kiro CLI | `config` | `~/.kiro/settings/mcp.json` 的 `mcpServers`，只派活 |
+| Factory Droid | `config` | `~/.factory/mcp.json` 的 `mcpServers`，只派活 |
+| Goose、Mistral Vibe | `acp` | 只接活，没有 MCP 位置 |
 
 Copilot 的两个 MCP 入口都用 `--client copilot`，共用发件和读取偏好，按 `place` 分别预览、登记、测试、移除、还原和验证指挥。计划或添加未指定位置时优先选检测到的 VS Code，其次 Copilot CLI，都未检测到须明确选择。`vscode` 别名默认选 `config`。`acp` 只接活，须单独启用。
 

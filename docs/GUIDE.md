@@ -130,7 +130,7 @@ macOS 15 起，右键“打开”已经不能绕过这个提示，要走上面�
 
 打开 **设置 → 关于** 检查稳定版，或点击侧栏的可更新提示。有新版本时，启动提示会带上第一条更新内容。关于页最多列出五条，也可以打开发布页看完整说明。Mac 版装在可写的固定位置时，点 **更新并重启**，就能看到下载和安装进度。有任务在执行时会等它们做完，可以取消等待。新版启动后会提示一次。如果无法启动，Pigeon 会恢复并打开旧版。失败时可重试或去发布页。启动时自动检查可以关闭，每次安装都要用户点击。Windows 版可检查更新和打开发布页。
 
-Pigeon 会核对 GitHub 给的 SHA-256、应用标识、版本和代码签名。有 TeamIdentifier 的现有应用还要求新包的 TeamIdentifier 相同。公开包是 ad-hoc 签名、未公证，SHA-256 只能确认与 GitHub 上的附件一致。更新过程保留隔离属性。Pigeon 退出前会先做 Gatekeeper 预检。系统拒绝时，当前版本继续运行，主按钮会打开发布页。若正从 DMG 或临时位置运行，也可从发布页取得安装包，按上面的安装步骤和 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)处理。
+Pigeon 会核对 GitHub 给的 SHA-256、应用标识、版本和代码签名。有 TeamIdentifier 的现有应用还要求新包的 TeamIdentifier 相同。公开包是 ad-hoc 签名、未公证，SHA-256 只能确认与 GitHub 上的附件一致。应用内更新不需要公证，也不用再点“仍要打开”。1.2.0 及更早的版本会停在“系统拦下了未公证的新版”，要从发布页手动装一次，之后才能在应用里更新。若正从 DMG 或临时位置运行，也可从发布页取得安装包，按上面的安装步骤和 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)处理。
 
 如果 Claude Code 里用户范围的 Pigeon 插件比随应用附带的版本旧，关于页会显示 **更新插件**。点击后由 Claude Code 更新，完成后请重启 Claude Code。
 
@@ -385,8 +385,13 @@ pigeon log -n 20
 | [Cline CLI](https://docs.cline.bot/usage/acp) | `cline` | `cline --acp` | Cline CLI 或原有 VS Code 插件的 MCP |
 | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/) | `qwen` | `qwen --acp --approval-mode plan` | Qwen Code 的 MCP |
 | [Kilo Code CLI](https://kilo.ai/docs/code-with-ai/platforms/cli-reference#kilo-acp) | `kilo` | `kilo acp` | Kilo Code CLI 的 MCP |
+| [Kimi Code](https://www.kimi.com/code/docs/en/) | `kimi` | `kimi acp` | Kimi Code 的 MCP |
+| [Qoder CLI](https://docs.qoder.com/en/cli/acp) | `qoder` | `qodercli --acp` | Qoder CLI 的 MCP |
+| CodeBuddy Code | `codebuddy` | `codebuddy --acp` | CodeBuddy Code 的 MCP |
+| [Goose](https://block.github.io/goose/) | `goose` | `goose acp` | 暂不支持 |
+| [Mistral Vibe](https://github.com/mistralai/mistral-vibe) | `vibe` | `vibe-acp` | 暂不支持 |
 
-“ACP 自测”检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)。Cline、Qwen 和 Kilo 还会在临时目录建立分析会话。收到认证错误时，接入页或任务详情会提示；会话建立成功仍需实际任务确认模型可用性和额度。自测不发送提示词。找不到命令时可核对安装位置，Mac 默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
+“ACP 自测”检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)。从 Cline 起的几家还会在临时目录建立分析会话。收到认证错误时，接入页或任务详情会提示；会话建立成功仍需实际任务确认模型可用性和额度。自测不发送提示词。找不到命令时可核对安装位置，Mac 默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
 
 以 Cursor 为例，先预览，再按需添加和自测。命令写法见[发消息](#发消息)。
 
@@ -428,6 +433,24 @@ pigeon new --agent cursor --cwd "$PWD" --title "检查文档" --reason "请另�
 | Cline | `cline`，npm 包 `cline`。macOS/Linux 通常在 npm 全局 `bin`，Windows 为 npm 全局 `cline.cmd`，当前平台包内有 `cline.exe`。[官方 CLI README](https://github.com/cline/cline/blob/main/apps/cli/README.md) · [Windows 包元数据](https://registry.npmjs.org/@cline%2fcli-windows-x64/3.0.77) | `~/.cline/data/settings/cline_mcp_settings.json`，`mcpServers.pigeon` 含 `command` 和 `args`。可用 `CLINE_MCP_SETTINGS_PATH` 覆盖，也支持 `CLINE_DATA_DIR`、`CLINE_DIR` 改目录。Pigeon 的 CLI 位置叫 `cli-config`。[MCP 文档](https://docs.cline.bot/mcp/mcp-overview) · [路径源码](https://github.com/cline/cline/blob/main/sdk/packages/shared/src/storage/paths.ts) | Apache-2.0。推理由所选提供商收费，也可用本地模型。Cline 停止新注册，现有积分和 ClinePass 用到 2027-01-15。[许可证](https://github.com/cline/cline/blob/main/LICENSE) · [官方变更公告](https://docs.cline.bot/joining-replit) |
 | Qwen Code | `qwen`，npm 包 `@qwen-code/qwen-code` 或 macOS Homebrew；独立安装版 macOS/Linux 通常是 `~/.local/bin/qwen`，Windows 用 `%LOCALAPPDATA%\qwen-code\bin\qwen.cmd` 或 npm shim。[快速开始](https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/) · [Unix 安装脚本](https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh) · [Windows 安装脚本](https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1) | `~/.qwen/settings.json`，或 `QWEN_HOME/settings.json`，`mcpServers.pigeon` 含 `command` 和 `args`。[MCP 文档](https://qwenlm.github.io/qwen-code-docs/zh/developers/tools/mcp-server/) · [路径源码](https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/config/storage.ts) | Apache-2.0。推理可走 Qwen Plus/Pro、ModelStudio 套餐或 API/BYOK，费用按所选服务结算。[许可证](https://github.com/QwenLM/qwen-code/blob/main/LICENSE) · [认证和计费方式](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) |
 | Kilo Code CLI | `kilo`，npm 包 `@kilocode/cli`，`kilocode` 是 npm 别名。macOS 可用 Homebrew，macOS/Linux/Windows 都有发行二进制，Windows 常见为 npm 的 `kilo.cmd` 或独立 `kilo.exe`。[安装与二进制](https://github.com/Kilo-Org/kilocode/tree/main/packages/opencode) · [发行包](https://github.com/Kilo-Org/kilocode/releases/tag/v7.10.0) · [npm 元数据](https://registry.npmjs.org/@kilocode%2fcli/7.10.0) | Pigeon 写 `~/.config/kilo/kilo.jsonc`（也支持 `XDG_CONFIG_HOME`），Kilo 还读 `kilo.json` 等层。项目配置可覆盖用户配置。条目是 `mcp.pigeon`，`type: "local"`、`command: [程序, ...参数]`、`enabled: true`。[MCP 文档](https://kilo.ai/docs/automate/mcp/using-in-cli) · [加载顺序源码](https://github.com/Kilo-Org/kilocode/blob/main/packages/opencode/src/config/config.ts) | MIT。免费、本地模型、Kilo Gateway 按量、Kilo Pass 或自带密钥均取决于所选模型和账户。[许可证](https://github.com/Kilo-Org/kilocode/blob/main/LICENSE) · [价格](https://kilo.ai/pricing) |
+
+<a id="kimiqoder-等新接的几家"></a>
+
+#### Kimi、Qoder、CodeBuddy、Goose 和 Vibe
+
+接活同样要手动启用，只做单轮分析。Pigeon 建好会话后切到下面的模式，切不过去就不发任务。需要批准的操作一律拒绝。
+
+| agent | 核对过的版本 | 会话模式 | 往外派活的 MCP 配置 |
+|---|---|---|---|
+| Kimi Code | 2.9.1 | `plan` | `~/.kimi-code/mcp.json`，可用 `KIMI_CODE_HOME` 换目录 |
+| Qoder CLI | 1.2.9 | `default`，操作前先询问 | `~/.qoder/settings.json`，可用 `QODER_CONFIG_DIR` 换目录 |
+| CodeBuddy Code | 2.192.0 | `plan` | `~/.codebuddy/.mcp.json`，可用 `CODEBUDDY_CONFIG_DIR` 换目录 |
+| Goose | 官方当前版 | `approve`。默认的 `auto` 会放行所有操作，不使用 | 暂不支持 |
+| Mistral Vibe | 3.2.10 | `ask`。默认的 `accept-edits` 会直接改文件，不使用 | 暂不支持 |
+
+Kiro CLI（`~/.kiro/settings/mcp.json`）和 Factory Droid（`~/.factory/mcp.json`）只能往外派活。它们要登录才能看到会话模式，确认不了能不能限制权限，所以没有开放接活。
+
+以上用官方程序核对过握手，接活流程用替身测试，都没有用真实账号派过活。
 
 npm 全局命令在 Unix 默认位于 `{prefix}/bin`，常见前缀还有 Homebrew 目录和用户 Node 版本管理器目录；Windows 默认位于 `%APPDATA%\npm`。Pigeon 会定位已装入口，Windows 上对 npm shim 直接调用已知包内的程序。接入预览和改动详情只显示这三家 CLI 的 Pigeon 条目，配置仍按现有台账机制备份和撤销。[npm 目录规则](https://docs.npmjs.com/cli/v11/configuring-npm/folders/)
 

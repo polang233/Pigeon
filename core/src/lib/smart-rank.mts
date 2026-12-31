@@ -29,13 +29,18 @@ const strengths: Record<string, Partial<Record<TaskType, number>>> = {
   cline:       { review: 26, text: 24, general: 22 },
   qwen:        { review: 26, text: 24, general: 22 },
   kilo:        { review: 26, text: 24, general: 22 },
+  kimi:        { review: 26, text: 24, general: 22 },
+  qoder:       { review: 26, text: 24, general: 22 },
+  codebuddy:   { review: 26, text: 24, general: 22 },
+  goose:       { review: 26, text: 24, general: 22 },
+  vibe:        { review: 26, text: 24, general: 22 },
 };
 
 export function readOnlyReceiver(settings: RankSettings | null | undefined, agent: string) {
   return (agent === 'codex' && settings?.codex?.sandbox === 'read-only') ||
     (agent === 'deepseek' && settings?.agents?.deepseek?.sandbox === 'read-only') ||
     (agent === 'antigravity' && settings?.agents?.antigravity?.mode === 'plan') ||
-    ['cline', 'qwen', 'kilo'].includes(agent);
+    ['cline', 'qwen', 'kilo', 'kimi', 'qoder', 'codebuddy', 'goose', 'vibe'].includes(agent);
 }
 
 export const stayLocal: (text: string) => boolean = text => /(?:请|這次|这次|本次|你)?(?:不要|不用|禁止|别|別|不允许|不允許)(?:再|去|向外|继续|繼續)?(?:派活|派单|派單|转派|轉派|外派|委派|分派|分工|转交|轉交|调用其他|調用其他|调用其它|调用别的|交给其他|交給其他|交给别的)|(?:只由你|你自己)(?:来|來)?(?:完成|处理|處理|做)|\b(?:do not|don't|never)\s+(?:delegate|dispatch)\b/i.test(text);

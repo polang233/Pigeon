@@ -1,6 +1,6 @@
 import { canonId, familyOf } from '../catalog.mjs';
 import { createRequire } from 'node:module';
-import { isAcp } from '../acp-agents.mjs';
+import { acpReceiveOnly, isAcp } from '../acp-agents.mjs';
 import path from 'node:path';
 import type { PlaceStatus, placeStatus } from '../connect.mjs';
 import { LOCAL, isPeer, isBand } from './text.mjs';
@@ -62,7 +62,7 @@ export function claudeSenderAvailable(added: AgentAddition | null | undefined, p
 
 // 仅接收的位置不能沿用指挥或 MCP 的派活权限。Claude 未指定位置的旧指挥指向插件。
 function receiveOnly(raw: RawSettings | null | undefined, agent: string, place = '', loft = LOCAL) {
-  if (agent === 'minimax' || agent === 'opencode') return true;
+  if (agent === 'minimax' || acpReceiveOnly(agent)) return true;
   const places = raw?.agents?.[agent]?.added?.places;
   if (agent === 'claude') {
     const sender = place || 'plugin';

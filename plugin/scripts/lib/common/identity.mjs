@@ -1,7 +1,7 @@
 // 由 core/src/lib/common/identity.mts 生成，请勿直接修改。
 import { canonId, familyOf } from '../catalog.mjs';
 import { createRequire } from 'node:module';
-import { isAcp } from '../acp-agents.mjs';
+import { acpReceiveOnly, isAcp } from '../acp-agents.mjs';
 import path from 'node:path';
 import { LOCAL, isPeer, isBand } from './text.mjs';
 import { journalFile, runsDir } from './data-paths.mjs';
@@ -54,7 +54,7 @@ export function claudeSenderAvailable(added, place, status) {
 }
 // 仅接收的位置不能沿用指挥或 MCP 的派活权限。Claude 未指定位置的旧指挥指向插件。
 function receiveOnly(raw, agent, place = '', loft = LOCAL) {
-    if (agent === 'minimax' || agent === 'opencode')
+    if (agent === 'minimax' || acpReceiveOnly(agent))
         return true;
     const places = raw?.agents?.[agent]?.added?.places;
     if (agent === 'claude') {

@@ -1,12 +1,12 @@
 // 第一次使用的引导（纯逻辑，不碰 DOM）：判断是否自动出现、从哪一步接着来、候选指挥与接收方、连接计划、首单进度。
 // 复用 core/setup.js 的 setupStatus、checkRoute、verificationOf、nodeState、claudeState、codexState，不另造一套状态。
-import { AG } from './labels.js';
+import { AG, receiveOnly } from './labels.js';
 import { canTake, acpEnabled, acpSetupPlace, claudeEnabled, GROK_ACP_PLACE, GROK_ACP_PROVIDER } from './names.js';
 import { setupStatus, checkRoute, nodeState, claudeState, codexState, codexLoginCmd, installOf } from './setup.js';
 import { mcpPresent } from '../backend/adapt.js';
 
-const LEAD_PRIORITY = ['claude', 'codex', 'cursor', 'antigravity', 'copilot', 'gemini', 'windsurf', 'cline', 'qwen', 'kilo', 'dsh'];
-const RECV_PRIORITY = ['codex', 'dsh', 'antigravity', 'claude', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'qwen', 'kilo', 'minimax'];
+const LEAD_PRIORITY = ['claude', 'codex', 'cursor', 'antigravity', 'copilot', 'gemini', 'windsurf', 'cline', 'qwen', 'kilo', 'kimi', 'qoder', 'codebuddy', 'kiro', 'droid', 'dsh'];
+const RECV_PRIORITY = ['codex', 'dsh', 'antigravity', 'claude', 'cursor', 'gemini', 'opencode', 'copilot', 'cline', 'qwen', 'kilo', 'kimi', 'qoder', 'codebuddy', 'goose', 'vibe', 'minimax'];
 
 const prio = (list, a) => { const i = list.indexOf(a); return i < 0 ? list.length : i; };
 
@@ -71,7 +71,7 @@ function familiesOf(st) {
 }
 
 export function leadCandidates(st) {
-  const list = familiesOf(st).filter(f => !['minimax', 'opencode'].includes(f.id));
+  const list = familiesOf(st).filter(f => !receiveOnly(f.id));
   const local = st?.CONN?.[st.home] || [];
   const route = st?.SETUP ? checkRoute(st) : { leads: [], lead: '', place: '' };
   const activeSessions = new Set((st?.S || []).filter(s => s.dev === st.home && !s.relay && !s.stub).map(s => s.agent));

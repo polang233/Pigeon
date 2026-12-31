@@ -68,7 +68,7 @@ node "PG" new --loft WIN-DEV --project my-app --title "检查构建" "……消�
 
 消息长的话写进临时文件，用 `--file <文件>` 代替正文。
 
-交给开启“通过 ACP 接活”的本机工具时，用 `node "PG" agents cursor --json` 检查 `acp.enabled` 和 `acp.available`。支持 `cursor`、`gemini`、`copilot`、`opencode`、`cline`、`qwen`、`kilo`。只配 MCP 外派不会开启接收。未开启就告诉用户，不要自己改配置。自测 `node "PG" agents test cursor --places acp` 对原版 Cursor 只检查握手。Grok Build 还检查握手声明的认证方式，不执行认证，Cline、Qwen 和 Kilo 还检查分析会话。
+交给开启“通过 ACP 接活”的本机工具时，用 `node "PG" agents cursor --json` 检查 `acp.enabled` 和 `acp.available`。支持 `cursor`、`gemini`、`copilot`、`opencode`、`cline`、`qwen`、`kilo`、`kimi`、`qoder`、`codebuddy`、`goose`、`vibe`。只配 MCP 外派不会开启接收。未开启就告诉用户，不要自己改配置。自测 `node "PG" agents test cursor --places acp` 对原版 Cursor 只检查握手。Grok Build 还检查握手声明的认证方式，不执行认证，其余从 Cline 起的几家还检查分析会话。
 
 ```bash
 node "PG" new --agent cursor --cwd /path/to/repo --title "复核文档" --reason "需要独立复核" "只读 README.md，列出缺少的安装步骤。"

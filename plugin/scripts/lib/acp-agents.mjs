@@ -14,10 +14,19 @@ const profiles = {
     cline: ['cline', '--acp'],
     qwen: ['qwen', '--acp', '--approval-mode', 'plan'],
     kilo: ['kilo', 'acp'],
+    kimi: ['kimi', 'acp'],
+    qoder: ['qodercli', '--acp'],
+    codebuddy: ['codebuddy', '--acp'],
+    goose: ['goose', 'acp'],
+    vibe: ['vibe-acp'],
 };
 export const ACP_IDS = Object.keys(profiles);
-// 这三家只开分析会话。自测检查会话准备情况，Kilo 的模型认证仍可能到第一轮才发生。
-const analysisModes = { cline: 'plan', qwen: 'plan', kilo: 'ask' };
+// 这几家只开分析会话。自测检查会话准备情况，Kilo 的模型认证仍可能到第一轮才发生。
+// Goose 默认的 auto 放行一切，Vibe 默认的 accept-edits 直接改文件，都要切到逐次询问，由 Pigeon 拒绝。
+const analysisModes = { cline: 'plan', qwen: 'plan', kilo: 'ask',
+    kimi: 'plan', qoder: 'default', codebuddy: 'plan', goose: 'approve', vibe: 'ask' };
+// 只能接活：Pigeon 不替它们写 MCP 配置，也就不能当指挥。
+export const acpReceiveOnly = (id) => ['opencode', 'goose', 'vibe'].includes(id);
 export const acpAnalysisMode = id => Object.hasOwn(analysisModes, id) ? analysisModes[id] : '';
 export const GROK_ACP_PLACE = 'grok-acp';
 export const GROK_ACP_PROVIDER = 'grok-build';
@@ -57,7 +66,7 @@ export const acpEnabled = (raw, id) => {
 };
 export function acpPlace(id) {
     return {
-        id: 'acp', kind: 'manual', surface: 'cli', optional: id !== 'opencode',
+        id: 'acp', kind: 'manual', surface: 'cli', optional: !acpReceiveOnly(id),
         label: '通过 ACP 接活',
         how: '仅在本机新开一轮。使用命令行自身的登录和项目权限，Pigeon 不会批准额外的权限请求。',
         commands: [profiles[id].join(' ')],

@@ -126,10 +126,15 @@ test('ACP 跳过需批准的操作且无回信时只记录权限失败', async t
   assert.equal(result.answer, '');
 });
 
-for (const [id, args, mode, place, rel, container] of [
+for (const [id, args, mode, place, rel, container, bin = id] of [
   ['cline', ['--acp'], 'plan', 'cli-config', '.cline/data/settings/cline_mcp_settings.json', 'mcpServers'],
   ['qwen', ['--acp', '--approval-mode', 'plan'], null, 'config', '.qwen/settings.json', 'mcpServers'],
   ['kilo', ['acp'], 'ask', 'config', '.config/kilo/kilo.jsonc', 'mcp'],
+  ['kimi', ['acp'], 'plan', 'config', '.kimi-code/mcp.json', 'mcpServers'],
+  ['qoder', ['--acp'], 'default', 'config', '.qoder/settings.json', 'mcpServers', 'qodercli'],
+  ['codebuddy', ['--acp'], 'plan', 'config', '.codebuddy/.mcp.json', 'mcpServers'],
+  ['goose', ['acp'], 'approve'],
+  ['vibe', [], 'ask', '', '', '', 'vibe-acp'],
 ]) {
   test(`${id} 安装探测、ACP 分析会话、拒权、认证失败和停止`, async t => {
     const e = sandbox(t, 'ask'), { json } = e;
@@ -138,32 +143,38 @@ for (const [id, args, mode, place, rel, container] of [
     const list = async () => (await json('agents', 'list')).agents.find(f => f.id === id);
     const send = () => json('new', '--agent', id, '--cwd', e.cwd, '--title', '分析', '请分析');
     assert.equal((await list()).acp.available, false);
-    e.install(id);
+    e.install(bin);
     const installed = await list();
     assert.equal(installed.acp.available, true);
     assert.equal(installed.acp.enabled, false);
     assert.equal((await send()).reason, 'blocked');
 
-    const file = path.join(e.root, rel);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const before = '{\n  // 我的服务\n  "' + container + '": { "mine": { "token": "fake-secret" } }\n}\n';
-    fs.writeFileSync(file, before);
-    const draft = await json('agents', 'plan', id, '--places', place);
-    assert.ok(draft.preview, JSON.stringify(draft));
-    const change = await json('agents', 'add', id, '--places', place, '--preview', draft.preview);
-    assert.ok(change.ok, JSON.stringify(change));
-    assert.equal((await list()).status[place].configured, true);
-    assert.equal((await send()).reason, 'blocked');
-    const added = fs.readFileSync(file, 'utf8');
-    assert.match(added, /"mine".*fake-secret/);
-    assert.match(added, /\/\/ 我的服务/);
-    if (id === 'kilo') assert.match(added, /"type"\s*:\s*"local"/);
-    const changeId = change.results[0].change;
-    assert.ok((await json('changes', 'show', changeId)).ok);
-    const updated = before.replace('我的服务', '后来加的备注');
-    fs.writeFileSync(file, added.replace('我的服务', '后来加的备注'));
-    assert.equal((await json('changes', 'restore', changeId)).how, 'surgical');
-    assert.equal(fs.readFileSync(file, 'utf8'), updated);
+    let file, updated;
+    if (rel) {
+      file = path.join(e.root, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const before = '{\n  // 我的服务\n  "' + container + '": { "mine": { "token": "fake-secret" } }\n}\n';
+      fs.writeFileSync(file, before);
+      const draft = await json('agents', 'plan', id, '--places', place);
+      assert.ok(draft.preview, JSON.stringify(draft));
+      const change = await json('agents', 'add', id, '--places', place, '--preview', draft.preview);
+      assert.ok(change.ok, JSON.stringify(change));
+      assert.equal((await list()).status[place].configured, true);
+      assert.equal((await send()).reason, 'blocked');
+      const added = fs.readFileSync(file, 'utf8');
+      assert.match(added, /"mine".*fake-secret/);
+      assert.match(added, /\/\/ 我的服务/);
+      if (id === 'kilo') assert.match(added, /"type"\s*:\s*"local"/);
+      const changeId = change.results[0].change;
+      assert.ok((await json('changes', 'show', changeId)).ok);
+      updated = before.replace('我的服务', '后来加的备注');
+      fs.writeFileSync(file, added.replace('我的服务', '后来加的备注'));
+      assert.equal((await json('changes', 'restore', changeId)).how, 'surgical');
+      assert.equal(fs.readFileSync(file, 'utf8'), updated);
+    } else {
+      // 只能接活的两家：不当指挥，也不给派活权限
+      assert.equal((await json('agents', 'set', id, '--send', 'yes')).ok, false);
+    }
 
     assert.ok((await json('agents', 'add', id, '--places', 'acp')).ok);
     const probe = await json('agents', 'test', id, '--places', 'acp');
@@ -171,7 +182,7 @@ for (const [id, args, mode, place, rel, container] of [
     const messages = () => e.records().filter(x => x.method).map(x => x.method);
     assert.deepEqual(messages(), ['initialize', 'session/new', ...(mode ? ['session/set_mode'] : [])]);
     assert.deepEqual(e.records().find(x => x.pid).args, args);
-    assert.equal(fs.readFileSync(file, 'utf8'), updated);
+    if (rel) assert.equal(fs.readFileSync(file, 'utf8'), updated);
 
     const reply = await send();
     assert.ok(reply.ok, JSON.stringify(reply));
@@ -184,7 +195,7 @@ for (const [id, args, mode, place, rel, container] of [
     assert.ok(e.records().some(x => x.result?.outcome?.outcome === 'cancelled'));
     if (mode) assert.deepEqual(e.records().filter(x => x.method === 'session/set_mode').map(x => x.params.modeId), [mode, mode]);
 
-    e.install(id, '', id === 'kilo' ? 'authPrompt' : 'auth');
+    e.install(bin, '', id === 'kilo' ? 'authPrompt' : 'auth');
     const authProbe = await json('agents', 'test', id, '--places', 'acp');
     if (id === 'kilo') assert.equal(authProbe.sessionReady, true);
     else assert.equal(authProbe.login, 'loggedOut');
@@ -194,14 +205,14 @@ for (const [id, args, mode, place, rel, container] of [
     assert.ok(!messages().includes('authenticate'));
 
     if (mode) {
-      e.install(id, '', 'modeUnavailable');
+      e.install(bin, '', 'modeUnavailable');
       const count = messages().filter(method => method === 'session/prompt').length;
       const unavailable = await send();
       await until(() => e.journal().notes.find(n => n.band === unavailable.band)?.state === 'failed');
       assert.equal(messages().filter(method => method === 'session/prompt').length, count);
     }
 
-    e.install(id, '', 'hang');
+    e.install(bin, '', 'hang');
     const hanging = await send();
     await until(() => e.records().some(x => x.grandchild));
     const records = e.records();

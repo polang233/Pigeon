@@ -8,6 +8,7 @@ import { familyOf, canonId, isCustomId, tilde, expand } from './catalog.mjs';
 import { t } from './i18n.mjs';
 import { exists, measure, imageStats } from './storage/scan.mjs';
 import { findLegacyPathRefs, migrateExternalConfigPaths } from './storage/configs.mjs';
+import { acpReceiveOnly } from './acp-agents.mjs';
 export { PIGEON_CUSTOM_RESET_ENTRIES, listCustomResetTargets, measure, fmtSize, projectCopiesOf, findInFlightTasks, } from './storage/scan.mjs';
 export { findLegacyPathRefs, migrateExternalConfigPaths, fixLegacyEntryPaths } from './storage/configs.mjs';
 export { moveStorageData } from './storage/move.mjs';
@@ -194,7 +195,7 @@ export function transportOf(id, raw = readSettingsFile().raw) {
     const configs = f ? f.places.filter(p => p.file).map(p => tilde(expand(p.file))) : [];
     return {
         agent: cid || id,
-        outbound: t(cid === 'opencode' ? 'cli.acp.receiveOnly' : 'conn.how.other.out', { wrapper }),
+        outbound: t(acpReceiveOnly(cid) ? 'cli.acp.receiveOnly' : 'conn.how.other.out', { wrapper }),
         inbound: t(f?.receive === 'acp' ? 'cli.acp.inbound' : 'conn.how.other.in'),
         configs,
     };

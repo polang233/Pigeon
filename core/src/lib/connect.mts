@@ -18,7 +18,7 @@ import { t, catText } from './i18n.mjs';
 import { mmxBin } from './minimax.mjs';
 import { claudeCommand, claudeCodeStatus, claudeCodeError } from './claude.mjs';
 import { mmxLogin } from './login.mjs';
-import { acpStatus, acpRoute, acpEnabled, grokCliDiagnostic, grokAcpReadiness, grokAcpError, GROK_ACP_PLACE, GROK_ACP_PROVIDER } from './acp-agents.mjs';
+import { acpReceiveOnly, acpStatus, acpRoute, acpEnabled, grokCliDiagnostic, grokAcpReadiness, grokAcpError, GROK_ACP_PLACE, GROK_ACP_PROVIDER } from './acp-agents.mjs';
 
 import type { AgentAddition, AgentSettings, RawSettings } from './common.mjs';
 import type { Family, Place, ServerEntry } from './catalog.mjs';
@@ -740,7 +740,7 @@ export function probe(id: string, place = '', { timeoutMs = 15000, wrapper = wra
     const error = claudeCodeError(claudeCode);
     return { ok: !error, claudeCode, ...(error ? { error } : {}) };
   });
-  if (place === 'acp' || place === GROK_ACP_PLACE || id === 'opencode') return testAcp(id, timeoutMs, place);
+  if (place === 'acp' || place === GROK_ACP_PLACE || acpReceiveOnly(id)) return testAcp(id, timeoutMs, place);
   if (id === 'copilot' && place === 'cli-mcp') {
     // 自测会直接启动本地入口，必须先确认客户端允许使用这个位置。
     const family = familyOf(id)!;

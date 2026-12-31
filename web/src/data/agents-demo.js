@@ -62,6 +62,27 @@ export const CATALOG = [
   { id: 'kilo', name: 'Kilo Code CLI', short: 'Kilo', color: '#a5b438', letter: 'K', receive: 'acp',
     blurb: 'Kilo Code CLI 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
     places: [{ id: 'config', label: 'Kilo Code CLI · MCP 派活', kind: 'json', surface: 'cli', file: '~/.config/kilo/kilo.jsonc', restart: '重新打开 Kilo Code CLI' }, acpPlace()] },
+  { id: 'kimi', name: 'Kimi Code', short: 'Kimi', color: '#4a90f7', letter: 'Ki', receive: 'acp',
+    blurb: 'Kimi Code 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    places: [{ id: 'config', label: 'Kimi Code · MCP 派活', kind: 'json', surface: 'cli', file: '~/.kimi-code/mcp.json', restart: '重新打开 Kimi Code' }, acpPlace()] },
+  { id: 'qoder', name: 'Qoder CLI', short: 'Qoder', color: '#2adb5c', letter: 'Qo', receive: 'acp',
+    blurb: 'Qoder CLI 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    places: [{ id: 'config', label: 'Qoder CLI · MCP 派活', kind: 'json', surface: 'cli', file: '~/.qoder/settings.json', restart: '重新打开 Qoder CLI' }, acpPlace()] },
+  { id: 'codebuddy', name: 'CodeBuddy Code', short: 'CodeBuddy', color: '#7b61ff', letter: 'Cb', receive: 'acp',
+    blurb: 'CodeBuddy Code 可经 MCP 派活，也可启用 ACP，在本机分析任务。',
+    places: [{ id: 'config', label: 'CodeBuddy Code · MCP 派活', kind: 'json', surface: 'cli', file: '~/.codebuddy/.mcp.json', restart: '重新打开 CodeBuddy Code' }, acpPlace()] },
+  { id: 'goose', name: 'Goose', short: 'Goose', color: '#b9a58c', letter: 'Go', receive: 'acp',
+    blurb: 'Block 开源的 agent。启用 ACP 后在本机分析任务，每次操作都要询问，Pigeon 一律拒绝。',
+    places: [acpPlace(false)] },
+  { id: 'vibe', name: 'Mistral Vibe', short: 'Vibe', color: '#ff8205', letter: 'V', receive: 'acp',
+    blurb: 'Mistral 开源的编程 agent。启用 ACP 后在本机分析任务，每次操作都要询问，Pigeon 一律拒绝。',
+    places: [acpPlace(false)] },
+  { id: 'kiro', name: 'Kiro CLI', short: 'Kiro', color: '#9046ff', letter: 'Kr', receive: 'none',
+    blurb: 'Kiro CLI 可经 MCP 派活，不接活。',
+    places: [{ id: 'config', label: 'Kiro CLI · MCP 派活', kind: 'json', surface: 'cli', file: '~/.kiro/settings/mcp.json', restart: '重新打开 Kiro CLI' }] },
+  { id: 'droid', name: 'Factory Droid', short: 'Droid', color: '#d9763f', letter: 'Dr', receive: 'none',
+    blurb: 'Factory Droid 可经 MCP 派活，不接活。',
+    places: [{ id: 'config', label: 'Factory Droid · MCP 派活', kind: 'json', surface: 'cli', file: '~/.factory/mcp.json', restart: '重新打开 Factory Droid' }] },
   { id: 'minimax', name: 'MiniMax', short: 'MiniMax', color: '#ec5265', letter: 'M', receive: 'text',
     blurb: '仅限本机。mmx text chat 会把这次的文本交给 MiniMax，不能续聊、读写文件或使用工具。', places: [] },
 ];
@@ -75,6 +96,7 @@ for (const f of CATALOG) {
   }
 }
 
+const ANALYSIS = { cline: 'plan', qwen: 'plan', kilo: 'ask', kimi: 'plan', qoder: 'default', codebuddy: 'plan', goose: 'approve', vibe: 'ask' };
 export const WRAPPER = '/Users/you/.config/pigeon/pigeon-mcp';
 
 // 示例原文：Cursor 里已经有别的服务和注释，VS Code 的有 inputs，Gemini CLI 的是空文件，Codex 的有别的表
@@ -131,7 +153,7 @@ export function demoAgents(now = Date.now(), { fresh = false, grok = false, guid
       // 示例里有 VS Code、没装 Copilot CLI。找得到编辑器不能说明能接活。
       ...(f.receive === 'acp' ? { acp: { enabled: !!added[f.id]?.includes('acp'),
         available: !fresh && !guide && f.id !== 'copilot' && !(f.id === 'cursor' && grok), command: ACP_COMMANDS[f.id],
-        ...(['cline', 'qwen', 'kilo'].includes(f.id) ? { analysisMode: f.id === 'kilo' ? 'ask' : 'plan' } : {}) } } : {}),
+        ...(ANALYSIS[f.id] ? { analysisMode: ANALYSIS[f.id] } : {}) } } : {}),
       ...(f.receive === 'text' && !fresh && !guide ? { login: 'ok' } : {}),
       added: added[f.id] ? { at: now - (fresh ? 0.1 : 72) * H, places: added[f.id], by: 'migrated' } : null,
       prefs: { send: !fresh && !guide && f.id === 'cursor' ? 'yes' : 'ask', read: !fresh && !guide && f.id === 'codex' ? 'masked' : 'off' },

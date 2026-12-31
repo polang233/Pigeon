@@ -111,11 +111,13 @@ Sending and receiving are separate settings. Choose them under **Connections →
 | **Cursor / Grok Build, Gemini CLI** | ✓ MCP | ✓ single turn |
 | **GitHub Copilot** | ✓ VS Code and CLI | ✓ CLI, single turn |
 | **Cline CLI, Qwen Code, Kilo Code CLI** ¹ | ✓ MCP | ✓ single-turn analysis |
+| **Kimi Code, Qoder CLI, CodeBuddy Code** ¹ | ✓ MCP | ✓ single-turn analysis |
+| **Goose, Mistral Vibe** ¹ | — | ✓ single-turn analysis |
 | **OpenCode** | — | ✓ single turn by default, follow-ups optional |
 | **MiniMax CLI** | — | ✓ one text request |
-| **Windsurf, Claude Desktop, Cline for VS Code** | ✓ MCP | — |
+| **Windsurf, Kiro CLI ¹, Factory Droid ¹, Claude Desktop, Cline for VS Code** | ✓ MCP | — |
 
-¹ Tested only with mock CLIs, not yet with real accounts. For permissions and follow-up limits, see the [guide](docs/GUIDE.md#通过-acp-接活) (Chinese).
+¹ Not yet tested with real accounts. For permissions and follow-up limits, see the [guide](docs/GUIDE.md#通过-acp-接活) (Chinese).
 
 ## Install
 

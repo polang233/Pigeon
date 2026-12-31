@@ -19,7 +19,7 @@ import { t, catText } from './i18n.mjs';
 import { mmxBin } from './minimax.mjs';
 import { claudeCommand, claudeCodeStatus, claudeCodeError } from './claude.mjs';
 import { mmxLogin } from './login.mjs';
-import { acpStatus, acpRoute, acpEnabled, grokCliDiagnostic, grokAcpReadiness, grokAcpError, GROK_ACP_PLACE, GROK_ACP_PROVIDER } from './acp-agents.mjs';
+import { acpReceiveOnly, acpStatus, acpRoute, acpEnabled, grokCliDiagnostic, grokAcpReadiness, grokAcpError, GROK_ACP_PLACE, GROK_ACP_PROVIDER } from './acp-agents.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const wrapperPath = () => windows ? process.execPath : path.join(entryDir(), 'pigeon-mcp');
 export const seenFile = () => path.join(pigeonDir(), 'mcp-seen.json');
@@ -808,7 +808,7 @@ export function probe(id, place = '', { timeoutMs = 15000, wrapper = wrapperPath
             const error = claudeCodeError(claudeCode);
             return { ok: !error, claudeCode, ...(error ? { error } : {}) };
         });
-    if (place === 'acp' || place === GROK_ACP_PLACE || id === 'opencode')
+    if (place === 'acp' || place === GROK_ACP_PLACE || acpReceiveOnly(id))
         return testAcp(id, timeoutMs, place);
     if (id === 'copilot' && place === 'cli-mcp') {
         // 自测会直接启动本地入口，必须先确认客户端允许使用这个位置。

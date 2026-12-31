@@ -65,9 +65,11 @@ export function cliOf(st, a) {
     antigravity: { bin: 'agy', cmd: win ? 'winget install Google.AntigravityCLI' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash' } }[a] || null;
 }
 // 没装时给的安装命令：上面几家，加上从 npm 装的 ACP 几家。包名和 plugin/scripts/lib/windows.mjs 里找命令用的一致。
-const ACP_NPM = { copilot: '@github/copilot', gemini: '@google/gemini-cli', opencode: 'opencode-ai', cline: 'cline', qwen: '@qwen-code/qwen-code', kilo: '@kilocode/cli' };
+const ACP_NPM = { copilot: '@github/copilot', gemini: '@google/gemini-cli', opencode: 'opencode-ai', cline: 'cline', qwen: '@qwen-code/qwen-code', kilo: '@kilocode/cli',
+  kimi: '@moonshot-ai/kimi-code', qoder: '@qoder-ai/qodercli', codebuddy: '@tencent-ai/codebuddy-code' };
+const OTHER_CLI = { goose: { bin: 'goose', cmd: 'brew install block-goose-cli' }, vibe: { bin: 'vibe-acp', cmd: 'uv tool install mistral-vibe' } };
 const CLAUDE_NPM = { bin: 'claude', cmd: 'npm install -g @anthropic-ai/claude-code' };
-export const installOf = (st, a) => cliOf(st, a) || (a === 'claude' ? CLAUDE_NPM : null) || (ACP_NPM[a] ? { bin: a, cmd: 'npm install -g ' + ACP_NPM[a] } : null);
+export const installOf = (st, a) => cliOf(st, a) || (a === 'claude' ? CLAUDE_NPM : null) || (st.SETUP?.platform === 'windows' && a === 'goose' ? null : OTHER_CLI[a]) || (ACP_NPM[a] ? { bin: a === 'qoder' ? 'qodercli' : a, cmd: 'npm install -g ' + ACP_NPM[a] } : null);
 // 加进来了、开着，却还不能当接收方的几家，各说一个原因。ACP 和 Claude Code 另有“启用”按钮，不在这里重复。
 export function blockedReceivers(st, lead, receivers) {
   return (st.CONN?.[st.home] || []).flatMap(c => {

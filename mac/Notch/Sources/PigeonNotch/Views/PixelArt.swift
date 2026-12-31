@@ -1,51 +1,9 @@
+import AppKit
 import SwiftUI
 
-// 各家 agent 的像素标志和信鸽，照网页 web/art/brand.js 的网格原样搬过来。字符对应调色板，'.' 是透明。
+// 各家 agent 的标志和信鸽。标志读网页那份 web/assets/agent-logos.svg，信鸽照 web/art/brand.js 的网格原样搬过来。字符对应调色板，'.' 是透明。
 
 enum PixelArt {
-    struct Sprite {
-        var grid: [String]
-        var palette: [Character: UInt32]
-    }
-
-    static let logos: [AgentKind: Sprite] = [
-        // Claude Code：橙色的小螃蟹 Clawd
-        .claude: Sprite(grid: [
-            "................", "................", "................",
-            "...OOOOOOOOOO...", "...OOOOOOOOOO...", "...OOKOOOOKOO...", "...OOKOOOOKOO...",
-            ".OOOOOOOOOOOOOO.", ".OOOOOOOOOOOOOO.", "...OOOOOOOOOO...", "...OOOOOOOOOO...",
-            "...O.O....O.O...", "...O.O....O.O...", "................", "................", "................",
-        ], palette: ["O": 0xd97757, "K": 0x1f1410]),
-        // Codex：蓝紫色圆团，中间一个终端提示符 >_
-        .codex: Sprite(grid: [
-            "................", ".....aaaaaa.....", "...aaaaaaaaaa...", "..aaaaaaaaaaaa..",
-            ".abbbbbbbbbbbba.", ".bbWWbbbbbbbbbb.", "bbbbWWbbbbbbbbbb", "bbbbbWWbbbbbbbbb",
-            "bbbbWWbbbbbbbbbb", "vbbWWbbbWWWWbbbv", ".vvvvvvvvvvvvvv.", ".vvvvvvvvvvvvvv.",
-            "..vvvvvvvvvvvv..", "...vvvvvvvvvv...", ".....vvvvvv.....", "................",
-        ], palette: ["a": 0x9cc0ff, "b": 0x7b93ff, "v": 0x8c6cf6, "W": 0xffffff]),
-        // Cursor：实心的六边形立方体，中间挖空一块向下的三角。刘海是黑底，用白色
-        .cursor: Sprite(grid: [
-            ".......KK.......", ".....KKKKKK.....", "...KKKKKKKKKK...", ".KKKKKKKKKKKKKK.",
-            ".KK..........KK.", ".KKKK........KK.", ".KKKKKK......KK.", ".KKKKKKK....KKK.",
-            ".KKKKKKK....KKK.", ".KKKKKKK...KKKK.", ".KKKKKKK...KKKK.", ".KKKKKKK..KKKKK.",
-            ".KKKKKKK.KKKKKK.", "...KKKKK.KKKK...", ".....KKKKKK.....", ".......KK.......",
-        ], palette: ["K": 0xe9e6df]),
-        // DeepSeek：往上翘尾巴的蓝鲸鱼
-        .deepseek: Sprite(grid: [
-            "................", "................", "...........B..B.", "...........BBBB.",
-            "............BB..", "....BBBBBB..BB..", "..BBBBBBBBBBBB..", ".BBBBBBBBBBBBB..",
-            ".BWBBBBBBBBBBB..", ".BBBBBBBBBBBB...", ".LLLLLBBBBBBB...", "..LLLLLLBBBB....",
-            "....LLLLL.......", "................", "................", "................",
-        ], palette: ["B": 0x4d6bfe, "L": 0xa9b8ff, "W": 0xffffff, "S": 0x9fd4ff]),
-        // Antigravity：往上拱起的一道弧，左下黄绿、顶上蓝、右下紫红
-        .antigravity: Sprite(grid: [
-            "................", "................", "......BBBB......", ".....BBBBBB.....",
-            "....BBB..BBB....", "....CB....BP....", "...CCB....BPP...", "...CC......PP...",
-            "..GCC......PPR..", "..GG........RR..", "..GG........RR..", ".YGG........RRO.",
-            ".YY..........OO.", ".YY..........OO.", "................", "................",
-        ], palette: ["B": 0x4285f4, "C": 0x3fb0e8, "G": 0x34a853, "Y": 0xfbbc05, "P": 0xa142f4, "R": 0xea4335, "O": 0xff8a3d]),
-    ]
-
     // 信鸽：朝右飞，脖子一圈绿紫的光泽，嘴上一点白，脚下挂一封封了红蜡的信。身子用发信那个 agent 的颜色
     static let pigeonBody = [
         "......................", "..............BBB.....", ".............BBBBBc...", ".............BBBkBYY..",
@@ -94,17 +52,43 @@ enum PixelArt {
     }
 }
 
-/// 一家 agent 的像素标志。没有专属图案时沿用圆形字标。
+/// 各家实际的标志，和网页同一份图。刘海是黑底，没指定颜色的画成浅色
+@MainActor
+enum AgentMark {
+    private static var cache: [AgentKind: NSImage] = [:]
+    private static let assets = L10n.sourceTreeDir.deletingLastPathComponent().appendingPathComponent("assets", isDirectory: true)
+    private static let symbols: [String: String] = {
+        let file = assets.appendingPathComponent("agent-logos.svg")
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [:] }
+        return Dictionary(text.split(separator: "\n").compactMap { line -> (String, String)? in
+            guard line.hasPrefix("<symbol id=\"") else { return nil }
+            let id = String(line.dropFirst(12).prefix { $0 != "\"" })
+            let svg = line.replacingOccurrences(of: "<symbol ", with: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"256\" height=\"256\" ")
+                .replacingOccurrences(of: "</symbol>", with: "</svg>").replacingOccurrences(of: "currentColor", with: "#e9e6df")
+            return (id, svg)
+        }, uniquingKeysWith: { first, _ in first })
+    }()
+
+    static func image(_ agent: AgentKind) -> NSImage? {
+        if let hit = cache[agent] { return hit }
+        // Antigravity 的标志靠模糊和蒙版，系统画出来有锯齿，用预先渲染好的
+        let image = agent == .antigravity ? NSImage(contentsOf: assets.appendingPathComponent("antigravity.png"))
+            : symbols[agent == .deepseek ? "dsh" : agent.rawValue].flatMap { NSImage(data: Data($0.utf8)) }
+        guard let image else { return nil }
+        cache[agent] = image
+        return image
+    }
+}
+
+/// 一家 agent 的标志。没有图时用圆形字标。
 struct AgentLogo: View {
     var agent: AgentKind
     var size: CGFloat = 16
 
     var body: some View {
         Group {
-            if let s = PixelArt.logos[agent] {
-                Canvas { ctx, sz in
-                    PixelArt.draw(s.grid, palette: s.palette, in: &ctx, cell: sz.width / 16)
-                }
+            if let mark = AgentMark.image(agent) {
+                Image(nsImage: mark).resizable().interpolation(.high)
             } else {
                 let letter = agent == .you ? tr("avatar.you") : agent == .unknown ? "?" : String(agent.shortName.prefix(1))
                 Circle().fill(Theme.chipOn)

@@ -29,6 +29,9 @@ const receiverConfig: Record<string, string[]> = {
   cline: ['CLINE_DIR', 'CLINE_DATA_DIR', 'CLINE_MCP_SETTINGS_PATH'],
   qwen: ['QWEN_HOME', 'QWEN_INSTALL_ROOT', 'QWEN_INSTALL_BIN_DIR', 'QWEN_INSTALL_LIB_DIR'],
   kilo: ['KILO_CONFIG', 'KILO_CONFIG_DIR'],
+  kimi: ['KIMI_CODE_HOME'],
+  qoder: ['QODER_CONFIG_DIR'],
+  codebuddy: ['CODEBUDDY_CONFIG_DIR'],
 };
 // 终端可以用本家环境变量登录。MCP 客户端注入的密钥和端点不能覆盖收件方自己的登录。
 const terminalLogin: Record<string, string[]> = {
@@ -42,6 +45,10 @@ const terminalLogin: Record<string, string[]> = {
   cline: ['CLINE_API_KEY', 'CLINE_PROVIDER', 'CLINE_MODEL'],
   qwen: ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'DASHSCOPE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'],
   kilo: ['KILO_API_KEY'],
+  kimi: ['KIMI_API_KEY'],
+  qoder: ['QODER_PERSONAL_ACCESS_TOKEN'],
+  codebuddy: ['CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_TOKEN'],
+  vibe: ['MISTRAL_API_KEY'],
 };
 
 export function receiverEnv(agent: string | undefined, env = process.env, platform = process.platform): NodeJS.ProcessEnv {

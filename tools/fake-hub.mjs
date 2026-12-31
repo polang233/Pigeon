@@ -130,7 +130,7 @@ const CODEX = {
   missing: { found: false, bin: '', loggedIn: null, via: '' },
 };
 let nodeNow = 'ok', codexNow = 'ok';
-const setupOf = () => ({ version: { app: '1.2.0', build: '19', plugin: '1.2.0', claudePlugin: '0.2.0' }, node: NODE[nodeNow], claudePlugin: plugin, codex: CODEX[codexNow], codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', marketplaceTransient: false, appPath: '/Applications/Pigeon.app', pigeonScript: '', localSessions: 3 });
+const setupOf = () => ({ version: { app: '1.2.3', build: '21', plugin: '1.2.3', claudePlugin: '0.2.0' }, node: NODE[nodeNow], claudePlugin: plugin, codex: CODEX[codexNow], codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', marketplaceTransient: false, appPath: '/Applications/Pigeon.app', pigeonScript: '', localSessions: 3 });
 const mcp = { wrapper: '~/.config/pigeon/pigeon-mcp', script: '', nodeOk: true, clients: {
   codex: { installed: true, configPath: '~/.codex/config.toml', detail: '' },
   antigravity: { installed: false, configPath: '~/.gemini/config/mcp_config.json', detail: '' },

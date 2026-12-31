@@ -1,7 +1,7 @@
 // 演示后端：在内存里模拟“真的去做”。数据来自 data/mock.js，方法马上返回结果。
 // 应用模式换成 backend/live.js，方法名和返回的样子一样（那边返回 Promise）。
 // ctx 是 store 给的：state、ui、emit、clock、newId、defaultSel，m 是 store 的界面方法（hud、target、pickOf……）。
-import { AGENTS, AG, APP, catText, isAcp, ACP_COMMANDS, LIVE } from '../core/labels.js';
+import { AGENTS, AG, APP, catText, isAcp, receiveOnly, ACP_COMMANDS, LIVE } from '../core/labels.js';
 import { briefTitle } from '../core/md.js';
 import { accessOf, destination } from '../core/destination.js';
 import { singleTurn, channelParams, channelName } from '../core/channels.js';
@@ -632,7 +632,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const { enabled, available, login } = w.claudeCode;
         return { ok: enabled && available && login === 'ok', agent, claudeCode: { ...w.claudeCode } };
       }
-      if (places?.some(isAcpPlace) || agent === 'opencode') {
+      if (places?.some(isAcpPlace) || receiveOnly(agent)) {
         if (!w?.acp?.enabled) return { ok: false, agent, error: t('agents.acp.disabled') };
         if (places?.includes(GROK_ACP_PLACE) && w.acp.provider !== GROK_ACP_PROVIDER)
           return { ok: false, agent, error: t('agents.acp.disabled') };
@@ -659,7 +659,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       emit('SETUP');
     },
     setAgentPref(id, k, v) {
-      if (id === 'minimax' || id === 'opencode') return null;
+      if (receiveOnly(id)) return null;
       ag.wire ??= demoAgents(clock(), { fresh, grok, guide });
       const w = [...ag.wire.agents, ...ag.wire.custom].find(x => x.id === id); if (w) w.prefs = { ...w.prefs, [k]: v };
       be.reloadAgents(); return null;

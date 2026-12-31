@@ -60,7 +60,9 @@ node --test web/test
 |---|---|
 | `index.html` | 页面骨架：假的菜单栏和刘海（应用模式下拿掉）、窗口、侧栏。先加载 `art/` 下的三个普通脚本，最后 `<script type="module" src="src/main.js">` |
 | `app.css`、`src/*.css` | 基础样式和明暗两套主题。指挥台、任务详情、频道和接入页的专用样式按页拆分 |
-| `assets/agent-logos.svg` | MiniMax、Gemini、GitHub Copilot、OpenCode、Windsurf 和 Cline 的标志，取自 [Lobe Icons](https://github.com/lobehub/lobe-icons) 的 `@lobehub/icons-static-svg` 1.107.0。文件内含 MIT 许可，离线可用 |
+| `assets/agent-logos.svg` | 各家 agent 和 magpie 的实际标志，刘海读这一份。取自 [Lobe Icons](https://github.com/lobehub/lobe-icons) 的 `@lobehub/icons-static-svg` 1.107.0（MIT，许可在文件里），Factory Droid 的取自 [ACP 登记处](https://cdn.agentclientprotocol.com/registry/v1/latest/factory-droid.svg)。用 `tools/agent-logos.mjs` 重新生成 |
+| `assets/antigravity.png` | 上面那份里的 Antigravity，用浏览器渲染成 96×96，只给刘海用 |
+| `src/agent-logos.js` | 同一次生成的网页版本，由 `src/icons.js` 直接内联 |
 | `i18n/` | 三种语言的词表：`zh-Hans.json`（源语言）、`zh-Hant.json`、`en.json`。原生（`mac/Notch` 的 `L10n.swift`）也读这三份。怎么加一句话、术语表见 [`docs/i18n.md`](../docs/i18n.md) |
 | `src/i18n.js` | 多语言：`t(键, 变量)` 取词（`{名字}` 变量、按 `n` 分单复数、缺词退回简体），`tk` + `lazy` 给加载时就建好的说法表用，`pickLang` 按设置和系统语言挑语言，`fmtTime`、`fmtDay`、`fmtDate`、`fmtNum`、`fmtList` 照当前语言写日期和数字。加载时读好三份词表 |
 | `src/main.js` | 启动：看是谁打开的页面、读浏览器里存的外观设置、定界面语言（设置里的 `lang`，跟随系统时应用模式问 `GET /api/lang`，演示看浏览器）、建 store（带对应的后端）、注册各页、挂事件、第一次绘制；切页。换语言时换词表、填 `index.html` 里标了 `data-i18n` 的字、把当前页重新挂一遍、发 `lang` 话题；演示模式下把示例数据里没动过的字也换成新语言的。还挂了 `window.PigeonApp.open(page)`：原生刘海面板的“在窗口里看”调它让页面翻到某一页，`page` 是 `stage`（指挥台）、`tasks`（频道）、`rules`（分派规则）、`devices`（接入）、`settings`（设置页） |
@@ -72,7 +74,7 @@ node --test web/test
 | `src/actions.js` | 动作注册表：`register('名字', 处理函数)`，document 上一个委托的 click / dblclick / input / change / keydown 监听按 `data-action` 分发；全局按键用 `onKey` |
 | `src/html.js` | `` html`` `` 标签模板：插值默认转义（包括属性），`raw()` 放可信的标记，`bool()` 写 `"true"`/`"false"` |
 | `src/dom.js` | `$`、`$$`，`patch()` 局部重画并把焦点还回去，`part()` 换掉一块 `data-part` |
-| `src/icons.js` | 线条小图标 `IC`、`svg()`、`icon()`，各家像素标志 `brand()` |
+| `src/icons.js` | 线条小图标 `IC`、`svg()`、`icon()`，各家标志 `brand()` |
 | `src/data/` | `mock.js` 的 `createMock()` 生成演示数据，`agents-demo.js` 和 `ssh-demo.js` 模拟接入和 SSH 设备 |
 | `src/data/magpie.js` | 根据开关读取本机服务代转的 Magpie 状态、模型和额度，反重力由用户打开接入页读一次，也可手动刷新。演示只读样例 |
 | `src/core/` | 纯函数，不碰 DOM：`labels.js` 固定说法，`names.js` 查找和起名，`route.js` 分派规则怎么判（含契约里 `suggest` 的样子）和写进提示的原文（没有一条开着、能交出去的规则时原文是空串，应用不往指挥的提示里写；指挥是你自己时没有提示可写），`pages.js` 指挥台一页有哪些节点，`layout.js` 排布和连线形状，`notch.js` 刘海收起时的外形、两侧多宽、灯效怎么亮、横条（`perch.bars`）的规整、排序和颜色（和原生刘海同一套规矩，改一边要改另一边），`quota.js` 额度卡对上 agent，`usage.js` 接入页用量的占比，`time.js` 时间说法，`secrets.js` 用于诊断和预览脱敏，`release-notes.js` 提取更新内容，`setup.js` 连接检查（哪几步必须、哪几步可选、还差几步，打开时先到哪一页） |
@@ -84,7 +86,7 @@ node --test web/test
 | `art/manor/`、`art/manor.js` | 洋馆样式用的图（Codex 画的，原图在仓库的 `assets/manor/`），和图片缺失时用的像素画 |
 | `art/crew/` | DeepSeek 的像素鲸鱼，由 `tools/crew_svg.py` 生成，不要手改；重新生成后把 `src/views/faces.js` 里的 `CREW_V` 加一 |
 | `art/clawd-tank/` | Claude Code 的 SVG 动画，取自 clawd-tank（MIT），许可证和改动见目录里的 README；改过后把 `CLAWD_V` 加一 |
-| `art/local/` | 不提交（在 .gitignore 里），也不该打包。放 Codex 应用自带的宠物图 `codex-pet.webp`，版权归 OpenAI；没有这个文件时 Codex 退回像素标志 |
+| `art/local/` | 不提交（在 .gitignore 里），也不该打包。放 Codex 应用自带的宠物图 `codex-pet.webp`，版权归 OpenAI；没有这个文件时 Codex 退回标志 |
 | `assets/` | 图标 |
 
 仓库根目录的 `tools/`：`serve.py`（演示服务）、`fake-hub.mjs`（假的应用服务）、`crew_svg.py`（生成 `web/art/crew/`）、`slice_sheet.py`（需要 Pillow，把 3×3 动作表切成九张：`python3 tools/slice_sheet.py <动作表.png> <输出目录>`）。

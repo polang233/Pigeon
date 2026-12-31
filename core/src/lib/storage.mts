@@ -15,6 +15,7 @@ import { exists, measure, imageStats } from './storage/scan.mjs';
 import { findLegacyPathRefs, migrateExternalConfigPaths } from './storage/configs.mjs';
 import type { StorageItem } from './storage/scan.mjs';
 import type { LegacyPathRef } from './storage/configs.mjs';
+import { acpReceiveOnly } from './acp-agents.mjs';
 
 export {
   PIGEON_CUSTOM_RESET_ENTRIES, listCustomResetTargets, measure, fmtSize, projectCopiesOf, findInFlightTasks,
@@ -221,7 +222,7 @@ export function transportOf(id: string, raw = readSettingsFile().raw): { agent: 
   const configs = f ? f.places.filter(p => p.file).map(p => tilde(expand(p.file!))) : [];
   return {
     agent: cid || id,
-    outbound: t(cid === 'opencode' ? 'cli.acp.receiveOnly' : 'conn.how.other.out', { wrapper }),
+    outbound: t(acpReceiveOnly(cid) ? 'cli.acp.receiveOnly' : 'conn.how.other.out', { wrapper }),
     inbound: t(f?.receive === 'acp' ? 'cli.acp.inbound' : 'conn.how.other.in'),
     configs,
   };

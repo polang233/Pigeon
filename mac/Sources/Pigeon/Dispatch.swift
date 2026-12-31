@@ -117,7 +117,7 @@ enum Dispatch {
         }
 
         func canLeadKey(_ key: String, place: String? = nil) -> Bool {
-            guard let (agent, loft) = Dispatch.splitKey(key), agent != "minimax", agent != "opencode" else { return false }
+            guard let (agent, loft) = Dispatch.splitKey(key), agent != "minimax", !ACPAgent.receiveOnly.contains(agent) else { return false }
             guard allows(agent, loft: loft) else { return false }
             if agent == "claude" {
                 guard place == nil || place == "plugin" || place == "desktop" else { return false }
@@ -378,6 +378,7 @@ enum Dispatch {
 
     private static let knownLeadAgents: Set<String> = [
         "claude", "codex", "deepseek", "antigravity", "cursor", "gemini", "windsurf", "copilot", "cline", "qwen", "kilo",
+        "kimi", "qoder", "codebuddy", "kiro", "droid",
     ]
 
     private static let leadAgentAliases: [String: String] = [
