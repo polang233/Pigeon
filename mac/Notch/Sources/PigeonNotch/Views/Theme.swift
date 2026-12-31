@@ -24,8 +24,7 @@ enum Theme {
     static let go = Color(hex: 0x5fcb8b)
     static let goInk = Color(hex: 0x06250f)
     static let amber = Color(hex: 0xf0b44a)
-    static let maskedFg = Color(hex: 0x8fdcae)
-    static let maskedBg = Color(hex: 0x5fcb8b, opacity: 0.18)
+    static let goBg = Color(hex: 0x5fcb8b, opacity: 0.18)
 
     static func identity(_ a: AgentKind) -> Color { Color(hex: a.identityHex) }
     /// 总览里连线用的身份色，压暗到四分之三；不用透明度，两行的线接上时不会有深浅
@@ -191,24 +190,5 @@ struct RouteLine: View {
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(device.map { tr("notch.flight.ariaRemote", ["from": from.displayName, "to": to.displayName, "device": $0]) } ?? tr("notch.flight.aria", ["from": from.displayName, "to": to.displayName]))
-    }
-}
-
-/// 原文：按设置把像密钥的字符串标红或打码
-enum SecretText {
-    static func render(_ text: String, mode: SecretsMode) -> Text {
-        guard mode != .off else { return Text(text) }
-        var out = AttributedString()
-        for seg in Secrets.split(text) {
-            if let kind = seg.kind {
-                var a = AttributedString(mode == .mask ? "‹\(kind) 已打码›" : Secrets.peek(seg.text))
-                a.foregroundColor = mode == .mask ? Theme.maskedFg : Theme.red
-                a.backgroundColor = mode == .mask ? Theme.maskedBg : Theme.redBg
-                out += a
-            } else {
-                out += AttributedString(seg.text)
-            }
-        }
-        return Text(out)
     }
 }

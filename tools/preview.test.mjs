@@ -46,8 +46,8 @@ test('从打包后的模块读取三语、双指挥分支及全新安装', async
   const { g } = await import('pigeon/src/views/parts.js');
   for (const id of ['minimax', 'gemini', 'copilot', 'opencode', 'windsurf', 'cline', 'unknown']) {
     const svg = String(brand(id));
-    assert.match(svg, /<svg .*agent-logo.*><path d="M/, id);
-    assert.doesNotMatch(svg, /<use|href=|url\(/, id);
+    assert.match(svg, /<svg .*agent-logo.*><(?:path|image) /, id);
+    assert.doesNotMatch(svg, /<use|href="(?!data:)|url\(/, id);
     assert.ok(String(g(id, 'bare')).includes(svg), id);
     assert.ok(String(plainFace({ a: id }, 'happy', {})).includes(svg), id);
   }
@@ -110,7 +110,7 @@ test('内联美术脚本、动作图、插画和标志可独立使用', () => {
   }
   assert.ok(images['art/manor/hall-night.jpg'] && images['art/manor/hall-day.jpg']);
   assert.ok(!html.includes('<symbol id="minimax"'));
-  assert.match(source('pigeon/src/icons.js'), /Copyright \(c\) 2023 LobeHub/);
+  assert.match(source('pigeon/src/agent-logos.js'), /Copyright \(c\) 2023 LobeHub/);
 });
 
 test('离线预览可直接打开配置助手，默认预览仍从指挥台开始', () => {

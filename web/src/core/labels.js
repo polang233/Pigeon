@@ -7,7 +7,10 @@ import { tk, lazy, t, has } from '../i18n.js';
 export const AGENTS = ['claude', 'codex', 'cursor', 'dsh', 'antigravity'];
 // 命令仅用于显示和演示，不随派活请求发送。
 export const ACP_COMMANDS = { cursor: 'cursor-agent acp', gemini: 'gemini --acp', copilot: 'copilot --acp --stdio',
-  opencode: 'opencode acp', cline: 'cline --acp', qwen: 'qwen --acp --approval-mode plan', kilo: 'kilo acp' };
+  opencode: 'opencode acp', cline: 'cline --acp', qwen: 'qwen --acp --approval-mode plan', kilo: 'kilo acp',
+  kimi: 'kimi acp', qoder: 'qodercli --acp', codebuddy: 'codebuddy --acp', goose: 'goose acp', vibe: 'vibe-acp' };
+// 只能接活、不能当指挥的几家，和插件 acp-agents.mjs 的名单一致（MiniMax 另算文本）
+export const receiveOnly = a => ['minimax', 'opencode', 'goose', 'vibe'].includes(a);
 export const isAcp = a => Object.hasOwn(ACP_COMMANDS, a);
 // 名字和身份色。you 是你自己：指挥可以是你，你在 Pigeon 里派的活发件人也是你
 export const AG = lazy({
@@ -77,7 +80,7 @@ export const SKINS = lazy([['plain', tk('skin.plain')], ['manor', tk('skin.manor
 // light、lightWhen、ears、shape 是刘海的灯效、什么时候亮、两侧、外形，bars 是横条里显示哪些 agent、顺序和颜色
 // （契约里的 perch.*，选项和规整见 core/notch.js；bars 空数组就是默认）
 // lang 是界面语言：system 跟随系统，或者 zh-Hans、zh-Hant、en（契约里的 language）
-export const SETTINGS0 = { lang: 'system', theme: 'system', palette: 'classic', scene: 'on', lines: 'pixel', stageStroke: 'auto', stageLayout: 'left', stageCols: 0, stageRows: 0, stageIcon: 56, notch: 'on', quota: 'hover', secrets: 'warn', skin: 'plain', crossTimeoutSec: 90, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto', bars: [] };
+export const SETTINGS0 = { lang: 'system', theme: 'system', palette: 'classic', scene: 'on', lines: 'pixel', stageStroke: 'auto', stageLayout: 'left', stageCols: 0, stageRows: 0, stageIcon: 56, notch: 'on', quota: 'hover', skin: 'plain', crossTimeoutSec: 90, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto', bars: [] };
 // 纯外观的设置：只记在浏览器里，不进应用的设置文件（契约“第一版重构补充的接口”）
 export const LOOKS = ['theme', 'palette', 'scene', 'lines', 'stageStroke', 'skin', 'stageLayout', 'stageCols', 'stageRows', 'stageIcon'];
 

@@ -5,7 +5,7 @@ import Foundation
 /// 正文只在内存里，应用退出就没了。所有状态只在 hub.queue 上访问。
 final class AskQueue: @unchecked Sendable {
     static let kinds: Set<String> = ["cross", "relay", "split", "edit"]
-    static let actions: Set<String> = ["release", "release_masked", "block"]
+    static let actions: Set<String> = ["release", "block"]
     /// 和插件 meta.mjs 的 ASK_MAX_CHARS 一样。超过的只留前面这些，chars 记全长，面板据此只给“拦下”
     static let maxText = 100_000
     static let maxPreview = 80
@@ -26,7 +26,6 @@ final class AskQueue: @unchecked Sendable {
         var rule: String
         var created: Date
         var deadline: Date?
-        var secrets: [String]
         var text: String
         var chars: Int
         var files: [String]
@@ -42,7 +41,6 @@ final class AskQueue: @unchecked Sendable {
                 "text": text, "chars": chars, "files": files, "project": project,
             ]
             if let deadline { d["deadline"] = Int64(deadline.timeIntervalSince1970 * 1000) }
-            if !secrets.isEmpty { d["secrets"] = secrets }
             if let parts { d["parts"] = parts }
             return d
         }
@@ -102,7 +100,6 @@ final class AskQueue: @unchecked Sendable {
             from: body["from"] as? [String: Any] ?? [String: Any](),
             to: body["to"] as? [String: Any] ?? [String: Any](),
             preview: preview, rule: body["rule"] as? String ?? "", created: now, deadline: nil,
-            secrets: (body["secrets"] as? [Any])?.compactMap { $0 as? String } ?? [],
             text: text, chars: chars,
             files: (body["files"] as? [Any])?.compactMap { $0 as? String } ?? [],
             project: body["project"] as? String ?? "",

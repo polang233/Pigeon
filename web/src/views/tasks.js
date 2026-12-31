@@ -9,10 +9,9 @@ import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
 import { AG, REASON, tsOf, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById, taskError } from '../core/names.js';
-import { g, taskSt, secretBody, secretNote, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
+import { g, taskDuration, taskSt, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
-import { durZh } from '../core/time.js';
 import { mdToHtml, looksMd, mdPreview } from '../core/md.js';
 import { askSnoozed, anySnoozed } from './snooze.js';
 import { changeOverlap } from './channel-details.js';
@@ -59,7 +58,7 @@ const STEP_KIND = lazy({ cmd: tk('tasks.steps.cmd'), edit: tk('tasks.steps.edit'
 export const lastStepsHTML = task => (task.steps && task.steps.length
   ? html`<h4>${t('tasks.steps.title')}</h4><ol class="laststeps">${task.steps.map(s => html`<li><b>${STEP_KIND[s.k] || STEP_KIND.cmd}</b><code>${s.text}</code></li>`)}</ol>` : '');
 // 用了多久：应用模式下还在路上的按现在算
-const durOf = t => (st.mode === 'live' && t.created && (LIVE.includes(t.state) || t.state === 'asking') ? durZh(store.clock() - t.created) : t.dur);
+
 const isReply = t => !t.why && t.kind === '回信';
 
 // 为什么交给它：一个小标签放在任务那一行，详细的写在下面。why.kind：rule、quota、override、lead
@@ -118,7 +117,7 @@ function listHTML(list) {
   const row = t => { const a = by(st, t.from), b = by(st, t.to);
     return html`<button type="button" class="trow ${t.id === shown ? 'hl' : ''}" data-action="open-task" data-id="${t.id}"><span class="num mut">${t.time}</span>
       <span class="who2">${g(a.agent, 'sm')}<span class="arrowto">→</span>${g(b.agent, 'sm')}<span class="ell"><b>${AG[b.agent].name}</b>${cross(st, t) ? html` <small style="display:inline">@ ${st.DEV[b.dev].name}</small>` : ''}</span></span>
-      <span class="tcell"><span class="ell">${mdPreview(t.title)}</span>${whyChip(t)}</span>${taskSt(t)}<span class="num mut">${durOf(t)}</span></button>`; };
+      <span class="tcell"><span class="ell">${mdPreview(t.title)}</span>${whyChip(t)}</span>${taskSt(t)}<span class="num mut">${taskDuration(st, t, store.clock())}</span></button>`; };
   // 筛选后没有：说一句，给回到全部的按钮
   const empty = ui.tasks.filter === 'all'
     ? html`<div class="empty pad"><p>${t('tasks.empty.all')}</p><button class="ghost" type="button" data-action="compose">${icon('send')}${t('common.assign')}</button></div>`
@@ -243,7 +242,7 @@ function drawerHTML(task) {
   return html`<div class="panel drawer" data-part="drawer"><h3>${mdPreview(task.title)}</h3><p class="meta">${task.via === 'ssh' ? '' : html`<span class="mono">${task.id}</span> · `}${from}${task.fromDevice ? html` (${task.fromDevice})` : ''} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.access ? html` · ${accessTag(task)}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
     ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
-    ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}
+    ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${body}</div>${cutHTML(q)}` : ''}
     ${task.failure ? html`<p class="note">${failureLine(task)}${failureDetail(task) ? html` <span class="mut">${failureDetail(task)}</span>` : ''}</p>` : taskError(task) && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${taskError(task)}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
     ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: mdPreview(task.doing) })}</p>` : ''}
     ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdPreview(task.reply)}` : '') : fullHTML(task)}
@@ -268,7 +267,7 @@ export function mountTasks(main) {
   };
   patch(main, html`<div data-part="head"></div><div class="body"><div data-part="list"></div><div data-part="drawer"></div></div>`);
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'RULES', 'SUB', 'lead', 'settings.secrets', 'ui.tasks', 'FULL', 'OUTS'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'RULES', 'SUB', 'lead', 'ui.tasks', 'FULL', 'OUTS'], draw);
   return () => off();
 }
 

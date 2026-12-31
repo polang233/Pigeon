@@ -22,3 +22,6 @@ CLAUDE.local.md
 
 # 没有授权的图（从本机 Codex 应用里取的宠物），不提交，也不打进应用
 web/art/local/
+
+# 核心的 TypeScript 开发依赖
+/core/node_modules/

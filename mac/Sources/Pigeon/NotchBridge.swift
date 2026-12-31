@@ -345,7 +345,7 @@ final class NotchBridge {
                              chars: (q["chars"] as? NSNumber)?.intValue, files: q["files"] as? [String] ?? [],
                              project: q["project"] as? String ?? "", ruleLabel: Self.text(rule?["when"]) ?? "",
                              created: Self.date(q["created"]) ?? Date(), deadline: Self.date(q["deadline"]),
-                             secrets: q["secrets"] as? [String] ?? [], parts: parts,
+                             parts: parts,
                              canJump: from.agent.supportsSessions && from.agent != .claude)
         }
 
@@ -468,8 +468,7 @@ final class NotchBridge {
             compose: ComposeData(devices: compose, projects: localProjects, defaultTarget: defaultTarget,
                                  crossNeedsConfirm: (post["confirmRemote"] as? Bool) ?? true,
                                  smartEnabled: (settings["dispatch"] as? [String: Any])?["smart"] as? Bool != false),
-            settings: NotchSettings(secrets: SecretsMode(rawValue: (settings["secrets"] as? [String: Any])?["mode"] as? String ?? "") ?? .warn,
-                                    crossTimeoutSec: timeout > 0 ? timeout : 90))
+            settings: NotchSettings(crossTimeoutSec: timeout > 0 ? timeout : 90))
     }
 
     // MARK: 小工具

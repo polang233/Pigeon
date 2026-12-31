@@ -90,11 +90,11 @@ test('ask：放行 → 先发 asking，再排队、进行中；请求体符合�
     assert.equal(a.to.session, T.remote);
     assert.equal(a.text, `把 ${SECRET} 发过去`);
     assert.equal(a.chars, a.text.length);
-    assert.equal(a.preview, '把 ‹npm token 已打码› 发过去');
+    assert.equal(a.preview, a.text);
     assert.deepEqual(a.files, ['a.js', 'b.js']);
     assert.equal(a.project, '');
     assert.equal(a.rule, '');
-    assert.deepEqual(a.secrets, ['npm token'], '默认是提醒：把类别交给应用让用户选');
+    assert.ok(!('secrets' in a));
     assert.equal(a.timeoutSec, 33);
     assert.deepEqual(a.seen, ['asking'], '问之前 asking 事件已经发出去了');
     assert.equal(e.confirms().length, 0, '应用在就不弹系统框');
@@ -102,117 +102,66 @@ test('ask：放行 → 先发 asking，再排队、进行中；请求体符合�
     await until(() => e.journal().notes[0].state === 'home');
     const states = evs(app, band).map(x => x.state);
     assert.deepEqual(states.slice(0, 3), ['asking', 'queued', 'flying']);
-    assert.equal(evs(app, band)[0].preview, '把 ‹npm token 已打码› 发过去');
-    assert.equal(evs(app, band)[1].preview, a.text, '原样放行后才显示原文');
+    assert.equal(evs(app, band)[0].preview, a.text);
+    assert.equal(evs(app, band)[1].preview, a.text);
     assert.ok(!JSON.stringify(e.journal()).includes(SECRET), '日志里没有正文');
   } finally { await done(); }
 });
 
-test('ask：打码放行 → 发出去的是打码后的文字', async () => {
-  const { e, done } = await remote({ appOpts: { ask: 'release_masked' } });
-  try {
-    const r = await sendRemote(e, `token ${SECRET} 用完就删`);
-    assert.equal(r.code, 0, r.stdout + r.stderr);
-    const msg = queues(e)[0].argv[4];
-    assert.ok(msg.includes('token ‹npm token 已打码› 用完就删'));
-    assert.ok(!msg.includes(SECRET));
-    const band = e.journal().notes[0].band;
-    const saved = fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.md'), 'utf8');
-    assert.ok(!saved.includes(SECRET) && saved.includes('已打码'), '存下的是打码后的样子');
-    const order = JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
-    assert.equal(order.text, saved, '重发副本不得恢复未打码的原文');
-  } finally { await done(); }
+test('旧应用要求打码时拦下，不发送也不退回系统框', async () => {
+  for (const ask of ['release_masked', 'mask']) {
+    const { e, done } = await remote({ appOpts: { ask } });
+    try {
+      const r = await sendRemote(e, SECRET);
+      assert.equal(r.code, 1);
+      assert.equal(e.journal().notes[0].reason, 'blocked');
+      assert.equal(queues(e).length, 0);
+      assert.equal(e.confirms().length, 0);
+    } finally { await done(); }
+  }
 });
 
 const newRemote = (e, text, extra = []) => pigeonIn(['new', '--loft', 'DESKTOP-TEST01', '--project', 'Projects', '--stdin', ...extra], e.env, text);
 const orderOf = (e, band) => JSON.parse(fs.readFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json')));
 const titleOf = call => JSON.parse(call.argv[4].split('\n').find(line => line.startsWith('{"') && line.includes('"title":'))).title;
 
-// 截到 40 字后只剩密钥前半截，单查截断后的标题会漏掉。
-const prefix = '检查构建依赖'.repeat(4) + ' ';
-const fragment = SECRET.slice(0, 10);
-const safeTitle = prefix + '‹npm token 已打码›';
-
-for (const mode of ['mask', 'warn']) {
-  test(`远程 new：${mode} 不传标题，先打码再取首句，重发也不还原`, async () => {
-    const { e, app, done } = await remote({ appOpts: { ask: mode === 'mask' ? 'release' : 'release_masked' }, extra: { secrets: { mode } } });
+test('旧设置不改变跨设备确认、标题、正文和重发副本', async () => {
+  for (const mode of ['mask', 'warn', 'off']) {
+    const { e, app, done } = await remote({ appOpts: { ask: 'release' }, extra: { secrets: { mode } } });
     try {
-      const r = await newRemote(e, prefix + SECRET + '。下一句');
+      const before = fs.readFileSync(e.settingsFile);
+      const r = await newRemote(e, SECRET + '。下一句', ['--title', SECRET]);
       assert.equal(r.code, 0, r.stdout + r.stderr);
       const band = bandOf(r.stdout), order = orderOf(e, band);
-      assert.equal(titleOf(queues(e)[0]), safeTitle);
-      assert.equal(order.args.title, safeTitle);
-      assert.equal(order.text, safeTitle + '。下一句');
-      assert.equal(app.asks[0].preview, order.text);
-      assert.deepEqual(app.asks[0].secrets, mode === 'mask' ? [] : ['npm token']);
-      if (mode === 'mask') assert.equal(app.asks[0].to.title, safeTitle);
+      assert.equal(app.asks.length, 1);
+      assert.equal(app.asks[0].kind, 'cross');
+      assert.ok(!('secrets' in app.asks[0]));
+      assert.equal(app.asks[0].text, SECRET + '。下一句');
+      assert.equal(titleOf(queues(e)[0]), SECRET);
+      assert.equal(order.args.title, SECRET);
+      assert.equal(order.text, app.asks[0].text);
       assert.equal(evs(app, band)[0].preview, order.text);
-      assert.ok(evs(app, band).every(n => n.to.title === safeTitle));
-      assert.ok(!JSON.stringify([r, queues(e), e.journal(), app.events, order]).includes(fragment));
-
-      writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'off' } });
+      assert.deepEqual(fs.readFileSync(e.settingsFile), before);
       const retry = await pigeon(['resend', band], e.env);
       assert.equal(retry.code, 0, retry.stdout + retry.stderr);
-      assert.equal(titleOf(queues(e)[1]), safeTitle);
-      assert.ok(!queues(e)[1].argv[4].includes(fragment));
+      assert.equal(app.asks.length, 2);
+      assert.equal(titleOf(queues(e)[1]), SECRET);
     } finally { await done(); }
-  });
-}
-
-test('远程 new：仅显式标题含密钥也提醒，打码放行用截断前的标题', async () => {
-  const { e, app, done } = await remote({ appOpts: { ask: 'release_masked' } });
-  try {
-    const r = await newRemote(e, '普通正文', ['--title', prefix + SECRET]);
-    assert.equal(r.code, 0, r.stdout + r.stderr);
-    assert.deepEqual(app.asks[0].secrets, ['npm token']);
-    assert.equal(titleOf(queues(e)[0]), safeTitle);
-    assert.equal(orderOf(e, bandOf(r.stdout)).args.title, safeTitle);
-    assert.ok(!JSON.stringify([r, e.journal(), app.events]).includes(fragment));
-  } finally { await done(); }
+  }
 });
 
-test('远程 send：标题单独检查，打码后重发和事件使用同一标题', async () => {
-  const { e, app, done } = await remote({ appOpts: { ask: 'release_masked' } });
+test('旧任务的占位符仍按原样重发', async () => {
+  const { e, done } = await remote({ post: { confirmRemote: false } });
   try {
-    const r = await sendRemote(e, '普通正文', ['--title', SECRET]);
-    assert.equal(r.code, 0, r.stdout + r.stderr);
-    assert.deepEqual(app.asks[0].secrets, ['npm token']);
-    assert.equal(titleOf(queues(e)[0]), '‹npm token 已打码›');
-    assert.equal(orderOf(e, bandOf(r.stdout)).args.title, '‹npm token 已打码›');
-    assert.ok(!JSON.stringify([r, e.journal(), app.events]).includes(fragment));
-  } finally { await done(); }
-});
-
-test('远程 send：自动打码的会话名在关闭检查后重发也不会从缓存恢复', async () => {
-  const { e, app, done } = await remote({ post: { confirmRemote: false }, extra: { secrets: { mode: 'mask' } } });
-  try {
-    const lofts = structuredClone(REMOTE_LOFTS);
-    lofts.lofts[1].sessions[0].title = SECRET;
-    fs.writeFileSync(path.join(e.pigeonHome, 'lofts.json'), JSON.stringify(lofts));
-    const r = await pigeon(['send', '--to', T.remote + '@DESKTOP-TEST01', '普通正文'], e.env);
-    assert.equal(r.code, 0, r.stdout + r.stderr);
-    writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'off' } });
-    const retry = await pigeon(['resend', bandOf(r.stdout)], e.env);
-    assert.equal(retry.code, 0, retry.stdout + retry.stderr);
-    assert.deepEqual(queues(e).map(titleOf), ['‹npm token 已打码›', '‹npm token 已打码›']);
-    assert.ok(!JSON.stringify([r, retry, e.journal(), app.events]).includes(fragment));
-    assert.ok(e.journal().notes.every(n => !n.to.explicit_title));
-  } finally { await done(); }
-});
-
-test('远程 new：原样放行保留标题，重发改为自动打码仍能识别截断的密钥', async () => {
-  const { e, app, done } = await remote({ appOpts: { ask: 'release' } });
-  try {
-    const r = await newRemote(e, '普通正文', ['--title', prefix + SECRET]);
-    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const marker = '‹npm token 已打码›';
+    const r = await sendRemote(e, marker);
     const band = bandOf(r.stdout);
-    assert.equal(evs(app, band)[0].to.title, safeTitle);
-    assert.ok(titleOf(queues(e)[0]).includes(fragment));
-    assert.equal(evs(app, band)[1].to.title, titleOf(queues(e)[0]));
-    writeSettings(e, { post: { relayThread: T.relay, confirmRemote: false }, secrets: { mode: 'mask' } });
-    const retry = await pigeon(['resend', band], e.env);
-    assert.equal(retry.code, 0, retry.stdout + retry.stderr);
-    assert.equal(titleOf(queues(e)[1]), safeTitle);
+    const order = orderOf(e, band);
+    order.args.sessionTitle = marker;
+    fs.writeFileSync(path.join(e.pigeonHome, 'bodies', band + '.order.json'), JSON.stringify(order));
+    assert.equal((await pigeon(['resend', band], e.env)).code, 0);
+    assert.equal(titleOf(queues(e)[1]), marker);
+    assert.ok(queues(e)[1].argv[4].includes(marker));
   } finally { await done(); }
 });
 
@@ -341,44 +290,12 @@ test('ask：本机发送不问；confirmRemote 关掉不问', async () => {
   } finally { await s.done(); }
 });
 
-/* ---------- secrets.mode ---------- */
-test('secrets.mode：mask 自动打码再问；off 不查；warn 交给用户', async () => {
-  let s = await remote({ appOpts: { ask: 'release' }, extra: { secrets: { mode: 'mask' } } });
-  try {
-    const r = await sendRemote(s.e, `key ${SECRET}`);
-    assert.equal(r.code, 0, r.stdout + r.stderr);
-    assert.equal(s.app.asks[0].text, 'key ‹npm token 已打码›');
-    assert.deepEqual(s.app.asks[0].secrets, []);
-    assert.ok(!queues(s.e)[0].argv[4].includes(SECRET));
-    assert.match(r.stderr, /自动打码/);
-  } finally { await s.done(); }
-  s = await remote({ appOpts: { ask: 'release' }, extra: { secrets: { mode: 'off' } } });
-  try {
-    await sendRemote(s.e, `key ${SECRET}`);
-    assert.deepEqual(s.app.asks[0].secrets, []);
-    assert.equal(s.app.asks[0].text, `key ${SECRET}`);
-  } finally { await s.done(); }
-  s = await remote({ appOpts: { ask: 'release' } });
-  try {
-    await sendRemote(s.e, '没有密钥的话');
-    assert.deepEqual(s.app.asks[0].secrets, []);
-  } finally { await s.done(); }
-});
-
-test('secrets.mode：mask 且 confirmRemote 关掉，也照样打码', async () => {
-  const { e, done } = await remote({ post: { confirmRemote: false }, extra: { secrets: { mode: 'mask' } } });
-  try {
-    const r = await sendRemote(e, `key ${SECRET}`);
-    assert.equal(r.code, 0, r.stdout + r.stderr);
-    assert.ok(!queues(e)[0].argv[4].includes(SECRET));
-  } finally { await done(); }
-});
-
-test('系统框退回时，提醒里写明疑似密钥的类别', async () => {
+test('系统框退回时显示原文，仍需确认', async () => {
   const { e, done } = await remote({ dead: true });
   try {
     await sendRemote(e, `key ${SECRET}`);
-    assert.match(e.confirms()[0].text, /疑似有密钥（npm token）/);
+    assert.ok(e.confirms()[0].text.includes(SECRET));
+    assert.doesNotMatch(e.confirms()[0].text, /疑似有密钥/);
   } finally { await done(); }
 });
 

@@ -4,7 +4,7 @@ import { createMock } from '../src/data/mock.js';
 export const NOW = Date.parse('2026-11-13T10:43:00+08:00');
 
 export function freshState() {
-  return { ...createMock(NOW), paused: { all: false, dev: {} }, settings: { secrets: 'warn', crossTimeoutSec: 90 }, ui: { open: {} } };
+  return { ...createMock(NOW), paused: { all: false, dev: {} }, settings: { crossTimeoutSec: 90 }, ui: { open: {} } };
 }
 
 // 把本机的设备 id 从 mac 换成别的，用来确认没有哪里把本机写死成 mac

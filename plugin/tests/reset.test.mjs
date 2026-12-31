@@ -269,3 +269,19 @@ test('应用没开时也清掉写给 Claude 的主题，Claude 设置目录在 H
     for (const d of [home, outside]) fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('重置不会把外置默认目录中的入口临时文件加入删除清单', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-reset-entry-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home'), xdg = path.join(root, 'external');
+  const dir = path.join(xdg, 'pigeon');
+  fs.mkdirSync(home);
+  fs.mkdirSync(dir, { recursive: true });
+  const temp = path.join(dir, 'codex-hook.sh.123.456.tmp');
+  fs.writeFileSync(temp, '保留');
+  fs.writeFileSync(path.join(dir, 'codex-hook.sh'), '旧入口');
+  const r = runWith({ XDG_CONFIG_HOME: xdg }, home, '--reset', '--yes');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(path.join(dir, 'codex-hook.sh')));
+  assert.equal(fs.readFileSync(temp, 'utf8'), '保留');
+});

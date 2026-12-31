@@ -6,7 +6,7 @@
 import { html, raw, bool, fill } from '../html.js';
 import { scrollInMain } from '../dom.js';
 import { icon, brand } from '../icons.js';
-import { SHORT, catText } from '../core/labels.js';
+import { SHORT, catText, isAcp, receiveOnly } from '../core/labels.js';
 import { isLead, leadsOf, canLead, canTake, acpEnabled, claudeEnabled, canReceiveAgent,
   GROK_ACP_PLACE, acpSetupPlace, isAcpPlace, legacyAcpAvailable } from '../core/names.js';
 import { lineDiff, hunks, diffCount } from '../core/diff.js';
@@ -99,12 +99,12 @@ export const matchesAgent = (f, query) => !query || [f.name, f.a, f.id, SHORT[f.
 export const recommended = (f, setup = '') => {
   if (!f.detected || f.added || !validPlaces({ places: defaultPlaces(f, setup) }, f)) return false;
   if (setup === 'receiver') return f.receive !== 'none' && (!f.acp || !!acpSetupPlace(f));
-  return setup !== 'lead' || !['minimax', 'opencode', 'deepseek'].includes(f.id);
+  return setup !== 'lead' || !receiveOnly(f.id) && f.id !== 'deepseek';
 };
 const roleText = f => {
   if (f.receive === 'text') return t('access.text');
   if (f.claudeCode) return t('agents.claude.role');
-  if (f.id === 'opencode') return t('agents.acp.only');
+  if (isAcp(f.id) && receiveOnly(f.id)) return t('agents.acp.only');
   if (acpSetupPlace(f)) return t('access.both');
   if (f.id === 'deepseek') return t('access.cli');
   if (f.receive === 'none' || f.acp) return t(f.id === 'claude' ? 'access.plugin' : 'access.mcp');

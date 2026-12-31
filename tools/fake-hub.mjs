@@ -44,7 +44,6 @@ let settings = {
   perch: { enabled: true, notch: true },
   outputs: { keepDays: 30, keepRaw: false },
   quota: { show: 'hover', low: 20 },
-  secrets: { mode: 'warn' },
   lead: { kind: 'agent', agent: 'claude', loft: 'local' },
   paused: { all: false, lofts: {} },
   devices: { names: {}, hidden: [], off: {}, models: { 'codex@local': { model: 'gpt-6.1-sol', effort: 'medium' } } },
@@ -97,10 +96,10 @@ let notes = [
   { band: 'b-708192a3b4', kind: 'send', via: 'relay', state: 'lost', from: P('local', 'you', ''), to: P(REMOTE, 'codex', 'th-win-err-03', '改安装脚本'), preview: '安装脚本里的路径改成用环境变量', created: ago(4000), updated: ago(2200), retryable: true, error: '等了 30 分钟没有结果',
     why: { kind: 'lead', reason: '你在 Pigeon 里自己派的' }, ctx: { tokens: 5200, window: 200000, files: ['scripts/install.ps1'] } },
 ];
-const FAKE_TOKEN = 'npm_' + 'Demo0Token1Not2Real3Abcd';
+const crossText = '在 Windows 上跑测试集，失败的贴回来。';
 let queue = [
   { id: 'q-0001', kind: 'cross', band: 'b-4d5e6f7081', from: ME, to: P(REMOTE, 'codex', ''), preview: '在 Windows 上跑测试集，失败的贴回来', rule: 'r3', created: ago(20), deadline: ago(20) + 90000,
-    secrets: ['npm token'], text: `在 Windows 上跑测试集，失败的贴回来。\n要先登录私有包源：NPM_TOKEN=${FAKE_TOKEN}`, chars: 64, files: ['tests/README.md'], project: '' },
+    text: crossText, chars: Array.from(crossText).length, files: ['tests/README.md'], project: '' },
 ];
 let detect = {
   claude: { installed: true, running: true, detail: '收到过 hook' },
@@ -131,7 +130,7 @@ const CODEX = {
   missing: { found: false, bin: '', loggedIn: null, via: '' },
 };
 let nodeNow = 'ok', codexNow = 'ok';
-const setupOf = () => ({ version: { app: '1.2.0', build: '19', plugin: '1.2.0', claudePlugin: '0.2.0' }, node: NODE[nodeNow], claudePlugin: plugin, codex: CODEX[codexNow], codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', marketplaceTransient: false, appPath: '/Applications/Pigeon.app', pigeonScript: '', localSessions: 3 });
+const setupOf = () => ({ version: { app: '1.2.3', build: '21', plugin: '1.2.3', claudePlugin: '0.2.0' }, node: NODE[nodeNow], claudePlugin: plugin, codex: CODEX[codexNow], codexHooks: hooks, marketplacePath: '/Applications/Pigeon.app/Contents/Resources', marketplaceTransient: false, appPath: '/Applications/Pigeon.app', pigeonScript: '', localSessions: 3 });
 const mcp = { wrapper: '~/.config/pigeon/pigeon-mcp', script: '', nodeOk: true, clients: {
   codex: { installed: true, configPath: '~/.codex/config.toml', detail: '' },
   antigravity: { installed: false, configPath: '~/.gemini/config/mcp_config.json', detail: '' },
@@ -206,7 +205,6 @@ function fly(band) {
 // chars 比 text 长：模拟正文被截过（面板里看不全）
 function ask(n, text, chars = 0) {
   const q = { id: 'q-' + hex().slice(0, 6), kind: 'cross', band: n.band, from: n.from, to: n.to, preview: n.preview, created: Date.now(), deadline: Date.now() + (settings.post?.crossTimeoutSec || 90) * 1000, text, chars: chars || Array.from(text).length, files: [], project: '' };
-  if (/npm_[A-Za-z0-9]{20,}/.test(text)) q.secrets = ['npm token'];
   queue.push(q); pushQueue();
 }
 // 到点没人理：不发
@@ -360,7 +358,7 @@ const server = http.createServer(async (req, res) => {
   if (path.startsWith('/api/queue/') && M === 'POST') {
     const id = decodeURIComponent(path.slice('/api/queue/'.length)), q = queue.find(x => x.id === id);
     if (!q) return json(res, 404, { ok: false, error: '这件已经不在队里了' });
-    if (!['release', 'block', 'release_masked'].includes(body.action)) return json(res, 400, { ok: false, error: 'action 不对' });
+    if (!['release', 'block'].includes(body.action)) return json(res, 400, { ok: false, error: 'action 不对' });
     queue = queue.filter(x => x !== q); pushQueue();
     if (body.action === 'block') setNote(q.band, { state: 'refused', reason: 'blocked' }); else fly(q.band);
     return json(res, 200, { ok: true });

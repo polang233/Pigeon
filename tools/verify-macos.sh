@@ -103,8 +103,8 @@ ln -s -- "$node_binary" "$bin_dir/node"
 ln -s -- /usr/bin/false "$bin_dir/open"
 
 # Git 工作区复制指定源码目录里的文件，跳过忽略项。源码归档可直接按目录枚举。
-inputs=(mac web plugin windows tests/fixtures tests/e2e .claude-plugin/marketplace.json
-  tools/i18n.mjs tools/preview.mjs tools/preview.test.mjs)
+inputs=(mac web plugin core windows tests/fixtures tests/e2e .claude-plugin/marketplace.json
+  tools/ext-catalog.mjs tools/i18n.mjs tools/preview.mjs tools/preview.test.mjs)
 manifest=
 if [[ -e $root/.git || -L $root/.git ]]; then
   manifest=$run_dir/files

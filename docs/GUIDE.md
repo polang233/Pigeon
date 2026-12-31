@@ -45,7 +45,7 @@ Pigeon 跟踪一件任务从发出到交回的过程。在频道里你能看到�
 
 中继站只转发给远程 Codex。图里由远程 Codex 带起其他 agent 的流程是设想。要派给其他工具，请用 [SSH](#跨电脑ssh-派活)。
 
-**频道：按对话看所有往来。** 你开的一条对话一个频道，它派出去的、接活方再转派的都在里面，跨工具、跨电脑、跨目录也一样；跨设备的消息就地放行或拦下，像密钥的字符串会标出来；在输入框里 @ 谁就派给谁，不 @ 时需要指挥本身能接活。
+**频道：按对话看所有往来。** 你开的一条对话一个频道，它派出去的、接活方再转派的都在里面，跨工具、跨电脑、跨目录也一样；跨设备的消息就地放行或拦下；在输入框里 @ 谁就派给谁，不 @ 时需要指挥本身能接活。
 
 <img src="images/channels.png" width="800" alt="频道时间线和派活输入框，右侧为频道列表">
 
@@ -128,9 +128,9 @@ macOS 15 起，右键“打开”已经不能绕过这个提示，要走上面�
 
 ### 更新应用
 
-打开 **设置 → 关于** 检查稳定版，或点击侧栏的可更新提示。Mac 版装在可写的固定位置时，点 **更新并重启**，就能看到下载和安装进度。有任务在执行时会等它们做完，可以取消等待。新版启动后会提示一次。如果无法启动，Pigeon 会恢复并打开旧版。失败时可重试或去发布页。启动时自动检查可以关闭，每次安装都要用户点击。Windows 版可检查更新和打开发布页。
+打开 **设置 → 关于** 检查稳定版，或点击侧栏的可更新提示。有新版本时，启动提示会带上第一条更新内容。关于页最多列出五条，也可以打开发布页看完整说明。Mac 版装在可写的固定位置时，点 **更新并重启**，就能看到下载和安装进度。有任务在执行时会等它们做完，可以取消等待。新版启动后会提示一次。如果无法启动，Pigeon 会恢复并打开旧版。失败时可重试或去发布页。启动时自动检查可以关闭，每次安装都要用户点击。Windows 版可检查更新和打开发布页。
 
-Pigeon 会核对 GitHub 给的 SHA-256、应用标识、版本和代码签名。有 TeamIdentifier 的现有应用还要求新包的 TeamIdentifier 相同。公开包是 ad-hoc 签名、未公证，SHA-256 只能确认与 GitHub 上的附件一致。更新过程保留隔离属性。Pigeon 退出前会先做 Gatekeeper 预检。系统拒绝时，当前版本继续运行，主按钮会打开发布页。若正从 DMG 或临时位置运行，也可从发布页取得安装包，按上面的安装步骤和 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)处理。
+Pigeon 会核对 GitHub 给的 SHA-256、应用标识、版本和代码签名。有 TeamIdentifier 的现有应用还要求新包的 TeamIdentifier 相同。公开包是 ad-hoc 签名、未公证，SHA-256 只能确认与 GitHub 上的附件一致。应用内更新不需要公证，也不用再点“仍要打开”。1.2.0 及更早的版本会停在“系统拦下了未公证的新版”，要从发布页手动装一次，之后才能在应用里更新。若正从 DMG 或临时位置运行，也可从发布页取得安装包，按上面的安装步骤和 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)处理。
 
 如果 Claude Code 里用户范围的 Pigeon 插件比随应用附带的版本旧，关于页会显示 **更新插件**。点击后由 Claude Code 更新，完成后请重启 Claude Code。
 
@@ -366,7 +366,7 @@ pigeon log -n 20
 - **防循环。** 每条消息属于一条"链"，并记着这是链上的第几次传递。回信时用 `--reply-to <编号>` 沿用同一条链；传递次数超过设置里的往返上限（`post.maxHops`，默认 10）就拒发，状态是"没发出"。
 - **不要盲目重发。** [消息状态](#消息的状态)会区分没发出、没回音和明确失败。重发会新建任务。
 - **发送失败。** 先检查任务编号、状态和错误说明。启动失败或排队超时也可能留下任务记录。没有编号时看命令返回的提示。
-- **日志与正文存储。** `journal.json` 记录编号、双方、状态、预览等任务信息；为了在应用里看全文，发出去的正文（如选了打码则为打码后的文本）和回信会以仅本机可读权限（`0600`）存在 `~/.config/pigeon/bodies/` 与 `answers/` 下；DSH、Antigravity 命令行干活时的输出（频道里的“过程”）另存在 `trails/` 下，同样只有自己能读，默认保留 7 天。
+- **日志与正文存储。** `journal.json` 记录编号、双方、状态、预览等任务信息；为了在应用里看全文，发出去的正文和回信会以仅本机可读权限（`0600`）存在 `~/.config/pigeon/bodies/` 与 `answers/` 下；DSH、Antigravity 命令行干活时的输出（频道里的“过程”）另存在 `trails/` 下，同样只有自己能读，默认保留 7 天。
 - **数据位置。** 默认目录是 `~/.config/pigeon`。若 `XDG_CONFIG_HOME` 为绝对路径，默认用其下的 `pigeon/`。从旧版升级见[自动迁移](CONTRACT.md#默认目录和自动迁移)。要连同文件一起搬走，用 `pigeon data move --to <目录>`，搬回用 `pigeon data move --default`。等任务结束再搬。**`pigeon data use-default` 只改设置，不搬文件。**
 - **发件人。** MCP 用配置的客户端身份；CLI 可识别 Claude Code 和带会话编号的 Codex。应用手动派活和无身份的终端记为 `you`。以 `whoami` 为准。
 - **记理由。** `pigeon send`、`new`、`run` 可以加 `--reason "<一句理由>"`，记下为什么交给它；消息的 `why.kind` 会标成按规则、额度改派、指挥改判或指挥判断。
@@ -385,8 +385,13 @@ pigeon log -n 20
 | [Cline CLI](https://docs.cline.bot/usage/acp) | `cline` | `cline --acp` | Cline CLI 或原有 VS Code 插件的 MCP |
 | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/) | `qwen` | `qwen --acp --approval-mode plan` | Qwen Code 的 MCP |
 | [Kilo Code CLI](https://kilo.ai/docs/code-with-ai/platforms/cli-reference#kilo-acp) | `kilo` | `kilo acp` | Kilo Code CLI 的 MCP |
+| [Kimi Code](https://www.kimi.com/code/docs/en/) | `kimi` | `kimi acp` | Kimi Code 的 MCP |
+| [Qoder CLI](https://docs.qoder.com/en/cli/acp) | `qoder` | `qodercli --acp` | Qoder CLI 的 MCP |
+| CodeBuddy Code | `codebuddy` | `codebuddy --acp` | CodeBuddy Code 的 MCP |
+| [Goose](https://block.github.io/goose/) | `goose` | `goose acp` | 暂不支持 |
+| [Mistral Vibe](https://github.com/mistralai/mistral-vibe) | `vibe` | `vibe-acp` | 暂不支持 |
 
-“ACP 自测”检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)。Cline、Qwen 和 Kilo 还会在临时目录建立分析会话。收到认证错误时，接入页或任务详情会提示；会话建立成功仍需实际任务确认模型可用性和额度。自测不发送提示词。找不到命令时可核对安装位置，Mac 默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
+“ACP 自测”检查[协议握手](https://agentclientprotocol.com/protocol/v1/initialization)。从 Cline 起的几家还会在临时目录建立分析会话。收到认证错误时，接入页或任务详情会提示；会话建立成功仍需实际任务确认模型可用性和额度。自测不发送提示词。找不到命令时可核对安装位置，Mac 默认查找 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.opencode/bin`。
 
 以 Cursor 为例，先预览，再按需添加和自测。命令写法见[发消息](#发消息)。
 
@@ -428,6 +433,24 @@ pigeon new --agent cursor --cwd "$PWD" --title "检查文档" --reason "请另�
 | Cline | `cline`，npm 包 `cline`。macOS/Linux 通常在 npm 全局 `bin`，Windows 为 npm 全局 `cline.cmd`，当前平台包内有 `cline.exe`。[官方 CLI README](https://github.com/cline/cline/blob/main/apps/cli/README.md) · [Windows 包元数据](https://registry.npmjs.org/@cline%2fcli-windows-x64/3.0.77) | `~/.cline/data/settings/cline_mcp_settings.json`，`mcpServers.pigeon` 含 `command` 和 `args`。可用 `CLINE_MCP_SETTINGS_PATH` 覆盖，也支持 `CLINE_DATA_DIR`、`CLINE_DIR` 改目录。Pigeon 的 CLI 位置叫 `cli-config`。[MCP 文档](https://docs.cline.bot/mcp/mcp-overview) · [路径源码](https://github.com/cline/cline/blob/main/sdk/packages/shared/src/storage/paths.ts) | Apache-2.0。推理由所选提供商收费，也可用本地模型。Cline 停止新注册，现有积分和 ClinePass 用到 2027-01-15。[许可证](https://github.com/cline/cline/blob/main/LICENSE) · [官方变更公告](https://docs.cline.bot/joining-replit) |
 | Qwen Code | `qwen`，npm 包 `@qwen-code/qwen-code` 或 macOS Homebrew；独立安装版 macOS/Linux 通常是 `~/.local/bin/qwen`，Windows 用 `%LOCALAPPDATA%\qwen-code\bin\qwen.cmd` 或 npm shim。[快速开始](https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/) · [Unix 安装脚本](https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh) · [Windows 安装脚本](https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1) | `~/.qwen/settings.json`，或 `QWEN_HOME/settings.json`，`mcpServers.pigeon` 含 `command` 和 `args`。[MCP 文档](https://qwenlm.github.io/qwen-code-docs/zh/developers/tools/mcp-server/) · [路径源码](https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/config/storage.ts) | Apache-2.0。推理可走 Qwen Plus/Pro、ModelStudio 套餐或 API/BYOK，费用按所选服务结算。[许可证](https://github.com/QwenLM/qwen-code/blob/main/LICENSE) · [认证和计费方式](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) |
 | Kilo Code CLI | `kilo`，npm 包 `@kilocode/cli`，`kilocode` 是 npm 别名。macOS 可用 Homebrew，macOS/Linux/Windows 都有发行二进制，Windows 常见为 npm 的 `kilo.cmd` 或独立 `kilo.exe`。[安装与二进制](https://github.com/Kilo-Org/kilocode/tree/main/packages/opencode) · [发行包](https://github.com/Kilo-Org/kilocode/releases/tag/v7.10.0) · [npm 元数据](https://registry.npmjs.org/@kilocode%2fcli/7.10.0) | Pigeon 写 `~/.config/kilo/kilo.jsonc`（也支持 `XDG_CONFIG_HOME`），Kilo 还读 `kilo.json` 等层。项目配置可覆盖用户配置。条目是 `mcp.pigeon`，`type: "local"`、`command: [程序, ...参数]`、`enabled: true`。[MCP 文档](https://kilo.ai/docs/automate/mcp/using-in-cli) · [加载顺序源码](https://github.com/Kilo-Org/kilocode/blob/main/packages/opencode/src/config/config.ts) | MIT。免费、本地模型、Kilo Gateway 按量、Kilo Pass 或自带密钥均取决于所选模型和账户。[许可证](https://github.com/Kilo-Org/kilocode/blob/main/LICENSE) · [价格](https://kilo.ai/pricing) |
+
+<a id="kimiqoder-等新接的几家"></a>
+
+#### Kimi、Qoder、CodeBuddy、Goose 和 Vibe
+
+接活同样要手动启用，只做单轮分析。Pigeon 建好会话后切到下面的模式，切不过去就不发任务。需要批准的操作一律拒绝。
+
+| agent | 核对过的版本 | 会话模式 | 往外派活的 MCP 配置 |
+|---|---|---|---|
+| Kimi Code | 2.9.1 | `plan` | `~/.kimi-code/mcp.json`，可用 `KIMI_CODE_HOME` 换目录 |
+| Qoder CLI | 1.2.9 | `default`，操作前先询问 | `~/.qoder/settings.json`，可用 `QODER_CONFIG_DIR` 换目录 |
+| CodeBuddy Code | 2.192.0 | `plan` | `~/.codebuddy/.mcp.json`，可用 `CODEBUDDY_CONFIG_DIR` 换目录 |
+| Goose | 官方当前版 | `approve`。默认的 `auto` 会放行所有操作，不使用 | 暂不支持 |
+| Mistral Vibe | 3.2.10 | `ask`。默认的 `accept-edits` 会直接改文件，不使用 | 暂不支持 |
+
+Kiro CLI（`~/.kiro/settings/mcp.json`）和 Factory Droid（`~/.factory/mcp.json`）只能往外派活。它们要登录才能看到会话模式，确认不了能不能限制权限，所以没有开放接活。
+
+以上用官方程序核对过握手，接活流程用替身测试，都没有用真实账号派过活。
 
 npm 全局命令在 Unix 默认位于 `{prefix}/bin`，常见前缀还有 Homebrew 目录和用户 Node 版本管理器目录；Windows 默认位于 `%APPDATA%\npm`。Pigeon 会定位已装入口，Windows 上对 npm shim 直接调用已知包内的程序。接入预览和改动详情只显示这三家 CLI 的 Pigeon 条目，配置仍按现有台账机制备份和撤销。[npm 目录规则](https://docs.npmjs.com/cli/v11/configuring-npm/folders/)
 
@@ -551,7 +574,7 @@ pigeon lofts --refresh
 ### 要知道的代价
 
 - **每次经中继站转发都会跑一轮模型，有 token 成本。** `pigeon lofts --refresh`、给远程对话 `send` 和 `new` 都算。本机任务没有中继费用，接收方调用模型仍可能消耗额度。
-- **往别的电脑发之前，Pigeon 会先问你。** 给远程对话 `send`、在远程 `new` 之前，命令行请应用在它自己的面板里问你（有刘海时是刘海下的面板，关掉刘海后是菜单栏图标下的同一个面板，任务页上也能点），写着谁要发、发给谁、发什么。点"放行"才发；点"拦下"就不发，记成"没发出"（`blocked`）。如果消息里有像密钥的字符串（npm token、GitHub token、API key、AWS 密钥、Slack token、私钥）会标出来，可以选"打码后放行"，发出去的是 `‹npm token 已打码›` 这样的占位符；设置里的 `secrets.mode` 可以改成一律提醒、一律自动打码或关掉。`post.crossTimeoutSec`（默认 90）秒没人点也不发，记成"没发出"（`timeout`，显示为"没人理"，和你拦下分开）。应用没开或连接断了，命令行退回弹系统对话框。实测中继站对话收到指令后会直接照办，Codex 自己不弹审批，所以这一步由 Pigeon 来做。可以在设置里关掉（`post.confirmRemote`），关掉后 agent 可以不经你同意往另一台电脑发消息。（面板里问这条路已经有自动测试，但没有拿真的 Codex 和真的刘海操作过；系统对话框退路这一轮也没重新试。）
+- **往别的电脑发之前，Pigeon 会先问你。** 给远程对话 `send`、在远程 `new` 之前，命令行请应用在它自己的面板里问你（有刘海时是刘海下的面板，关掉刘海后是菜单栏图标下的同一个面板，任务页上也能点），写着谁要发、发给谁、发什么。点"放行"才发；点"拦下"就不发，记成"没发出"（`blocked`）。跨设备按原文发送。以前选过“自动打码”的用户也一样，请先核对标题和正文。`post.crossTimeoutSec`（默认 90）秒没人点也不发，记成"没发出"（`timeout`，显示为"没人理"，和你拦下分开）。在 Mac 上通过中继站发送时，应用没开或连接断了，命令行会退回系统对话框。实测中继站对话收到指令后会直接照办，Codex 自己不弹审批，所以这一步由 Pigeon 来做。可以在接入页关掉（`post.confirmRemote`），关掉后 agent 可以不经你同意往另一台电脑发消息。（面板里问这条路已经有自动测试，但没有拿真的 Codex 和真的刘海操作过；系统对话框退路这一轮也没重新试。）
 - 这个确认是护栏，不是安全边界：有 shell 权限的 agent 仍然能改设置文件或脚本绕过它。插件的钩子会拦下明显的绕法（直接 `codex queue`、换掉确认程序）。
 - **暂停。** 应用里的"全部暂停"（或单台设备的暂停）打开时，命令行不发出消息，记成排队（`queued`，带 `paused`），继续后由后台进程发出；最多排 `post.pauseMaxMin` 分钟（默认 120），到点不发，记成"没发出"。
 - Codex 桌面应用没开、没设置中继站，或中继站的审批策略是 `never` 时，命令会给出一句提示告诉你怎么处理。
@@ -574,7 +597,7 @@ pigeon lofts --refresh
 
 想减少干扰，可以把“什么时候亮”设为“有动静才亮”。有事等你处理时，流光会加速并带上红色。分段横条适合按颜色分辨多家 Agent，流光和像素流光突出活动状态。关闭灯效后仍可展开面板。在“设置 → 外观 → 刘海”里选择紧凑宽度，可把面板缩到 360 点。
 
-刘海面板是一个不抢键盘焦点的原生小面板：有刘海的屏幕贴在刘海下沿，没有刘海的贴在菜单栏下沿居中。收起时是一条胶囊，显示几件事在做、几件事等你；悬停会展开总览，派出去的对话缩进排在发起它的那条下面，用线连着；有事等你时展开成队列，每一条可以放行、拦下（有密钥时可选打码后放行）、跳回对话；有回信时显示"回信到了"；还有一个快速派活的面板，选对象、模型和思考强度，写一句话发出去（发件人记为"你"）。刘海开关在设置里；关掉后同样的面板从菜单栏的鸽子图标展开。超过 2 小时没有任何动静的消息，应用会当作过期，不再计入进行中。
+刘海面板是一个不抢键盘焦点的原生小面板：有刘海的屏幕贴在刘海下沿，没有刘海的贴在菜单栏下沿居中。收起时是一条胶囊，显示几件事在做、几件事等你；悬停会展开总览，派出去的对话缩进排在发起它的那条下面，用线连着；有事等你时展开成队列，每一条可以放行、拦下、跳回对话；有回信时显示"回信到了"；还有一个快速派活的面板，选对象、模型和思考强度，写一句话发出去（发件人记为"你"）。刘海开关在设置里；关掉后同样的面板从菜单栏的鸽子图标展开。超过 2 小时没有任何动静的消息，应用会当作过期，不再计入进行中。
 
 按 `⌥ 空格` 可以呼出快速派活，快捷键在设置里改。多屏、无刘海显示器、全屏应用和 VoiceOver 下的操作还没有人手试过。
 
@@ -637,7 +660,7 @@ hook 配置在会话打开时读取，改完后请在那个项目里新开一个
 
 ## 放行、隐私和改过的文件
 
-- **放行。** 往另一台电脑发消息、不是指挥的 agent 往外转派、Claude Code 改文件，默认先在刘海里问你谁要发、发给谁、发什么。转派可以按家改成直接派或不行。鼠标停在面板上时，回车放行，删除键拦下。90 秒没点就不发。像密钥的字符串会标出来，可以打码后再放行。
+- **放行。** 往另一台电脑发消息、不是指挥的 agent 往外转派、Claude Code 改文件，默认先在刘海里问你谁要发、发给谁、发什么。转派可以按家改成直接派或不行。鼠标停在面板上时，回车放行，删除键拦下。90 秒没点就不发。
 - **全部暂停。** 新消息先排队，继续时重新检查权限。已经开始的任务可能仍在运行。
 - **消息链。** 同一条消息链默认最多传递 10 次。
 - **读取别家的对话。** 默认关闭。开启后默认返回最近 20 条提问和回答，最多 50 条。工具输出不返回，疑似密钥会打码，每次成功读取都会记录。有项目权限的接收方仍可自行读取工作目录。

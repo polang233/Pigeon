@@ -30,9 +30,9 @@ Pigeon 让 agent 互相传话：本机的 Codex 对话直接排队送达；另�
 | 你需要的结果只有那边有（那台电脑上的文件、那边对话里的上下文、那边才能跑的构建） | 你自己能查到、能做完的事 |
 | 交给那边一件边界清楚、能独立完成的事 | 给 Codex 的一次性新任务，跟已有对话无关：用 codex-delegation 的 `run` |
 
-经中继站送一次，中继站要跑一轮模型，有 token 成本。往远程发送或新建前，Pigeon 默认要用户确认：确认在 **Pigeon 自己的面板**里做（刘海或菜单栏图标下），不再弹系统对话框；Mac 上非 SSH 消息在应用不可达时可退回系统框，Windows 没有这项回退。命令会一直等到用户决定（默认最多 90 秒，设置里能改）。所以发之前先在对话里告诉用户你要发什么、发给谁。不要为了小事频繁往远程送。
+经中继站送一次，中继站要跑一轮模型，有 token 成本。往远程发送或新建前，Pigeon 默认要用户确认：确认在 **Pigeon 自己的面板**里做（刘海或菜单栏图标下）。Mac 上非 SSH 消息在应用不可达时可退回系统框，Windows 没有这项回退。命令会一直等到用户决定（默认最多 90 秒，设置里能改）。所以发之前先在对话里告诉用户你要发什么、发给谁。不要为了小事频繁往远程送。
 
-用户可以在确认时选“放行”“打码后放行”（内容里疑似有密钥时）或“拦下”。设置里的“密钥”选项还可能让 Pigeon 自动把疑似密钥打码再发。
+用户可以选“放行”或“拦下”。跨设备按原文发送，写标题和正文时不要带上密钥。
 
 **被拦下，或没人理，都不能自己重发，也不能换别的办法发**（不要直接用 codex queue，不要改设置，不要拆成几句再发，不要换个收件人绕过去）。消息会记成“没发出”，原因是 `blocked`（用户拦下）或 `timeout`（没人理）；把情况告诉用户，由他决定要不要再发。用户在 Pigeon 里点了“重发”、或者明确要你再发一次时，用 `node "PG" resend <编号>`：照存下的原文再发（照样要过放行），不用自己重写。
 
@@ -68,7 +68,7 @@ node "PG" new --loft WIN-DEV --project my-app --title "检查构建" "……消�
 
 消息长的话写进临时文件，用 `--file <文件>` 代替正文。
 
-交给开启“通过 ACP 接活”的本机工具时，用 `node "PG" agents cursor --json` 检查 `acp.enabled` 和 `acp.available`。支持 `cursor`、`gemini`、`copilot`、`opencode`、`cline`、`qwen`、`kilo`。只配 MCP 外派不会开启接收。未开启就告诉用户，不要自己改配置。自测 `node "PG" agents test cursor --places acp` 对原版 Cursor 只检查握手。Grok Build 还检查握手声明的认证方式，不执行认证，Cline、Qwen 和 Kilo 还检查分析会话。
+交给开启“通过 ACP 接活”的本机工具时，用 `node "PG" agents cursor --json` 检查 `acp.enabled` 和 `acp.available`。支持 `cursor`、`gemini`、`copilot`、`opencode`、`cline`、`qwen`、`kilo`、`kimi`、`qoder`、`codebuddy`、`goose`、`vibe`。只配 MCP 外派不会开启接收。未开启就告诉用户，不要自己改配置。自测 `node "PG" agents test cursor --places acp` 对原版 Cursor 只检查握手。Grok Build 还检查握手声明的认证方式，不执行认证，其余从 Cline 起的几家还检查分析会话。
 
 ```bash
 node "PG" new --agent cursor --cwd /path/to/repo --title "复核文档" --reason "需要独立复核" "只读 README.md，列出缺少的安装步骤。"

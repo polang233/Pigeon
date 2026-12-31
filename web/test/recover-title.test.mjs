@@ -82,7 +82,7 @@ test('无预览时不借用对话名、回信、原因或正文。显式标题�
   assert.equal(st.S.find(s => s.id === 'thread').title, 'project');
 });
 
-test('确认队列保留原文供核对，标题不读 text，也不用标记有密钥的队列标题或预览', () => {
+test('确认队列保留原文供核对，标题不读 text，旧字段不影响标题或预览', () => {
   const q = { id: 'q', kind: 'cross', band: note.band, from, to: { agent: 'codex' }, text: '私密原文' };
   const sensitive = { ...q, to: { ...q.to, title: '私密标题' }, preview: '私密预览', secrets: ['API key'] };
   const asking = { ...note, state: 'asking', kind: 'new', to: q.to };
@@ -90,7 +90,8 @@ test('确认队列保留原文供核对，标题不读 text，也不用标记有
     const st = mapLive(raw, NOW);
     assert.equal(st.T[0].body, q.text);
     assert.equal(st.Q[0].text, q.text);
-    assert.doesNotMatch([st.T[0].title, ...st.S.map(s => s.title)].join(' '), /私密/);
+    assert.doesNotMatch([st.T[0].title, ...st.S.map(s => s.title)].join(' '), /私密原文/);
+    if (raw.queue[0] === sensitive) assert.equal(st.T[0].title, '私密标题');
   }
   const token = 'npm_' + 'z'.repeat(32);
   const st = mapLive({ notes: [{ ...note, preview: '核对 ' + token }] }, NOW);

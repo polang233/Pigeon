@@ -36,14 +36,14 @@ test('多行的回信不会被当成标记', () => {
   assert.equal(esc(5), '5');
 });
 
-test('放行按钮：卡片和详情共用；疑似密钥时打码后放行是主按钮；看不全只给拦下；暂停中不给', async () => {
+test('放行按钮：卡片和详情共用；旧队列按原文放行；看不全只给拦下；暂停中不给', async () => {
   const { decideHTML } = await import('../src/views/parts.js');
-  const st = { settings: { secrets: 'warn' } }, t = { id: 'b-1', state: 'asking' };
+  const st = { settings: {} }, t = { id: 'b-1', state: 'asking' };
   const plain = String(decideHTML(st, t, { band: 'b-1', text: '看看构建', chars: 4 }));
   assert.match(plain, /class="btn"[^>]*data-action="release"[^>]*>放行</);
   const sec = String(decideHTML(st, t, { band: 'b-1', text: 'x', chars: 1, secrets: ['npm token'] }, { pri: 'act pri', sec: 'act' }));
-  assert.match(sec, /class="act pri"[^>]*data-mask="1">打码后放行</);
-  assert.match(sec, /class="act"[^>]*>原样放行</);
+  assert.match(sec, /class="act pri"[^>]*data-action="release"[^>]*>放行</);
+  assert.doesNotMatch(sec, /data-mask|data-raw/);
   const cut = String(decideHTML(st, t, { band: 'b-1', text: '前面', chars: 100001 }));
   assert.doesNotMatch(cut, /data-action="release"/); assert.match(cut, /拦下/);
   const held = String(decideHTML(st, t, { band: 'b-1', text: 'x', paused: true }));

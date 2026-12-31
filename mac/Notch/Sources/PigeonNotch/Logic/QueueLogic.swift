@@ -2,10 +2,10 @@ import Foundation
 
 /// 队列里展开那件的按钮。键盘焦点停在哪个上，回车就是按哪个。
 public enum QueueButton: String, Sendable, Hashable, CaseIterable {
-    case jump, autoRelay, block, release, releaseRaw, releaseMasked
+    case jump, autoRelay, block, release
 }
 
-/// 等你处理的一队：选中哪件、展开后有哪些按钮、回车放行用哪种放法。纯逻辑。
+/// 等你处理的一队：选中哪件、展开后有哪些按钮、回车能否放行。纯逻辑。
 enum QueueLogic {
     /// 跨设备或转派过了点：不能再放行，等应用把它移走（应用那边记成“没人理，没发出”）
     static func isExpired(_ item: QueueItem, now: Date) -> Bool {
@@ -19,23 +19,13 @@ enum QueueLogic {
         item.kind != .split && item.chars > item.text.unicodeScalars.count
     }
 
-    /// 要不要给“原样放行 / 打码后放行”两个按钮：查到密钥并且设置是“提醒”
-    static func offersMaskChoice(_ item: QueueItem, mode: SecretsMode) -> Bool {
-        mode == .warn && hasSecrets(item)
-    }
-
-    static func hasSecrets(_ item: QueueItem) -> Bool {
-        !item.secrets.isEmpty || !Secrets.find(in: item.text).isEmpty
-    }
-
     /// 展开那件的按钮，从左到右。左边一组是跳回对话、以后直接转；右边是拦下和放行
-    static func buttons(for item: QueueItem, mode: SecretsMode, now: Date) -> (leading: [QueueButton], trailing: [QueueButton]) {
+    static func buttons(for item: QueueItem, now: Date) -> (leading: [QueueButton], trailing: [QueueButton]) {
         var lead: [QueueButton] = []
         if item.canJump && item.from.agent.supportsSessions { lead.append(.jump) }
         if isExpired(item, now: now) { return (lead, []) }
         if item.kind == .relay && !isCut(item) { lead.append(.autoRelay) } // “以后直接转”也会放行这一件，看不全的不给
         if isCut(item) { return (lead, [.block]) }
-        if offersMaskChoice(item, mode: mode) { return (lead, [.block, .releaseRaw, .releaseMasked]) }
         return (lead, [.block, .release])
     }
 
@@ -46,30 +36,25 @@ enum QueueLogic {
         case .autoRelay: tr("queue.btn.autoRelay")
         case .block: tr("queue.btn.block")
         case .release: kind == .split ? tr("queue.btn.releaseAll") : tr("queue.btn.release")
-        case .releaseRaw: tr("queue.btn.releaseRaw")
-        case .releaseMasked: tr("queue.btn.releaseMasked")
         }
     }
 
-    /// 回车放行时用哪种：有密钥且没关查密钥时打码后放（更稳妥），否则原样；过了点的不能放
-    static func enterDecision(_ item: QueueItem, mode: SecretsMode, now: Date) -> QueueDecision? {
+    static func enterDecision(_ item: QueueItem, now: Date) -> QueueDecision? {
         if isExpired(item, now: now) || isCut(item) { return nil }
-        if mode != .off && hasSecrets(item) { return .releaseMasked }
         return .release
     }
 
-    /// 只执行当前仍然可见的按钮。普通“放行”和回车一样遵从自动打码。
-    static func decision(for b: QueueButton, item: QueueItem, mode: SecretsMode, now: Date) -> QueueDecision? {
-        guard buttons(for: item, mode: mode, now: now).trailing.contains(b) else { return nil }
-        return b == .release ? enterDecision(item, mode: mode, now: now) : decision(for: b)
+    /// 只执行当前仍然可见的按钮。
+    static func decision(for b: QueueButton, item: QueueItem, now: Date) -> QueueDecision? {
+        guard buttons(for: item, now: now).trailing.contains(b) else { return nil }
+        return b == .release ? enterDecision(item, now: now) : decision(for: b)
     }
 
     /// 按钮对应的决定；jump、autoRelay 不是决定，返回 nil
     static func decision(for b: QueueButton) -> QueueDecision? {
         switch b {
         case .block: .block
-        case .release, .releaseRaw: .release
-        case .releaseMasked: .releaseMasked
+        case .release: .release
         case .jump, .autoRelay: nil
         }
     }

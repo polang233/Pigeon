@@ -243,11 +243,15 @@ test('SSH 两端各查临时停用，这次照派只覆盖发起端', { timeout:
   const completed = await done(a, allowed.band);
   assert.equal(completed.state, 'home', completed.error);
   assert.deepEqual(ssh.starts(), [allowed.band]);
-  await snooze(b, 'receiver is away');
+  const why = 'receiver is away ' + 'x'.repeat(23);
+  await snooze(b, why);
   const blocked = await send({ snoozeOk: true });
   const refused = await done(a, blocked.band);
   assert.equal(refused.reason, 'snoozed');
   assert.match(refused.error, /Receiving Mac.*receiver is away/);
+  assert.ok(refused.error.includes(why));
+  assert.match(refused.error, /恢复使用。$|恢復使用。$|on that computer\.$/);
+  assert.doesNotMatch(refused.error, /这次照派|這次照派|Send anyway/);
   assert.deepEqual(ssh.starts(), [allowed.band]);
 
   await api(b, '/api/settings', { snooze: { copilot: null } }, 'PATCH');
@@ -390,12 +394,15 @@ test('两套隔离数据通过 SSH 派活协议给非 Codex 接收方', { timeou
   await api(a, '/api/settings', { post: { waitTimeoutMin: 0.06 } }, 'PATCH');
   fs.writeFileSync(fake.mode, 'slow');
   fs.writeFileSync(ssh.fault, 'drop');
-  const disconnected = await submit('断开后续查 ' + secret);
+  // 首行会成为任务标题，单独核对标题保留原文、第二行正文不进账本。
+  const title = 'npm_' + 'K'.repeat(24);
+  const disconnected = await submit(title + '\n' + secret);
   await allow(disconnected);
   await state(a, disconnected, 'lost');
   assert.equal(ssh.starts().filter(x => x === disconnected).length, 1);
   const completed = await state(b, disconnected, 'home');
-  assert.ok(!completed.body.includes(secret));
+  assert.equal(completed.to.title, title);
+  assert.equal(completed.body, title + '\n' + secret);
   fs.writeFileSync(ssh.fault, 'normal');
   const recovered = await cliJSON(a, ['fetch', disconnected]);
   assert.equal(recovered.band, disconnected);

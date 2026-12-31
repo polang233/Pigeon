@@ -31,6 +31,7 @@ $knownPrevious = @{
   '26db0754340b128a319d678533e45af4a380829e27acbee6a41062fce03e63ad' = '1.1.2'
   '5d1736903d8d855d5b73486b0b20ac40cb5fa55ebcb905cb70ddca110e7bde11' = '1.1.3'
   'c19cf78fbe3b9c87b0de91dbcd416ea3e182cd5a71ea3b0b2e20e9da6c1b11d0' = '1.1.5'
+  'b829f7b64fc91da28fe55bb7d3184b9e895231b3db5042d584b431c382402aef' = '1.2.0'
 }
 function Read-Json([string]$Path) { [IO.File]::ReadAllText($Path) | ConvertFrom-Json }
 # 读出安装包内嵌的 app.zip：每个文件的 SHA256 和插件版本号。只读资源，不执行安装包。

@@ -813,23 +813,8 @@ html[data-island="1"] .toast.on {
   text-overflow: ellipsis;
   color: var(--isl-mut);
 }
-.island mark.secret {
-  background: var(--isl-urgent-soft);
-  color: var(--isl-urgent-text);
-  border-radius: 3px;
-  padding: 0 3px;
-}
-.island mark.masked {
-  background: color-mix(in srgb, var(--ok) 18%, transparent);
-  color: var(--ok);
-  border-radius: 3px;
-  padding: 0 3px;
-}
 .island .snote {
   color: var(--isl-urgent-text);
-}
-.island .snote.ok {
-  color: var(--ok);
 }
 
 /* 快速派活 */

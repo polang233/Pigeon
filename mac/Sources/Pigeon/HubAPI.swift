@@ -86,7 +86,7 @@ extension Hub {
     func handleResolve(id: String, _ req: HTTPRequest, conn: HTTPConnection, keepAlive: Bool) {
         let action = ((try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any])?["action"] as? String ?? ""
         guard AskQueue.actions.contains(action) else {
-            return respondStatus(conn, 400, Self.jsonData(["error": "action 只能是 release、release_masked、block"]), keepAlive: keepAlive)
+            return respondStatus(conn, 400, Self.jsonData(["error": "action 只能是 release、block"]), keepAlive: keepAlive)
         }
         if asks.resolve(id: id, action: action) {
             respondStatus(conn, 200, Self.jsonData(["ok": true, "action": action]), keepAlive: keepAlive)
@@ -111,13 +111,11 @@ extension Hub {
         }
     }
 
-    /// “以后直接转”：仅在成功处理当前转派后改设置。默认放行沿用回车的打码规则。
+    /// “以后直接转”：仅在成功处理当前转派后改设置。
     func autoRelay(id: String) {
         queue.async { [weak self] in
-            guard let self, let item = self.asks.items.first(where: { $0.id == id && $0.kind == "relay" }) else { return }
-            let mode = (Settings.object()["secrets"] as? [String: Any])?["mode"] as? String
-            let mask = mode != "off" && (!item.secrets.isEmpty || !Secrets.find(in: item.text).isEmpty)
-            guard self.asks.resolve(id: id, action: mask ? "release_masked" : "release") else { return }
+            guard let self, self.asks.items.contains(where: { $0.id == id && $0.kind == "relay" }) else { return }
+            guard self.asks.resolve(id: id, action: "release") else { return }
             self.updateSettings { root in
                 var post = root["post"] as? [String: Any] ?? [:]
                 post["askRelay"] = false
@@ -126,7 +124,7 @@ extension Hub {
         }
     }
 
-    /// action：`release`、`release_masked`、`block`
+    /// action：`release`、`block`
     func resolveQueue(id: String, action: String) {
         guard AskQueue.actions.contains(action) else { return }
         queue.async { [weak self] in

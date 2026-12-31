@@ -17,7 +17,7 @@ import { AG, LIVE, isAcp, REASON } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, leadsOf, canTake, taskError, ruleById, keyOfEnd, nameOf } from '../core/names.js';
 import { whenOf } from '../core/route.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, channelOrder, singleTurn, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
-import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
+import { g, taskDuration, taskSt, stTag, devIc, modelTag, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { whyHTML, ctxHTML, retryBtn, stopBtn, recoverBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, wantFull, readCommand, changeKind, reviewLabel } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
 import { mountTimeline, timelineShell } from './timeline.js';
@@ -270,7 +270,7 @@ function nowHTML(c) {
   // 一件活一行；接活的又往下派了活，下一层缩进挂在它下面
   const row = (r, depth) => html`<button type="button" class="brow kid ph-${r.phase}" id="b-${r.t.id}" style="--d:${depth}" data-action="board-go" data-id="${r.t.id}" data-tip="${r.w ? t('chan.now.seeSteps', { name: agName(r.w.agent) }) : t('chan.now.seeUnknownSteps')}">
       <span class="tree" aria-hidden="true"></span>${r.w ? g_(r.w) : ''}<b>${r.w ? agName(r.w.agent) : ''}</b>${r.w && r.w.dev !== st.home ? html`<span class="badge">${devIc(st, r.w.dev)}${devShort(r.w.dev)}</span>` : ''}
-      <span class="btitle ell">${mdPreview(r.t.title)}</span><span class="bphase">${r.why || PHASE[r.phase]}</span><span class="bdo ell">${mdPreview(r.doing)}</span><time class="num">${r.t.dur || ''}</time></button>
+      <span class="btitle ell">${mdPreview(r.t.title)}</span><span class="bphase">${r.why || PHASE[r.phase]}</span><span class="bdo ell">${mdPreview(r.doing)}</span><time class="num">${taskDuration(st, r.t, store.clock())}</time></button>
     ${r.sub ? r.sub.rows.map(x => row(x, depth + 1)) : ''}`;
   const label = going ? t('chan.now.stillOut', { n: going }) : t('chan.now.returned');
   return html`<div class="now ${nowPin ? 'pin' : ''} ${going ? 'on' : ''}" id="now">
@@ -321,7 +321,8 @@ function trackHTML(task, x) {
     : live ? ln(shown, '', !!(last || task.doing))
     : badAt ? ln(!task.failure && taskError(task) ? t('common.labelTip', { label: head, tip: taskError(task) }) : head, 'bad')
     : html`<span class="tln"></span>`;
-  const meta = [n ? t(live ? 'chan.track.step' : 'chan.trail.steps', { n }) : '', task.dur || ''].filter(Boolean).join(' · ');
+  const elapsed = taskDuration(st, task, store.clock());
+  const meta = n ? html`${t(live ? 'chan.track.step' : 'chan.trail.steps', { n })}${elapsed ? ' · ' : ''}${elapsed}` : elapsed;
   const label = segs.map(([, phase], i) => cls(i) ? t('chan.track.phaseStatus', { phase, status: TRACK_WORD[cls(i)] }) : phase).join(t('common.sep'));
   return html`<div class="mtrack ${live && !task.paused ? 'live' : ''} ${task.paused ? 'paused' : ''} ${badAt ? 'bad' : ''} ${task.state === 'stopped' ? 'stopped' : ''}"><span class="tbar" role="img" aria-label="${label}">${segs.map(seg)}</span>${line}${meta ? html`<span class="tmeta num">${meta}</span>` : ''}</div>`;
 }
@@ -456,7 +457,8 @@ export function taskCardHTML(task, { inTimeline = false, soloReply = false } = {
   const openSec = openSectionOf(expandedSections, task.id);
   const stepsN = T?.total || T?.steps?.length || (task.steps?.length || 0);
   const showTrailChip = !soloReply && hasTrail(task) && (stepsN > 0 || !!task.dur || LIVE.includes(task.state) || (hasFailure && !!rawErr));
-  const trailLabel = [stepsN ? t('chan.detail.steps', { n: stepsN }) : '', task.dur || ''].filter(Boolean).join(' · ') || t('chan.trail');
+  const elapsed = taskDuration(st, task, store.clock());
+  const trailLabel = stepsN ? html`${t('chan.detail.steps', { n: stepsN })}${elapsed ? ' · ' : ''}${elapsed}` : elapsed || t('chan.trail');
   const whyInfo = !soloReply ? whyChipInfo(task) : null;
   const showModelChip = !!mdl || !!task.access;
   const showFilesChip = fInfo.hasAny;
@@ -479,14 +481,14 @@ export function taskCardHTML(task, { inTimeline = false, soloReply = false } = {
     ${!inTimeline ? html`<header class="mh">${soloReply
       ? html`${who(a, true)}<span class="rtag">${t('notch.over.reply')}</span>${devTag(a)}<span class="sp"></span><time class="num">${task.time}</time>`
       : html`${who(a, a.id !== 'you')}${task.fromDevice ? html`<span class="badge">${task.fromDevice}</span>` : ''}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}<span class="sp"></span>${pill(task)}<time class="num">${task.time}</time>`}</header>` : ''}
-    ${!inTimeline && !soloReply ? html`<div class="td-title">${asking ? secretBody(st, titleText) : titleText}</div>` : ''}
+    ${!inTimeline && !soloReply ? html`<div class="td-title">${titleText}</div>` : ''}
     <div class="td-main">
       <div class="td-pair">
         ${showSent ? html`<div class="td-blk td-sent" id="s-${task.id}">
           <span class="td-lbl">${t('chan.detail.sent')}</span>
           <div class="td-val">
             ${asking
-              ? html`<div class="td-text pre ${sentOpen ? 'full' : 'clamp'}">${secretBody(st, sentRaw)}</div>${secretNote(st, sentRaw)}${cutHTML(q)}`
+              ? html`<div class="td-text pre ${sentOpen ? 'full' : 'clamp'}">${sentRaw}</div>${cutHTML(q)}`
               : sentOpen
                 ? html`<div class="td-text full">${F?.busy ? html`<span class="mut">${t('common.readFullBusy')}</span>` : mdBlock(sentRaw)}</div>`
                 : html`<div class="td-text clamp">${sentPreview}</div>`}
@@ -1005,7 +1007,7 @@ export function mountChannels(main) {
   void shell.offsetWidth;
   shell.classList.remove('ch-init');
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'ui.tasks', 'settings.secrets', 'FULL', 'TRAIL', 'OUTS'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'ui.tasks', 'FULL', 'TRAIL', 'OUTS'], draw);
   clearInterval(poll);
   poll = setInterval(() => { if (root && !document.hidden) wantTrails(current(), true); }, POLL);
   // 草稿被清掉了（发完）：输入框跟着清。输入法正在组合时不动

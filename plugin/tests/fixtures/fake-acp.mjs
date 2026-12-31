@@ -106,6 +106,9 @@ for await (const raw of createInterface({ input: process.stdin, crlfDelay: Infin
     }
     else if (mode === 'ask' || mode === 'askEmpty') ask(id);
     else if (mode === 'authPrompt') error(id, -32000);
+    else if (mode === 'quota') error(id, 429);
+    else if (mode === 'quotaText') send({ id, error: { code: -32000, message: 'HTTP 429 quota_exceeded' } });
+    else if (mode === 'quotaData') send({ id, error: { code: -32000, message: 'Authentication required', data: { code: 'quota_exceeded' } } });
     else if (mode === 'failed') error(id, -32603);
     else if (mode === 'cancelRpc') error(id, -32800);
     else if (mode === 'badText') send(chunk(42));

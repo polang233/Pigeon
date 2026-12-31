@@ -24,7 +24,29 @@
 #chan.ch-folding .chrail { opacity: .55; }
 #chan .chlist { height: 100%; border: none; }
 #chan .chlist-h { height: 48px; flex: none; padding: 0 38px 0 6px; }
-#chan .chlist-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chan .chlist-h b { flex: none; white-space: nowrap; }
+/* 折叠按钮占住首行右角。空间不足时把整个项目按钮放到下一行。 */
+#chan:not(.slim) .chlist-h:has([data-action="chan-new"].sm) {
+  container: channel-header / inline-size;
+  display: grid;
+  grid-template-columns: auto 1fr auto auto 30px;
+  gap: 6px 4px;
+  height: auto;
+  padding: 10px 0 10px 4px;
+}
+/* 这里的容器宽度只代表栏头，不能触发旧窄窗口规则隐藏标题。 */
+#chan:not(.slim) .chlist-h b { display: block; }
+#chan .chlist-h [data-action="chan-new"] { white-space: nowrap; }
+@container channel-header (max-width: 252px) {
+  #chan .chlist-h [data-action="chan-new"] { grid-row: 2; grid-column: 1 / -1; min-height: 28px; }
+}
+@container channel-header (max-width: 147px) {
+  #chan .chlist-h b { grid-column: 1 / 4; }
+  #chan .chlist-h .sp { display: none; }
+  #chan .chlist-h [data-action="chan-group"] { grid-row: 2; grid-column: 1; justify-self: start; }
+  #chan .chlist-h [data-action="chan-new"] { grid-column: 2 / -1; padding-inline: 3px; }
+  #chan .chlist-h [data-action="chan-new"] svg { display: none; }
+}
 #chan .chis { gap: 2px; scroll-padding-block: 6px; }
 #chan .chi { flex: none; }
 #chan .chi:focus-visible, #chan .chidle summary:focus-visible { outline-offset: -2px; }
@@ -58,8 +80,9 @@
 #chan.ch-closed .ch-toggle { padding-inline: 9px; color: var(--text); background: var(--card); }
 #chan .ch-toggle:hover, #chan #ch-members[aria-expanded="true"] { background: var(--sel); color: var(--text); }
 #chan.slim:not(.ch-closed) .ch-toggle { right: calc((var(--chw) - 28px) / 2); }
-#chan.slim .chlist-h { height: auto; min-height: 48px; padding: 46px 0 6px; }
-#chan.slim .chlist-h .sp { display: none; }
+#chan.slim .chlist-h { height: auto; min-height: 48px; padding: 46px 0 6px; flex-direction: column; }
+#chan.slim .chlist-h .sp, #chan.slim .chlist-h [data-action="chan-new"] span { display: none; }
+#chan.slim .chlist-h [data-action="chan-new"] svg { margin: 0; }
 #chan .head { min-height: 48px; }
 #chan.ch-closed .head { padding-right: var(--ch-room); }
 #chan .chhead { gap: 8px; }

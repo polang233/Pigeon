@@ -10,7 +10,6 @@ import { openProject } from './project.js';
 import { briefTitle } from '../core/md.js';
 import { settingsWriter } from './settings.js';
 import { magpieEnabled } from '../core/quota.js';
-import { secretsIn } from '../core/secrets.js';
 import { isCut, cutNote, by, tById, isPaused, validLead, validLeads, canLead, canTake, cleanName, levelsOf, midLevel, removalImpact, customModelsOf } from '../core/names.js';
 import { accessOf, canResumeTask, destination, pinRecipient, recipientIssue, sameSession } from '../core/destination.js';
 import { LOOSE, channelsOf, mentionsOf, channelParams, channelName, originOfChan } from '../core/channels.js';
@@ -275,6 +274,13 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
   // agent 列表（GET /api/agents）：添加、移除、设置变了以后重读。同时来几次只认最后一次
   const obj0 = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   let lastAgentsSig = JSON.stringify(obj0(raw.settings.agents));
+  // 数据目录可能是命令行或自动恢复换掉的：设置里的路径一变就重读存储信息，还在搬就等搬完再读
+  const dirsOf = s => { const v = obj0(s.storage); return JSON.stringify([v.dataDir || '', v.tmpDir || '']); };
+  let lastDirs = dirsOf(raw.settings), dirsTimer = 0;
+  function reloadDirs(left = 30) {
+    clearTimeout(dirsTimer);
+    be.reloadStorage().then(cur => { if (cur?.moving && left > 0) dirsTimer = setTimeout(reloadDirs, 1000, left - 1); });
+  }
   const reloadAgents = async () => {
     const pending = hook.catalog();
     if (!raw.agents) rebuild();
@@ -378,6 +384,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         if (magpieEnabled(s) !== sigs.magpieEnabled) rebuild(); else rebuildSoon();
         // 已添加、能不能派活这些记在设置里：变了就重读 agent 列表（它要合上配置文件现在的样子）
         if (JSON.stringify(obj0(s.agents)) !== lastAgentsSig) { lastAgentsSig = JSON.stringify(obj0(s.agents)); reloadAgents(); }
+        if (dirsOf(s) !== lastDirs) { lastDirs = dirsOf(s); reloadDirs(); }
         break;
       }
       case 'hook': {
@@ -860,9 +867,9 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
     setLow(v) { demo.setLow(v); bg(patch(s => { at(s, ['quota']).low = v; })); },
     toggleRule2(id) { const r = st.RULES2.find(x => x.id === id), p = RULE2_PATH[id]; if (r && p) bg(patch(s => setAt(s, p, !r.on))); },
     setRule2(id, v) { const p = RULE2_PATH[id]; if (p) bg(patch(s => setAt(s, p, v))); },
-    // 设置页里非外观的几项：刘海 perch.notch / light / lightWhen / ears / shape / bars、额度显示 quota.show、查密钥 secrets.mode、跨设备等几秒 post.crossTimeoutSec
+    // 设置页里非外观的几项：刘海 perch.notch / light / lightWhen / ears / shape / bars、额度显示 quota.show、跨设备等几秒 post.crossTimeoutSec
     persistSetting(k, v) {
-      const P = { lang: [['language'], v], notch: [['perch', 'notch'], v === 'on'], quota: [['quota', 'show'], v], secrets: [['secrets', 'mode'], v], crossTimeoutSec: [['post', 'crossTimeoutSec'], v],
+      const P = { lang: [['language'], v], notch: [['perch', 'notch'], v === 'on'], quota: [['quota', 'show'], v], crossTimeoutSec: [['post', 'crossTimeoutSec'], v],
         // 刘海的灯效、什么时候亮、两侧、外形
         light: [['perch', 'light'], v], lightWhen: [['perch', 'lightWhen'], v], ears: [['perch', 'ears'], v], shape: [['perch', 'shape'], v] }[k];
       // 横条：和默认一样时删掉这一项
@@ -1128,7 +1135,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         const w = toWire(m.agent), isNew = (c.singleTurn && !continuing(m)) || m.fresh || !m.session;
         const { route, session } = plans.get(m);
         const project = route?.project, localCwd = route?.path;
-        // 跨设备的自动标题由插件在检查完整正文后生成，避免截断敏感串后漏掉打码。
+        // 跨设备的自动标题由插件从正文生成。
         const title = m.dev === st.home ? briefTitle(text) : '';
         const channel = w === 'claude' && !ssh(m) && channelName(chan, st.home);
         // 只读也写明。可改只来自这次在收件人旁边的选择，不从设置或上一次沿用
@@ -1150,7 +1157,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       return { results: rs.map(x => x.status === 'fulfilled' ? x.value : { result: 'failed', band: '', error: x.reason?.message || String(x.reason) }) };
     },
 
-    /* ---------- 等你的一队：POST /api/queue/<id> { action: release | block | release_masked } ---------- */
+    /* ---------- 等你的一队：POST /api/queue/<id> { action: release | block } ---------- */
     qDo(id, ok, opt = {}) {
       if (down) return { msg: t('live.api.unreachable') };
       if (resolving.has(id)) return null;
@@ -1158,9 +1165,8 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
       // SSE 可能已到，界面还在等下一次重画。两份队列都要有这个请求。
       if (!q || !raw.queue.some(x => x.id === id) || (q.deadline != null && q.deadline <= ctx.clock())) return { msg: t('queue.err.gone') };
       if (ok && isCut(q)) return { msg: cutNote(q) };
-      const mode = st.settings.secrets;
-      const masked = ok && (opt.mask || ((mode === 'mask' || (mode === 'warn' && !opt.raw)) && (q.secrets?.length || secretsIn(q.text).length)));
-      const action = !ok ? 'block' : masked ? 'release_masked' : 'release';
+      if (opt.mask || typeof ok !== 'boolean') return { msg: t('queue.err.gone') };
+      const action = ok ? 'release' : 'block';
       const remove = () => {
         if (raw.queue.some(x => x.id === id)) {
           raw.queue = raw.queue.filter(x => x.id !== id);
@@ -1175,7 +1181,7 @@ function createLive(ctx, { raw, notes, runs, gen, hook, view, loadAll, takeNotes
         if (!ok) return { msg: t('common.queueBlocked') };
         const d = q.to?.dev;
         if (d && isPaused(st, d)) return { msg: t('live.queue.releasedWhilePaused') };
-        return { msg: t(masked ? 'demo.queue.releasedMasked' : 'demo.queue.released', { name: devName(d) }) };
+        return { msg: t('demo.queue.released', { name: devName(d) }) };
       }, e => {
         if (e.status === 404) remove();
         throw e;

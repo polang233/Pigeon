@@ -107,23 +107,22 @@ test('同列绕过名称，跨列绕过中间行，折线和弧线保留多跳�
   }
 });
 
-test('接入、频道和指挥台直接画扩展标志，轮廓与原图一致，不依赖外部文件或渐变 id', () => {
+test('接入、频道和指挥台直接画扩展标志，轮廓与原图一致，不依赖外部文件，不留渐变 id', () => {
   const sprite = readFileSync(new URL('../assets/agent-logos.svg', import.meta.url), 'utf8');
   const symbols = new Map([...sprite.matchAll(/<symbol id="([^"]+)"[^>]*>([\s\S]*?)<\/symbol>/g)].map(([, id, body]) => [id, body]));
   const paths = svg => [...new Set([...svg.matchAll(/<path\b[^>]* d="([^"]+)"/g)].map(m => m[1]))];
-  for (const { id, name, short, color, letter } of CATALOG.slice(5)) {
+  for (const { id, name, short, color, letter } of CATALOG.map(f => f.id === 'deepseek' ? { ...f, id: 'dsh' } : f)) {
     registerAgent(id, { name, short, color, letter });
     const svg = String(brand(id));
-    if (id === 'qwen' || id === 'kilo') {
-      assert.match(svg, /^<i class="agmono" .*aria-hidden="true">[QK]<\/i>$/, id);
-      assert.ok(String(plainFace({ a: id }, 'sleeping', {})).includes(svg), id);
-      continue;
-    }
-    assert.match(svg, /^<svg .*viewBox="0 0 24 24".*aria-hidden="true"><path /, id);
-    assert.doesNotMatch(svg, /<use|href=|url\(| id=/, id);
-    assert.deepEqual(paths(svg), paths(symbols.get(id)), id);
+    assert.match(svg, /^<svg class="px agent-logo" .*aria-hidden="true">/, id);
+    // 带渐变的包成独立小图，页面里不留 id，也不引用外部文件
+    assert.doesNotMatch(svg, /<use|url\(| id=/, id);
+    const inner = svg.match(/ href="data:image\/svg\+xml,([^"]+)"/);
+    if (!inner) assert.doesNotMatch(svg, /href=/, id);
+    assert.deepEqual(paths(inner ? decodeURIComponent(inner[1]) : svg), paths(symbols.get(id)), id);
     assert.ok(String(g(id, 'bare')).includes(svg), id);
-    assert.ok(String(plainFace({ a: id }, 'sleeping', {})).includes(svg), id);
+    // Claude、Codex 和 DSH 的头像另有会动的形象
+    if (!['claude', 'codex', 'dsh'].includes(id)) assert.ok(String(plainFace({ a: id }, 'sleeping', {})).includes(svg), id);
   }
 });
 

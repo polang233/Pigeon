@@ -23,11 +23,31 @@ class Pigeon : Form {
     string home, snoozeUIToken;
     static string Local { get { return Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Pigeon"); } }
 
+    static string DisplayLanguage() {
+        try {
+            string file = Environment.GetEnvironmentVariable("PIGEON_SETTINGS_FILE");
+            if (String.IsNullOrEmpty(file))
+                file = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), "Pigeon", "settings.json");
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var settings = json.DeserializeObject(File.ReadAllText(file)) as System.Collections.Generic.Dictionary<string, object>;
+            object value;
+            if (settings != null && settings.TryGetValue("language", out value)) {
+                string lang = value as string;
+                if (lang == "zh-Hans" || lang == "zh-Hant" || lang == "en") return lang;
+            }
+        } catch (Exception) { /* 首次启动或设置暂时不可读，沿用系统语言。 */ }
+        return Language.SystemLanguage;
+    }
+
+    static string L(string simplified, string traditional, string english) {
+        return Language.Pick(DisplayLanguage(), simplified, traditional, english);
+    }
+
     [STAThread]
     static void Main() {
         bool first;
         using (var mutex = new Mutex(true, @"Local\Pigeon.Windows." + Environment.GetEnvironmentVariable("PIGEON_PORT"), out first)) {
-            if (!first) { MessageBox.Show("请从系统托盘打开已运行的信鸽。", "Pigeon"); return; }
+            if (!first) { MessageBox.Show(L("信鸽已在运行。请从托盘打开。", "信鴿已在執行。請從系統匣開啟。", "Pigeon is running. Open it from the system tray."), "Pigeon"); return; }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
@@ -35,10 +55,10 @@ class Pigeon : Form {
             try {
                 guard = new FileStream(root + ".maintenance", FileMode.CreateNew, FileAccess.ReadWrite,
                     FileShare.None, 1, FileOptions.DeleteOnClose);
-            } catch (IOException) { MessageBox.Show("安装目录正在使用中，请稍后再打开信鸽。", "Pigeon"); return; }
+            } catch (IOException) { MessageBox.Show(L("安装目录正被占用，请稍后再试。", "安裝目錄使用中，請稍後再試。", "The install folder is in use. Try again later."), "Pigeon"); return; }
             using (guard) {
                 if (File.Exists(root + ".pending")) {
-                    MessageBox.Show("上一次安装未完成，请重新运行安装包进行恢复。", "Pigeon");
+                    MessageBox.Show(L("上次安装未完成，请重新运行安装包。", "上次安裝未完成，請重新執行安裝程式。", "Installation was interrupted. Run the installer again to recover."), "Pigeon");
                     return;
                 }
                 Application.Run(new Pigeon());
@@ -47,15 +67,20 @@ class Pigeon : Form {
     }
 
     Pigeon() {
-        Text = "Pigeon · 信鸽";
+        Text = L("Pigeon · 信鸽", "Pigeon · 信鴿", "Pigeon");
         AutoScaleMode = AutoScaleMode.None; // 大小在 OnLoad 里按屏幕缩放算
         Width = 1240; Height = 820;
         StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Controls.Add(web);
         var menu = new ContextMenuStrip();
-        menu.Items.Add("打开信鸽", null, delegate { Reveal(); });
-        menu.Items.Add("退出", null, delegate { Quit(); });
+        var open = menu.Items.Add("", null, delegate { Reveal(); });
+        var quit = menu.Items.Add("", null, delegate { Quit(); });
+        menu.Opening += delegate {
+            string lang = DisplayLanguage();
+            open.Text = Language.Pick(lang, "打开信鸽", "開啟信鴿", "Open Pigeon");
+            quit.Text = Language.Pick(lang, "退出", "結束", "Quit");
+        };
         tray.ContextMenuStrip = menu; tray.Text = "Pigeon"; tray.Icon = Icon; tray.Visible = true;
         tray.DoubleClick += delegate { Reveal(); };
         tray.BalloonTipClicked += delegate { Reveal(); };
@@ -98,8 +123,8 @@ class Pigeon : Form {
         else if (line.StartsWith("ready ") && int.TryParse(line.Substring(6), out port) && port > 0 && port < 65536)
             ready.TrySetResult("http://127.0.0.1:" + port + "/");
         else if (line.StartsWith("queue ")) {
-            tray.Text = "Pigeon · 待确认 " + line.Substring(6);
-            if (line != "queue 0") tray.ShowBalloonTip(3000, "Pigeon", "有任务等你确认", ToolTipIcon.Info);
+            tray.Text = L("Pigeon · 待确认 ", "Pigeon · 待確認 ", "Pigeon · Pending: ") + line.Substring(6);
+            if (line != "queue 0") tray.ShowBalloonTip(3000, "Pigeon", L("有任务等你确认", "有任務等你確認", "A task needs your approval"), ToolTipIcon.Info);
         } else if (login && line.StartsWith("login ")) {
             login = false;
             // 系统编译器只支持 C# 5，不能用 ?.
@@ -123,7 +148,7 @@ class Pigeon : Form {
                 if (!leaving) BeginInvoke(new Action(() => {
                     if (!ready.TrySetException(new Exception())) {
                         web.Visible = false;
-                        MessageBox.Show("本机服务已停止，请重新打开信鸽。", "Pigeon");
+                        MessageBox.Show(L("本机服务已停止，请重新打开信鸽。", "本機服務已停止，請重新開啟信鴿。", "The local service stopped. Reopen Pigeon."), "Pigeon");
                         Quit();
                     }
                 }));
@@ -183,7 +208,7 @@ class Pigeon : Form {
                 if (e.WebMessageAsJson != "\"login\"" || login) return;
                 if (choosing) { core.PostWebMessageAsString("busy"); return; }
                 login = true;
-                var answer = MessageBox.Show(this, "允许本机 Claude Code 通过浏览器登录？", "Pigeon",
+                var answer = MessageBox.Show(this, L("允许本机 Claude Code 通过浏览器登录？", "允許本機 Claude Code 透過瀏覽器登入嗎？", "Allow Claude Code on this computer to sign in through the browser?"), "Pigeon",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
                 if (leaving || version != navigation || core.Source != home || !login) return;
                 if (answer != DialogResult.Yes) { login = false; core.PostWebMessageAsString("cancelled"); return; }
@@ -200,7 +225,7 @@ class Pigeon : Form {
                 try {
                     for (int i = 0; i < 60 && !leaving && core.Source == home; i++) {
                         if (await core.ExecuteScriptAsync("document.documentElement.dataset.mode === 'live' && typeof window.PigeonApp?.open === 'function'") == "true") {
-                            Text = "Pigeon · 信鸽 · Windows";
+                            Text = L("Pigeon · 信鸽 · Windows", "Pigeon · 信鴿 · Windows", "Pigeon · Windows");
                             return;
                         }
                         await Task.Delay(250);
@@ -210,13 +235,13 @@ class Pigeon : Form {
             core.Navigate(home);
         } catch (WebView2RuntimeNotFoundException) {
             if (leaving) return;
-            if (MessageBox.Show("还缺一个微软的 WebView2 组件，装好后重新打开 Pigeon 就能用。\n现在打开微软的下载链接？", "Pigeon",
+            if (MessageBox.Show(L("缺少 WebView2。安装后请重新打开信鸽。\n现在打开微软下载页？", "缺少 WebView2。安裝後請重新開啟信鴿。\n現在開啟微軟下載頁嗎？", "WebView2 is missing. Reopen Pigeon after installing it.\nOpen the Microsoft download page?"), "Pigeon",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                 try { Process.Start(new ProcessStartInfo("https://go.microsoft.com/fwlink/p/?LinkId=2124703") { UseShellExecute = true }); } catch {}
             Quit();
         } catch (Exception e) {
             if (leaving) return;
-            MessageBox.Show("启动失败，请核对 Node.js、WebView2 Runtime 和本机端口。\n" + e.GetType().Name, "Pigeon");
+            MessageBox.Show(L("启动失败，请检查 Node.js、WebView2 和本机端口。\n", "啟動失敗，請檢查 Node.js、WebView2 和本機連接埠。\n", "Could not start Pigeon. Check Node.js, WebView2 and the local port.\n") + e.GetType().Name, "Pigeon");
             Quit();
         }
     }

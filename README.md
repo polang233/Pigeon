@@ -48,7 +48,7 @@
 - **按规则分活。** 默认生图交给 Codex、声音交给 Antigravity，都能改。可以指定备用，额度低了换一家，也可以直接点名。
 - **换一家复查。** 让另一家模型再看一遍，容易发现原来那家漏掉的问题。
 - **只交接需要的背景。** 指挥发目标、材料和验收要求，对方不用读完你的整段对话。
-- **看得见，拦得住。** 谁接了、做到哪、还在等谁，都在一条时间线上。发往别的电脑、接活的再转派、Claude Code 改文件，默认先问你。疑似密钥会标出来，可以打码再发。
+- **看得见，拦得住。** 谁接了、做到哪、还在等谁，都在一条时间线上。发往别的电脑、接活的再转派、Claude Code 改文件，默认先问你。跨设备按原文发送，请在放行前核对。
 - **跨电脑。** 接着用 Codex 里连好的电脑，或经你已有的 SSH，把活派给另一台上的 agent。
 - **记录留在本机。** 没有 Pigeon 账号，也没有 Pigeon 的云端。改别人的配置前先给你看差异，随时能还原。
 
@@ -111,11 +111,13 @@
 | **Cursor / Grok Build、Gemini CLI** | ✓ MCP | ✓ 单轮 |
 | **GitHub Copilot** | ✓ VS Code 和命令行 | ✓ 命令行，单轮 |
 | **Cline CLI、Qwen Code、Kilo Code CLI** ¹ | ✓ MCP | ✓ 单轮分析 |
+| **Kimi Code、Qoder CLI、CodeBuddy Code** ¹ | ✓ MCP | ✓ 单轮分析 |
+| **Goose、Mistral Vibe** ¹ | — | ✓ 单轮分析 |
 | **OpenCode** | — | ✓ 默认单轮，可以开启续聊 |
 | **MiniMax CLI** | — | ✓ 单次文本 |
-| **Windsurf、Claude 桌面应用、Cline 的 VS Code 插件** | ✓ MCP | — |
+| **Windsurf、Kiro CLI ¹、Factory Droid ¹、Claude 桌面应用、Cline 的 VS Code 插件** | ✓ MCP | — |
 
-¹ 只用模拟程序测过，还没用真实账号派过活。各家的权限和续聊条件见[使用说明](docs/GUIDE.md#通过-acp-接活)。
+¹ 还没用真实账号派过活。各家的权限和续聊条件见[使用说明](docs/GUIDE.md#通过-acp-接活)。
 
 ## 安装
 

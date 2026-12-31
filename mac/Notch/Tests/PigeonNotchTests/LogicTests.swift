@@ -2,12 +2,12 @@ import Foundation
 import Testing
 @testable import PigeonNotch
 
-// 纯逻辑的测试：键盘规矩、选中、按钮、倒计时、思考强度落到中间、打码、开合、光带和抛物线。
+// 纯逻辑的测试：键盘规矩、选中、按钮、倒计时、思考强度落到中间、开合、光带和抛物线。
 
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
-private func item(_ id: String, _ kind: QueueKind = .relay, secrets: [String] = [], deadline: Date? = nil, canJump: Bool = true) -> QueueItem {
+private func item(_ id: String, _ kind: QueueKind = .relay, deadline: Date? = nil, canJump: Bool = true) -> QueueItem {
     QueueItem(id: id, kind: kind, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: id,
-              created: now, deadline: deadline, secrets: secrets, canJump: canJump)
+              created: now, deadline: deadline, canJump: canJump)
 }
 private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = true, editing: Bool = false,
                  button: QueueButton? = nil, sel: Bool = true) -> KeyContext {
@@ -80,13 +80,12 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
     }
 
     @Test func 按钮() {
-        let relay = QueueLogic.buttons(for: item("r"), mode: .warn, now: now)
+        let relay = QueueLogic.buttons(for: item("r"), now: now)
         #expect(relay.leading == [.jump, .autoRelay])
         #expect(relay.trailing == [.block, .release])
-        let secret = item("x", .cross, secrets: ["npm token"], deadline: now.addingTimeInterval(30))
-        #expect(QueueLogic.buttons(for: secret, mode: .warn, now: now).trailing == [.block, .releaseRaw, .releaseMasked])
-        #expect(QueueLogic.buttons(for: secret, mode: .mask, now: now).trailing == [.block, .release])
-        #expect(QueueLogic.buttons(for: item("n", canJump: false), mode: .warn, now: now).leading == [.autoRelay])
+        let cross = item("x", .cross, deadline: now.addingTimeInterval(30))
+        #expect(QueueLogic.buttons(for: cross, now: now).trailing == [.block, .release])
+        #expect(QueueLogic.buttons(for: item("n", canJump: false), now: now).leading == [.autoRelay])
         #expect(QueueLogic.title(.release, kind: .split) == "全部放行")
         #expect(QueueLogic.title(.release, kind: .cross) == "放行")
     }
@@ -105,7 +104,7 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
             #expect(cursor.selected(in: rows)?.id == row.id)
             let label = QueueA11y.rowLabel(row, now: now)
             #expect(label.contains("MiniMax") && label.contains("x-editor"))
-            let buttons = QueueLogic.buttons(for: row, mode: .warn, now: now)
+            let buttons = QueueLogic.buttons(for: row, now: now)
             #expect(!buttons.leading.contains(.jump) && buttons.trailing == [.block, .release])
             cursor.step(1, in: rows)
         }
@@ -118,32 +117,31 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
 
     @Test func 正文被截过的只能拦下() {
         let full = QueueItem(id: "c", kind: .cross, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: "c",
-                             text: "😀前面", chars: 3, created: now, deadline: now.addingTimeInterval(30), secrets: ["npm token"])
+                             text: "😀前面", chars: 3, created: now, deadline: now.addingTimeInterval(30))
         #expect(!QueueLogic.isCut(full), "按码点比，emoji 不算截")
-        #expect(QueueLogic.buttons(for: full, mode: .warn, now: now).trailing == [.block, .releaseRaw, .releaseMasked])
+        #expect(QueueLogic.buttons(for: full, now: now).trailing == [.block, .release])
         let cut = QueueItem(id: "c", kind: .cross, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: "c",
-                            text: "前面", chars: 100_001, created: now, deadline: now.addingTimeInterval(30), secrets: ["npm token"])
+                            text: "前面", chars: 100_001, created: now, deadline: now.addingTimeInterval(30))
         #expect(QueueLogic.isCut(cut))
-        #expect(QueueLogic.buttons(for: cut, mode: .warn, now: now).trailing == [.block])
-        #expect(QueueLogic.enterDecision(cut, mode: .warn, now: now) == nil)
+        #expect(QueueLogic.buttons(for: cut, now: now).trailing == [.block])
+        #expect(QueueLogic.enterDecision(cut, now: now) == nil)
         let cutRelay = QueueItem(id: "r", kind: .relay, from: Endpoint(agent: .claude, session: "s1"), to: Endpoint(agent: .codex), preview: "r",
                                  text: "前面", chars: 100_001, created: now)
-        #expect(QueueLogic.buttons(for: cutRelay, mode: .warn, now: now) == ([.jump], [.block]), "以后直接转也会放行这件，看不全的不给")
+        #expect(QueueLogic.buttons(for: cutRelay, now: now) == ([.jump], [.block]), "以后直接转也会放行这件，看不全的不给")
     }
 
     @Test func 过了点的不能放行() {
         let late = item("x", .cross, deadline: now.addingTimeInterval(-1))
         #expect(QueueLogic.isExpired(late, now: now))
-        #expect(QueueLogic.buttons(for: late, mode: .warn, now: now).trailing.isEmpty)
-        #expect(QueueLogic.enterDecision(late, mode: .warn, now: now) == nil)
+        #expect(QueueLogic.buttons(for: late, now: now).trailing.isEmpty)
+        #expect(QueueLogic.enterDecision(late, now: now) == nil)
     }
 
-    @Test func 回车放行用哪种() {
-        let secret = item("x", .cross, secrets: ["npm token"], deadline: now.addingTimeInterval(30))
-        #expect(QueueLogic.enterDecision(secret, mode: .warn, now: now) == .releaseMasked)
-        #expect(QueueLogic.enterDecision(secret, mode: .off, now: now) == .release)
-        #expect(QueueLogic.enterDecision(item("r"), mode: .warn, now: now) == .release)
-        #expect(QueueLogic.decision(for: .releaseRaw) == .release)
+    @Test func 回车放行() {
+        let cross = item("x", .cross, deadline: now.addingTimeInterval(30))
+        #expect(QueueLogic.enterDecision(cross, now: now) == .release)
+        #expect(QueueLogic.enterDecision(item("r"), now: now) == .release)
+        #expect(QueueLogic.decision(for: .release) == .release)
         #expect(QueueLogic.decision(for: .jump) == nil)
     }
 }
@@ -165,17 +163,6 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(TimeText.tokens(800) == "约 800 token")
         #expect(TimeText.tokens(2400) == "约 2.4k token")
         #expect(TimeText.tokens(61000) == "约 61k token")
-    }
-
-    @Test func 查密钥和打码() {
-        let t = "先登录：NPM_TOKEN=npm_9fK2xQ7LmA3pR8sT1vW4yZ6b，还有 ghp_abcdefghijklmnopqrstuvwx"
-        #expect(Secrets.find(in: t).count == 2)
-        #expect(Secrets.masked(t) == "先登录：NPM_TOKEN=‹npm token 已打码›，还有 ‹GitHub token 已打码›")
-        #expect(Secrets.split("没有").count == 1)
-        #expect(Secrets.kind(of: "AKIAABCDEFGHIJKLMNOP") == "AWS 密钥")
-        #expect(Secrets.peek("npm_9fK2xQ7Lm") == "npm_9fK2…")
-        #expect(Secrets.note(kinds: ["npm token"], found: 1, mode: .off) == nil)
-        #expect(Secrets.note(kinds: ["npm token"], found: 1, mode: .warn)?.contains("原样放行") == true)
     }
 
     @Test func 两侧() {
@@ -680,7 +667,7 @@ private func ctx(_ s: NotchState = .queue, pointer: Bool = false, focus: Bool = 
         #expect(Set(m.queue.map(\.kind)) == Set(QueueKind.allCases).subtracting([.edit]))
         // 改文件这种不能“以后直接放行”，并要写明目录
         let edit = NotchModel.sampleItem(.edit)
-        #expect(!edit.project.isEmpty && !QueueLogic.buttons(for: edit, mode: .warn, now: now).leading.contains(.autoRelay))
+        #expect(!edit.project.isEmpty && !QueueLogic.buttons(for: edit, now: now).leading.contains(.autoRelay))
         #expect(m.queue.first { $0.kind == .cross }?.deadline == now.addingTimeInterval(65))
         #expect(m.waitingCount == 4)
         #expect(m.liveSessions.count == 6)

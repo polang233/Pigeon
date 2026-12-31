@@ -48,7 +48,7 @@ Each agent works on its part, and the results come back to that chat. No switchi
 - **Route work by rules.** By default, images go to Codex and audio goes to Antigravity. You can change every rule, set a fallback for when quota runs low, or just name an agent.
 - **Get a second opinion.** A model from another vendor often catches what the first one missed.
 - **Share only what's needed.** The lead sends the goal, materials and acceptance criteria. Recipients don't have to read your whole conversation.
-- **See it, stop it.** One timeline shows who took each task, how far it got and who you're waiting on. By default, Pigeon asks before a task goes to another computer, gets forwarded by a recipient, or lets Claude Code edit files. It flags likely secrets so you can mask them first.
+- **See it, stop it.** One timeline shows who took each task, how far it got and who you're waiting on. By default, Pigeon asks before a task goes to another computer, gets forwarded by a recipient, or lets Claude Code edit files. Messages go to other computers as written. Review the text before allowing it.
 - **Work across computers.** Keep using computers connected in Codex, or assign tasks to agents on another computer over your existing SSH login.
 - **Records stay on your computer.** There is no Pigeon account and no Pigeon cloud. You see every config change before it's made and can undo it later.
 
@@ -111,11 +111,13 @@ Sending and receiving are separate settings. Choose them under **Connections →
 | **Cursor / Grok Build, Gemini CLI** | ✓ MCP | ✓ single turn |
 | **GitHub Copilot** | ✓ VS Code and CLI | ✓ CLI, single turn |
 | **Cline CLI, Qwen Code, Kilo Code CLI** ¹ | ✓ MCP | ✓ single-turn analysis |
+| **Kimi Code, Qoder CLI, CodeBuddy Code** ¹ | ✓ MCP | ✓ single-turn analysis |
+| **Goose, Mistral Vibe** ¹ | — | ✓ single-turn analysis |
 | **OpenCode** | — | ✓ single turn by default, follow-ups optional |
 | **MiniMax CLI** | — | ✓ one text request |
-| **Windsurf, Claude Desktop, Cline for VS Code** | ✓ MCP | — |
+| **Windsurf, Kiro CLI ¹, Factory Droid ¹, Claude Desktop, Cline for VS Code** | ✓ MCP | — |
 
-¹ Tested only with mock CLIs, not yet with real accounts. For permissions and follow-up limits, see the [guide](docs/GUIDE.md#通过-acp-接活) (Chinese).
+¹ Not yet tested with real accounts. For permissions and follow-up limits, see the [guide](docs/GUIDE.md#通过-acp-接活) (Chinese).
 
 ## Install
 

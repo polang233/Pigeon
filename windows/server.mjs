@@ -417,7 +417,7 @@ export async function start(number = port(), notify = () => {}) {
     if (method === 'POST' && (match = url.match(/^\/api\/queue\/(q-[a-f0-9-]+)$/))) {
       const q = queue.get(match[1]);
       if (!q) fail(404);
-      if (!['release', 'release_masked', 'block'].includes(data.action)) fail(400);
+      if (!['release', 'block'].includes(data.action)) fail(400);
       if (data.action !== 'block' && (q.truncated || Date.now() >= q.item.deadline)) fail(409, '正文不全或已超时，不能放行');
       q.finish(data.action);
       return { ok: true, action: data.action };

@@ -1,6 +1,6 @@
 // 从状态里查东西、起名字。纯函数，第一个参数都是状态对象 st（见 store.js），不碰 DOM。
 // 约定：本机是哪台一律读 st.home，不写死；指挥读 st.lead（{ kind: 'agent', agent, dev } 或 { kind: 'you' }）。
-import { AG, APP, isAcp } from './labels.js';
+import { AG, APP, isAcp, receiveOnly } from './labels.js';
 import { t } from '../i18n.js';
 
 // “agent@设备”这种写法：规则、额度、派活对象都用它
@@ -65,7 +65,7 @@ export function allLeadSessions(st) {
   return out;
 }
 // 能不能当指挥：接入页里能发出（out 不是 nope）、开着的 agent
-const leadable = c => c.a !== 'minimax' && c.a !== 'opencode' && c.on && c.out !== 'nope';
+const leadable = c => !receiveOnly(c.a) && c.on && c.out !== 'nope';
 export const canLead = (st, a, d) => (st.CONN[d] || []).some(c => c.a === a && leadable(c));
 export const leadOptions = st => Object.keys(st.DEV).flatMap(d => (st.CONN[d] || []).filter(leadable).map(c => `${c.a}@${d}`));
 // 旧演示的 Claude 中继标为 part，不是本机 CLI 接收入口。

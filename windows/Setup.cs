@@ -13,6 +13,10 @@ class Setup {
     static readonly string Shortcut = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"),
         @"Microsoft\Windows\Start Menu\Programs\Pigeon.lnk");
 
+    static string L(string simplified, string traditional, string english) {
+        return Language.Pick(Language.SystemLanguage, simplified, traditional, english);
+    }
+
     static string LocateNode() {
         string[] roots = { Environment.GetEnvironmentVariable("ProgramFiles"), Local };
         var dirs = roots.Select(r => Path.Combine(r, "nodejs")).Concat(
@@ -25,7 +29,7 @@ class Setup {
             var v = FileVersionInfo.GetVersionInfo(path);
             if (v.FileMajorPart > 22 || (v.FileMajorPart == 22 && v.FileMinorPart >= 15)) return path;
         }
-        throw new Exception("请先安装 Node.js 22.15 或更新版本。卸载也需要 Node 检查 MCP 接入。");
+        throw new Exception(L("请先安装 Node.js 22.15 或更新版本。卸载也需要它检查 MCP 接入。", "請先安裝 Node.js 22.15 或更新版本。移除時也需要它檢查 MCP 連線。", "Install Node.js 22.15 or later. Uninstalling also requires Node.js to check MCP connections."));
     }
 
     // 旧预览版不持有维护锁。只检查指向本次安装目录的宿主和作业进程。
@@ -55,7 +59,7 @@ class Setup {
         }
     }
     static int Maintain(string action, bool silent) {
-        if (InUse()) return Message(10, "请先结束活动任务并从托盘退出信鸽。", silent);
+        if (InUse()) return Message(10, L("请先结束任务并从托盘退出信鸽。", "請先結束任務並從系統匣退出信鴿。", "Finish active tasks and quit Pigeon from the system tray."), silent);
         string node = LocateNode();
         string work = Target + ".work-" + Guid.NewGuid().ToString("N");
         string stage = Path.Combine(work, "new");
@@ -79,19 +83,20 @@ class Setup {
             };
             start.EnvironmentVariables.Remove("NODE_OPTIONS");
             start.EnvironmentVariables.Remove("NODE_PATH");
+            start.EnvironmentVariables["PIGEON_INSTALL_LANG"] = Language.SystemLanguage;
             using (var child = Process.Start(start)) {
                 // 安装器若在切换目录时被终止，子进程必须一起退出，保留未提交的恢复记录。
                 if (!ProcessTree.Bind(child)) {
                     child.StandardInput.Close();
                     if (!child.WaitForExit(3000)) child.Kill();
-                    return Message(13, "不能建立安全的维护进程，未更改安装目录。", silent);
+                    return Message(13, L("无法启动维护，安装目录未改动。", "無法啟動維護，安裝目錄未變更。", "Maintenance could not start. The install folder is unchanged."), silent);
                 }
                 started = true;
                 child.StandardInput.WriteLine("start");
                 child.StandardInput.Close();
                 string info = child.StandardOutput.ReadToEnd().Trim();
                 child.WaitForExit();
-                return Message(child.ExitCode, info.Length == 0 ? "操作中断，请重开安装包检查恢复状态。" : info, silent);
+                return Message(child.ExitCode, info.Length == 0 ? L("操作中断，请重新运行安装包。", "操作中斷，請重新執行安裝程式。", "Operation interrupted. Run the installer again.") : info, silent);
             }
         } finally {
             // 检查器开始运行后，work 可能含有回滚用的旧版，只有检查器能清理。
@@ -110,25 +115,25 @@ class Setup {
         string action = verbs.Length == 0 ? "install" : verbs[0].Substring(2);
         try {
             bool recovery = File.Exists(Target + ".pending") || action == "recover";
-            string question = recovery ? "检查上一次中断的安装并恢复原状？本次只做恢复。" :
-                action == "remove" ? "卸载信鸽？保留个人设置、历史和其他客户端配置。有 MCP 引用时会停止，请先在接入页移除。" :
-                Directory.Exists(Target) ? "升级或修复当前用户的信鸽？保留设置和历史。请先结束任务并从托盘退出。" :
-                "为当前用户安装信鸽？需要 WebView2 Runtime 和 Node.js 22.15+。";
+            string question = recovery ? L("恢复上次中断的安装？这次只做恢复。", "要復原上次中斷的安裝嗎？這次只做復原。", "Restore the previous installation? This will only perform recovery.") :
+                action == "remove" ? L("卸载信鸽？保留设置、历史和客户端配置。请先移除 MCP 接入。", "要移除信鴿嗎？會保留設定、歷史與用戶端設定。請先移除 MCP 連線。", "Uninstall Pigeon? Settings, history and client configurations will be kept. Remove MCP connections first.") :
+                Directory.Exists(Target) ? L("升级或修复信鸽？保留设置和历史。请先结束任务并从托盘退出。", "要升級或修復信鴿嗎？會保留設定與歷史。請先結束任務並從系統匣退出。", "Update or repair Pigeon? Settings and history will be kept. Finish tasks and quit from the system tray first.") :
+                L("为当前用户安装信鸽？需要 WebView2 和 Node.js 22.15+。", "要為目前使用者安裝信鴿嗎？需要 WebView2 和 Node.js 22.15+。", "Install Pigeon for this user? Requires WebView2 and Node.js 22.15 or later.");
             if (!silent && MessageBox.Show(question, "Pigeon", MessageBoxButtons.OKCancel) != DialogResult.OK) return 2;
             Directory.CreateDirectory(Path.GetDirectoryName(Target));
-            if (InUse() || File.Exists(Target + ".maintenance")) return Message(10, "请先从托盘退出信鸽，并等待正在执行的操作结束。", silent);
+            if (InUse() || File.Exists(Target + ".maintenance")) return Message(10, L("请从托盘退出信鸽，等当前操作结束后再试。", "請從系統匣退出信鴿，等目前操作結束再試。", "Quit Pigeon from the tray and wait for the current operation to finish."), silent);
             int code;
             using (var guard = new FileStream(Target + ".maintenance", FileMode.CreateNew, FileAccess.ReadWrite,
                 FileShare.None, 1, FileOptions.DeleteOnClose)) {
                 code = Maintain(action, silent);
             }
             if (code == 0 && !silent) {
-                if (recovery) MessageBox.Show("检查已完成。需要升级或卸载时请重新运行安装包。", "Pigeon");
+                if (recovery) MessageBox.Show(L("检查完成。要升级或卸载，请重新运行安装包。", "檢查完成。要升級或移除，請重新執行安裝程式。", "Check complete. Run the installer again to update or uninstall."), "Pigeon");
                 else if (action == "install") Process.Start(Path.Combine(Target, "Pigeon.exe"));
             }
             return code;
         } catch (IOException) {
-            return Message(10, "文件被占用或磁盘不可写。请退出信鸽，检查磁盘后重试。", silent);
+            return Message(10, L("文件被占用或磁盘不可写。请退出信鸽，检查磁盘后重试。", "檔案使用中或磁碟無法寫入。請退出信鴿，檢查磁碟後再試。", "File in use or disk not writable. Quit Pigeon, check the disk and retry."), silent);
         } catch (Exception e) { return Message(1, e.Message, silent); }
     }
 }

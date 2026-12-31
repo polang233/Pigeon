@@ -49,7 +49,7 @@ function Compile-Pigeon {
   if ($LASTEXITCODE -ne 0) { throw "C# build failed" }
 }
 Compile-Pigeon /target:exe "/out:$app\Pigeon.Job.exe" "$PSScriptRoot\Job.cs" "$PSScriptRoot\ProcessTree.cs"
-Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$app\Pigeon.exe" "/r:$app\$core" "/r:$app\$forms" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Pigeon.cs"
+Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$app\Pigeon.exe" "/r:$app\$core" "/r:$app\$forms" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "$PSScriptRoot\Language.cs" "$PSScriptRoot\Pigeon.cs"
 [IO.Compression.ZipFile]::CreateFromDirectory($app, "$build\app.zip")
-Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$build\PigeonSetup.exe" "/resource:$build\app.zip,app.zip" /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll "$PSScriptRoot\Setup.cs" "$PSScriptRoot\ProcessTree.cs"
+Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$build\PigeonSetup.exe" "/resource:$build\app.zip,app.zip" /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll "$PSScriptRoot\Language.cs" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\ProcessTree.cs"
 Write-Output "$build\PigeonSetup.exe"

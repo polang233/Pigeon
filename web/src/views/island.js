@@ -452,7 +452,7 @@ export function mountIsland(store, { postHost = () => {}, initialState = '' } = 
 
   const decide = (ok, auto = false) => ({ d, e }) => {
     if (e.detail > 1 || d.qid !== shown.id) return;
-    doQueue(store, d.qid, ok, { mask: !!d.mask, raw: !!d.raw, auto });
+    if (!d.mask) doQueue(store, d.qid, ok, { auto });
   };
 
   registerAll({

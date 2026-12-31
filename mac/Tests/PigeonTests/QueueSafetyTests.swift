@@ -18,11 +18,11 @@ extension HubHTTPTests {
                     #expect(try await c.post("/api/queue/\(stale)", ["action": "release"]).0 == 404)
                 }
             }
-            async let first = c.post("/api/queue/\(id)", ["action": "release_masked"]).0
-            async let second = c.post("/api/queue/\(id)", ["action": "release_masked"]).0
+            async let first = c.post("/api/queue/\(id)", ["action": "release"]).0
+            async let second = c.post("/api/queue/\(id)", ["action": "release"]).0
             let codes = try await [first, second]
             #expect(codes.sorted() == [200, 404])
-            #expect(json(try await request.value.1)["action"] as? String == "release_masked")
+            #expect(json(try await request.value.1)["action"] as? String == "release")
             return id
         }
         let initial = try await round(previous: nil)
@@ -91,7 +91,7 @@ extension HubHTTPTests {
         let newID = try #require(try await queueItems(c).first?["id"] as? String)
         #expect(newID != oldID)
         hub.resolveQueue(id: oldID, action: "release")
-        #expect(try await c.post("/api/queue/\(oldID)", ["action": "release_masked"]).0 == 404)
+        #expect(try await c.post("/api/queue/\(oldID)", ["action": "release"]).0 == 404)
         #expect(try await c.post("/api/queue/\(newID)", ["action": "block"]).0 == 200)
         #expect(json(try await next.value.1)["action"] as? String == "block")
     }
@@ -131,7 +131,7 @@ extension HubHTTPTests {
             let enabled = (Settings.object()["post"] as? [String: Any])?["askRelay"] as? Bool
             if kind == "relay" {
                 #expect(enabled == false)
-                #expect(json(try await req.value.1)["action"] as? String == "release_masked")
+                #expect(json(try await req.value.1)["action"] as? String == "release")
             } else {
                 #expect(enabled != false)
                 #expect(try await c.post("/api/queue/\(id)", ["action": "block"]).0 == 200)

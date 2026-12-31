@@ -58,16 +58,19 @@ import Testing
         let items = try await queueItems(c)
         #expect(items.count == 1)
         let item = try #require(items.first)
-        #expect(item["text"] as? String == "原文内容" && item["deadline"] != nil && item["secrets"] as? [String] == ["npm token"])
+        #expect(item["text"] as? String == "原文内容" && item["deadline"] != nil && item["secrets"] == nil)
         let id = try #require(item["id"] as? String)
 
         let bad = try await c.post("/api/queue/\(id)", ["action": "nope"])
         #expect(bad.0 == 400)
-        let ok = try await c.post("/api/queue/\(id)", ["action": "release_masked"])
+        for old in ["release_masked", "mask"] {
+            #expect(try await c.post("/api/queue/\(id)", ["action": old]).0 == 400)
+        }
+        let ok = try await c.post("/api/queue/\(id)", ["action": "release"])
         #expect(ok.0 == 200)
         for t in [first, second] {
             let (status, data) = try await t.value
-            #expect(status == 200 && json(data)["action"] as? String == "release_masked")
+            #expect(status == 200 && json(data)["action"] as? String == "release")
         }
         #expect(try await queueItems(c).isEmpty)
         #expect(try await c.post("/api/queue/\(id)", ["action": "block"]).0 == 404)
@@ -82,7 +85,7 @@ import Testing
         #expect(try await c.waitUntil { try await queueItems(c).count == 1 })
         let id = try #require(try await queueItems(c).first?["id"] as? String)
         #expect(try await c.post("/api/queue/\(id)", ["action": "release"]).0 == 409)
-        #expect(try await c.post("/api/queue/\(id)", ["action": "release_masked"]).0 == 409)
+        #expect(try await c.post("/api/queue/\(id)", ["action": "release_masked"]).0 == 400)
         hub.resolveQueue(id: id, action: "release")
         hub.queue.sync {}  // 等 resolveQueue 检查完截断的正文
         #expect(try await queueItems(c).count == 1, "刘海那条路也不能放")

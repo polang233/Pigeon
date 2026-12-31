@@ -10,7 +10,7 @@ export const INTENTS = ['diagnose', 'image', 'connect', 'verify', 'grok', 'deleg
 export const ADVISORS = ['claude', 'minimax'];
 export const IMAGE_ID = 'pigeon-image';
 export const IMAGE_WORDS = '生图 生圖 生成图片 生成圖片 生成一张图 生成一張圖 画一张 畫一張 配图 配圖 插画 插畫 illustration wallpaper "generate an image" "generate images" "create an image" "draw a picture" "make an image"';
-export const DESTS = ['codex','antigravity','cursor','gemini','copilot','opencode','cline','qwen','kilo','claude','minimax','dsh'];
+export const DESTS = ['codex','antigravity','cursor','gemini','copilot','opencode','cline','qwen','kilo','kimi','qoder','codebuddy','goose','vibe','claude','minimax','dsh'];
 export const family = (st, a) => st.AGS?.list?.find(f => f.a === a);
 const conn = (st, a) => st.CONN?.[st.home]?.find(c => c.a === a);
 export const isEnabled = st => st.SRV?.advisor?.enabled === true;
@@ -58,6 +58,7 @@ export function agentIn(text) {
   const aliases = [['cursor',/grok|cursor/i],['antigravity',/反重力|agy\b|antigravity/i],
     ['codex',/codex/i],['claude',/claude/i],['opencode',/opencode/i],['gemini',/gemini/i],
     ['copilot',/copilot/i],['cline',/\bcline\b/i],['qwen',/\bqwen\b/i],['kilo',/\bkilo(?:code)?\b/i],
+    ['kimi',/\bkimi\b/i],['qoder',/\bqoder(?:cli)?\b/i],['codebuddy',/\bcodebuddy\b/i],['goose',/\bgoose\b/i],['vibe',/\b(?:mistral|vibe)\b/i],
     ['minimax',/minimax/i],['dsh',/deepseek|dsh\b/i]];
   const found = aliases.filter(([,re]) => re.test(text));
   return found.length === 1 ? found[0][0] : '';

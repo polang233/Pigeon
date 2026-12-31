@@ -10,8 +10,8 @@ import Testing
 
     @Test func 快捷键长按不连续审批() {
         var ctx = KeyContext(state: .queue, pointerInside: true, focusInside: false, editingText: false,
-                             focusedButton: .releaseRaw, hasSelection: true)
-        #expect(KeyRouter.route(.enter, ctx) == .press(.releaseRaw))
+                             focusedButton: .release, hasSelection: true)
+        #expect(KeyRouter.route(.enter, ctx) == .press(.release))
         #expect(KeyRouter.route(.enter, ctx, repeating: true) == .ignoreRepeat)
         #expect(KeyRouter.route(.delete, ctx, repeating: true) == .ignoreRepeat)
         #expect(KeyRouter.route(.down, ctx, repeating: true) == .step(1))
@@ -23,13 +23,13 @@ import Testing
         var q = row("a")
         let now = Date()
         q.deadline = now
-        #expect(QueueLogic.enterDecision(q, mode: .warn, now: now) == nil)
-        #expect(!QueueLogic.buttons(for: q, mode: .warn, now: now).leading.contains(.autoRelay))
-        #expect(QueueLogic.decision(for: .block, item: q, mode: .warn, now: now) == nil)
+        #expect(QueueLogic.enterDecision(q, now: now) == nil)
+        #expect(!QueueLogic.buttons(for: q, now: now).leading.contains(.autoRelay))
+        #expect(QueueLogic.decision(for: .block, item: q, now: now) == nil)
         q.deadline = nil
         q.chars += 1
-        #expect(QueueLogic.decision(for: .release, item: q, mode: .mask, now: now) == nil)
-        #expect(QueueLogic.decision(for: .block, item: q, mode: .mask, now: now) == .block)
+        #expect(QueueLogic.decision(for: .release, item: q, now: now) == nil)
+        #expect(QueueLogic.decision(for: .block, item: q, now: now) == .block)
     }
 
     @MainActor @Test func 自动展开后不抢选中项也不继承旧按钮() {
@@ -60,34 +60,26 @@ import Testing
         #expect(calls == ["b:release"])
     }
 
-    @MainActor @Test func 按钮和回车都遵守打码() {
+    @MainActor @Test func 按钮和回车放行同一份正文() {
         let vm = NotchViewModel()
         var q = row("a")
-        q.text = "npm_" + String(repeating: "x", count: 24)
+        q.text = "确认正文"
         q.chars = q.text.unicodeScalars.count
         var calls: [QueueDecision] = []
         vm.realActions = NotchActions(resolve: { _, action in calls.append(action) })
-        func display(_ id: String, mode: SecretsMode) {
+        func display(_ id: String) {
             let old = vm.realModel.queue
             q.id = id
-            vm.realModel.settings.secrets = mode
             vm.realModel.queue = [q]
             vm.queueChanged(old: old, autoOpen: true)
             vm.displayedQueueID = id
         }
-        display("a", mode: .warn)
+        display("a")
         vm.releaseSelected()
-        display("b", mode: .warn)
-        vm.press(.releaseRaw, on: q)
-        display("c", mode: .warn)
-        vm.press(.releaseMasked, on: q)
-        display("d", mode: .mask)
-        vm.press(.releaseRaw, on: q)
+        display("b")
         vm.press(.release, on: q)
-        display("e", mode: .off)
-        vm.releaseSelected()
-        display("f", mode: .off)
+        display("c")
         vm.blockSelected()
-        #expect(calls == [.releaseMasked, .release, .releaseMasked, .releaseMasked, .release, .block])
+        #expect(calls == [.release, .release, .block])
     }
 }

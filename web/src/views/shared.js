@@ -2,6 +2,7 @@
 // 方法来自 store 的后端（演示马上有结果，应用返回 Promise），用 after() 一样处理，出错就提示。
 import { registerAll, onKey, guard } from '../actions.js';
 import { by, keyOf, secsLeft, isCut, cutNote } from '../core/names.js';
+import { durZh } from '../core/time.js';
 import { $$ } from '../dom.js';
 import { t } from '../i18n.js';
 import { toast, after } from './toast.js';
@@ -41,6 +42,10 @@ export function initShared(store) {
   setInterval(() => {
     const now = store.clock();
     drawDeadlines(now);
+    for (const el of $$('[data-task-start]')) {
+      const value = durZh(now - Number(el.dataset.taskStart));
+      if (el.textContent !== value) el.textContent = value;
+    }
     after(store.expire(now), gone => {
       if (gone?.length) toast(t('shared.expired', { titles: gone.map(note => note.title).join(t('common.listSep')).slice(0, 40) }));
     });
@@ -60,7 +65,7 @@ export function initShared(store) {
     msg: ({ d }) => { const s2 = by(st, d.s); if (s2) say(store.compose({ target: keyOf(s2), mode: 'msg', session: s2.id })); },
     new: ({ d }) => say(store.compose({ target: `${d.a}@${d.dev}`, mode: 'new' })),
     // 任务页和频道共用。忽略双击的第二下，避免误点刚刚补位的按钮。
-    release: ({ d, e }) => { if (!(e.detail > 1)) doQ(store, d.qid, true, { mask: !!d.mask, raw: !!d.raw }); },
+    release: ({ d, e }) => { if (!d.mask && !(e.detail > 1)) doQ(store, d.qid, true); },
     block: ({ d, e }) => { if (!(e.detail > 1)) doQ(store, d.qid, false); },
   });
 }

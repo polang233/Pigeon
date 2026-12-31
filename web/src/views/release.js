@@ -1,6 +1,7 @@
 // 设置 → 关于。应用负责下载、等待任务和重启，网页只发送用户操作并读取进度。
 import { html } from '../html.js';
-import { locale, t } from '../i18n.js';
+import { releaseNotes } from '../core/release-notes.js';
+import { lang, locale, t } from '../i18n.js';
 
 const path = 'ui.set.release';
 const tag = 'https://github.com/polang233/Pigeon/releases/tag/v';
@@ -10,7 +11,7 @@ const validVersion = n => typeof n === 'string' && stable.test(n)
   && n.split('.').every(x => BigInt(x) <= 18446744073709551615n);
 const native = st => st.SETUP?.capabilities?.versionInstall === true && !!globalThis.pigeonSnoozeToken;
 const active = r => ['starting', 'waiting', 'downloading', 'installing', 'restarting', 'cancelling'].includes(r?.status);
-const demoVersion = '1.2.1';
+const demoVersion = '1.2.4';
 const releases = 'https://github.com/polang233/Pigeon/releases';
 export const openAbout = store => { store.set('ui.set.cat', 'about'); store.setView('settings'); };
 
@@ -38,7 +39,8 @@ function summary(body) {
   // 和原生一样只认三段 UInt。逐字比对，避免 URL 解析器替我们去掉端口、空白或路径段。
   if (!['available', 'current', 'ahead', 'unknown'].includes(status)
       || !validVersion(version) || releaseURL !== tag + version) return { status: 'failed' };
-  return { status, version, ...(body.installable === true ? { installable: true } : {}),
+  return { status, version, ...(typeof body.notes === 'string' ? { notes: body.notes } : {}),
+    ...(body.installable === true ? { installable: true } : {}),
     ...(body.installBlock === 'location' ? { installBlock: 'location' } : {}) };
 }
 
@@ -90,7 +92,7 @@ export function scheduleAutoCheck(store, { delay = 5000, onFound = () => {} } = 
 export const resetAutoCheck = () => { autoDone = false; };
 
 const errors = new Set(['check', 'asset', 'location', 'download', 'checksum', 'image', 'bundle',
-  'signature', 'gatekeeper', 'gatekeeperUnavailable', 'copy', 'restart', 'rollback', 'restore', 'network']);
+  'signature', 'copy', 'restart', 'rollback', 'restore', 'network']);
 
 function applyUpdate(store, body) {
   const current = store.state.ui.set.release;
@@ -100,7 +102,9 @@ function applyUpdate(store, body) {
   } else if (r && ['starting', 'waiting', 'downloading', 'installing', 'restarting', 'cancelling', 'available', 'failed'].includes(r.phase)) {
     const version = validVersion(r.version) ? r.version : current?.version;
     const code = errors.has(r.code) ? r.code : undefined;
-    store.set(path, { status: r.phase, version, installable: code !== 'gatekeeper', code,
+    store.set(path, { status: r.phase, version,
+      ...(version === current?.version && current?.notes ? { notes: current.notes } : {}),
+      installable: true, code,
       count: Number.isSafeInteger(r.count) && r.count > 0 ? r.count : 0,
       received: Number.isSafeInteger(r.received) && r.received >= 0 ? r.received : 0,
       total: Number.isSafeInteger(r.total) && r.total > 0 ? r.total : undefined });
@@ -259,20 +263,31 @@ export function releaseIndicator(st) {
 const button = (action, key, { primary = false, disabled = false } = {}) =>
   html`<button type="button" class="${primary ? 'btn' : 'ghost'} sm" data-action="${action}" ${disabled ? 'disabled' : ''}>${t(`about.release.${key}`)}</button>`;
 
+export function releaseNotice(r) {
+  const first = releaseNotes(r.notes, lang())[0];
+  if (!first) return message(r);
+  const chars = Array.from(first);
+  return message(r) + ' · ' + (chars.length > 40 ? chars.slice(0, 39).join('') + '…' : first);
+}
+
 export function releaseHTML(st, ext) {
   const r = st.ui.set.release, live = st.mode === 'live';
-  const blockedBySystem = r?.status === 'failed' && r.code === 'gatekeeper';
   const install = (!live || native(st)) && r?.installable && ['available', 'failed'].includes(r.status);
   const block = native(st) && r?.status === 'available' && !r.installable;
   const plugin = st.ui.set.releasePlugin;
   const page = validVersion(r?.version) ? tag + r.version : releases;
-  const link = live && !blockedBySystem && (r?.version || r?.status === 'failed')
+  const showNotes = r?.status === 'available' || active(r) || r?.status === 'failed';
+  const notes = !showNotes ? [] : live ? releaseNotes(r.notes, lang())
+    : [t('about.release.sample1'), t('about.release.sample2'), t('about.release.sample3')];
+  const link = live && (r?.version || r?.status === 'failed')
     ? ext(page, t(r?.status === 'failed' || block ? 'about.release.openPage' : 'about.release.notes')) : '';
   return html`<div class="srow" data-part="release">
     <div class="sl" style="display:grid;overflow-wrap:anywhere">
       <b>${t('about.release.title')}</b>
       <small>${live ? t('about.release.privacy') : t('about.release.demo')}</small>
-      <div role="status">${r ? message(r) : ''} ${link}</div>
+      <div role="status">${r ? message(r) : ''}</div>
+      ${notes.length ? html`<ul class="release-notes">${notes.map(note => html`<li>${note}</li>`)}</ul>` : ''}
+      ${link ? html`<div>${link}</div>` : ''}
       ${block ? html`<small>${t(`about.release.error.${r.installBlock || 'asset'}`)}</small>` : ''}
       ${r?.status === 'downloading' ? html`<progress aria-label="${t('about.release.progress')}"
         ${r.total ? html`value="${Math.min(r.received, r.total)}" max="${r.total}"` : ''}></progress>` : ''}
@@ -281,8 +296,7 @@ export function releaseHTML(st, ext) {
     <div class="sc">
       ${r?.status === 'waiting' ? button('cancel-release', 'cancel') : ''}
       ${install ? button('install-release', r.status === 'failed' ? 'retry' : 'install', { primary: true }) : ''}
-      ${blockedBySystem ? ext(page, t('about.release.openPage'), true) : ''}
-      ${!blockedBySystem && !install && !active(r) ? button('check-release', r?.status === 'failed' ? 'retry' : 'check', { disabled: r?.status === 'checking' || !!r?.retryAt }) : ''}
+      ${!install && !active(r) ? button('check-release', r?.status === 'failed' ? 'retry' : 'check', { disabled: r?.status === 'checking' || !!r?.retryAt }) : ''}
       ${canUpdatePlugin(st) && plugin !== 'done' && !active(r)
         ? button('update-release-plugin', 'plugin.update', { disabled: plugin === 'working' }) : ''}
     </div>

@@ -9,7 +9,7 @@ import { html, raw, bool, fill } from '../html.js';
 import { t, tk, lazy, has, fmtNum, locale } from '../i18n.js';
 import { svg, IC, icon, brand } from '../icons.js';
 import { $, part, mpart, patch, reduce, scrollInMain } from '../dom.js';
-import { AGENTS, AG, TH, CAP, isAcp } from '../core/labels.js';
+import { AGENTS, AG, TH, CAP, isAcp, receiveOnly } from '../core/labels.js';
 import { named, shortDev, isPaused, levelsOf, online, leadsOf, isLead, canLead, canReceiveAgent, leadOptions, nameOf, removalImpact, agOf, dvOf, customModelsOf } from '../core/names.js';
 import { fmtTokens } from '../core/usage.js';
 import { usageHTML } from './usage.js';
@@ -212,7 +212,7 @@ function transportLines(a) {
   if (a === 'minimax') return { out: t('conn.how.minimax.out'), inn: t('conn.how.minimax.in') };
   const f = famOf(a);
   if (f?.acp) return {
-    out: a === 'opencode' ? t('agents.acp.only') : mcpPresent(f) ? t('conn.how.other.out', { wrapper }) : t('agents.acp.noSend'),
+    out: isAcp(a) && receiveOnly(a) ? t('agents.acp.only') : mcpPresent(f) ? t('conn.how.other.out', { wrapper }) : t('agents.acp.noSend'),
     inn: `${f.grokAcp?.enabled || f.grokAcp?.available === true ? 'Grok Build ACP' : f.acp.command} · ${acpScope(f)}`,
   };
   if (a === 'claude') return { out: t('conn.how.claude.out'), inn: t(f?.claudeCode ? 'conn.how.claude.in' : 'agents.claude.unsupported') };
@@ -506,7 +506,7 @@ function agentCardHTML(a) {
 function leadChipsHTML(setup = false) {
   const opts = leadOptions(st);
   const configured = Array.isArray(st.ALL_LEADS)
-    ? st.ALL_LEADS.filter(l => l.agent !== 'minimax' && l.agent !== 'opencode')
+    ? st.ALL_LEADS.filter(l => !receiveOnly(l.agent))
     : leadsOf(st).map(l => ({ agent: l.agent, dev: l.dev, ...(l.place ? { place: l.place } : {}), online: opts.includes(`${l.agent}@${l.dev}`) && online(st, l.dev) }));
   const confKeys = new Set(configured.map(l => `${l.agent}@${l.dev}:${l.place || ''}`));
   const items = [];
@@ -665,14 +665,14 @@ const devsHTML = () => html`<div data-part="devs"><div class="sechead"><h2 id="s
 
 /* ---------- 页头：跳到哪一节、magpie 连没连上、图例 ---------- */
 function headHTML() {
-  const M = st.MPQ, bird = icon('bird');
+  const M = st.MPQ;
   const mv = { ver: M.ver, n: M.cards, at: M.at, groups: st.MAGPIE.groups.length };
   const liveTip = st.MAGPIE.on ? t('conn.head.mpLiveGroups', mv) : t('conn.head.mpLive', mv);
   const chipState = M.state === 'live' ? ['conn.head.mpOn', liveTip]
     : M.state === 'off' ? ['conn.head.mpOff', t('conn.head.mpOffTipLive')]
     : M.state === 'demo' && st.MAGPIE.on ? ['conn.head.mpExample', t('conn.head.mpDemoTip', { n: st.MAGPIE.groups.length })] : null;
   const chip = chipState ? html`<button type="button" data-action="open-integrations" aria-label="${t(chipState[0])}"
-      class="chip2 mgc ${M.state === 'off' ? 'off' : ''}" data-tip="${chipState[1]}">${bird}<span>${t(chipState[0])}</span></button>` : '';
+      class="chip2 mgc ${M.state === 'off' ? 'off' : ''}" data-tip="${chipState[1]}">${brand('magpie')}<span>${t(chipState[0])}</span></button>` : '';
   const jump = (id, l) => html`<button type="button" data-action="conn-jump" data-v="${id}">${l}</button>`;
   return html`<div class="head access-top" data-part="head"><h1>${t('nav.conn')}</h1><span class="seg cjump" role="group" aria-label="${t('conn.head.jump')}">${jump('sec-ag', t('conn.head.jumpAgents'))}${jump('sec-dev', t('conn.devs.title'))}${jump('sec-storage', t('conn.head.jumpStorage'))}${jump('sec-chg', t('conn.head.jumpChg'))}${jump('sec-rules', t('conn.head.jumpRules'))}${jump('sec-use', t('conn.usage.title'))}</span><span class="sp"></span>${chip}
     <span class="legend">${['yes', 'part', 'nope'].map(k => html`<i class="cap ${k}" role="img" aria-label="${t('conn.head.legend', { label: CAP.legend[k] })}" data-tip="${CAP.legend[k]}">${icon('out')}</i>`)}</span></div>`;

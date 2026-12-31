@@ -43,7 +43,6 @@ struct ReleasePackage: Sendable {
         let fm = FileManager.default
         let mount = transaction.directory.appendingPathComponent("image", isDirectory: true)
         try fm.createDirectory(at: mount, withIntermediateDirectories: false)
-        try quarantine(image)
         let args = ["attach", image.path, "-readonly", "-nobrowse", "-noautoopen", "-mountrandom", mount.path, "-plist"]
         let attached = command("/usr/bin/hdiutil", args, 60)
         let entities = Self.plist(attached.stdout)?["system-entities"] as? [[String: Any]] ?? []
@@ -61,12 +60,10 @@ struct ReleasePackage: Sendable {
         let source = URL(fileURLWithPath: point).appendingPathComponent("Pigeon.app", isDirectory: true)
         let team = try signingTeam(transaction.app)
         try verify(source, transaction: transaction, team: team)
-        guard command("/usr/bin/ditto", ["--qtn", source.path, transaction.staged.path], 120).status == 0 else {
+        guard command("/usr/bin/ditto", [source.path, transaction.staged.path], 120).status == 0 else {
             throw ReleaseUpdateError.copy
         }
-        // 用系统的隔离检查。下载用流式写文件，若系统没有标记下载来源，就补上标记。
-        // 保留源有的隔离属性，启动交给 Launch Services 和 Gatekeeper。
-        try quarantine(transaction.staged)
+        // 公开包没有公证，不加隔离标记，否则系统会拦下新版。来源靠发布附件的 SHA-256 核对，打不开时由重启进程回滚。
         try verify(transaction.staged, transaction: transaction, team: team)
     }
 
@@ -105,22 +102,6 @@ struct ReleasePackage: Sendable {
             throw ReleaseUpdateError.signature
         }
         return team == "not set" ? nil : team
-    }
-
-    /// 预检只查询 Gatekeeper；真正启动仍走系统的正常启动检查。
-    func assess(_ app: URL) throws {
-        let result = command("/usr/sbin/spctl", ["--assess", "--type", "execute", "--ignore-cache", "--no-cache", app.path], 20)
-        if result.status == 3, !result.timedOut { throw ReleaseUpdateError.gatekeeper }
-        guard result.status == 0, !result.timedOut else { throw ReleaseUpdateError.gatekeeperUnavailable }
-    }
-
-    private func quarantine(_ url: URL) throws {
-        let timestamp = String(Int(Date().timeIntervalSince1970), radix: 16)
-        let value = "0081;\(timestamp);Pigeon;"
-        let status = value.withCString {
-            setxattr(url.path, "com.apple.quarantine", $0, value.utf8.count, 0, XATTR_CREATE | XATTR_NOFOLLOW)
-        }
-        guard status == 0 || errno == EEXIST else { throw ReleaseUpdateError.copy }
     }
 }
 

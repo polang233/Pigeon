@@ -27,7 +27,7 @@ struct L10nTests {
         #expect(tr("ear.reply", ["n": 1]) == "1 reply")
         #expect(tr("ear.reply", ["n": 3]) == "3 replies")
         #expect(RunState.run.label == "Working")
-        #expect(QueueLogic.title(.releaseMasked, kind: .cross) == "Allow masked")
+        #expect(QueueLogic.title(.release, kind: .cross) == "Allow")
         #expect(L10n.list(["Claude Code", "Codex", "Cursor"]) == "Claude Code, Codex, and Cursor")
         #expect(tr("no.such.key") == "no.such.key")
         }

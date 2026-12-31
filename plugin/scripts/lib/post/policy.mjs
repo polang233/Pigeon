@@ -1,0 +1,159 @@
+// 由 core/src/lib/post/policy.mts 生成，请勿直接修改。
+import path from 'node:path';
+import { LOCAL, LOCAL_NAME, clip, isRelayFrom, isPeer, dispatchPermission, disabledAgent, } from '../common.mjs';
+import { addNote, TERMINAL } from '../journal.mjs';
+import { snoozeApproved } from '../origin.mjs';
+import { snoozeOf, snoozeMessage } from '../snooze.mjs';
+import { confirmRemote, deniedError, timeoutError } from '../confirm.mjs';
+import { t as tr } from '../i18n.mjs';
+import { askApp, ASK_MAX_CHARS } from '../meta.mjs';
+import { VIA as SSH } from '../remote.mjs';
+import { makeOut, messageHead, report } from './message.mjs';
+import { move } from './state.mjs';
+// create_thread 的 thinking 字段能取的值；具体模型支持哪几档，由对方主机在建对话时校验。
+export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+// 命令行给的 --model、--effort、--sandbox：写错就不派，不能悄悄按设置跑。返回 { error } 或要盖掉设置的几项
+const SANDBOXES = ['read-only', 'workspace-write'];
+export function codexSandbox(value, s, launching = false) {
+    if (value === undefined)
+        return {};
+    if (!SANDBOXES.includes(value))
+        return { error: tr('cli.codex.sandbox') };
+    // 用户在设置里定死只读时，命令行不能放宽
+    if (value === 'workspace-write' && s.sandbox === 'read-only')
+        return { error: tr(launching ? 'cli.codex.sandboxChanged' : 'cli.codex.sandboxLocked') };
+    return { sandbox: value };
+}
+export function sandboxFor(kind, s) {
+    if (s.sandbox && s.sandbox !== 'auto')
+        return s.sandbox;
+    return kind === 'review' || kind === 'general' ? 'read-only' : 'workspace-write';
+}
+// 启动前按最新设置定权限。续聊换不了 --sandbox，设置固定只读时就按只读接着说；新任务明确要可写的不能悄悄降级。
+export function launchSandbox(d, s, resume = false) {
+    if (resume && s.sandbox === 'read-only')
+        return { sandbox: 'read-only' };
+    const picked = codexSandbox(d.sandbox, s, true);
+    return picked.error ? picked : { sandbox: picked.sandbox || sandboxFor(d.kind, s) };
+}
+export function codexOptions(args, s) {
+    const out = codexSandbox(args.sandbox, s);
+    if (out.error)
+        return out;
+    for (const k of ['model', 'effort']) {
+        if (args[k] === undefined)
+            continue;
+        const v = typeof args[k] === 'string' ? args[k].trim() : '';
+        if (!v)
+            return { error: tr('cli.codex.optionValue') };
+        out[k] = k === 'effort' ? v.toLowerCase() : v;
+    }
+    if (out.effort && !EFFORTS.includes(out.effort))
+        return { error: tr('cli.codex.effort', { list: EFFORTS.join(' / '), value: out.effort }) };
+    return out;
+}
+/* ---------- 发送前确认 ---------- */
+export const newTitle = (text, title) => clip(title || text.trim().split(/[\r\n。！？]|[.!?]\s/, 1)[0], 40);
+// 问用户。先问 Pigeon 应用（它的面板里排队等用户决定），问不通才退回系统对话框。
+// 只返回是否放行和拒绝原因，正文始终由调用方保管。
+// 说明：弹不出系统框（不是 macOS、osascript 出错）时没人能确认，按"没人理"算，reason 记 timeout。
+// kind：cross 跨设备发送；relay 接活的 agent 往下转派（本机的也问），两种共用同一个等待时间
+export async function askUser(note, post, text, project, o, kind = 'cross') {
+    const preview = clip(text, 80);
+    const { to } = note;
+    o.err(`等用户在 Pigeon 里确认（最多 ${post.crossTimeoutSec} 秒）……`);
+    const act = await askApp({
+        kind, band: note.band, from: note.from, to, preview, text, files: (note.ctx && note.ctx.files) || [],
+        project, rule: (note.why && note.why.rule) || '', timeoutSec: post.crossTimeoutSec,
+    });
+    // 正文超过交给应用的上限：面板里只看得到前面一截。新版应用这时只给拦下；旧版应用可能照样回放行，这里也不认
+    if (act === 'release' && Array.from(text).length > ASK_MAX_CHARS) {
+        return { ok: false, reason: 'blocked', error: tr('cli.post.cut', { n: Array.from(text).length, max: ASK_MAX_CHARS }) };
+    }
+    if (act === 'release')
+        return { ok: true };
+    if (act === 'block')
+        return { ok: false, reason: 'blocked', error: deniedError() };
+    if (act === 'timeout' || isPeer(note.from.loft) || note.via === SSH)
+        return { ok: false, reason: 'timeout', error: timeoutError(post.crossTimeoutSec, tr('cli.post.app')) };
+    // 应用没开、请求失败或连接断了：退回系统对话框
+    const c = confirmRemote({ band: note.band, from: note.from, kind: note.kind, ask: kind, to, project, text }, post.crossTimeoutSec);
+    if (c.ok)
+        return { ok: true };
+    return { ok: false, reason: c.reason === 'denied' ? 'blocked' : 'timeout', error: c.error };
+}
+// 发之前要不要问你、问哪一种：跨设备（cross）按“跨电脑发送前问我”；本机的按“接活的 agent 往下转派前问我”
+export const crossVia = via => via === 'relay' || via === SSH;
+export function askKindOf(via, from, raw, post, why) {
+    if (isPeer(from?.loft))
+        return dispatchPermission(from, raw) === 'ask' ? 'cross' : '';
+    if (crossVia(via) && post.confirmRemote)
+        return 'cross';
+    return why?.ask || isRelayFrom(from, raw) ? 'relay' : '';
+}
+export async function queueDispatch(note, post, text, askKind, project, o) {
+    note.state = askKind ? 'asking' : 'queued';
+    if (TERMINAL.has((await addNote(note)).state))
+        return stoppedDispatch;
+    await report(note, { preview: messageHead(text, 80) });
+    if (!askKind)
+        return { ok: true };
+    const a = await askUser(note, post, text, project, o, askKind);
+    if (!a.ok) {
+        await move(note.band, { state: 'refused', reason: a.reason, error: a.error });
+        return a;
+    }
+    if (crossVia(note.via)) {
+        await move(note.band, { state: 'queued', to: { title: note.to.title } }, { preview: messageHead(text, 80) });
+    }
+    else
+        await move(note.band, { state: 'queued' });
+    return a;
+}
+export const blockedMessage = tr('cli.post.blocked');
+export const disabledMessage = tr('cli.post.disabled');
+// 暂时停用中的收件方不接新活，返回给派活方看的原因；用户在应用里点了“这次照派”就放行。
+// 只在派活的入口判断：已经在跑、在等回信的不受影响
+function snoozeKey(raw, agent, s) {
+    return JSON.stringify([agent, raw.snooze[agent].at ?? null, s.until, s.reason]);
+}
+export async function snoozeApproval(raw, agent, from) {
+    const s = snoozeOf(raw, agent);
+    return s && from.agent === 'you' && await snoozeApproved(agent) ? snoozeKey(raw, agent, s) : '';
+}
+export function snoozeBlock(raw, agent, approval) {
+    const s = snoozeOf(raw, agent);
+    return s && snoozeKey(raw, agent, s) !== approval ? snoozeMessage(agent, s) : '';
+}
+export async function authorizeRun({ taskId, from, brief, cwd, title, post, raw, why, approved }) {
+    if (dispatchPermission(from, raw) === 'no')
+        return { ok: false, error: blockedMessage };
+    if (disabledAgent(raw, 'codex'))
+        return { ok: false, error: disabledMessage };
+    if (approved || !askKindOf('queue', from, raw, post, why))
+        return { ok: true };
+    // 复查只认本次任务已经取得的放行，不能占着并发位再弹确认。
+    if (approved === false)
+        return { ok: false, error: tr('cli.run.approvalChanged') };
+    const note = { band: taskId, kind: 'new', from, why, to: { loft: LOCAL, loft_name: LOCAL_NAME, agent: 'codex', title, cwd } };
+    const result = await askUser(note, post, brief, path.basename(cwd), makeOut({ json: true }), 'relay');
+    return { ...result, approved: result.ok };
+}
+/* ---------- 真正送出 ---------- */
+export const stoppedDispatch = { ok: false, reason: 'blocked', error: tr('cli.post.stopped') };
+export async function receiverAllowed(note, raw) {
+    if (!disabledAgent(raw, note.to.agent, note.to.loft) &&
+        (!isPeer(note.from.loft) || dispatchPermission(note.from, raw) !== 'no'))
+        return true;
+    await move(note.band, { state: 'refused', reason: 'blocked', paused: false, error: disabledMessage });
+    return false;
+}
+export async function refuseIfSnoozed(note, raw, approval) {
+    const error = snoozeBlock(raw, note.to.agent, isPeer(note.from.loft) ? undefined : approval);
+    if (!error)
+        return null;
+    await move(note.band, { state: 'refused', reason: 'snoozed', paused: false, error });
+    return { ok: false, reason: 'snoozed', error };
+}
+// 设置里每家的配置：agents.deepseek / agents.antigravity（sandbox、cwd、timeoutMin）
+export const agentCfg = (raw, agent) => { const a = raw && raw.agents && raw.agents[agent]; return a && typeof a === 'object' ? a : {}; };

@@ -15,6 +15,11 @@ extension AgentKind {
         case .cline: "Cline CLI"
         case .qwen: "Qwen Code"
         case .kilo: "Kilo Code CLI"
+        case .kimi: "Kimi Code"
+        case .qoder: "Qoder CLI"
+        case .codebuddy: "CodeBuddy Code"
+        case .goose: "Goose"
+        case .vibe: "Mistral Vibe"
         case .deepseek: "DeepSeek Harness"
         case .antigravity: "Antigravity"
         case .minimax: "MiniMax"
@@ -35,6 +40,11 @@ extension AgentKind {
         case .cline: "Cline"
         case .qwen: "Qwen"
         case .kilo: "Kilo"
+        case .kimi: "Kimi"
+        case .qoder: "Qoder"
+        case .codebuddy: "CodeBuddy"
+        case .goose: "Goose"
+        case .vibe: "Vibe"
         case .deepseek: "DSH"
         case .antigravity: "AGY"
         case .minimax, .unknown: displayName
@@ -54,6 +64,11 @@ extension AgentKind {
         case .cline: 0xe6b34a
         case .qwen: 0x7856d8
         case .kilo: 0xa5b438
+        case .kimi: 0x4a90f7
+        case .qoder: 0x2adb5c
+        case .codebuddy: 0x7b61ff
+        case .goose: 0xb9a58c
+        case .vibe: 0xff8205
         case .deepseek: 0x6f8bff
         case .antigravity: 0x8ab4f8
         case .minimax: 0xec5265

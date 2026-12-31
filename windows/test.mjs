@@ -122,10 +122,11 @@ test('记录正被别的进程读着时，保存会等一下再试，不丢任�
   assert.equal(result.saved, result.writes);
 });
 
-test('确认队列按码点判断截断、超时、拦下和打码放行', async () => {
-  for (const [chars, action] of [[2, 'block'], [1, 'release_masked'], [1, 'timeout']]) {
-    const pending = api('/api/ask', { kind: 'relay', text: '🐦', chars, timeoutSec: 1 });
+test('确认队列按码点判断截断、超时、拦下和放行，拒绝旧动作', async () => {
+  for (const [chars, action] of [[2, 'block'], [1, 'release'], [1, 'timeout']]) {
+    const pending = api('/api/ask', { kind: 'relay', text: '🐦', secrets: ['npm token'], chars, timeoutSec: 1 });
     const item = await eventually(async () => (await api('/api/queue')).items[0]);
+    for (const old of ['mask', 'release_masked']) assert.equal((await request('/api/queue/' + item.id, { action: old })).status, 400);
     if (chars > 1) assert.equal((await request('/api/queue/' + item.id, { action: 'release' })).status, 409);
     if (action !== 'timeout') await api('/api/queue/' + item.id, { action });
     assert.deepEqual(await pending, { action });
@@ -209,21 +210,24 @@ test('Copilot CLI 停用只影响自己的 MCP 自测，保留 VS Code 和第三
 
 const fixture = path.join(repo, 'plugin/tests/fixtures/fake-acp.mjs');
 test('新 ACP 家族的 npm 入口与 Windows 服务路由', async () => {
-  for (const [agent, pkg, entry, args] of [
+  for (const [agent, pkg, entry, args, name = agent] of [
     ['cline', 'cline', './bin/cline', ['--acp']],
     ['qwen', '@qwen-code/qwen-code', 'dist/index.js', ['--acp', '--approval-mode', 'plan']],
     ['kilo', '@kilocode/cli', './bin/kilo', ['acp']],
+    ['kimi', '@moonshot-ai/kimi-code', 'dist/main.mjs', ['acp']],
+    ['qoder', '@qoder-ai/qodercli', 'bundle/qodercli.js', ['--acp'], 'qodercli'],
+    ['codebuddy', '@tencent-ai/codebuddy-code', './bin/codebuddy', ['--acp']],
   ]) {
     const root = path.join(bin, 'node_modules', pkg), script = path.join(root, entry);
-    const shim = path.join(bin, agent + '.cmd'), log = path.join(tmp, agent + '.log');
+    const shim = path.join(bin, name + '.cmd'), log = path.join(tmp, agent + '.log');
     fs.mkdirSync(path.dirname(script), { recursive: true });
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: pkg, bin: { [agent]: entry } }));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: pkg, bin: { [name]: entry } }));
     fs.writeFileSync(script, 'process.env.FAKE_ACP_LOG = ' + JSON.stringify(log) +
       ';process.argv.splice(2, 0, "ask");import(' + JSON.stringify(pathToFileURL(fixture).href) + ');');
     fs.writeFileSync(shim, '@exit /b 77');
-    const found = findCommand(agent, args, [bin]);
+    const found = findCommand(name, args, [bin]);
     assert.deepEqual(found, { command: process.execPath, args: [fs.realpathSync(script), ...args] });
-    if (!win) fs.writeFileSync(path.join(bin, agent), '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 });
+    if (!win) fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n', { mode: 0o755 });
 
     const action = verb => api('/api/agents/' + verb, { agent, places: ['acp'] });
     assert.ok((await action('add')).ok);
@@ -484,6 +488,11 @@ test('Windows 能力、目录校验和检查更新均不依赖启动外网请求
   const { checker, releaseInfo } = await mod('windows/release.mjs');
   let calls = 0, now = 0;
   const item = { draft:false, prerelease:false, tag_name:'v1.10.0', html_url:'https://github.com/polang233/Pigeon/releases/tag/v1.10.0' };
+  const prefix = '文'.repeat(5461);
+  for (const body of [undefined, null, 3, [], {}]) assert.ok(!('notes' in releaseInfo({ ...item, body }, '1.0.0')));
+  for (const [body, expected] of [['- 说明\n', '- 说明\n'], [prefix + '🕊️', prefix], [prefix + 'e\u0301', prefix], [prefix + '!?', prefix + '!']]) {
+    assert.equal(releaseInfo({ ...item, body }, '1.0.0').notes, expected);
+  }
   const check = checker(async () => { calls++; return releaseInfo(item, '1.9.9'); }, () => now);
   assert.equal(calls, 0);
   const pending = check();

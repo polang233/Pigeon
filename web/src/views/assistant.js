@@ -258,7 +258,7 @@ function transcript(st,s) {
 function composer(st,s) {
   const opts=reviewers(st), canAsk=opts.includes(s.provider);
   const enabled=isEnabled(st);
-  return html`<div class="pa-tools"><label class="pa-picker">${canAsk && s.provider==='magpie'?icon('plug'):brand(canAsk?s.provider:'you')}
+  return html`<div class="pa-tools"><label class="pa-picker">${brand(canAsk?s.provider:'you')}
     <select id="pa-agent" aria-label="${strings('who')}">
       ${['local',...opts].map(a=>html`<option value="${a}" ${a===s.provider?raw('selected'):''}>${a==='local'?strings('local'):agentName(a)}</option>`)}
       ${st.mode==='live' && st.SETUP?.codex?.found ? html`<option disabled value="codex" title="${strings('codexUnavailable')}">Codex · ${strings('dispatch.notAdvisor')}</option>` : ''}

@@ -33,12 +33,22 @@ ARCH_ARGS=()
 if [ "$ARCHS" != "native" ]; then
   for a in $ARCHS; do ARCH_ARGS+=(--arch "$a"); done
 fi
-swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"}
-BIN_DIR="$(swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} --show-bin-path)"
+# PIGEON_PACKAGED：程序里不写源码目录。产物单独放，免得和平时的 release 编译互相覆盖
+SWIFT_ARGS=(-c release --scratch-path "$MAC_DIR/.build/package" -Xswiftc -DPIGEON_PACKAGED ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"})
+swift build "${SWIFT_ARGS[@]}"
+BIN_DIR="$(swift build "${SWIFT_ARGS[@]}" --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$BUILD_DIR" "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN_DIR/Pigeon" "$CONTENTS/MacOS/Pigeon"
+# 去掉调试符号（里面有中间文件的完整路径），再确认没有带出这台电脑的路径
+strip -S "$CONTENTS/MacOS/Pigeon"
+LEAKS="$(LC_ALL=C strings -a - "$CONTENTS/MacOS/Pigeon" | grep -F -e "$ROOT_DIR" -e "$HOME/" || true)"
+if [ -n "$LEAKS" ]; then
+  echo "程序里带有这台电脑的路径，停止打包：" >&2
+  echo "$LEAKS" | head -5 >&2
+  exit 1
+fi
 
 if [ -d "$ROOT_DIR/web" ]; then
   rsync -a --delete --exclude '.DS_Store' --exclude '/test/' --exclude '/README.md' --exclude '/art/local/' "$ROOT_DIR/web/" "$CONTENTS/Resources/web/"
@@ -112,7 +122,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>PigeonVersion</key>
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>19</string>
+    <string>21</string>
 $ICON_KEY
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>

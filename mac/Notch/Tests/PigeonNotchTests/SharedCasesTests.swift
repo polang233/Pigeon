@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PigeonNotch
 
-/// 查密钥的共用用例（仓库里的 tests/fixtures/secrets-cases.json）。网页和命令行跑的是同一个文件。
+/// Watch 错误摘要和插件的诊断脱敏使用同一组用例。
 @Test func secretsSharedCases() throws {
     let file = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()  // mac/Notch
@@ -13,9 +13,6 @@ import Testing
     #expect(cases.count >= 8)
     for c in cases {
         let text = c["text"] as? String ?? ""
-        var seen = Set<String>()
-        let kinds = Secrets.find(in: text).map(Secrets.kind(of:)).filter { seen.insert($0).inserted }
-        #expect(kinds == c["kinds"] as? [String] ?? [], "\(text)")
         #expect(Secrets.masked(text) == c["masked"] as? String, "\(text)")
     }
 }
