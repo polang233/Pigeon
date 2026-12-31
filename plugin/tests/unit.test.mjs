@@ -967,3 +967,78 @@ test('看护期限：本机新开的 Codex 对话不按“等回信多久”停�
   assert.equal(deadlineOf({ created: 0, via: 'relay', track: {} }, post), 13 * 60000);
   assert.equal(deadlineOf({ created: 0, via: 'queue', track: { method: 'exec' } }, post, 5000), 5000 + OPEN_MAX_MIN * 60000, '暂停后继续从继续时算');
 });
+
+for (const [label, tool, args, result] of [
+  ['过程消息', 'read_thread', { threadId: 'T1' }, { turns: [{ status: 'completed', items: [{ type: 'agentMessage', phase: 'commentary', text: '还在查' }] }] }],
+  ['其他对话的轮询', 'wait_threads', {}, { polls: [{ thread: { id: 'T2' }, latestAssistantMessage: { phase: 'final_answer', text: '误收' } }] }],
+  ['其他对话的读取参数', 'read_thread', { threadId: 'T2' }, { turns: [{ status: 'completed', items: [{ type: 'agentMessage', text: '误收' }] }] }],
+  ['其他对话的读取结果', 'read_thread', { threadId: 'T1' }, { thread: { id: 'T2' }, turns: [{ status: 'completed', items: [{ type: 'agentMessage', text: '误收' }] }] }],
+]) {
+  test('中继拒收：' + label, () => {
+    const call = (tool, args, json) => ({ type: 'item_completed', item: {
+      type: 'McpToolCall', tool, arguments: args, status: 'completed', result: { structuredContent: json },
+    } });
+    const turn = [{ type: 'task_started' }, { type: 'user_message', message: BAND },
+      call('send_message_to_thread', { threadId: 'T1' }, { threadId: 'T1' }), call(tool, args, result),
+      { type: 'task_complete', last_agent_message: JSON.stringify({ pigeon: BAND, sent: true, thread_id: 'T1', reply: '照抄的错误结果' }) }];
+    const events = turn.map(p => ({ payload: { ...p, turn_id: 't' } }));
+    for (const fetched of [false, true]) {
+      const p = relayProgress(fetched ? events.filter((_, i) => i !== 2) : events, BAND, { fetched, threadId: 'T1' });
+      assert.equal(p.state, 'lost');
+      assert.ok(!p.answer);
+    }
+  });
+}
+
+test('中继拒收：最终 JSON 的对话 id 与已知目标不同', () => {
+  const payloads = [{ type: 'task_started' }, { type: 'user_message', message: BAND },
+    { type: 'task_complete', last_agent_message: JSON.stringify({ pigeon: BAND, sent: true, thread_id: 'T2', reply: '误收' }) }];
+  const p = relayProgress(payloads.map(payload => ({ payload: { ...payload, turn_id: 't' } })), BAND, { threadId: 'T1' });
+  assert.equal(p.state, 'lost');
+  assert.ok(!p.answer);
+});
+
+test('对话打码：整条识别固定和宽松密钥，截断保留完整标记', async t => {
+  const { readConversation } = await import('../scripts/lib/convo.mjs');
+  const home = tmp(), day = path.join(home, 'sessions', '2026', '11', '11');
+  const env = process.env;
+  process.env = { ...env, CODEX_HOME: home };
+  t.after(() => { process.env = env; fs.rmSync(home, { recursive: true, force: true }); });
+  fs.mkdirSync(day, { recursive: true });
+  const messages = ['文'.repeat(1983) + 'npm_' + 'X'.repeat(40), '文'.repeat(1989) + 'token=' + 'Y'.repeat(16),
+    '文'.repeat(1995) + 'ghp_' + 'Z'.repeat(40)];
+  fs.writeFileSync(path.join(day, 'rollout-test-' + T.local + '.jsonl'), messages.map(content =>
+    JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content } })).join('\n'));
+  const r = readConversation({ id: T.local, agent: 'codex' });
+  assert.deepEqual(r.masked, ['npm token', '疑似密钥', 'GitHub token']);
+  for (const { text } of r.messages) {
+    assert.doesNotMatch(text, /npm_|ghp_|[XYZ]/);
+    assert.doesNotMatch(text, /‹[^›]*$/);
+    assert.match(text, /已打码›|…（后面省略）/);
+  }
+});
+
+test('中继兼容：没有 phase 的旧回信照常接收', () => {
+  const { reply } = toolFacts([{ tool: 'read_thread', arguments: { threadId: 'T1' }, result: { json: {
+    turns: [{ status: 'completed', items: [{ type: 'agentMessage', text: '旧回信' }] }],
+  } } }], 'T1');
+  assert.equal(reply, '旧回信');
+});
+
+test('中继拒收：发送参数与回执指向不同对话', () => {
+  const facts = toolFacts([
+    { tool: 'send_message_to_thread', arguments: { threadId: 'T1' }, result: { json: { threadId: 'T2' } } },
+    { tool: 'wait_threads', result: { json: { polls: [{ thread: { id: 'T2' }, latestAssistantMessage: { text: '误收' } }] } } },
+  ]);
+  assert.equal(facts.reply, '');
+});
+
+test('设备解析：本机别名不变，名称与另一台的编号后缀相撞也拒绝', async () => {
+  const { findLoft } = await import('../scripts/lib/lofts.mjs');
+  const { LOCAL_NAME } = await import('../scripts/lib/common.mjs');
+  const devices = [{ id: 'pc-a', name: 'tail' }, { id: 'pc-tail', name: LOCAL_NAME }];
+  for (const name of ['local', LOCAL_NAME]) assert.equal(findLoft(devices, name).id, 'local');
+  const r = findLoft(devices, 'tail');
+  assert.match(r.error, /pc-a/);
+  assert.match(r.error, /pc-tail/);
+});

@@ -105,11 +105,18 @@ export function saveLofts({ relays = [], remote = null, peers = null } = {}, fil
 export function findLoft(lofts, term) {
   const t = String(term || '').trim().toLowerCase();
   if (!t || t === LOCAL || t === LOCAL_NAME.toLowerCase()) return lofts.find(l => l.id === LOCAL) || { id: LOCAL, name: LOCAL_NAME, sessions: [], projects: [] };
-  const all = lofts.filter(l => l.id !== LOCAL);
-  return all.find(l => l.id.toLowerCase() === t)
-    || all.find(l => (l.name || '').toLowerCase() === t)
-    || all.find(l => l.id.toLowerCase().endsWith(t))
-    || null;
+  return matchDevice(lofts.filter(l => l.id !== LOCAL), term);
+}
+
+// 完整编号优先。名称和编号尾段一起匹配，同一台只计一次。
+export function matchDevice(devices, term) {
+  const t = String(term || '').trim().toLowerCase();
+  if (!t) return null;
+  const exact = devices.find(d => d.id.toLowerCase() === t);
+  if (exact) return exact;
+  const hits = devices.filter(d => (d.name || '').toLowerCase() === t || d.id.toLowerCase().endsWith(t));
+  if (hits.length > 1) return { error: tr('cli.remote.device.ambiguous', { term, ids: hits.map(d => d.id).join(', ') }) };
+  return hits[0] || null;
 }
 
 const pick = (cands, term, key = 'title') => {
@@ -131,6 +138,7 @@ const targetOfNote = n => ({
 function resolveFromNote(n, lofts) {
   const spec = n.to.loft && n.to.loft !== LOCAL ? `${n.to.session}@${n.to.loft}` : n.to.session;
   const r = resolveTarget(spec, lofts, { noJournal: true });
+  if (r.ambiguousDevice) return r;
   if (r.ok) return { ok: true, target: { ...r.target, title: n.to.title || r.target.title } };
   return { ok: true, target: targetOfNote(n) };
 }
@@ -184,6 +192,7 @@ export function resolveTarget(spec, lofts = readLofts().lofts, { noJournal = fal
 
   if (where) {
     const loft = findLoft(lofts, where);
+    if (loft?.error) return { ok: false, ambiguousDevice: true, error: loft.error };
     if (!loft) return { ok: false, notFound: true, error: `没找到设备「${where}」。先跑 pigeon lofts 看看有哪些；远程设备要先 pigeon lofts --refresh` };
     if (isPeer(loft.id)) return { ok: false, error: tr('cli.remote.single') };
     if (loft.id !== LOCAL) {

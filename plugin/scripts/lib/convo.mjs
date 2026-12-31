@@ -12,7 +12,7 @@ import path from 'node:path';
 import { pigeonDir, oneLine, waitIfStorageMovingSync, ensureDataDir } from './common.mjs';
 import { findRollout, parseLines } from './rollout.mjs';
 import { findDshSession, readZstdFrames } from './agents.mjs';
-import { maskSecrets } from './secrets.mjs';
+import { maskSecrets, placeholder } from './secrets.mjs';
 
 const MAX_MSG = 2000;
 
@@ -92,9 +92,16 @@ export function readConversation({ id, agent = '', limit = 20 }) {
     if (!msgs) continue;
     const kinds = new Set();
     const picked = msgs.slice(-n).map(m => {
-      const r = maskLoose(m.text.length > MAX_MSG ? m.text.slice(0, MAX_MSG) + '…（后面省略）' : m.text);
+      const r = maskLoose(m.text);
       r.kinds.forEach(k => kinds.add(k));
-      return { role: m.role, text: r.text };
+      let text = r.text;
+      if (text.length > MAX_MSG) {
+        let end = MAX_MSG;
+        const start = text.lastIndexOf('‹', end - 1);
+        if (start >= 0 && r.kinds.some(k => start + placeholder(k).length > end && text.startsWith(placeholder(k), start))) end = start;
+        text = text.slice(0, end) + '…（后面省略）';
+      }
+      return { role: m.role, text };
     });
     return { ok: true, agent: a, id, total: msgs.length, messages: picked, masked: [...kinds],
       note: `只给最近 ${picked.length} 条你说的话和它的回答，不含工具调用和命令输出；疑似密钥已打码。` };

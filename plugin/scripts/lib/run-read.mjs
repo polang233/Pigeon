@@ -30,6 +30,7 @@ export function readRun(id) {
   const failure = status === 'failed' && cleanFailure(meta.failure);
   const useSummary = meta.warning === 'no_images' || ['unknown', 'timeout'].includes(failure?.code);
   return { ok: true, id, status, title, from, agent: 'codex', session: thread || '', summary, changes,
+    ...(status === 'done' && meta.error && { error: meta.error }),
     ...(failure && { failure, error: useSummary && summary ? summary : failureText(failure) }),
     chain, parent_id, reply_to, retry_of, body: brief.text || '', answer: answer.text || '',
     truncated: !!answer.truncated, bodyTruncated: !!brief.truncated };

@@ -222,6 +222,13 @@ export function patchNote(band, patch, file) {
       moved = true;
     }
     const { to, track, ...rest } = patch;
+    // 用锁内最新的记录判断。等待说明只占一行，其他警告和这次存盘的错误仍要保留。
+    if (n.state === 'lost' && patch.state === 'home' && typeof n.error === 'string' && n.error) {
+      const [first, ...warnings] = n.error.split('\n');
+      if (n.stop_unconfirmed || n.track?.handoff ||
+          /^(等了.*还没|后台跟进的进程不在了|消息已经送到，但|补取超时|正在补取回信)/.test(first))
+        rest.error = [...warnings, rest.error].filter(Boolean).join('\n');
+    }
     Object.assign(n, rest);
     cleanNote(n);
     if (to) n.to = { ...n.to, ...to };
@@ -230,7 +237,8 @@ export function patchNote(band, patch, file) {
     // 取回、验收与异步补充的文件摘要不能延长执行耗时。
     if (moved && TERMINAL.has(n.state)) {
       n.ended = n.updated;
-      if (replyReadyState(n.state)) n.replyReady = true;
+      if (patch.replyReady === false) delete n.replyReady;
+      else if (replyReadyState(n.state)) n.replyReady = true;
     }
     return { note: structuredClone(n), moved };
   }, file);

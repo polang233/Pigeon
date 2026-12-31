@@ -25,7 +25,7 @@ export function dispatchReceipt(data, { wait = false, timedOut = false, code = 0
   if (state === 'refused' || reason === 'blocked')
     return issue('refused', fields, error || '没有发出。', inspect);
   if (timedOut) return issue('timeout', fields, '派单响应超时，是否发出尚未确认。', inspect);
-  if (data?.uncertain) return issue('unconfirmed', fields, '未确认派单结果。', inspect);
+  if (data?.uncertain) return issue('unconfirmed', fields, error || '未确认派单结果。', fields.band ? check : inspect);
   if (data?.ok === false || ['lost', 'stopped', 'failed'].includes(state))
     return issue('failed', fields, error || '派单失败。', inspect);
   if (data?.ok !== true || !fields.band || code !== 0)
@@ -51,7 +51,7 @@ function taskResult(fields, data, { timeout, waitFailed, readFailed }) {
   if (verification && verification.matched !== true)
     return issue('unconfirmed', fields, '尚未核对验证口令。', '请在原指挥的同一连接用 pigeon_read 核对，勿重发。');
   if (typeof answer !== 'string' || !answer.trim() || truncated)
-    return issue('unconfirmed', fields, truncated ? '回信已截断。' : '未读到回信内容。', '请人工查看 pigeon_read 的 full=true 详情，勿重发。');
+    return issue('unconfirmed', fields, truncated ? '回信已截断。' : error || '未读到回信内容。', '请人工查看 pigeon_read 的 full=true 详情，勿重发。');
 
   // 收件方依赖双方端点，首单验证还需比对派出的口令原文。
   // 没记下原发件会话的（Cursor、DSH 当指挥，或用户自己派的），指挥记不了结论，就不提示

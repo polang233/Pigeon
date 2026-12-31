@@ -207,3 +207,137 @@ for(const send of ['no','ask','yes']) test('暂停续派：原 MCP 发件许可�
   if (send!=='yes') assert.equal(note.reason,'blocked');
   assert.equal(e.calls().filter(c=>c.argv[0]==='exec').length,send==='yes'?1:0);
 });
+
+for (const [label, resume, requested, expected] of [
+  ['新任务显式可写', false, 'workspace-write', 'refused'],
+  ['续聊原任务显式可写', true, 'workspace-write', 'home'],
+  ['续聊未指定权限', true, '', 'home'],
+  ['新任务未指定权限', false, '', 'home'],
+]) {
+  test('暂停后固定只读：' + label, async t => {
+    const e = await setup(t, { paused, codex: { sandbox: 'workspace-write' } });
+    if (resume) {
+      const runs = path.join(e.pigeonHome, 'runs');
+      fs.mkdirSync(runs, { recursive: true });
+      fs.writeFileSync(path.join(runs, 'pg-original.meta.json'), JSON.stringify({
+        thread: T.never, kind: 'code', ...(requested && { sandbox: requested }),
+      }));
+    }
+    const r = resume ? await e.cli('send', '--to', T.never, '继续')
+      : await e.cli('new', '--cwd', e.root, ...(requested ? ['--sandbox', requested] : []), '测试');
+    assert.equal(r.paused, true);
+    e.saveSettings({ codex: { sandbox: 'read-only' } });
+    await until(() => endStates.has(e.note(r.band)?.state));
+    const n = e.note(r.band);
+    assert.equal(n.state, expected);
+    if (expected === 'refused') {
+      assert.equal(n.reason, 'blocked');
+      assert.match(n.error, /设置.*只读/);
+      assert.equal(e.calls().length, 0);
+    } else {
+      const { argv } = e.calls()[0];
+      assert.equal(argv.includes('resume'), resume);
+      assert.equal(argv[argv.indexOf('-s') + 1], 'read-only');
+    }
+  });
+}
+
+// 假 Codex 照常写 rollout，只替换命令返回给派件方的确认。
+for (const [label, relay, accepted, result] of [
+  ['本机接手后超时', false, true, { status: null, error: { code: 'ETIMEDOUT' } }],
+  ['中继接手后被信号中断', true, true, { status: null, signal: 'SIGTERM' }],
+  ['退出 0 无回执', false, false, { status: 0 }],
+  ['中继超时无证据', true, false, { status: null, error: { code: 'ETIMEDOUT' } }],
+]) {
+  test('队列确认丢失：' + label, async t => {
+    const e = await setup(t, { post: { relayThread: T.relay, confirmRemote: false } });
+    if (relay) e.remote();
+    const code = `
+      import cp from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const spawn = cp.spawnSync;
+      cp.spawnSync = (bin, args, options) => {
+        const r = spawn(bin, args, options);
+        return args?.[0] === 'queue' && r.status === 0 ? ${JSON.stringify(result)} : r;
+      };
+      syncBuiltinESMExports();
+    `;
+    e.env.NODE_OPTIONS = '--import=data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+    e.env.FAKE_CODEX_MODE = !accepted ? 'silent' : relay ? 'relay-ok' : 'reply';
+    const r = await e.cli('send', '--to', relay ? T.remote + '@' + T.host : T.local, '核对交接');
+    assert.equal(r.ok, accepted, r.error);
+    if (!accepted) {
+      assert.equal(r.state, 'lost');
+      assert.equal(fs.readFileSync(path.join(e.pigeonHome, 'bodies', r.band + '.md'), 'utf8').trim(), '核对交接');
+      assert.equal(e.note(r.band).state, 'lost');
+      assert.match(r.error, /可能已送达.*不要重发/);
+      const { dispatchReceipt } = await import('../scripts/lib/receipt.mjs');
+      assert.equal(dispatchReceipt(r).outcome, 'unconfirmed');
+      assert.equal(dispatchReceipt(r).error, r.error);
+      if (!relay) {
+        const payloads = [{ type: 'task_started' }, { type: 'user_message', message: r.band },
+          { type: 'task_complete', last_agent_message: '迟到的回信' }];
+        fs.appendFileSync(e.rollout(T.local), payloads.map(p => JSON.stringify({ payload: { ...p, turn_id: 'late' } }) + '\n').join(''));
+        const late = await e.cli('read', r.band);
+        assert.deepEqual([late.state, late.answer, late.error], ['home', '迟到的回信', '']);
+      }
+    } else {
+      await until(() => endStates.has(e.note(r.band)?.state));
+      const read = await e.cli('read', r.band);
+      assert.equal(read.state, 'home');
+      assert.match(read.answer, /收到/);
+    }
+    assert.equal(e.calls().filter(c => c.argv[0] === 'queue').length, 1);
+  });
+}
+
+test('设备歧义：new 和 send 拒绝同名或同后缀，完整 id 优先', async t => {
+  const e = await setup(t, { paused, post: { relayThread: T.relay, confirmRemote: false } });
+  const ids = [T.host, T.host.replace('test', 'twin')];
+  const lofts = ids.map(id => ({ id, name: '工作机', sessions: [{ id: T.remote }], projects: [{ id: 'p', name: '项目' }] }));
+  fs.mkdirSync(e.pigeonHome, { recursive: true });
+  const cache = path.join(e.pigeonHome, 'lofts.json');
+  for (const term of ['工作机', 'aaaa']) {
+    fs.writeFileSync(cache, JSON.stringify({ lofts: lofts.reverse() }));
+    for (const r of [await e.cli('new', '--loft', term, '--project', 'p', '任务'),
+      await e.cli('send', '--to', T.remote + '@' + term, '消息')]) {
+      assert.equal(r.ok, false);
+      for (const id of ids) assert.ok(r.error.includes(id), r.error);
+    }
+  }
+  assert.equal(e.note(), false);
+  lofts[0].name = ids[1];
+  fs.writeFileSync(cache, JSON.stringify({ lofts }));
+  const sent = await e.cli('send', '--to', T.remote + '@' + ids[1], '消息');
+  assert.equal(e.note(sent.band).to.loft, ids[1]);
+  await e.cli('stop', sent.band);
+});
+
+for (const action of ['remove', 'check']) {
+  test('设备歧义：device ' + action + ' 不猜设备', async t => {
+    const devices = ['pc-11111111111111aa', 'pc-22222222222222aa'].map(id => ({ id, host: 'fixture', name: '同名' }));
+    const e = await setup(t, { remote: { devices } });
+    e.env.PIGEON_SSH_BIN = path.join(e.bin, 'missing-ssh');
+    for (const term of ['同名', 'aa']) {
+      const r = await e.cli('device', action, term);
+      assert.equal(r.ok, false);
+      for (const d of devices) assert.ok(r.error.includes(d.id), r.error);
+      assert.deepEqual(JSON.parse(fs.readFileSync(e.settingsFile)).remote.devices, devices);
+    }
+    if (action === 'remove') {
+      assert.equal((await e.cli('device', action, '22aa')).ok, true);
+      assert.deepEqual(JSON.parse(fs.readFileSync(e.settingsFile)).remote.devices.map(d => d.id), [devices[0].id]);
+    }
+  });
+}
+
+test('队列确认丢失：交接前的同编号旧记录不算接收证据', async t => {
+  const e = await setup(t);
+  const { codexQueue } = await import('../scripts/lib/post.mjs');
+  const band = 'b-0000000012', file = e.rollout(T.local);
+  const bin = path.join(e.bin, 'no-ack');
+  fs.writeFileSync(bin, '#!/bin/sh\necho unknown\n', { mode: 0o700 });
+  fs.appendFileSync(file, JSON.stringify({ payload: { type: 'user_message', turn_id: 'old', message: band } }) + '\n');
+  const result = codexQueue(bin, T.local, band, { band, rollout: file, offset: fs.statSync(file).size });
+  assert.equal(result.uncertain, true);
+});

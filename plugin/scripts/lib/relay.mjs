@@ -134,40 +134,51 @@ export function parseRelayReply(text, band) {
   return null;
 }
 
+const finalPhase = m => m.phase == null || m.phase === 'final_answer';
 const finalText = items => {
-  const msgs = (items || []).filter(i => i && i.type === 'agentMessage');
+  const msgs = (items || []).filter(i => i && i.type === 'agentMessage' && finalPhase(i));
   const fin = msgs.filter(i => i.phase === 'final_answer');
   return ((fin.length ? fin : msgs).at(-1) || {}).text || '';
 };
 
 // 从工具调用里整理出结果
-export function toolFacts(tools) {
-  const f = { sent: null, threadId: '', hostId: '', sendError: '', waited: false, timedOut: null, reply: '', turnStatus: '' };
+export function toolFacts(tools, threadId = '') {
+  const f = { sent: null, threadId, hostId: '', sendError: '', waited: false, timedOut: null, reply: '', turnStatus: '' };
+  const different = id => f.threadId && id && id !== f.threadId;
   for (const t of tools) {
     const j = t.result && t.result.json;
     const failed = t.status === 'failed' || !!t.error || (t.result && t.result.isError);
     if (t.tool === 'send_message_to_thread' || t.tool === 'create_thread') {
       if (failed) { f.sent = false; f.sendError = t.error || (t.result && t.result.text) || '发送失败'; }
       else {
+        f.threadId ||= t.arguments?.threadId || '';
+        if (different(t.arguments?.threadId) || different(j?.threadId)) { f.rejectedReply = true; continue; }
         f.sent = true;
-        f.threadId = (j && j.threadId) || t.arguments.threadId || f.threadId;
-        f.hostId = (j && j.hostId) || t.arguments.hostId || f.hostId;
+        f.threadId ||= j?.threadId || '';
+        f.hostId = j?.hostId || t.arguments?.hostId || f.hostId;
       }
     }
     if (t.tool === 'wait_threads' && !failed && j) {
+      const poll = (j.polls || []).find(p => !f.threadId || (p.thread?.id || p.threadId) === f.threadId);
+      if (!poll && j.polls?.length) { f.rejectedReply = true; continue; }
       f.waited = true;
       f.timedOut = !!j.timedOut;
-      const poll = (j.polls || []).find(p => !f.threadId || p.thread?.id === f.threadId) || (j.polls || [])[0];
       if (poll) {
         f.turnStatus = poll.latestTurn?.status || f.turnStatus;
         const m = poll.latestAssistantMessage;
-        if (m && m.text && (!m.phase || m.phase === 'final_answer') && !j.timedOut) f.reply = m.text;
+        if (m && !finalPhase(m)) f.rejectedReply = true;
+        else if (m?.text && !j.timedOut) f.reply = m.text;
       }
     }
     if (t.tool === 'read_thread' && !failed && j) {
       const turn = (j.turns || [])[0];
+      if ([t.arguments?.threadId, j.thread?.id, j.threadId, turn?.threadId].some(different)) {
+        f.rejectedReply = true;
+        continue;
+      }
       if (turn) {
         f.turnStatus = turn.status || f.turnStatus;
+        if (turn.items?.some(i => i?.type === 'agentMessage' && !finalPhase(i))) f.rejectedReply = true;
         if (turn.status === 'completed') { const txt = finalText(turn.items); if (txt) f.reply = txt; }
       }
     }
@@ -175,20 +186,29 @@ export function toolFacts(tools) {
   return f;
 }
 
+// 最终 JSON 只补缺失的工具记录，不能把已排除的过程消息或其他对话重新当成回信。
+export function relayResult(turn, band, target) {
+  const summary = parseRelayReply(turn.answer, band) || {};
+  const sent = turn.tools.some(t => t.tool === 'send_message_to_thread' || t.tool === 'create_thread');
+  const f = toolFacts(turn.tools, target || (!sent && summary.thread_id) || '');
+  const j = f.threadId && summary.thread_id && f.threadId !== summary.thread_id ? {} : summary;
+  const answer = f.reply || (!f.rejectedReply && finalPhase(j) && typeof j.reply === 'string' ? j.reply : '');
+  return { f, j, answer };
+}
+
 // 中继站那一轮的进展 → 消息状态
 // 返回 { state, relayTurn, threadId, hostId, answer, error }；state 为空表示还没有新进展
 // fetched：这一轮是补取回信，没有发送这一步，消息本来就送到了。
-export function relayProgress(events, band, { fetched = false } = {}) {
+export function relayProgress(events, band, { fetched = false, threadId: target } = {}) {
   const t = turnForBand(digest(events), band);
   if (!t) return { state: '' };
-  const f = toolFacts(t.tools);
+  const { f, j, answer } = relayResult(t, band, target);
   if (fetched && f.sent == null) f.sent = true;
   const base = { relayTurn: t.id, threadId: f.threadId, hostId: f.hostId };
   if (f.sent === false) return { ...base, state: 'refused', reason: refusedCode(f.sendError), error: refusedReason(f.sendError) };
   if (!t.done && !t.aborted) return { ...base, state: f.sent ? 'delivered' : 'flying' };
   if (t.aborted) return { ...base, state: 'lost', error: `中继站这一轮被中断了（${t.reason || '原因不明'}）${f.sent ? '，消息已经发出，但没取回回信' : ''}` };
   // 中继站这一轮结束了
-  const j = parseRelayReply(t.answer, band) || {};
   const sent = f.sent ?? (j.sent === true ? true : j.sent === false ? false : null);
   const threadId = f.threadId || j.thread_id || '';
   const hostId = f.hostId || j.host_id || '';
@@ -198,7 +218,6 @@ export function relayProgress(events, band, { fetched = false } = {}) {
   }
   if (sent == null) return { ...base, state: 'lost', error: '中继站结束了这一轮，但看不出消息有没有发出去，没有自动重发' };
   const timedOut = f.timedOut ?? !!j.timed_out;
-  const answer = f.reply || (typeof j.reply === 'string' ? j.reply : '');
   if (timedOut || !answer) {
     return { ...base, threadId, hostId, state: 'lost', error: timedOut ? '消息已经送到，但在等待时限内没等到回信；可以去 Codex 里看对方的对话' : '消息已经送到，但没取回回信' };
   }

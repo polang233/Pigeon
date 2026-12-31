@@ -222,3 +222,31 @@ test('异机或主机信息无效的记录不占本地并发位，清理和停�
     assert.ok(fs.existsSync(slot));
   }
 });
+
+for (const [label, change, reason] of [
+  ['接收方停用', { devices: { off: { local: ['codex'] } } }, /停用/],
+  ['撤销发件许可', { agents: { cursor: { mcp: { send: 'no' } } } }, /禁止/],
+  ['新要求审批', {}, /确认|审批|放行/],
+  ['显式可写被收紧', { codex: { sandbox: 'read-only' }, post: { askRelay: false } }, /设置.*只读/],
+  ['未指定权限跟随只读', { codex: { sandbox: 'read-only' }, post: { askRelay: false } }],
+  ['已批准不重复审批', {}],
+]) {
+  test('run 启动复查：' + label, async t => {
+    const approved = label === '已批准不重复审批';
+    const e = await setup(t, { settings: { post: { askRelay: approved } } });
+    e.app.events.push = ev => {
+      if (ev.phase === 'start') fs.writeFileSync(e.settingsFile, JSON.stringify(change));
+      return Array.prototype.push.call(e.app.events, ev);
+    };
+    const args = ['--kind=code'];
+    if (label === '显式可写被收紧') args.push('--sandbox=workspace-write');
+    const r = await e.run('检查', { PIGEON_FROM_AGENT: 'cursor' }, args);
+    assert.equal(e.app.asks.length, approved ? 1 : 0);
+    if (reason) checkEarly(e, r, 1, reason);
+    else {
+      assert.equal(r.code, 0, r.stdout);
+      const { argv } = e.calls().find(c => c.argv[0] === 'exec');
+      assert.equal(argv[argv.indexOf('-s') + 1], approved ? 'workspace-write' : 'read-only');
+    }
+  });
+}

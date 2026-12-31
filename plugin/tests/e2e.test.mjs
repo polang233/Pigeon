@@ -417,6 +417,14 @@ test('派给 Codex 时指定的模型、思考强度和权限都生效，重发�
       assert.equal(r.code, 64, r.stdout + r.stderr);
     }
     assert.equal(execs().length, n);
+    // 原来可写的对话，设置固定只读后仍能接着说，按只读跑
+    const w = e.journal();
+    for (const x of w.notes) if (x.track?.sandbox) x.track.sandbox = 'workspace-write';
+    fs.writeFileSync(path.join(e.pigeonHome, 'journal.json'), JSON.stringify(w));
+    r = await pigeon(['send', '--to', T.never, '第四遍'], e.env);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    await until(() => execs().length > n);
+    assert.equal(arg(execs().at(-1), '-s'), 'read-only');
   } finally { await done(); }
 });
 

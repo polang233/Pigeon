@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { isBand, loadSettings, patchSettings, settingsFiles, withLock } from './common.mjs';
 import { getNote } from './journal.mjs';
 import { relayIds } from './relays.mjs';
-import { readLofts, saveLofts } from './lofts.mjs';
+import { matchDevice, readLofts, saveLofts } from './lofts.mjs';
 import { t } from './i18n.mjs';
 import { ACCEPT, Link, RemoteError, handshake, newPeerId, remoteCfg, localDevice, peerDevices, safeLabel, validHost, validPort } from './remote.mjs';
 import { entryFile, writeEntry } from './remote-serve.mjs';
@@ -35,7 +35,8 @@ async function manage(req) {
   const { raw, post } = await loadSettings(), cfg = remoteCfg(raw);
   const devices = peerDevices(raw);
   const term = typeof req.target === 'string' ? req.target.trim() : '';
-  const device = devices.find(d => d.id === term) || devices.find(d => d.name === term);
+  const device = ['check', 'remove'].includes(req.action) && matchDevice(devices, term);
+  if (device?.error) return { ok: false, error: device.error };
   switch (req.action) {
     case 'list': {
       const cached = readLofts().lofts;

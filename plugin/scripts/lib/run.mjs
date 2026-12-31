@@ -8,12 +8,13 @@ import { t } from './i18n.mjs';
 import { windows, inspectJob, spawnJob } from './windows.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { dshRuntime } from './dsh-runtime.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { whyOf, toKeyOf } from './meta.mjs';
 import { originOf } from './origin.mjs';
-import { codexOptions, authorizeRun, overHops, snoozeApproval, snoozeBlock } from './post.mjs';
+import { codexOptions, codexSandbox, sandboxFor, authorizeRun, overHops, snoozeApproval, snoozeBlock } from './post.mjs';
 import { claudeCommand } from './claude.mjs';
 import { dshBin, agyCliBin, agyHub, agentapiBin } from './agents.mjs';
 import { pruneArtifacts } from './journal.mjs';
@@ -23,9 +24,9 @@ import { openOutbox, finishOutputs, imageDirOf } from './outputs.mjs';
 import { beginChanges, finishChanges, discardChanges } from './changes.mjs';
 import { groupAlive, groupStatus, ownsGroup, killGroup, killGroupSync, onStopSignals, cwdStamp, saveOrder, readOrder, readRunMeta, writeRunMeta, isRunId, isPigeonProc, signalPigeon } from './proc.mjs';
 import {
-  HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, readSettingsFile, codexBin, codexHome,
+  HOME, sleep, oneLine, fmtDur, request, emit, loadSettings, codexBin, codexHome,
   pigeonDir, entryDir, runsDir, runningDir, outputsDir, codexAppRunning, withLockSync, LockBusy,
-  TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir,
+  TIMEOUT_BY_KIND, timeoutMinFor, waitIfStorageMovingSync, ensureDataDir, replaceTextFile,
   readMovingMarker, localHostname, isSameHost, pidAlive, procStartTimeMs, OUTPUTS_DEFAULTS,
   sender, delegationContext, childAgentEnv, receiverEnv,
 } from './common.mjs';
@@ -223,10 +224,7 @@ export function buildPrompt(kind, brief, s, outDir) {
   parts.push('\n完成后用简短中文回复：做了什么；产出了哪些文件（写绝对路径）；还有哪些地方没把握。不要提交 git，不要改任务没提到的文件。');
   return parts.join('\n');
 }
-export function sandboxFor(kind, s) {
-  if (s.sandbox && s.sandbox !== 'auto') return s.sandbox;
-  return kind === 'review' || kind === 'general' ? 'read-only' : 'workspace-write';
-}
+export { sandboxFor };
 // Codex 每一步的命令 → 画面上的动作
 const cleanCommand = (cmd = '') => cmd.replace(/^\/bin\/(z|ba)?sh -lc\s+/, '').replace(/^['"]|['"]$/g, '').replace(/^rtk\s+/, '');
 export function activityOfCommand(cmd = '') {
@@ -293,7 +291,7 @@ async function checkRun(request, count) {
   const why = await whyOf(reason, brief, 'codex@local', from.agent === 'you' ? 'you' : toKeyOf(from));
   const auth = await authorizeRun({ ...request, why });
   if (!auth.ok) return { code: 1, error: auth.error };
-  return { bin, text: auth.text, why, approval };
+  return { bin, text: auth.text, why, approval, approved: !!auth.approved };
 }
 
 const startupError = e => 'codex 没起来：' + oneLine(e.code || e.message, 160);
@@ -386,7 +384,7 @@ export async function run(args, { imageTrial = false } = {}) {
   };
   const saveMeta = (patch = {}) => {
     Object.assign(meta, patch, { updated: Date.now() });
-    if (patch.status === 'done' || patch.status === 'failed') meta.replyReady = true;
+    if ((patch.status === 'done' && !patch.error) || patch.status === 'failed') meta.replyReady = true;
     try {
       waitIfStorageMovingSync();
       ensureDataDir(pigeonDir());
@@ -397,7 +395,7 @@ export async function run(args, { imageTrial = false } = {}) {
       process.stderr.write(`Pigeon 保存派活状态失败（${taskId}）：${e?.message || e}\n`);
     }
   };
-  let threadId = null, lastMsg = '', usage = null, timedOut = false, failed = false, turnDone = false, answered = false, buf = '';
+  let threadId = null, lastMsg = '', finalMsg = '', usage = null, timedOut = false, failed = false, turnDone = false, buf = '';
   const errs = [], steps = [];
   let finalError, stderrTail = '';
   const reportQueue = createReportQueue(report);
@@ -460,19 +458,26 @@ export async function run(args, { imageTrial = false } = {}) {
     // 派活时的完整任务说明（发给 Codex 的原文），和 .last.md 一样只有自己能读、跟着 keepDays 清
     try { fs.writeFileSync(path.join(runsDir(), `${taskId}.brief.md`), prompt, { mode: 0o600 }); }
     catch (e) { process.stderr.write(`Pigeon 保存任务说明失败（${taskId}）：${e?.message || e}\n`); }
-    const cliArgs = ['exec', '--json', '--skip-git-repo-check', '-C', cwd, '-s', sandboxFor(kind, s), '-o', lastFile];
+    // 拿到名额、取完基准后再核对权限。等放行和临时停用的单次豁免彼此独立。
+    await beginChanges({ id: taskId, cwd });
+    const latestWhy = preflight.approved ? why : await whyOf(args.reason, brief, 'codex@local', from.agent === 'you' ? 'you' : toKeyOf(from));
+    const latest = await loadSettings();
+    const auth = await authorizeRun({ from, raw: latest.raw, post: latest.post, why: latestWhy, approved: preflight.approved });
+    if (stopSig || readRunMeta(taskId)?.status === 'stopped') return early(5, t('cli.run.stoppedQueued'));
+    if (!sameFolder()) return early(1, t('cli.order.projectChanged'));
+    const resting = snoozeBlock(latest.raw, 'codex', preflight.approval);
+    if (resting) return early(1, resting, 'snoozed');
+    if (!auth.ok) return early(1, auth.error, 'blocked');
+    const checked = codexSandbox(picked.sandbox, latest.codex, true);
+    if (checked.error) return early(1, checked.error, 'blocked');
+    const sandbox = checked.sandbox || sandboxFor(kind, latest.codex);
+    const cliArgs = ['exec', '--json', '--skip-git-repo-check', '-C', cwd, '-s', sandbox, '-o', lastFile];
     if (s.model) cliArgs.push('-m', s.model);
     if (s.effort) cliArgs.push('-c', `model_reasoning_effort="${s.effort}"`);
     if (!keep) cliArgs.push('--ephemeral');
     if (outDir) cliArgs.push('--add-dir', outDir);
     cliArgs.push(windows ? '-' : prompt);
 
-    // 放行并拿到名额才取基准。扫描期间也可能被停止，此时不能再启动 Codex。
-    await beginChanges({ id: taskId, cwd });
-    if (stopSig || readRunMeta(taskId)?.status === 'stopped') return early(5, t('cli.run.stoppedQueued'));
-    if (!sameFolder()) return early(1, t('cli.order.projectChanged'));
-    const resting = snoozeBlock(readSettingsFile().raw, 'codex', preflight.approval);
-    if (resting) return early(1, resting, 'snoozed');
     if (kind === 'image') queueReport({ phase: 'activity', task_id: taskId, activity: 'image' });
 
     log = fs.createWriteStream(logFile, { mode: 0o600 });
@@ -486,9 +491,9 @@ export async function run(args, { imageTrial = false } = {}) {
     if (stopSig && child.pid) killGroup(child.pid).catch(() => {});
     const killer = setTimeout(() => { timedOut = true; if (child.pid) killGroup(child.pid, { graceMs: 5000 }).catch(() => {}); }, timeoutMs);
 
-    const consume = chunk => {
-      log.write(chunk);
-      buf += chunk.toString('utf8');
+    const decoder = new StringDecoder('utf8');
+    const consume = text => {
+      buf += text;
       let nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
@@ -509,7 +514,7 @@ export async function run(args, { imageTrial = false } = {}) {
         if (ev.type === 'item.started' && /image/.test(it.type || '')) queueReport({ phase: 'activity', task_id: taskId, activity: 'image' });
         if (ev.type === 'item.completed' && it.type === 'agent_message') {
           lastMsg = it.text || lastMsg;
-          if (it.phase !== 'commentary' && it.text?.trim()) answered = true; // 过程里的“还在查”不算回信
+          if ((!it.phase || it.phase === 'final_answer') && it.text?.trim()) finalMsg = it.text;
         }
         if (ev.type === 'item.completed' && it.type === 'error' && !NOISE.test(it.message || '')) errs.push(it.message);
         // 中途的 error 事件可能只是重连；最后一轮以 turn.failed 收尾才算失败
@@ -518,10 +523,13 @@ export async function run(args, { imageTrial = false } = {}) {
         if (ev.type === 'turn.failed' || ev.type === 'error') errs.push(ev.error?.message || ev.message || JSON.stringify(ev));
       }
     };
-    child.stdout.on('data', consume);
-    child.stdout.once('end', () => { if (buf.trim()) consume('\n'); });
-    child.stderr.on('data', c => {
-      const text = c.toString('utf8');
+    child.stdout.on('data', chunk => {
+      log.write(chunk);
+      consume(decoder.write(chunk));
+    });
+    child.stdout.once('end', () => consume(decoder.end() + '\n'));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', text => {
       if (!NOISE.test(text) && !/rmcp/.test(text)) stderrTail = (stderrTail + text).slice(-4000);
     });
     code = await new Promise(r => {
@@ -539,11 +547,17 @@ export async function run(args, { imageTrial = false } = {}) {
     return early(1, startupError(e));
   }
 
+  let savedAnswer = false, canFill = false;
   try {
-    fs.chmodSync(lastFile, 0o600);
-    const m = fs.readFileSync(lastFile, 'utf8').trim();
-    if (m) { lastMsg = m; answered = true; }
-  } catch {}
+    const stat = fs.lstatSync(lastFile, { throwIfNoEntry: false });
+    if (!stat) canFill = true;
+    else if (stat.isFile()) {
+      fs.chmodSync(lastFile, 0o600);
+      const m = fs.readFileSync(lastFile, 'utf8').trim();
+      if (m) { lastMsg = finalMsg = m; savedAnswer = true; }
+      else canFill = true;
+    }
+  } catch {} // 读不了的文件不能当作空文件覆盖。
   // 生图：收件箱 → 成品、原图草稿、项目里的副本（lib/outputs.mjs）
   const none = { files: [], outputs: [], copied: [], raw: [], out_dir: outDir, errors: [] };
   let out = none;
@@ -567,9 +581,18 @@ export async function run(args, { imageTrial = false } = {}) {
   const completed = code === 0 && !timedOut && !failed && !stopped;
   const noImages = completed && kind === 'image' && files.length === 0;
   // 退出码 0 但这一轮没正常收尾，又没有回信：不能算完成
-  const noAnswer = completed && !noImages && !(answered || (kind === 'image' && turnDone));
+  const noAnswer = completed && !noImages && !(finalMsg || (kind === 'image' && turnDone));
   const ok = completed && !noImages && !noAnswer;
   const status = ok ? 'done' : stopped ? 'stopped' : 'failed';
+  if (ok && finalMsg && !savedAnswer) {
+    if (canFill) {
+      try {
+        replaceTextFile(lastFile, lastFile + '.' + process.pid + '.tmp', finalMsg);
+        savedAnswer = true;
+      } catch {} // 已有最终回信，存盘失败单独提示。
+    }
+    if (!savedAnswer) result.error = t('cli.post.answerUnsaved');
+  }
   if (noImages) result.warning = 'no_images';
   if (status === 'failed') result.failure = classifyFailure(finalError || [...errs, stderrTail].join(' '), timedOut ? 'timeout' : undefined);
   const imageWarning = ok && out.errors.length ? t('cli.outputs.incomplete') : '';
@@ -577,7 +600,7 @@ export async function run(args, { imageTrial = false } = {}) {
   const diagnostic = finalError?.message || errs[0] || (noAnswer && t('cli.run.noAnswer')) || stderrTail.trim().split('\n').at(-1) || `codex 退出码 ${code}`;
   const timeoutProgress = () => maskSecrets(lastText(steps.slice(-3).map(step => ({ ...step, text: oneLine(step.text, 70) })), lastMsg)).text;
   const summary = alreadyStopped ? saved.summary : oneLine(stopped ? t('cli.run.summary.stopped', { dur: fmtDur(Date.now() - t0), last: lastText(steps, lastMsg) })
-    : noImages ? t('cli.outputs.noImages') : ok ? [imageWarning, lastMsg].filter(Boolean).join(' ')
+    : noImages ? t('cli.outputs.noImages') : ok ? [result.error, imageWarning, finalMsg || lastMsg].filter(Boolean).join(' ')
       : timedOut ? t('cli.run.summary.timeout', { min: timeoutMin, last: timeoutProgress() })
         : failureText(result.failure, diagnostic), status === 'failed' ? 480 : Number(s.summaryChars) || 300);
 
