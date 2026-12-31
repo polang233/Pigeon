@@ -19,8 +19,13 @@ public enum L10n {
 
     /// 源码里的词表目录：mac/Notch/Sources/PigeonNotch/ → 仓库的 web/i18n
     static var sourceTreeDir: URL {
+        #if PIGEON_PACKAGED
+        // 安装包用自带的词表，不把打包电脑的路径编进程序
+        (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("web/i18n", isDirectory: true)
+        #else
         URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../web/i18n").standardizedFileURL
+        #endif
     }
 
     /// 读一个目录里的三份词表。读不到的那份当空的

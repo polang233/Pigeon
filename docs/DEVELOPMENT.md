@@ -26,6 +26,14 @@ mac/scripts/build-dmg.sh
 
 默认编 Apple 芯片和 Intel 的通用二进制，ad-hoc 签名，不公证。有 Apple Developer 账号时，设 `PIGEON_SIGN_IDENTITY`（Developer ID Application 证书的名字）和 `PIGEON_NOTARY_PROFILE`（先用 `xcrun notarytool store-credentials` 存好的凭据名）再跑，脚本会签名、公证、staple（这条路还没在有证书的机器上跑过）。`PIGEON_BUILD_DIR` 能把产物放到别的目录。
 
+要和正式版同时开着试，打隔离测试版。它有自己的名字、端口和主目录，不会动真实的设置和 agent 配置，各家命令行在里面是没登录的状态：
+
+```bash
+mac/scripts/build-test.sh
+```
+
+安装包带有 `PIGEON_PACKAGED` 编译标记，不写入源码目录。`build-app.sh` 会检查程序里有没有这台电脑的路径，有就停止打包。
+
 网页预览用 Python 3。下面的命令启动一个只提供公开素材的演示服务。
 
 ```bash

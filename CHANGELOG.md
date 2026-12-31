@@ -2,6 +2,10 @@
 
 只记每个版本对用户来说有什么不同。没做完的见 [docs/TODO.md](docs/TODO.md)。
 
+## 未发布
+
+- Mac 安装包里不再带有打包电脑的文件夹路径。
+
 ## 1.2.0（2026-12-31）
 
 - Mac 版新增扩展页，按 Claude Code、Codex、Antigravity、OpenCode 和 DeepSeek Harness 分开，用图看各家的主题、宠物、插件、Skills、状态栏和 MCP。

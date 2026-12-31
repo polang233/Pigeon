@@ -2,10 +2,15 @@ import Foundation
 
 enum Paths {
     /// 源码里的 mac/ 目录（仅开发时有意义）
+    #if PIGEON_PACKAGED
+    /// 安装包里没有源码。指向应用内一个不存在的目录，也不把打包电脑的路径编进程序。
+    static let packageDir: URL = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("no-source/mac", isDirectory: true)
+    #else
     static let packageDir: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()  // Pigeon
         .deletingLastPathComponent()  // Sources
         .deletingLastPathComponent()  // mac
+    #endif
 
     private static var env: [String: String] { ProcessInfo.processInfo.environment }
 
