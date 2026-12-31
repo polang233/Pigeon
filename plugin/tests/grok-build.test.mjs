@@ -268,3 +268,16 @@ test('手动 MCP 计划沿用 cursor 身份和配置，只增添 Pigeon 项', as
   assert.equal(family.acp.enabled, false);
   assert.equal(fs.existsSync(path.join(home, '.grok')), false);
 });
+
+test('Windows 没有原版 cursor-agent 时 Grok 接入检查返回版本错误', async t => {
+  const e = sandbox(t);
+  const module = new URL('../scripts/lib/acp-agents.mjs', import.meta.url).href;
+  const { stdout } = await exec(process.execPath, ['--input-type=module', '-e', `
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const { grokAcpReadiness, grokAcpError } = await import(${JSON.stringify(module)});
+    console.log(JSON.stringify([grokAcpReadiness(), grokAcpError('version')]));
+  `], { cwd: e.tmp, env: { ...ownEnv(), PIGEON_SYSTEM_LANGS: 'zh-Hans' }, timeout: 5000 });
+  const [result, version] = JSON.parse(stdout);
+  assert.deepEqual(result, { error: version });
+  assert.equal(fs.existsSync(e.trace), false);
+});

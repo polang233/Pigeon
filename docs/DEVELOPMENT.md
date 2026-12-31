@@ -44,6 +44,23 @@ python3 tools/serve.py 5189
 
 原生刘海面板的代码在 `mac/Notch/`（单独的 Swift 包 `PigeonNotch`），应用经 `mac/Sources/Pigeon/NotchBridge.swift` 把本机服务的数据交给它。
 
+### 核心脚本
+
+`plugin/scripts/` 下的 `.mjs` 都由 TypeScript 生成。改文件头指向的 `core/src/**/*.mts`，相对导入写运行时的 `.mjs` 路径。新增模块时，在 `core/modules.json` 登记产物路径和权限，普通文件用 `644`，可执行入口用 `755`。
+
+用户直接运行插件里的脚本即可。`core/` 和开发依赖只在开发、构建和校验时使用。
+
+```bash
+cd core
+npm ci --ignore-scripts  # 首次开发或锁文件变更后
+npm run typecheck       # 只查类型
+npm run build           # 重新生成，连同源码一起提交
+npm run check           # 比对清单、内容和执行权限，不改仓库
+npm test                # 构建校验、独立入口和预加载测试
+```
+
+`smart-rank` 同时生成插件和网页两份。删除模块时一并删除源码、清单项和对应产物。生成命令不会清理多余文件。
+
 ### 测试
 
 按改动选测试。下面每行都从仓库根目录独立运行。检查输出中的用例数和跳过数。若从 agent 会话运行插件测试，继承的会话身份可能触发审批。Apple 芯片 Mac 可用 `/bin/bash -p tools/verify-macos.sh --only plugin` 从空环境验证。
@@ -101,6 +118,7 @@ node tools/shots.mjs http://127.0.0.1:5189/ docs/images stage,channels,rules,con
 | `mac/` | Mac 应用：窗口、内置本机服务（`127.0.0.1:47321`）、菜单栏、连接检测、等你处理的一队、把消息交给自带的 `pigeon.mjs` 发出、读 magpie、打包脚本 |
 | `mac/Notch/` | 原生刘海面板，单独的 Swift 包 `PigeonNotch`：库、演示程序 `PigeonNotchDemo`、测试 |
 | `web/` | 应用窗口里的界面（指挥台、频道、分派规则、接入、设置）：`index.html`、`app.css`、`src/`、`art/`、`test/`；同一套代码在没有应用时进演示模式。说明见 [web/README.md](../web/README.md) |
+| `core/` | 核心脚本的 TypeScript 源码、模块清单和构建工具 |
 | `plugin/` | Claude Code 插件与统一 CLI / MCP：`hooks/`、`pigeon-post` 和 `codex-delegation` 两个 skill、命令入口 `scripts/pigeon.mjs`、`scripts/mcp.mjs`、转发脚本；也会被打进应用 |
 | `tools/` | 开发工具：`verify-macos.sh`（隔离验收）、`preview.mjs`（离线预览）、`serve.py`（演示服务）、`fake-hub.mjs`（假的本机服务，开发网页用）、`shots.mjs`（给 README 截图）、`i18n.mjs`（三种语言的词表并排看、加句子、检查）、`crew_svg.py`、`slice_sheet.py`（生成和切分美术图） |
 | `tests/` | 跨模块的测试：`fixtures/` 里是几处实现共用的用例（分派规则、查密钥），`e2e/` 使用真实本机服务和命令行，模拟 Codex、ACP 等接收方 |
