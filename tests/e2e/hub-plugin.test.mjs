@@ -146,15 +146,14 @@ test('应用派到别的电脑：马上回“等你确认”，放行后经中�
     const q = (await a.call('GET', '/api/queue')).json.items;
     assert.equal(q.length, 1);
     assert.equal(q[0].kind, 'cross'); assert.equal(q[0].band, r.json.band); assert.equal(q[0].from.agent, 'you');
-    assert.deepEqual(q[0].secrets, ['npm token']); assert.match(q[0].text, /npm_9fK2/); assert.ok(q[0].deadline > Date.now());
+    assert.ok(!('secrets' in q[0])); assert.match(q[0].text, /npm_9fK2/); assert.ok(q[0].deadline > Date.now());
     assert.equal((await a.note(r.json.band)).state, 'asking');
 
-    const ok = await a.call('POST', `/api/queue/${q[0].id}`, { action: 'release_masked' });
+    const ok = await a.call('POST', `/api/queue/${q[0].id}`, { action: 'release' });
     assert.equal(ok.json.ok, true);
     await until(async () => ['flying', 'delivered', 'home'].includes((await a.note(r.json.band)).state));
     const relayed = JSON.stringify(a.e.calls());
-    assert.ok(relayed.includes('npm token 已打码'), '发出去的应该是打码后的');
-    assert.ok(!relayed.includes('npm_9fK2xQ7LmA3pR8sT1vW4yZ6b'));
+    assert.ok(relayed.includes('npm_9fK2xQ7LmA3pR8sT1vW4yZ6b'));
     assert.equal((await a.call('GET', '/api/queue')).json.items.length, 0);
 
     const r2 = await a.call('POST', '/api/send', { to: { loft: T.host, agent: 'codex', session: T.remote }, text: '再来一条' });

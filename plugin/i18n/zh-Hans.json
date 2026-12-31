@@ -583,7 +583,7 @@
   "conn.storage.item.answers": "回信",
   "conn.storage.item.answers.what": "DeepSeek Harness 和 Antigravity 的回复存档",
   "conn.storage.item.bodies": "发出的正文",
-  "conn.storage.item.bodies.what": "送出去的纸条原文（打码后）",
+  "conn.storage.item.bodies.what": "发出去的纸条原文",
   "conn.storage.item.changes": "改配置留底",
   "conn.storage.item.changes.what": "改别人配置文件前的原文备份和台账",
   "conn.storage.item.images": "生成的图片",

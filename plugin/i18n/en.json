@@ -613,7 +613,7 @@
   "conn.storage.item.answers": "Replies",
   "conn.storage.item.answers.what": "Saved replies from DeepSeek Harness and Antigravity",
   "conn.storage.item.bodies": "Sent bodies",
-  "conn.storage.item.bodies.what": "Outbound note bodies (after masking)",
+  "conn.storage.item.bodies.what": "Sent note text",
   "conn.storage.item.changes": "Config backups",
   "conn.storage.item.changes.what": "Original backups and ledger before editing other apps' configs",
   "conn.storage.item.images": "Generated images",

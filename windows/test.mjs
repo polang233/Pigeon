@@ -122,10 +122,11 @@ test('记录正被别的进程读着时，保存会等一下再试，不丢任�
   assert.equal(result.saved, result.writes);
 });
 
-test('确认队列按码点判断截断、超时、拦下和打码放行', async () => {
-  for (const [chars, action] of [[2, 'block'], [1, 'release_masked'], [1, 'timeout']]) {
-    const pending = api('/api/ask', { kind: 'relay', text: '🐦', chars, timeoutSec: 1 });
+test('确认队列按码点判断截断、超时、拦下和放行，拒绝旧动作', async () => {
+  for (const [chars, action] of [[2, 'block'], [1, 'release'], [1, 'timeout']]) {
+    const pending = api('/api/ask', { kind: 'relay', text: '🐦', secrets: ['npm token'], chars, timeoutSec: 1 });
     const item = await eventually(async () => (await api('/api/queue')).items[0]);
+    for (const old of ['mask', 'release_masked']) assert.equal((await request('/api/queue/' + item.id, { action: old })).status, 400);
     if (chars > 1) assert.equal((await request('/api/queue/' + item.id, { action: 'release' })).status, 409);
     if (action !== 'timeout') await api('/api/queue/' + item.id, { action });
     assert.deepEqual(await pending, { action });

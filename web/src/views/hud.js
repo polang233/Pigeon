@@ -10,8 +10,7 @@ import { $, $$, patch, part, reduce } from '../dom.js';
 import { AG, ST, TH, QK, SHORT, isAcp, agentName } from '../core/labels.js';
 import { by, agOf, dvOf, shortDev, nameOf, levelsOf, qInfo, ruleById, askOn, online, secsLeft, agoZh, isCut, cutNote, canTake } from '../core/names.js';
 import { latestReply } from '../core/island.js';
-import { g, devIc, thinkPick, secretBody, secretNote } from './parts.js';
-import { secretsIn } from '../core/secrets.js';
+import { g, devIc, thinkPick } from './parts.js';
 import { registerAll, onKey } from '../actions.js';
 import { toast } from './toast.js';
 import { askSnoozed, anySnoozed } from './snooze.js';
@@ -109,12 +108,7 @@ function qDetailOf(s, q, x) {
   const held = html`<div class="acts"><span>${jump}<em class="qpz">${t('tasks.step.paused')}</em></span><span>${no}</span></div>`;
   // 正文被截过：看不全，只给拦下
   const cut = isCut(q) && !q.paused ? html`<p class="snote">${icon('x')}<span>${cutNote(q)}</span></p><div class="acts"><span>${jump}</span><span>${no}</span></div>` : '';
-  const release = () => {
-    const secret = q.secrets?.length || secretsIn(text).length;
-    const warn = st.settings.secrets === 'warn' && secret;
-    const mask = st.settings.secrets === 'mask' && secret;
-    return warn ? html`<button class="hbtn" type="button" data-action="qyes" data-qid="${q.id}" data-raw="1">${t('queue.btn.releaseRaw')}</button> <button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}" data-mask="1">${t('queue.btn.releaseMasked')}</button>` : html`<button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}"${mask ? html` data-mask="1"` : ''}>${t('queue.btn.release')}</button>`;
-  };
+  const release = html`<button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}">${t('queue.btn.release')}</button>`;
   if (q.kind === 'cross') {
     const d = dvOf(x.to), ctx = x.t && x.t.ctx;
     const status = q.paused ? t('hud.queue.released') : html`<span data-deadline="${q.deadline}" data-long="1">${leftOf(s, q, true)}</span>`;
@@ -123,25 +117,24 @@ function qDetailOf(s, q, x) {
     }) : status;
     return html`<div class="qd"><div class="route">${g(x.from.agent, 'sm')}<b>${AG[x.from.agent]?.name || agentName(x.from.agent)}</b><span class="arr">→</span>${g(agOf(x.to), 'sm')}<b>${AG[agOf(x.to)]?.name || agentName(agOf(x.to))}</b><span class="badge">${devIc(st, d)}${st.DEV[d]?.name || d}</span></div>
       ${q.fromDevice ? html`<p class="qnote">${t('conn.ssh.incoming', { name: q.fromDevice })}</p>` : ''}
-      <div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
+      <div class="quote">${text}</div>
       <p class="qnote">${note}</p>
-      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release()}</span></div>`}</div>`;
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release}</span></div>`}</div>`;
   }
   if (q.kind === 'relay') {
     const r = q.rule && ruleById(st, q.rule);
-    // 和跨设备那件一样显示全文、标出疑似密钥；有密钥（提醒模式）时给“原样放行 / 打码后放行”
     const from = t('notch.queue.fromIn', { name: AG[x.from.agent]?.name || agentName(x.from.agent), title: x.from.title });
     const autoBtn = st.mode === 'demo' ? html`<button class="hbtn link" type="button" data-action="qauto" data-qid="${q.id}" data-tip="${t('notch.queue.autoRelay.tip')}">${t('queue.btn.autoRelay')}</button>` : '';
-    return html`<div class="qd"><p class="qline">${fill(t('notch.queue.relay'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p><div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
+    return html`<div class="qd"><p class="qline">${fill(t('notch.queue.relay'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p><div class="quote">${text}</div>
       ${r ? html`<p class="qnote">${t('hud.queue.ruleMatch', { rule: whenOf(r) })}</p>` : ''}
-      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}${autoBtn}</span><span>${no} ${release()}</span></div>`}</div>`;
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}${autoBtn}</span><span>${no} ${release}</span></div>`}</div>`;
   }
   // 让 Claude Code 改文件：写明目录，每次都要点，没有“以后直接放行”
   if (q.kind === 'edit') {
     const from = x.from.id === 'you' ? (AG[x.from.agent]?.name || agentName(x.from.agent)) : t('notch.queue.fromIn', { name: AG[x.from.agent]?.name || agentName(x.from.agent), title: x.from.title });
     return html`<div class="qd"><p class="qline">${fill(t('notch.queue.edit'), { from, to: html`<b>${nameOf(st, x.to)}</b>` })}</p>
-      <p class="qnote">${icon('folder')} ${q.project}</p><div class="quote">${secretBody(st, text)}</div>${secretNote(st, text)}
-      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release()}</span></div>`}</div>`;
+      <p class="qnote">${icon('folder')} ${q.project}</p><div class="quote">${text}</div>
+      ${q.paused ? held : cut || html`<div class="acts"><span>${jump}</span><span>${no} ${release}</span></div>`}</div>`;
   }
   return html`<div class="qd"><p class="qline">${t('notch.queue.split', { title: x.from.title, n: x.parts.length })}</p><div class="qparts">${x.parts.map(([k, v]) => html`<div>${g(agOf(k), 'sm')}<b>${SHORT[agOf(k)] || agentName(agOf(k))}</b><span class="ell">${v}</span></div>`)}</div>
     ${q.paused ? held : html`<div class="acts"><span>${jump}</span><span>${no} <button class="hbtn go" type="button" data-action="qyes" data-qid="${q.id}">${t('queue.btn.releaseAll')}</button></span></div>`}</div>`;
@@ -157,7 +150,7 @@ export function hudQueueHTML(s, { openAction = 'nav', composeAction = 'compose',
   const it = (q, i) => {
     const x = qInfo(st, q), on = i === qSel, tos = x.parts ? x.parts.map(p => g(agOf(p[0]), 'sm')) : g(agOf(x.to), 'sm');
     const right = q.paused ? html`<em class="qpz">${t('hud.queue.paused')}</em>` : q.kind === 'cross' ? html`<em class="qleft" data-deadline="${q.deadline}">${leftOf(s, q)}</em>` : html`<em>${agoZh(q.created, now)}</em>`;
-    return html`<div class="qi ${on ? 'on' : ''}"><button type="button" class="qh" data-action="hud-q" data-qid="${q.id}" aria-expanded="${bool(on)}"><i class="qk ${q.kind}">${QK[q.kind]}</i>${g(x.from.agent, 'sm')}<span class="arr">→</span><span class="tos">${tos}</span><span class="ell">${secretBody(st, x.title)}</span>${right}</button>${on ? qDetailOf(s, q, x) : ''}</div>`;
+    return html`<div class="qi ${on ? 'on' : ''}"><button type="button" class="qh" data-action="hud-q" data-qid="${q.id}" aria-expanded="${bool(on)}"><i class="qk ${q.kind}">${QK[q.kind]}</i>${g(x.from.agent, 'sm')}<span class="arr">→</span><span class="tos">${tos}</span><span class="ell">${x.title}</span>${right}</button>${on ? qDetailOf(s, q, x) : ''}</div>`;
   };
   return html`<h3 data-tip="${t('hud.queue.keys')}"><span>${t('notch.queue.title', { n: st.Q.length })}</span></h3><div class="qlist">${st.Q.map(it)}</div>
     ${footOf(st, openBtnOf('tasks', openAction))}`;
@@ -242,7 +235,7 @@ function trail(bar, x, y, color) {
 // 点击携带原按钮的 ID，快捷键使用上一次实际展开的 ID。
 const decide = (ok, auto = false) => ({ d, e }) => {
   if (e.detail > 1 || d.qid !== shownID) return;
-  doQueue(store, d.qid, ok, { mask: !!d.mask, raw: !!d.raw, auto });
+  if (!d.mask) doQueue(store, d.qid, ok, { auto });
 };
 // 快速派活发出后怎么说
 const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline'), no_target: tk('tasks.retry.noTarget'), snoozed: tk('snooze.refused') });
@@ -250,7 +243,7 @@ const SENT = lazy({ paused: tk('hud.sent.paused'), offline: tk('hud.sent.offline
 export function mountHud(s) {
   store = s; st = s.state; ui = st.ui;
   setFly(flyNotch);
-  store.on(['ui.hud', 'SRV', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'settings.secrets', 'lang'], drawBody);
+  store.on(['ui.hud', 'SRV', 'Q', 'paused', 'S', 'T', 'DEV', 'SUB', 'RULES', 'RULES2', 'lead', 'lang'], drawBody);
   store.on(['S', 'Q', 'T', 'paused', 'ui.hud', 'ui.set.dev', 'settings.light', 'settings.lightWhen', 'settings.ears', 'settings.shape', 'settings.bars', 'lang'], drawEars);
   // 打字时：规则自动换了对象就重画对象那几块；建议那一行跟着字走
   store.on(['hudTarget'], () => { if (ui.hud.state === 'compose') { part(hudEl(), 'cgrid', cgridHTML()); part(hudEl(), 'csug', csugHTML()); part(hudEl(), 'cfoot', cfootHTML()); } });

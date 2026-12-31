@@ -21,7 +21,7 @@ struct OverviewView: View {
                 }
             }
             if m.unreadReplies > 0 {
-                Banner(text: tr("notch.over.replies", ["n": m.unreadReplies]), color: Theme.go, bg: Theme.maskedBg) {
+                Banner(text: tr("notch.over.replies", ["n": m.unreadReplies]), color: Theme.go, bg: Theme.goBg) {
                     vm.show(.reply, opener: .click, takeFocus: false)
                 }
             }

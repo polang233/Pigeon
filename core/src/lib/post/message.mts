@@ -118,7 +118,7 @@ export function saveAnswer(band: string, text: string) {
 }
 
 export const readAnswer: (band: string) => string = band => { try { return fs.readFileSync(path.join(answersDir(), band + '.md'), 'utf8'); } catch { return ''; } };
-// 发出去的正文也存一份（打码以后的样子，送出去以后才存），应用里的任务详情、频道能看全文。只在本机、只有自己能读，和回信放在一起
+// 发出去的正文也存一份（送出去以后才存），应用里的任务详情、频道能看全文。只在本机、只有自己能读，和回信放在一起
 export const bodiesDir = () => path.join(pigeonDir(), 'bodies');
 export function saveBody(band: string, text: string) {
   try {
@@ -168,7 +168,7 @@ export async function refuseNew(note: NewNote, error: string, reason: Refusal, p
   return note;
 }
 
-// 派活原文（pigeon resend、应用里的“重发”用）：正文和重发时要带上的参数。发到别的电脑、设置为自动打码时存打码后的
+// 派活原文（pigeon resend、应用里的“重发”用）：正文和重发时要带上的参数
 const ORDER_KEYS = ['reason', 'reply-to', 'ctx-files', 'ctx-tokens', 'sandbox'];
 export function keepOrder(band: string, cmd: 'new' | 'send', text: string, args: PostArgs, extra: Record<string, unknown> = {}) {
   const a: Record<string, string> = {};

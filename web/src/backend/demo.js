@@ -9,7 +9,6 @@ import { by, keyOf, agOf, dvOf, levelsOf, midLevel, qInfo, qDevs, nameOf, tById,
 import { targets, takes, routeOf, kindOf, selfLead } from '../core/route.js';
 import { snoozeId, snoozeOf } from '../core/snooze.js';
 import { rankDispatch, readOnlyReceiver, stayLocal, taskTypes } from '../core/smart-rank.js';
-import { kindsIn, maskSecrets } from '../core/secrets.js';
 import { t, tk, lazy } from '../i18n.js';
 import { IMAGE_ID, IMAGE_WORDS, intentOf } from '../core/assistant.js';
 import { setAt, agentsFromWire, toWire, mcpPresent, acpConn, claudeConn, sshConnections } from './adapt.js';
@@ -186,11 +185,11 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       t.state = 'asking';
       // 新开的、或者闲着的对话：标成等你（它在等这件确认）；正在干活的不动
       if (fresh || to.state === 'idle' || to.state === 'done') { to.state = 'wait'; to.activity = 'waiting'; setText(to, 'note', 'demo.session.waitingForApproval'); }
-      const found = kindsIn(t.body || t.title), now = clock();
+      const now = clock();
       st.Q.push({ id: newId('q'), kind: askKind, band: t.id, from: end(from), to: end(to), preview: t.title.slice(0, 80), ...(t.why?.rule ? { rule: t.why.rule } : {}),
         created: now, deadline: now + st.settings.crossTimeoutSec * 1000,
         ...(askKind === 'edit' ? { project: to.cwd } : {}),
-        ...(askKind === 'edit' || t.via === 'ssh' ? { text: t.body, chars: Array.from(t.body).length } : {}), ...(found.length ? { secrets: found } : {}) });
+        ...(askKind === 'edit' || t.via === 'ssh' ? { text: t.body, chars: Array.from(t.body).length } : {}) });
       return 'asking';
     }
     if (isPaused(st, to.dev)) { t.state = 'queued'; t.paused = true; if (fresh) setText(to, 'note', 'demo.session.queuedWhilePaused'); return 'paused'; }
@@ -229,7 +228,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
 
   /* ---------- 等你处理的一队 ---------- */
   // 放行或拦下：真的去做
-  function perform(q, ok, opt = {}) {
+  function perform(q, ok) {
     const x = qInfo(st, q);
     if (q.kind === 'cross' || (q.kind === 'edit' && x.t)) {
       if (!ok) { refuse(x.t, 'blocked'); return { msg: t('common.queueBlocked') }; }
@@ -240,9 +239,8 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         const name = st.DEV[d]?.name;
         return { msg: name ? t('demo.queue.offline', { name }) : t('demo.queue.targetOffline') };
       }
-      const masked = q.secrets?.length && (st.settings.secrets === 'mask' || opt.mask);
       if (x.t && !send(x.t)) return { msg: t('snooze.refused') };
-      return { msg: t(masked ? 'demo.queue.releasedMasked' : 'demo.queue.released', { name: st.DEV[d].name }), fly: [x.from.agent, agOf(x.to)] };
+      return { msg: t('demo.queue.released', { name: st.DEV[d].name }), fly: [x.from.agent, agOf(x.to)] };
     }
     if (q.kind === 'relay' || q.kind === 'edit') {
       if (!ok) return { msg: t('demo.queue.relayBlocked', { name: AG[x.from.agent].name }) };
@@ -259,7 +257,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
     let n = 0;
     for (const q of [...st.Q]) if (q.paused && !qDevs(q).some(d => isPaused(st, d))) {
       st.Q.splice(st.Q.indexOf(q), 1);
-      perform(q, true, q.opt || {});
+      perform(q, true);
       const task = tById(st, q.band);
       if (task?.state === 'refused') emit('Q', 'T', 'S');
       else n++;
@@ -920,7 +918,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
         if (peer && (x.session || !takes(st, k)) || !peer && (once || isAcp(agOf(k))) && (dvOf(k) !== st.home || !takes(st, k))) return { result: 'no_target' };
         const given = !once && !x.fresh && x.session && by(st, x.session);
         const { model, effort } = channelParams(st, x);
-        const body = peer ? maskSecrets(v) : v;
+        const body = v;
         const [to, fresh] = given && keyOf(given) === k ? [given, false] : sessionFor(k, body, { m: model, t: effort || '' }, true);
         const target = { ...x, session:'', fresh, dev:to.dev, agent:to.agent };
         const at = destination(st, chan, target)?.selected, access = fresh ? accessOf(st, chan, target) : '';
@@ -941,7 +939,7 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       emit('T', 'S', 'Q');
       return { results };
     },
-    // 放行或拦下指定请求，暂停中放行的沿用这次选定的正文。
+    // 放行或拦下指定请求，暂停中放行的等继续后再发。
     qDo(id, ok, opt = {}) {
       if (Number.isInteger(id)) id = st.Q[id]?.id === sampleIDs[id] ? sampleIDs[id] : null;
       const i = st.Q.findIndex(q => q.id === id), q = st.Q[i];
@@ -949,33 +947,21 @@ export function createDemo({ state: st, ui, emit, clock, newId, defaultSel, m })
       if (opt.auto && q.kind !== 'relay') return { msg: t('queue.err.gone') };
       if (ok && isCut(q)) return { msg: cutNote(q) };
       if (ok && q.paused) return { msg: t('demo.queue.alreadyReleased') };
-      if (ok && q.kind !== 'split') {
-        const x = qInfo(st, q), text = q.text || x.text, mode = st.settings.secrets;
-        const mask = opt.mask || ((mode === 'mask' || (mode === 'warn' && !opt.raw)) && (q.secrets?.length || kindsIn(text).length));
-        if (mask) {
-          opt = { ...opt, mask: true };
-          q.text = maskSecrets(text);
-          q.preview = maskSecrets(q.preview);
-          if (x.t) {
-            x.t.body = q.text;
-            x.t.title = maskSecrets(x.t.title);
-          }
-        }
-      }
+      if (opt.mask || typeof ok !== 'boolean') return { msg: t('queue.err.gone') };
       if (ok && q.kind === 'relay' && opt.auto) {
         const rule = st.RULES2.find(x => x.id === 'relay');
         if (rule) rule.on = false;
         emit('RULES2');
       }
       if (ok && qDevs(q).some(d => isPaused(st, d))) {
-        q.paused = true; q.opt = opt;
+        q.paused = true;
         const task = q.band && tById(st, q.band);
         if (task) { task.state = 'queued'; task.paused = true; }
         emit('Q', 'T');
         return { msg: t('demo.queue.heldWhilePaused') };
       }
       st.Q.splice(i, 1);
-      const r = perform(q, ok, opt);
+      const r = perform(q, ok);
       if (ok && q.kind === 'relay' && opt.auto) r.msg = t('notch.queue.autoRelay.tip');
       m.clampQueue();
       emit('Q', 'T', 'S');

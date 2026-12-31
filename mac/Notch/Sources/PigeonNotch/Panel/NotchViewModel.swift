@@ -184,13 +184,13 @@ final class NotchViewModel {
     func press(_ b: QueueButton, on item: QueueItem) {
         // 只认这件现在给得出的按钮（焦点可能还停在刚才那件的按钮上）
         guard state == .queue, item.id == displayedQueueID, item.id == selectedItem?.id else { return }
-        let now = Date(), mode = model.settings.secrets
+        let now = Date()
         if b == .jump || b == .autoRelay {
-            guard QueueLogic.buttons(for: item, mode: mode, now: now).leading.contains(b) else { return }
+            guard QueueLogic.buttons(for: item, now: now).leading.contains(b) else { return }
             if b == .jump { jump(item.from) }
             else if demo { demoLog("autoRelay \(item.id)"); demoRemove(item.id) }
             else if submittedQueueIDs.insert(item.id).inserted { realActions.autoRelay(item.id) }
-        } else if let d = QueueLogic.decision(for: b, item: item, mode: mode, now: now) {
+        } else if let d = QueueLogic.decision(for: b, item: item, now: now) {
             resolve(item, d)
         }
     }
@@ -205,7 +205,7 @@ final class NotchViewModel {
     }
 
     func releaseSelected() {
-        guard state == .queue, let it = selectedItem, it.id == displayedQueueID, let d = QueueLogic.enterDecision(it, mode: model.settings.secrets, now: Date()) else { return }
+        guard state == .queue, let it = selectedItem, it.id == displayedQueueID, let d = QueueLogic.enterDecision(it, now: Date()) else { return }
         resolve(it, d)
     }
 

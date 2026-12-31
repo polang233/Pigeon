@@ -55,7 +55,10 @@ test('断线、重连、推送抢先重画时，旧操作不能批准同一任�
   assert.deepEqual(sent, []);
   await settle();
   await s.qDo('last', true, { mask: true });
-  assert.deepEqual(sent, [['/api/queue/last', { action: 'release_masked' }]]);
+  await s.qDo('last', 'release_masked');
+  assert.deepEqual(sent, []);
+  await s.qDo('last', true);
+  assert.deepEqual(sent, [['/api/queue/last', { action: 'release' }]]);
 });
 
 test('第一次决定未返回时拒绝重复操作，晚到的结果只移除原 ID', async () => {
@@ -66,10 +69,10 @@ test('第一次决定未返回时拒绝重复操作，晚到的结果只移除�
   push([row('a')]);
   await settle();
   await s.qDo('a', false);
-  await s.qDo('a', true, { raw: true });
-  assert.deepEqual(sent, [['/api/queue/a', { action: 'release_masked' }]]);
+  await s.qDo('a', true);
+  assert.deepEqual(sent, [['/api/queue/a', { action: 'release' }]]);
   push([row('b', { text: '另一件' })]);
-  pending.resolve([200, { ok: true, action: 'release_masked' }]);
+  pending.resolve([200, { ok: true, action: 'release' }]);
   await first;
   assert.deepEqual(s.state.Q.map(q => q.id), ['b']);
 });
@@ -78,20 +81,20 @@ test('过期和截断挡住放行，失败可重试，404 清走失效原文', a
   const { s, sent, reply } = await live([row('old', { deadline: now }), row('cut', { band: 'b-cut', chars: 100001 }),
     row('raw', { band: 'b-raw', secrets: ['npm token'] })]);
   await s.qDo('old', true);
-  await s.qDo('cut', true, { mask: true });
+  await s.qDo('cut', true);
   assert.deepEqual(sent, []);
   await s.qDo('cut', false);
   reply(() => [409, { error: '拒绝' }]);
-  await assert.rejects(s.qDo('raw', true, { raw: true }), /拒绝/);
+  await assert.rejects(s.qDo('raw', true), /拒绝/);
   assert.equal(sent[1][1].action, 'release');
   reply(() => [404, { error: '已处理' }]);
-  await assert.rejects(s.qDo('raw', true, { mask: true }), /已处理/);
-  assert.equal(sent[2][1].action, 'release_masked');
+  await assert.rejects(s.qDo('raw', true), /已处理/);
+  assert.equal(sent[2][1].action, 'release');
   assert.deepEqual(s.state.Q.map(q => q.id), ['old']);
   assert.ok(!s.state.T.some(t => t.id === 'b-raw' && t.body));
 });
 
-test('演示按 ID 绑定，过期不能自动转派，打码放行使用打码后的正文', () => {
+test('演示按 ID 绑定，过期不能自动转派，放行使用原文', () => {
   const s = createStore(createMock(now), {}, { clock: () => now });
   const q = s.state.Q[0], rule = s.state.RULES2.find(x => x.id === 'relay');
   s.state.Q[0] = { ...q, id: 'other', deadline: now, text: token };
@@ -103,8 +106,7 @@ test('演示按 ID 绑定，过期不能自动转派，打码放行使用打码�
   assert.equal(s.state.Q[0].id, 'other');
   s.qDo('other', true, { auto: true });
   assert.equal(rule.on, false);
-  assert.match(s.state.T[0].body, /已打码/);
-  assert.ok(!s.state.T[0].body.includes(token));
+  assert.ok(s.state.T[0].body.includes(token));
 });
 
 // 让真实的委托监听和渲染函数跑起来。只模拟它们用到的 DOM，不启动浏览器。
@@ -138,14 +140,16 @@ test('任务、频道和刘海的按钮、快捷键以实际展开的那件为�
   const [a, b, c] = s.state.Q;
   const task = s.state.T.find(x => x.id === c.band);
   const buttons = String(decideHTML(s.state, task, c));
-  assert.equal(buttons.match(/data-qid="q1"/g).length, 3);
-  assert.match(buttons, /data-raw="1"/);
+  assert.equal(buttons.match(/data-qid="q1"/g).length, 2);
+  assert.doesNotMatch(buttons, /data-raw|data-mask/);
   const old = { action: 'release', id: task.id, qid: c.id, mask: '1' };
   s.state.Q[2] = { ...c, id: 'replacement' };
   click(old); click({ ...old, action: 'block' }); click({ action: 'release', id: task.id });
   assert.deepEqual(calls, []);
   click({ ...old, qid: 'replacement' });
-  assert.deepEqual(calls.pop(), ['replacement', true, { mask: true, raw: false }]);
+  assert.deepEqual(calls, []);
+  click({ action: 'release', id: task.id, qid: 'replacement' });
+  assert.deepEqual(calls.pop(), ['replacement', true, {}]);
   s.hud('confirm'); s.flush();
   node('#hud').mouseenter();
   const body = () => node('#hud-body').innerHTML;
@@ -173,20 +177,18 @@ test('任务、频道和刘海的按钮、快捷键以实际展开的那件为�
   assert.deepEqual(calls.pop().slice(0, 2), [b.id, true]);
 });
 
-test('真实数据映射后，正文和收件人一致才出现审批按钮，打码选择随按钮保留', async () => {
+test('真实数据映射后，正文和收件人一致才出现审批按钮', async () => {
   const { s, sent } = await live([row('one'), row('two', { band: 'b-two', to: { agent: 'codex', loft: 'local', session: 'other' } })]);
   for (const q of s.state.Q) {
     const task = s.state.T.find(t => t.id === q.band);
     const render = changes => String(decideHTML(s.state, { ...task, ...changes }, q));
-    assert.match(render({}), /data-mask="1"/);
+    assert.match(render({}), /data-action="release"/);
     assert.ok(!render({}).includes(token));
     assert.equal(render({ body: '另一件' }), '');
     assert.equal(render({ state: 'home' }), '');
     assert.equal(render({ to: s.state.T.find(t => t.id !== q.band).to }), '');
   }
-  s.state.settings.secrets = 'mask';
-  await s.qDo('one', true, { raw: true });
-  s.state.settings.secrets = 'off';
-  await s.qDo('two', true, { mask: true });
-  assert.deepEqual(sent.map(([, body]) => body.action), ['release_masked', 'release_masked']);
+  await s.qDo('one', true);
+  await s.qDo('two', true);
+  assert.deepEqual(sent.map(([, body]) => body.action), ['release', 'release']);
 });

@@ -1,4 +1,4 @@
-// 几个页面都用的小块：agent 标记、状态、设备标签、订阅圆盘、模型和思考强度、接法标签、密钥标红。
+// 几个页面都用的小块：agent 标记、状态、设备标签、订阅圆盘、模型和思考强度、接法标签。
 // 都返回 html``，插进去的数据已经转义。
 import { html, raw, bool } from '../html.js';
 import { t, tk, lazy } from '../i18n.js';
@@ -6,7 +6,6 @@ import { svg, IC, icon, brand, agentColor } from '../icons.js';
 import { ST, TH, TS, tsOf, LIVE, REASON, ACCESS, ACCESS_TIP } from '../core/labels.js';
 import { by, secsLeft, isCut, cutNote } from '../core/names.js';
 import { qc, qTip } from '../core/quota.js';
-import { splitSecrets, secretsIn, secretKind } from '../core/secrets.js';
 
 // 一行能复制的命令（复制的动作 copy-cmd 在 conn.js 注册，哪一页都能用）
 export const cmdBox = cmd => html`<span class="cmdbox"><code>${cmd}</code><button class="ghost sm" type="button" data-action="copy-cmd" data-v="${cmd}">${icon('copy')}${t('common.copy')}</button></span>`;
@@ -74,24 +73,8 @@ export const thinkPick = (lv, cur, action) => lv.length
 // 接法标签
 export const howChip = (k, tip = HOW[k].tip) => html`<span class="chip2" data-tip="${t('common.labelTip', { label: HOW[k].label, tip })}">${icOf(HOW[k])}<span>${HOW[k].label}</span></span>`;
 
-// 要发的原文：按设置把像密钥的字符串标红或打码
-export const secretBody = (st, v) => {
-  const mode = st.settings.secrets;
-  if (mode === 'off') return html`${v}`;
-  return html`${splitSecrets(v).map(p => p.text != null ? p.text
-    : mode === 'mask' ? html`<mark class="masked">${t('common.secretMasked', { kind: p.kind })}</mark>` : html`<mark class="secret">${p.secret.slice(0, 8)}…</mark>`)}`;
-};
-export function secretNote(st, v) {
-  const secrets = secretsIn(v), mode = st.settings.secrets;
-  if (!secrets.length || mode === 'off') return '';
-  const kinds = [...new Set(secrets.map(secretKind))].join(t('common.listSeparator'));
-  return mode === 'mask'
-    ? html`<p class="snote ok">${icon('key')}<span>${t('secrets.note.mask', { n: secrets.length, names: kinds })}</span></p>`
-    : html`<p class="snote">${icon('key')}<span>${t('secrets.note.warn', { n: secrets.length, names: kinds })}</span></p>`;
-}
-
 // 放行按钮：频道卡片和任务详情共用一份，和刘海（hud.js、原生刘海）同样的顺序：拦下在左，主按钮在最右。
-// 查到疑似密钥（提醒模式）时“打码后放行”是主按钮，原样放行退到次要；正文看不全只给拦下；
+// 正文看不全只给拦下。
 // 暂停中已经放行过，只留拦下（撤回）；拆活叫“全部放行”
 export function decideHTML(st, task, q, { pri = 'btn', sec = 'ghost' } = {}) {
   if (!q || (task.state !== 'asking' && !q.paused)) return '';
@@ -102,14 +85,11 @@ export function decideHTML(st, task, q, { pri = 'btn', sec = 'ghost' } = {}) {
     if ((q.to.session || '') !== (to.noResume ? '' : to.wireSession || to.id)) return '';
     if ((q.from.session || 'you') !== task.from) return '';
   }
-  // 频道的 morph 按元素 id 保留焦点。请求或放行方式变化时必须换按钮。
-  const button = (cls, action, label, mode = '') => html`<button class="${cls}" type="button" id="decision-${q.id}-${action}-${mode}" data-action="${action}" data-id="${task.id}" data-qid="${q.id}"${mode === 'mask' ? html` data-mask="1"` : mode === 'raw' ? html` data-raw="1"` : ''}>${t(label)}</button>`;
+  // 频道的 morph 按元素 id 保留焦点。请求变化时必须换按钮。
+  const button = (cls, action, label) => html`<button class="${cls}" type="button" id="decision-${q.id}-${action}" data-action="${action}" data-id="${task.id}" data-qid="${q.id}">${t(label)}</button>`;
   const no = button(sec, 'block', 'queue.btn.block');
   if (q.paused || isCut(q)) return no;
-  const secret = q.secrets?.length || secretsIn(q.text || task.body || '').length;
-  return st.settings.secrets === 'warn' && secret
-    ? html`${no}${button(sec, 'release', 'queue.btn.releaseRaw', 'raw')}${button(pri, 'release', 'queue.btn.releaseMasked', 'mask')}`
-    : html`${no}${button(pri, 'release', q.kind === 'split' ? 'queue.btn.releaseAll' : 'queue.btn.release', st.settings.secrets === 'mask' && secret ? 'mask' : '')}`;
+  return html`${no}${button(pri, 'release', q.kind === 'split' ? 'queue.btn.releaseAll' : 'queue.btn.release')}`;
 }
 // 正文被截过时写在正文下面的一句
 export const cutHTML = q => isCut(q) ? html`<p class="snote">${icon('x')}<span>${cutNote(q)}</span></p>` : '';

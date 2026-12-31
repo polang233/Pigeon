@@ -98,7 +98,7 @@ mac/scripts/build-app.sh && PIGEON_TEST_APP="$PWD/build/Pigeon.app" node --test 
 
 测试使用临时 HOME、独立回环端口和无界面模式。模拟 Codex 客户端从空配置选指挥，走实际 MCP 入口调用 `pigeon_whoami`、`pigeon_verify`、`pigeon_wait` 和 `pigeon_read`。模拟的 `cursor-agent acp` 检查空工作目录并回显口令。测试还检查人工验收的同源限制和应用重启后的验收记录、正文与回信。它不调用真实模型，也不覆盖客户端自己的审批界面或各家 CLI 的真实登录。
 
-规则匹配（`tests/fixtures/dispatch-cases.json`）和查密钥（`tests/fixtures/secrets-cases.json`）各有一份共用用例，几处实现都要跑过。这些测试都不碰真的 Codex 应用，也不替代在真机上试。
+规则匹配（`tests/fixtures/dispatch-cases.json`）和诊断脱敏（`tests/fixtures/secrets-cases.json`）各有一份共用用例，几处实现都要跑过。这些测试都不碰真的 Codex 应用，也不替代在真机上试。
 
 ### README 的截图
 
@@ -129,7 +129,7 @@ node tools/shots.mjs http://127.0.0.1:5189/ docs/images stage,channels,rules,con
 | `core/` | 核心脚本的 TypeScript 源码、模块清单和构建工具 |
 | `plugin/` | Claude Code 插件与统一 CLI / MCP：`hooks/`、`pigeon-post` 和 `codex-delegation` 两个 skill、命令入口 `scripts/pigeon.mjs`、`scripts/mcp.mjs`、转发脚本；也会被打进应用 |
 | `tools/` | 开发工具：`verify-macos.sh`（隔离验收）、`preview.mjs`（离线预览）、`serve.py`（演示服务）、`fake-hub.mjs`（假的本机服务，开发网页用）、`shots.mjs`（给 README 截图）、`i18n.mjs`（三种语言的词表并排看、加句子、检查）、`crew_svg.py`、`slice_sheet.py`（生成和切分美术图） |
-| `tests/` | 跨模块的测试：`fixtures/` 里是几处实现共用的用例（分派规则、查密钥），`e2e/` 使用真实本机服务和命令行，模拟 Codex、ACP 等接收方 |
+| `tests/` | 跨模块的测试：`fixtures/` 里是几处实现共用的用例（分派规则、诊断脱敏），`e2e/` 使用真实本机服务和命令行，模拟 Codex、ACP 等接收方 |
 | `assets/brand/` | 矢量品牌标志（`pigeon-logo.svg`）、圆角应用图标与 `make-brand.swift` / `make-icon.swift` 生成产物 |
 | `assets/manor/` | 洋馆样式的原图（动作表和大厅），切好的在 `web/art/manor/` |
 | `docs/GUIDE.md` | 使用说明：每样功能做到哪、命令行、跨电脑设置、限制 |

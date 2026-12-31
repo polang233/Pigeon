@@ -41,7 +41,6 @@ export const POST_DEFAULTS = { relayThread: '', relayByHost: {}, relayUsed: [], 
 export const STORAGE_DEFAULTS = { dataDir: '', keepDays: 7, tmpDir: '' };
 // 派活产出（收件箱）：keepDays 留几天，0 不留（复制进项目后就删），-1 永久；keepRaw 连 Codex 缓存里的原图草稿也留一份
 export const OUTPUTS_DEFAULTS = { keepDays: 30, keepRaw: false };
-export const SECRETS_MODES = ['warn', 'mask', 'off'];
 export const clampKeepDays = v => {
     const n = Math.round(Number(v));
     return Number.isFinite(n) && n >= 1 ? Math.min(365, n) : STORAGE_DEFAULTS.keepDays;
@@ -100,13 +99,11 @@ export async function loadSettings() {
     post.crossTimeoutSec = Math.max(1, Number(post.crossTimeoutSec) || POST_DEFAULTS.crossTimeoutSec);
     post.pauseMaxMin = Math.max(0.02, Number(post.pauseMaxMin) || POST_DEFAULTS.pauseMaxMin);
     normRelay(post);
-    const mode = raw && raw.secrets && raw.secrets.mode;
-    const secrets = { mode: SECRETS_MODES.includes(mode) ? mode : 'warn' };
     const storage = storageConfig(raw);
     const outputs = outputsConfig(raw);
     const codex = { ...CODEX_DEFAULTS, ...((raw && raw.codex) || {}) };
     codex.imageCopy = codex.imageCopy !== false; // 只有明确写 false 才不复制
-    return { codex, post, secrets, storage, outputs, raw: raw || {}, source, appOnline: !!r };
+    return { codex, post, storage, outputs, raw: raw || {}, source, appOnline: !!r };
 }
 const isPlainObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 export function diffObj(a, b) {

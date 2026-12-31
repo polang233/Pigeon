@@ -1,6 +1,5 @@
 // 由 core/src/lib/secrets.mts 生成，请勿直接修改。
-// 跨设备发送前查密钥：找出疑似密钥的类别，或者把它们换成占位符。
-// 只认几种长得很固定的密钥，宁可漏也不要误伤普通文字。用例在 tests/fixtures/secrets-cases.json，网页那份实现跑同一个文件。
+// 诊断、日志和预览里的固定格式密钥。用例见 tests/fixtures/secrets-cases.json。
 // 占位符的写法固定：‹类别 已打码›
 // 顺序无所谓：命中后按出现位置排序；位置重叠的，先出现的、同位置先写的算数。
 const RULES = [

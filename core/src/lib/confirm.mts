@@ -10,7 +10,7 @@ import type { NoteKind, NoteSender, NoteTarget } from './journal.mjs';
 export type AskKind = 'cross' | 'relay' | 'edit';
 export type Confirmation = {
   band: string; from: NoteSender; kind: NoteKind; ask?: AskKind; to: Partial<NoteTarget>;
-  project?: string; text: string; secrets?: string[];
+  project?: string; text: string;
 };
 export type ConfirmResult = { ok: true } | { ok: false; reason: 'unavailable' | 'denied' | 'timeout'; error: string };
 
@@ -41,7 +41,7 @@ import { familyOf } from './catalog.mjs';
 import { isPeer } from './common.mjs';
 
 // ask：cross 往另一台电脑发；relay 接活的 agent 想把活再交给别人（本机的也问）；edit 让 Claude Code 改文件
-export function confirmText({ band, from, kind, ask = 'cross', to, project, text, secrets }: Confirmation, waitS = CONFIRM_WAIT_S) {
+export function confirmText({ band, from, kind, ask = 'cross', to, project, text }: Confirmation, waitS = CONFIRM_WAIT_S) {
   const away = isPeer(from?.loft);
   const who = away ? `「${from.loft_name || from.loft}」那台电脑上的 ${familyOf(from.agent)?.name || '用户'}`
     : from && from.agent === 'claude' ? `Claude Code（对话 ${String(from.session || '').slice(0, 8) || '未知'}）`
@@ -63,7 +63,6 @@ export function confirmText({ band, from, kind, ask = 'cross', to, project, text
     '',
     `送到：${dest}`,
     `编号：${band}`,
-    ...(secrets && secrets.length ? ['', `注意：内容里疑似有密钥（${secrets.join('、')}）。`] : []),
     '',
     '内容：',
     shown + more,

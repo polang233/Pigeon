@@ -60,7 +60,7 @@ export function initShared(store) {
     msg: ({ d }) => { const s2 = by(st, d.s); if (s2) say(store.compose({ target: keyOf(s2), mode: 'msg', session: s2.id })); },
     new: ({ d }) => say(store.compose({ target: `${d.a}@${d.dev}`, mode: 'new' })),
     // 任务页和频道共用。忽略双击的第二下，避免误点刚刚补位的按钮。
-    release: ({ d, e }) => { if (!(e.detail > 1)) doQ(store, d.qid, true, { mask: !!d.mask, raw: !!d.raw }); },
+    release: ({ d, e }) => { if (!d.mask && !(e.detail > 1)) doQ(store, d.qid, true); },
     block: ({ d, e }) => { if (!(e.detail > 1)) doQ(store, d.qid, false); },
   });
 }

@@ -183,15 +183,13 @@ public struct QueueItem: Sendable, Hashable, Identifiable, Codable {
     public var created: Date
     /// 只有 cross 有：到点没人点就不发
     public var deadline: Date?
-    /// 发送前查到的疑似密钥类别，比如 ["npm token"]
-    public var secrets: [String]
     public var parts: [QueuePart]
     /// 能不能“跳回对话”（发起的那个对话能打开）
     public var canJump: Bool
 
     public init(id: String, kind: QueueKind, band: String = "", from: Endpoint, to: Endpoint, preview: String,
                 text: String = "", chars: Int? = nil, files: [String] = [], project: String = "", contextTokens: Int? = nil,
-                ruleLabel: String = "", created: Date, deadline: Date? = nil, secrets: [String] = [],
+                ruleLabel: String = "", created: Date, deadline: Date? = nil,
                 parts: [QueuePart] = [], canJump: Bool = true) {
         self.id = id
         self.kind = kind
@@ -207,7 +205,6 @@ public struct QueueItem: Sendable, Hashable, Identifiable, Codable {
         self.ruleLabel = ruleLabel
         self.created = created
         self.deadline = deadline
-        self.secrets = secrets
         self.parts = parts
         self.canJump = canJump
     }
@@ -216,8 +213,6 @@ public struct QueueItem: Sendable, Hashable, Identifiable, Codable {
 /// 放行还是拦下（对应 `POST /api/queue/<id>` 的 action）
 public enum QueueDecision: String, Sendable, Hashable, Codable {
     case release
-    /// 打码后放行（契约里的 release_masked）
-    case releaseMasked = "release_masked"
     case block
 }
 
@@ -495,20 +490,10 @@ public enum Lead: Sendable, Hashable, Codable {
     case you
 }
 
-public enum SecretsMode: String, Sendable, Hashable, CaseIterable, Codable {
-    /// 标红，放行时可以选原样或打码
-    case warn
-    /// 自动打码
-    case mask
-    case off
-}
-
 public struct NotchSettings: Sendable, Hashable, Codable {
-    public var secrets: SecretsMode
     public var crossTimeoutSec: Int
 
-    public init(secrets: SecretsMode = .warn, crossTimeoutSec: Int = 90) {
-        self.secrets = secrets
+    public init(crossTimeoutSec: Int = 90) {
         self.crossTimeoutSec = crossTimeoutSec
     }
 }

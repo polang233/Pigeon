@@ -814,14 +814,9 @@ input.rename { font: inherit; color: var(--text); background: var(--win); border
 .hud .qline b { font-weight: 600; }
 .hud .qnote { color: #7d7f88; font-size: 11.5px; margin: 0 0 9px; }
 .hud .badge { color: #c9cbd2; border-color: rgba(255,255,255,.2); }
-mark.secret { background: color-mix(in srgb, var(--wait) 16%, transparent); color: var(--wait); border-radius: 3px; padding: 0 3px; }
-mark.masked { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); border-radius: 3px; padding: 0 3px; }
-.hud mark.secret { background: rgba(255,107,94,.22); color: #ff8a7e; }
-.hud mark.masked { background: rgba(95,203,139,.18); color: #8fdcae; }
 .snote { display: flex; gap: 6px; align-items: flex-start; font-size: 11.5px; color: var(--wait); margin: -2px 0 8px; }
 .snote svg { width: 13px; height: 13px; flex: none; margin-top: 2px; }
-.snote.ok { color: var(--ok); }
-.hud .snote { color: #ff8a7e; } .hud .snote.ok { color: #8fdcae; }
+.hud .snote { color: #ff8a7e; }
 .drawer .snote { margin-top: 6px; }
 .hud .qparts { display: grid; gap: 4px; margin: 7px 0 9px; }
 .hud .qparts div { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 7px; align-items: center; font-size: 12.5px; color: #dcdde2; background: #15161a; border-radius: 8px; padding: 6px 8px; }

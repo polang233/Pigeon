@@ -17,7 +17,7 @@ import { AG, LIVE, isAcp, REASON } from '../core/labels.js';
 import { by, cross, shortDev, jumpLabel, leadsOf, canTake, taskError, ruleById, keyOfEnd, nameOf } from '../core/names.js';
 import { whenOf } from '../core/route.js';
 import { channelsOf, streamOf, replyCount, mentionsOf, mentionAt, targetsOf, channelOrder, singleTurn, boardOf, bossLine, afterSend, draftSync, clearsSent } from '../core/channels.js';
-import { g, taskSt, stTag, devIc, secretBody, secretNote, modelTag, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
+import { g, taskSt, stTag, devIc, modelTag, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { whyHTML, ctxHTML, retryBtn, stopBtn, recoverBtn, lastStepsHTML, mountTasks, mdBlock, fullOf, wantFull, readCommand, changeKind, reviewLabel } from './tasks.js';
 import { outputsHTML, initOutputs } from './outputs.js';
 import { mountTimeline, timelineShell } from './timeline.js';
@@ -479,14 +479,14 @@ export function taskCardHTML(task, { inTimeline = false, soloReply = false } = {
     ${!inTimeline ? html`<header class="mh">${soloReply
       ? html`${who(a, true)}<span class="rtag">${t('notch.over.reply')}</span>${devTag(a)}<span class="sp"></span><time class="num">${task.time}</time>`
       : html`${who(a, a.id !== 'you')}${task.fromDevice ? html`<span class="badge">${task.fromDevice}</span>` : ''}<span class="arrowto" aria-hidden="true">→</span>${who(b, false)}${bt ? html`<small class="ell" data-tip="${b.title}">${bt}</small>` : ''}${x ? devTag(b) : ''}<span class="sp"></span>${pill(task)}<time class="num">${task.time}</time>`}</header>` : ''}
-    ${!inTimeline && !soloReply ? html`<div class="td-title">${asking ? secretBody(st, titleText) : titleText}</div>` : ''}
+    ${!inTimeline && !soloReply ? html`<div class="td-title">${titleText}</div>` : ''}
     <div class="td-main">
       <div class="td-pair">
         ${showSent ? html`<div class="td-blk td-sent" id="s-${task.id}">
           <span class="td-lbl">${t('chan.detail.sent')}</span>
           <div class="td-val">
             ${asking
-              ? html`<div class="td-text pre ${sentOpen ? 'full' : 'clamp'}">${secretBody(st, sentRaw)}</div>${secretNote(st, sentRaw)}${cutHTML(q)}`
+              ? html`<div class="td-text pre ${sentOpen ? 'full' : 'clamp'}">${sentRaw}</div>${cutHTML(q)}`
               : sentOpen
                 ? html`<div class="td-text full">${F?.busy ? html`<span class="mut">${t('common.readFullBusy')}</span>` : mdBlock(sentRaw)}</div>`
                 : html`<div class="td-text clamp">${sentPreview}</div>`}
@@ -1005,7 +1005,7 @@ export function mountChannels(main) {
   void shell.offsetWidth;
   shell.classList.remove('ch-init');
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'ui.tasks', 'settings.secrets', 'FULL', 'TRAIL', 'OUTS'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'NOTES', 'lead', 'RULES', 'SUB', 'paused', 'ui.chan', 'ui.tasks', 'FULL', 'TRAIL', 'OUTS'], draw);
   clearInterval(poll);
   poll = setInterval(() => { if (root && !document.hidden) wantTrails(current(), true); }, POLL);
   // 草稿被清掉了（发完）：输入框跟着清。输入法正在组合时不动

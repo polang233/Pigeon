@@ -13,7 +13,7 @@ import { updateJournal, getNote, TERMINAL } from './journal.mjs';
 import { listProjects } from './codex-state.mjs';
 import { windows, replaceFile } from './windows.mjs';
 import { t } from './i18n.mjs';
-import { PROTOCOL, MARK, MAX_TEXT, encode, decode, lineReader, remoteCfg, localDevice, isPeer, safeLabel, cleanStatus } from './remote.mjs';
+import { PROTOCOL, MARK, MAX_TEXT, encode, decode, lineReader, remoteCfg, localDevice, isPeer, safeLabel, cleanLabel, cleanStatus } from './remote.mjs';
 import { agentOfArg } from './agents.mjs';
 import { maskSecrets } from './secrets.mjs';
 import { claudeCommand } from './claude.mjs';
@@ -110,7 +110,7 @@ export function checkTask(raw, req, resolveDirectory = false) {
     if (dir.error)
         return { ...bad(dir.error), reason: 'no_target' };
     return { ok: true, task: {
-            band: req.band, count, agent, text: maskSecrets(text).text, title: safeLabel(req.title, 40), project, cwd: dir.cwd,
+            band: req.band, count, agent, text, title: cleanLabel(typeof req.title === 'string' ? req.title : '', 40), project, cwd: dir.cwd,
             model: short(req.model, 100), effort: short(req.effort, 20), reason: safeLabel(req.reason, 200),
             from: { loft: sender.id, loft_name: sender.name, agent: normalizeAgentName(typeof req.from === 'string' ? req.from : '') || 'unknown', session: '', title: '' },
         } };

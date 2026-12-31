@@ -1,14 +1,12 @@
 // 由 core/src/lib/post/policy.mts 生成，请勿直接修改。
 import path from 'node:path';
-import { LOCAL, LOCAL_NAME, clip, isBand, isRelayFrom, isPeer, dispatchPermission, disabledAgent, } from '../common.mjs';
+import { LOCAL, LOCAL_NAME, clip, isRelayFrom, isPeer, dispatchPermission, disabledAgent, } from '../common.mjs';
 import { addNote, TERMINAL } from '../journal.mjs';
 import { snoozeApproved } from '../origin.mjs';
 import { snoozeOf, snoozeMessage } from '../snooze.mjs';
 import { confirmRemote, deniedError, timeoutError } from '../confirm.mjs';
-import { maskSecrets } from '../secrets.mjs';
 import { t as tr } from '../i18n.mjs';
 import { askApp, ASK_MAX_CHARS } from '../meta.mjs';
-import { saveOrder, readOrder } from '../proc.mjs';
 import { VIA as SSH } from '../remote.mjs';
 import { makeOut, messageHead, report } from './message.mjs';
 import { move } from './state.mjs';
@@ -54,77 +52,34 @@ export function codexOptions(args, s) {
         return { error: tr('cli.codex.effort', { list: EFFORTS.join(' / '), value: out.effort }) };
     return out;
 }
-/* ---------- 跨电脑发送前：查密钥、问用户 ---------- */
-// 先检查完整正文和显式标题，再取首句、截到 40 字，避免截断的密钥逃过匹配。
-const newTitle = (text, title) => clip(title || text.trim().split(/[\r\n。！？]|[.!?]\s/, 1)[0], 40);
-// warn 的确认面板需要原文，等待期间的事件用同一次检查得到的打码版。
-export function screenText(text, mode, kind, title = '') {
-    const fresh = kind === 'new';
-    const redact = () => {
-        const body = maskSecrets(text), heading = maskSecrets(title);
-        // 旧重发副本可能把从正文截出来的首句存成了显式标题。
-        const derived = fresh && title && body.kinds.length && title === newTitle(text);
-        return {
-            text: body.text,
-            title: fresh ? newTitle(body.text, derived ? '' : heading.text) : heading.text,
-            kinds: [...new Set([...body.kinds, ...heading.kinds])],
-        };
-    };
-    const safe = mode === 'mask' || mode === 'warn' ? redact() : null;
-    const selected = mode === 'mask' ? safe : { text, title: fresh ? newTitle(text, title) : title };
-    const kinds = mode === 'warn' ? safe.kinds : [];
-    const masked = mode === 'mask' ? safe.kinds : [];
-    if (!kind)
-        return { text: selected.text, kinds, masked };
-    return { ...selected, kinds, masked, safe, redact: mode === 'off' ? redact : undefined };
-}
+/* ---------- 发送前确认 ---------- */
+export const newTitle = (text, title) => clip(title || text.trim().split(/[\r\n。！？]|[.!?]\s/, 1)[0], 40);
 // 问用户。先问 Pigeon 应用（它的面板里排队等用户决定），问不通才退回系统对话框。
-// 返回 { ok: true, text } 可以发（text 是最终要发的正文）；或 { ok: false, reason, error }。
+// 只返回是否放行和拒绝原因，正文始终由调用方保管。
 // 说明：弹不出系统框（不是 macOS、osascript 出错）时没人能确认，按"没人理"算，reason 记 timeout。
 // kind：cross 跨设备发送；relay 接活的 agent 往下转派（本机的也问），两种共用同一个等待时间
-export async function askUser(note, post, sc, project, o, kind = 'cross') {
-    const preview = clip(sc.safe?.text ?? sc.text, 80);
-    const to = { ...note.to, title: sc.title ?? note.to.title };
+export async function askUser(note, post, text, project, o, kind = 'cross') {
+    const preview = clip(text, 80);
+    const { to } = note;
     o.err(`等用户在 Pigeon 里确认（最多 ${post.crossTimeoutSec} 秒）……`);
     const act = await askApp({
-        kind, band: note.band, from: note.from, to, preview, text: sc.text, files: (note.ctx && note.ctx.files) || [],
-        project, rule: (note.why && note.why.rule) || '', secrets: sc.kinds, timeoutSec: post.crossTimeoutSec,
+        kind, band: note.band, from: note.from, to, preview, text, files: (note.ctx && note.ctx.files) || [],
+        project, rule: (note.why && note.why.rule) || '', timeoutSec: post.crossTimeoutSec,
     });
     // 正文超过交给应用的上限：面板里只看得到前面一截。新版应用这时只给拦下；旧版应用可能照样回放行，这里也不认
-    if ((act === 'release' || act === 'release_masked') && Array.from(sc.text).length > ASK_MAX_CHARS) {
-        return { ok: false, reason: 'blocked', error: `正文有 ${Array.from(sc.text).length} 字，超过确认面板能显示的 ${ASK_MAX_CHARS} 字，看不全不能放行，没有发送。拆短一些再发。` };
+    if (act === 'release' && Array.from(text).length > ASK_MAX_CHARS) {
+        return { ok: false, reason: 'blocked', error: `正文有 ${Array.from(text).length} 字，超过确认面板能显示的 ${ASK_MAX_CHARS} 字，看不全不能放行，没有发送。拆短一些再发。` };
     }
     if (act === 'release')
-        return { ok: true, text: sc.text };
-    if (act === 'release_masked') {
-        const safe = sc.safe || sc.redact?.() || { text: maskSecrets(sc.text).text };
-        const masked = safe.text;
-        // 重发也只能使用这次放行的版本。run 在放行后才保存，普通消息已预存一份。
-        if (isBand(note.band)) {
-            const order = readOrder(note.band);
-            if (order) {
-                const args = { ...order.args };
-                if (args.title)
-                    args.title = safe.title ?? maskSecrets(args.title).text;
-                else if (order.cmd === 'send' && safe.title && safe.title !== sc.title)
-                    args.sessionTitle = safe.title;
-                if (args.reason)
-                    args.reason = maskSecrets(args.reason).text;
-                if (!saveOrder(note.band, { cmd: order.cmd, text: masked, args })) {
-                    return { ok: false, reason: 'blocked', error: '无法更新打码后的重发副本，已取消发送。' };
-                }
-            }
-        }
-        return { ok: true, text: masked, title: safe.title };
-    }
+        return { ok: true };
     if (act === 'block')
         return { ok: false, reason: 'blocked', error: deniedError() };
     if (act === 'timeout' || isPeer(note.from.loft) || note.via === SSH)
         return { ok: false, reason: 'timeout', error: timeoutError(post.crossTimeoutSec, 'Pigeon 里') };
     // 应用没开、请求失败或连接断了：退回系统对话框
-    const c = confirmRemote({ band: note.band, from: note.from, kind: note.kind, ask: kind, to, project, text: sc.text, secrets: sc.kinds }, post.crossTimeoutSec);
+    const c = confirmRemote({ band: note.band, from: note.from, kind: note.kind, ask: kind, to, project, text }, post.crossTimeoutSec);
     if (c.ok)
-        return { ok: true, text: sc.text };
+        return { ok: true };
     return { ok: false, reason: c.reason === 'denied' ? 'blocked' : 'timeout', error: c.error };
 }
 // 发之前要不要问你、问哪一种：跨设备（cross）按“跨电脑发送前问我”；本机的按“接活的 agent 往下转派前问我”
@@ -136,26 +91,20 @@ export function askKindOf(via, from, raw, post, why) {
         return 'cross';
     return why?.ask || isRelayFrom(from, raw) ? 'relay' : '';
 }
-// 等确认时只有确认面板能核对原文，事件和任务记录先用打码版。放行后统一使用选定的版本。
-export async function queueDispatch(note, post, sc, askKind, project, o) {
+export async function queueDispatch(note, post, text, askKind, project, o) {
     note.state = askKind ? 'asking' : 'queued';
-    const visible = askKind && sc.safe ? sc.safe : sc;
-    note.to.title = visible.title;
     if (TERMINAL.has((await addNote(note)).state))
         return stoppedDispatch;
-    await report(note, { preview: messageHead(visible.text, 80) });
-    if (sc.masked.length)
-        o.err(`已按设置自动打码：${sc.masked.join('、')}。`);
+    await report(note, { preview: messageHead(text, 80) });
     if (!askKind)
-        return { ok: true, text: sc.text };
-    const a = await askUser(note, post, sc, project, o, askKind);
+        return { ok: true };
+    const a = await askUser(note, post, text, project, o, askKind);
     if (!a.ok) {
         await move(note.band, { state: 'refused', reason: a.reason, error: a.error });
         return a;
     }
     if (crossVia(note.via)) {
-        note.to.title = a.title ?? sc.title;
-        await move(note.band, { state: 'queued', to: { title: note.to.title } }, { preview: messageHead(a.text, 80) });
+        await move(note.band, { state: 'queued', to: { title: note.to.title } }, { preview: messageHead(text, 80) });
     }
     else
         await move(note.band, { state: 'queued' });
@@ -182,12 +131,12 @@ export async function authorizeRun({ taskId, from, brief, cwd, title, post, raw,
     if (disabledAgent(raw, 'codex'))
         return { ok: false, error: disabledMessage };
     if (approved || !askKindOf('queue', from, raw, post, why))
-        return { ok: true, text: brief };
+        return { ok: true };
     // 复查只认本次任务已经取得的放行，不能占着并发位再弹确认。
     if (approved === false)
         return { ok: false, error: tr('cli.run.approvalChanged') };
     const note = { band: taskId, kind: 'new', from, why, to: { loft: LOCAL, loft_name: LOCAL_NAME, agent: 'codex', title, cwd } };
-    const result = await askUser(note, post, { text: brief, kinds: [] }, path.basename(cwd), makeOut({ json: true }), 'relay');
+    const result = await askUser(note, post, brief, path.basename(cwd), makeOut({ json: true }), 'relay');
     return { ...result, approved: result.ok };
 }
 /* ---------- 真正送出 ---------- */

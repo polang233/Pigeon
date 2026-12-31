@@ -1,7 +1,7 @@
 // 设置：单独一页，左边分类、右边一组一组的卡片。改了马上生效。
-// 分类：外观（顶上切“界面”和“刘海”）、快捷方式、通知、连接、安全、数据、关于。切到哪记在 ui.set（cat 哪一类，tab 外观里看哪一半）。
+// 分类：外观（顶上切“界面”和“刘海”）、快捷方式、通知、Magpie、数据、关于。切到哪记在 ui.set（cat 哪一类，tab 外观里看哪一半）。
 // 纯外观的（明暗、配色、场景、连线、场景样式）记在浏览器里（main.js 负责存）；
-// 应用模式下其余的存进应用的设置：刘海 perch.notch / light / lightWhen / ears / shape / expandedWidth / bars、额度显示 quota.show、查密钥 secrets.mode、通知 notify.*。
+// 应用模式下其余的存进应用的设置：刘海 perch.notch / light / lightWhen / ears / shape / expandedWidth / bars、额度显示 quota.show、通知 notify.*。
 // 刘海那一半最上面有一块预览：一条示意的菜单栏，照现在选的外形、两侧、灯效、横条画，能换机型和场面看（和原生刘海同一套规矩，见 core/notch.js）。
 // “数据”一类的内容来自 views/datapanel.js。
 import { html, bool, raw, fill } from '../html.js';
@@ -44,7 +44,6 @@ export const CATS = lazy([
   ['desk', tk('set.cat.desk'), 'key'],
   ['alert', tk('set.cat.alert'), 'bell'],
   ['integrations', tk('set.cat.integrations'), 'plug'],
-  ['safe', tk('set.cat.safe'), 'shield'],
   ['data', tk('set.cat.data'), 'data'],
   ['about', tk('set.cat.about'), 'info'],
 ]);
@@ -220,13 +219,6 @@ const alertHTML = () => {
     ${row(t('set.notify.turnMin'), t('set.notify.turnMin.tip'), html`<span><input class="numin" type="number" min="10" max="3600" step="1" data-action="srv-num" data-path="notify.turnMinSec" data-min="10" data-max="3600" value="${srv(st, ['notify', 'turnMinSec'], NOTIFY0.turnMinSec)}" aria-label="${t('set.notify.turnMin.aria')}"> ${t('unit.sec')}</span>`)}`, t('set.notify.hint'));
 };
 
-/* ---------- 安全 ---------- */
-const SECRET_TIP = lazy({ warn: tk('set.secrets.warn.tip'), mask: tk('set.secrets.mask.tip'), off: tk('set.secrets.off.tip') });
-const safeHTML = () => html`
-  ${sec(t('set.cross'), html`
-    ${row(t('set.secrets'), t('set.secrets.tip', { tip: SECRET_TIP[st.settings.secrets] || '' }), seg('secrets', [['warn', t('set.secrets.warn')], ['mask', t('set.secrets.mask')], ['off', t('common.off')]], t('set.secrets')))}`)}
-  <p class="hint">${fill(t('set.safe.more'), { link: html`<button class="linkbtn" type="button" data-action="nav" data-v="conn" data-side="1">${t('nav.conn')} → ${t('conn.rules2')}</button>` })}</p>`;
-
 /* ---------- 关于 ---------- */
 // 版本号比大小：1.10.0 比 1.9.0 新
 const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
@@ -270,7 +262,7 @@ const aboutHTML = () => {
   ${sec(t('about.credits'), html`<div class="credit-p">${credit()}</div>`)}`;
 };
 
-const PAGE = { look: lookHTML, desk: deskHTML, alert: alertHTML, integrations: () => integrationsHTML(st), safe: safeHTML, data: () => dataHTML(), about: aboutHTML };
+const PAGE = { look: lookHTML, desk: deskHTML, alert: alertHTML, integrations: () => integrationsHTML(st), data: () => dataHTML(), about: aboutHTML };
 const visible = k => st.SETUP?.capabilities?.[({ desk:'shortcuts', alert:'notifications', data:'dataReset' })[k]] !== false;
 const catOf = () => (PAGE[ui.set.cat] && visible(ui.set.cat) ? ui.set.cat : 'look');
 // 刘海那一半在不在眼前（预览、横条只在这时重画）

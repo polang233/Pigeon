@@ -121,18 +121,16 @@ function head(src, limit) {
   const chars = Array.from(String(src || '').trim());
   return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : chars.join('');
 }
-// 确认面板的 to.title 和 text 可能是放行前的原文。纸条事件另有经过筛查的标题。
-const queueTarget = q => endpoint(q.secrets?.length ? { ...q.to, title: '' } : q.to);
 function noteTitle(n, q) {
   if (n?.verification) return t('check.title');
   // new 开出会话后也会补上 session。send 沿用的目标会话名不能当作任务标题。
   const to = n?.to || q?.to;
   const fresh = n ? n.kind === 'new' : !to?.session;
-  const heading = n?.to?.title || (!q?.secrets?.length && q?.to?.title);
-  const title = (fresh || to?.explicit_title === true) && mdPreview(maskSecrets(heading || ''), 40);
+  const heading = n?.to?.title || q?.to?.title;
+  const title = (fresh || to?.explicit_title === true) && mdPreview(q ? heading || '' : maskSecrets(heading || ''), 40);
   if (title) return title;
-  const preview = !q?.secrets?.length && (n?.preview || q?.preview);
-  const summary = preview && briefTitle(head(maskSecrets(preview), 160));
+  const preview = n?.preview || q?.preview;
+  const summary = preview && briefTitle(head(q ? preview : maskSecrets(preview), 160));
   if (summary) return summary;
   // 重启后可能只剩任务记录。只用这次派活的端点和编号，不借用会话名、回信或重发副本。
   const { from, band, id } = n || q;
@@ -671,7 +669,7 @@ export function mapLive(raw, now = Date.now()) {
   // 队列里有、纸条还没到的：先按队列里的样子记一件“等你确认”
   const seen = new Set(T.map(t => t.id));
   for (const q of queue) if ((q.kind === 'cross' || (['relay', 'edit'].includes(q.kind) && q.band)) && !seen.has(q.band || q.id)) {
-    const from = sender(endpoint(q.from), `${q.band || q.id}:from`), to = party(queueTarget(q), q.band || q.id);
+    const from = sender(endpoint(q.from), `${q.band || q.id}:from`), to = party(endpoint(q.to), q.band || q.id);
     if (!from || !to) continue;
     const created = Number(q.created) || now;
     T.push({ id: q.band || q.id, ...taskLinks(q), ...chanOf(q.from, q.band || q.id), time: whenZh(created, now), created, from, to, kind: '发消息', title: noteTitle(null, q), state: 'asking', dur: durZh(now - created), ...(q.text ? { body: String(q.text) } : {}), via: peerId(q.to?.loft) ? 'ssh' : '',
@@ -722,11 +720,11 @@ export function mapLive(raw, now = Date.now()) {
   for (const q of queue) {
     const from = sender(endpoint(q.from), `${q.band || q.id}:from`);
     const parts = Array.isArray(q.parts) ? q.parts.map(p => ({ to: endFromWire(p.to), preview: String(p.preview || '') })) : undefined;
-    if (!from || (q.kind !== 'split' && !party(queueTarget(q), q.band || q.id))) continue;
+    if (!from || (q.kind !== 'split' && !party(endpoint(q.to), q.band || q.id))) continue;
     Q.push({ id: String(q.id), kind: q.kind, ...(q.band ? { band: q.band } : {}), from: { ...endFromWire(q.from), session: from === 'you' ? '' : from }, ...(q.to ? { to: endFromWire(q.to) } : {}), ...(parts ? { parts } : {}),
       ...(/^pc-[0-9a-f]{16}$/.test(q.from?.loft) ? { fromDevice: String(q.from.loft_name || q.from.loft) } : {}),
       preview: String(q.preview || ''), ...(q.rule ? { rule: String(q.rule) } : {}), created: Number(q.created) || now, ...(q.deadline ? { deadline: Number(q.deadline) } : {}),
-      ...(Array.isArray(q.secrets) && q.secrets.length ? { secrets: q.secrets.map(String) } : {}), ...(q.text ? { text: String(q.text) } : {}),
+      ...(q.text ? { text: String(q.text) } : {}),
       ...(q.kind === 'edit' && q.project ? { project: String(q.project) } : {}),
       ...(q.chars ? { chars: Number(q.chars) } : {}), ...(Array.isArray(q.files) ? { files: q.files.map(String) } : {}), ...(q.paused ? { paused: true } : {}) });
   }
@@ -788,7 +786,7 @@ export function mapLive(raw, now = Date.now()) {
     ...context, agentLoad:raw.agentLoad, DEV, NAMES, HIDDEN, S, T, Q, lead, leads, ALL_LEADS,
     RULES: rulesFromWire(obj(S0.dispatch).rules, ruleHits(notes, now)), LOW: Number(q0.low) || 20, RULES2: rules2Of(S0),
     paused: { all: !!P.all, dev: { ...obj(P.lofts) } },
-    settings: { lang: LANG_SETTING.includes(S0.language) ? S0.language : 'system', ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', secrets: ['warn', 'mask', 'off'].includes(obj(S0.secrets).mode) ? S0.secrets.mode : 'warn', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
+    settings: { lang: LANG_SETTING.includes(S0.language) ? S0.language : 'system', ...notchLook(obj(S0.perch)), bars: barsFromWire(obj(S0.perch).bars), notch: obj(S0.perch).notch === false ? 'off' : 'on', quota: q0.show === 'always' ? 'always' : 'hover', crossTimeoutSec: Number(obj(S0.post).crossTimeoutSec) || 90 },
     AGY_CLI: agyCliOf(raw),
     CUSTOMM: Object.fromEntries(Object.entries(obj(dv.customModels)).filter(([k]) => k.lastIndexOf('@') > 0).map(([k, v]) => { const i = k.lastIndexOf('@'); return [`${fromWire(k.slice(0, i))}@${k.slice(i + 1)}`, (Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(Boolean)]; }).filter(([, v]) => v.length)),
     MODELS: { claude: [], codex: (Array.isArray(raw.codexModels) ? raw.codexModels : []).filter(m => m && m.slug).map(m => [String(m.slug), efforts(m), String(m.name || m.slug)]), cursor: [], dsh: [], antigravity: agyModelsOf(raw.agentModels) },

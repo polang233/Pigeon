@@ -340,7 +340,7 @@ async function checkRun(request, count) {
     const auth = await authorizeRun({ ...request, why });
     if (!auth.ok)
         return { code: 1, error: auth.error };
-    return { bin, text: auth.text, why, approval, approved: !!auth.approved };
+    return { bin, why, approval, approved: !!auth.approved };
 }
 const startupError = e => 'codex 没起来：' + oneLine(e.code || e.message, 160);
 /* ---------- run ---------- */
@@ -396,12 +396,9 @@ export async function run(args, { imageTrial = false } = {}) {
         if (child && child.pid)
             killGroup(child.pid).catch(() => { });
     });
-    const preflight = await checkRun({ taskId, from, brief, cwd, title: titleOf(brief), reason: args.reason, post, raw }, origin.count)
-        .catch(e => ({ code: 1, error: startupError(e) }));
-    // 放行时可能选了打码。标题、预览和重发原文都从最终正文生成，避免重发恢复打码前的内容。
-    if (preflight.bin)
-        brief = preflight.text;
     const title = titleOf(brief);
+    const preflight = await checkRun({ taskId, from, brief, cwd, title, reason: args.reason, post, raw }, origin.count)
+        .catch(e => ({ code: 1, error: startupError(e) }));
     // 派活原文：pigeon resend 和应用里的“重发”从这里读（只有自己能读，跟着 runs 目录清）
     const savedOrder = !imageTrial && saveOrder(taskId, {
         cmd: 'run', text: brief, cwdStamp: binding,

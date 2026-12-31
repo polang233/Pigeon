@@ -4,7 +4,7 @@
 // 这是把一个对话的内容给另一个 agent 看，所以很保守：
 // - 每一家默认不能读，要你在接入页它的设置里打开（agents.<id>.mcp.read = masked）；
 // - 只给最近几条你说的话和它的回答，不给工具调用、命令输出、文件内容；
-// - 疑似密钥一律打码（比发消息时查得更宽：还认 key=… token: … 这种写法），打开了也去不掉；
+// - 疑似密钥一律打码（还认 key=… token: … 这种写法），打开了也去不掉；
 // - 只读这台 Mac 上的对话；每读一次记一笔到数据目录的 reads.jsonl，接入页能看到谁读过谁。
 // 现在读得到：Codex、Claude Code、DeepSeek Harness（尽力而为）。Antigravity 的对话格式不公开，读不到。
 import fs from 'node:fs';
@@ -15,7 +15,7 @@ import { findRollout, parseLines } from './rollout.mjs';
 import { findDshSession, readZstdFrames } from './agents.mjs';
 import { maskSecrets, placeholder } from './secrets.mjs';
 const MAX_MSG = 2000;
-// 比发消息时更宽的打码：先按固定格式的密钥打，再把“名字像密钥 = 一长串”的值打掉
+// 对话预览的打码：先按固定格式的密钥打，再把“名字像密钥 = 一长串”的值打掉
 const LOOSE = /\b([A-Za-z0-9_.-]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|private[_-]?key|access[_-]?key|auth)[A-Za-z0-9_.-]*)(\s*[:=]\s*["']?)([^\s"'`,;]{8,})/gi;
 export function maskLoose(text) {
     const m = maskSecrets(text);

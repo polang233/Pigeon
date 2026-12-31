@@ -160,7 +160,7 @@ export function createMock(now = Date.now(), { fresh = false, workspace = false,
     { id: 'q2', kind: 'relay', from: { dev: 'mac', agent: 'codex', session: 's2' }, to: { dev: 'mac', agent: 'dsh', session: '' }, preview: t('sample.t.tc0d5.title'), rule: 'r5', created: ago(300) },
     { id: 'q3', kind: 'split', from: { dev: 'mac', agent: 'claude', session: 's1' }, created: ago(150),
       parts: [{ to: { dev: 'mac', agent: 'cursor', session: '' }, preview: t('sample.q.preview') }, { to: { dev: 'mac', agent: 'codex', session: '' }, preview: t('sample.q.preview2') }, { to: { dev: 'mac', agent: 'dsh', session: '' }, preview: t('sample.q.preview3') }] },
-    { id: 'q1', kind: 'cross', band: 't-3a07', from: { dev: 'mac', agent: 'claude', session: 's1' }, to: { dev: 'win', agent: 'claude', session: 's8' }, preview: t('sample.t.t3a07.title'), rule: 'r3', created: ago(25), deadline: ago(25) + 90000, secrets: ['npm token'] },
+    { id: 'q1', kind: 'cross', band: 't-3a07', from: { dev: 'mac', agent: 'claude', session: 's1' }, to: { dev: 'win', agent: 'claude', session: 's8' }, preview: t('sample.t.t3a07.title'), rule: 'r3', created: ago(25), deadline: ago(25) + 90000 },
   ];
 
   // 频道里你写的留言（只记在频道里，不送给任何 agent），按频道 id 分。seq 决定排在哪两件任务之间：任务从旧到新是 1、2、3……

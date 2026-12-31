@@ -25,7 +25,6 @@ export type PostSettings = Required<RelaySettings> & {
 };
 export type StorageSettings = { dataDir: string; keepDays: number; tmpDir: string };
 export type OutputSettings = { keepDays: number; keepRaw: boolean };
-export type SecretMode = 'warn' | 'mask' | 'off';
 export type AgentAddition = {
   at?: number; by?: string; places?: string[]; changedAt?: number; acpProvider?: string;
 };
@@ -53,7 +52,7 @@ export type DispatchRule = {
 export type RawSettings = {
   version?: number; language?: string; codex?: Partial<CodexSettings>; post?: Partial<PostSettings> & { askSplit?: boolean };
   storage?: { dataDir?: unknown; tmpDir?: unknown; keepDays?: unknown };
-  outputs?: { keepDays?: unknown; keepRaw?: unknown }; secrets?: { mode?: string };
+  outputs?: { keepDays?: unknown; keepRaw?: unknown };
   dispatch?: { rules?: DispatchRule[]; smart?: boolean; seeded?: number };
   quota?: { show?: 'hover' | 'always'; low?: number };
   devices?: DeviceSettings; paused?: PauseSettings; remote?: RemoteSettings;
@@ -64,7 +63,7 @@ export type RawSettings = {
 export type SettingsFile = { raw: RawSettings | null; file: string };
 export type LoadedSettings = {
   raw: RawSettings; post: PostSettings; codex: CodexSettings; storage: StorageSettings;
-  outputs: OutputSettings; secrets: { mode: SecretMode }; source: string; appOnline: boolean;
+  outputs: OutputSettings; source: string; appOnline: boolean;
 };
 export type SettingsPatchOptions = { moveToken?: string; timeoutMs?: number };
 export type SettingsPatchResult = { where: string } & (
@@ -107,7 +106,6 @@ export const POST_DEFAULTS: PostSettings = { relayThread: '', relayByHost: {}, r
 export const STORAGE_DEFAULTS: StorageSettings = { dataDir: '', keepDays: 7, tmpDir: '' };
 // 派活产出（收件箱）：keepDays 留几天，0 不留（复制进项目后就删），-1 永久；keepRaw 连 Codex 缓存里的原图草稿也留一份
 export const OUTPUTS_DEFAULTS: OutputSettings = { keepDays: 30, keepRaw: false };
-export const SECRETS_MODES: SecretMode[] = ['warn', 'mask', 'off'];
 
 export const clampKeepDays: (v: unknown) => number = v => {
   const n = Math.round(Number(v));
@@ -161,13 +159,11 @@ export async function loadSettings(): Promise<LoadedSettings> {
   post.crossTimeoutSec = Math.max(1, Number(post.crossTimeoutSec) || POST_DEFAULTS.crossTimeoutSec);
   post.pauseMaxMin = Math.max(0.02, Number(post.pauseMaxMin) || POST_DEFAULTS.pauseMaxMin);
   normRelay(post);
-  const mode = raw && raw.secrets && raw.secrets.mode;
-  const secrets: LoadedSettings['secrets'] = { mode: SECRETS_MODES.includes(mode as SecretMode) ? mode as SecretMode : 'warn' };
   const storage = storageConfig(raw);
   const outputs = outputsConfig(raw);
   const codex = { ...CODEX_DEFAULTS, ...((raw && raw.codex) || {}) };
   codex.imageCopy = codex.imageCopy !== false; // 只有明确写 false 才不复制
-  return { codex, post, secrets, storage, outputs, raw: raw || {}, source, appOnline: !!r };
+  return { codex, post, storage, outputs, raw: raw || {}, source, appOnline: !!r };
 }
 
 const isPlainObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

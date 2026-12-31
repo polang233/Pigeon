@@ -92,7 +92,7 @@ test('频道任务详情：时间线不重复标题与双方、列表保留标�
   assert.match(liveHtml, /data-action="stop-task"/);
 });
 
-test('等放行任务超过 3 行时可展开查看完整正文，保留密钥高亮、密钥提醒与截断提示，状态不重复', ctx => {
+test('等放行任务超过 3 行时可展开查看完整正文，保留原文与截断提示，状态不重复', ctx => {
   const doc = makeDoc();
   globalThis.document = doc;
   ctx.after(() => { delete globalThis.document; });
@@ -123,21 +123,21 @@ test('等放行任务超过 3 行时可展开查看完整正文，保留密钥�
   const collapsed = String(taskCardHTML(task, { inTimeline: true }));
   assert.match(collapsed, /data-action="reply-more"[^>]*data-k="t-ask-long:s"[^>]*aria-expanded="false"/, '超过 3 行的待放行正文有展开按钮');
   assert.match(collapsed, /class="td-text pre clamp"/);
-  assert.match(collapsed, /class="secret"/, '收起态仍保留密钥高亮');
-  assert.match(collapsed, /class="snote"/, '收起态密钥提醒始终可见');
+  assert.doesNotMatch(collapsed, /class="secret"/);
+  assert.match(collapsed, /NPM_TOKEN=npm_1234567890abcdefghijklmnop/);
   assert.match(collapsed, /第 12 行/, '正文完整输出供展开查看');
   assert.doesNotMatch(collapsed, /等你确认.*等你放行/, '等放行状态不重复说两遍');
   assert.match(collapsed, /等你确认/);
 
-  // 触发点击“展开”后切换为 full，密钥高亮、密钥提醒与截断提示依然可见
+  // 触发点击“展开”后切换为 full，原文与截断提示依然可见
   const btn = { tagName: 'BUTTON', dataset: { action: 'reply-more', k: 't-ask-long:s', id: 't-ask-long' }, closest: () => null };
   btn.closest = sel => (sel === '[data-action]' ? btn : null);
   doc.fire('click', btn);
   const expanded = String(taskCardHTML(task, { inTimeline: true }));
   assert.match(expanded, /data-action="reply-more"[^>]*data-k="t-ask-long:s"[^>]*aria-expanded="true"/);
   assert.match(expanded, /class="td-text pre full"/);
-  assert.match(expanded, /class="secret"/, '展开态保留密钥高亮');
-  assert.equal((expanded.match(/class="snote"/g) || []).length, 2, '展开态同时保留密钥提醒和 cutHTML 截断提示');
+  assert.match(expanded, /NPM_TOKEN=npm_1234567890abcdefghijklmnop/);
+  assert.equal((expanded.match(/class="snote"/g) || []).length, 1, '保留 cutHTML 截断提示');
 });
 
 test('task.failure 保留原始报错细节：unknown 直接显示，其他码提供键盘可读悬停提示和过程面板', ctx => {

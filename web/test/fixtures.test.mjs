@@ -1,9 +1,9 @@
-// 和应用、插件共用的两份用例：分派规则怎么判（tests/fixtures/dispatch-cases.json）、跨设备发送前查密钥（secrets-cases.json）
+// 和应用、插件共用的两份用例：分派规则怎么判（tests/fixtures/dispatch-cases.json）、诊断脱敏（secrets-cases.json）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { suggest, wantsImage } from '../src/core/route.js';
-import { kindsIn, maskSecrets } from '../src/core/secrets.js';
+import { maskSecrets } from '../src/core/secrets.js';
 import { activeSnooze } from '../src/core/snooze.js';
 import { rulesToWire, rulesFromWire, keyFromWire, keyToWire, mapLive, toWire } from '../src/backend/adapt.js';
 
@@ -42,9 +42,8 @@ for (const c of D.cases) {
   });
 }
 
-test('查密钥的共用用例：类别按出现先后去重，打码后的文字', () => {
+test('诊断脱敏：共用用例里的打码文字', () => {
   for (const c of SEC.cases) {
-    assert.deepEqual(kindsIn(c.text), c.kinds, c.text);
     assert.equal(maskSecrets(c.text), c.masked, c.text);
   }
 });

@@ -200,7 +200,7 @@ Mac 应用把设置保存在 `~/Library/Application Support/Pigeon/settings.json
 - run 的组号记在 meta 的 `pgid`，派活命令自己的 pid 记在 `pid`；消息的记在任务记录 `track.pgid`（看护进程的 pid 照旧是 `track.watcher`）。
 - `pigeon run` 和看护进程收到 SIGTERM / SIGINT / SIGHUP 时：停掉自己起的进程组，记成已停止（run 的 meta `status: "stopped"`，消息 `state: "stopped"`），放掉并发位（`running/` 里的占位），上报；这时 `pigeon run` 的退出码是 5（还在排队就被停下的也是 5，没有派出去）。派活进程被强制结束后，`liveRuns` 和 `pigeon _reap` 只清理本机的残留占位。新记录通过 `host` 区分主机，旧记录缺少该字段时沿用本机判断。清理子进程组前检查启动时间，无法确认归属就不发信号。
 - 发信号之前先核对：发件命令、看护进程、run 的 pid 必须还活着，而且命令行是 `pigeon.mjs`（pid 可能被别的进程复用了）。
-- 普通派活原文和参数保存在 `runs/<编号>.order.json` 或 `bodies/<编号>.order.json`，格式为 `{ v: 1, id, at, cmd, text, args }`，权限为 `0600`，按 `storage.keepDays` 清理。打码放行时保留打码版本。普通续聊绑定对话和设备，OpenCode 绑定原始任务编号。口令验证与单次试画不留重发原文。
+- 普通派活原文和参数保存在 `runs/<编号>.order.json` 或 `bodies/<编号>.order.json`，格式为 `{ v: 1, id, at, cmd, text, args }`，权限为 `0600`，按 `storage.keepDays` 清理。普通续聊绑定对话和设备，OpenCode 绑定原始任务编号。口令验证与单次试画不留重发原文。
 
 命令行：
 
@@ -352,7 +352,7 @@ Mac 的接入页打开时都 GET 状态，开关反映 `installed`，显示 `det
 | 路径 | 说明 |
 |---|---|
 | `<数据目录>/journal.json` | 任务记录。插件写，应用读。默认保留 `storage.keepDays` 天（7 天）。 |
-| `<数据目录>/bodies/` | 发出去的正文（打码后），和派活原文 `<编号>.order.json`（`pigeon resend` 用，见「管住派出去的活」）。保留 `storage.keepDays` 天。 |
+| `<数据目录>/bodies/` | 发出去的正文，和派活原文 `<编号>.order.json`（`pigeon resend` 用，见「管住派出去的活」）。保留 `storage.keepDays` 天。 |
 | `<数据目录>/answers/` | DeepSeek Harness 与 Antigravity 的回信存档。保留 `storage.keepDays` 天。 |
 | `<数据目录>/trails/` | 后台命令行执行的每一步过程（每件最多 4 MB）。保留 `storage.keepDays` 天。 |
 | `<数据目录>/lofts.json` | 设备和对话的缓存。插件写，应用读。 |
@@ -621,7 +621,7 @@ Claude Code 插件的 `Stop` 与 `UserPromptSubmit` 只提示本机 `from.agent:
 | 请求 | 说明 |
 |---|---|
 | `GET /api/queue` | `{ "items": [...] }`，按时间从旧到新 |
-| `POST /api/queue/<id>` | 请求体 `{ "action": "release" \| "block" \| "release_masked" }`。`release_masked` 是打码后放行 |
+| `POST /api/queue/<id>` | 请求体 `{ "action": "release" \| "block" }`。其他动作返回 `400`，不处理队列项 |
 | `POST /api/ask` | 插件用：把一件要问的事排进队列，挂着等结果再返回 `{ "action": … }`。回退条件见[审批接口](#等你的一队补充) |
 
 SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
@@ -631,12 +631,12 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 ```json
 { "id": "q-<UUID>", "kind": "cross", "band": "b-…", "from": { "loft": "local", "agent": "claude", "session": "…" },
   "to": { "loft": "…", "agent": "claude", "session": "" }, "preview": "…", "rule": "r3",
-  "created": 1794370024000, "deadline": 1794370114000, "secrets": ["npm token"] }
+  "created": 1794370024000, "deadline": 1794370114000 }
 ```
 
 - `kind` 为 `cross`（跨设备确认）、`relay`（因权限或规则确认）、`edit`（Claude Code 写入项目）或预留的 `split`（拆分任务，带 `parts`）。
 - `cross`、`relay` 和 `edit` 都带毫秒时间戳 `deadline`。`timeoutSec` 缺省时用 `post.crossTimeoutSec`，默认 90 秒。`split` 预留，未设截止时间。
-- `secrets` 是发送前查到的疑似密钥类别，没有就不带。
+- 旧队列项里的 `secrets` 字段不影响放行。旧版应用返回 `release_masked` 或 `mask` 时，命令行按拦下处理。
 
 ### 设置再新增
 
@@ -644,17 +644,16 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 {
   "post":   { "askRelay": true, "askSplit": true, "crossTimeoutSec": 90 },
   "perch":  { "notch": true },
-  "quota":  { "show": "hover", "low": 20 },
-  "secrets":{ "mode": "warn" }
+  "quota":  { "show": "hover", "low": 20 }
 }
 ```
 
 - `post.askRelay` 控制普通转派默认是否询问，`post.crossTimeoutSec` 控制跨设备、转派和 Claude Code 写入的审批时限。`post.askSplit` 预留。
 - `perch.notch`：用刘海还是菜单栏图标。
 - `quota.show`：`hover` 悬停时看、`always` 一直显示；`quota.low`：额度改派的阈值。
-- `secrets.mode` 支持 `warn` 提醒、`mask` 自动打码、`off` 关闭。跨设备的标题和正文一起检查。选择打码后，先处理完整正文，再从中截取自动标题。显式标题也打码，重发用保留下来的打码版本。
+- 跨设备发送默认仍要确认（`post.confirmRemote`）。按原文发送，忽略旧设置 `secrets`，不主动重写设置文件。旧任务里的占位符按普通文字处理。
 
-查密钥（`secrets.mode`）有三处实现：网页（`web/src/core/secrets.js`）、命令行（`plugin/scripts/lib/secrets.mjs`）和原生刘海（`mac/Notch` 里的 `Secrets.swift`），三处跑同一份用例 `tests/fixtures/secrets-cases.json`：每条给原文、应有的类别（按出现顺序、去重）和打码后的文字。类别现在有 npm token、GitHub token、API key、AWS 密钥、Slack token、私钥（`-----BEGIN … PRIVATE KEY-----` 到 `END`，没有结尾就到文末）。打码的占位符写成 `‹类别 已打码›`。
+诊断、日志和对话预览仍会脱敏。网页、插件和 Mac 共用 `tests/fixtures/secrets-cases.json`。
 
 ## 第一版重构补充的接口
 
@@ -723,10 +722,10 @@ SSE 新增 `{ "type": "queue", "items": [...] }`，队列一变就推一次。
 
 ```json
 { "kind": "cross", "band": "b-…", "from": {…}, "to": {…}, "preview": "最多 80 字", "text": "原文，最多 100000 字",
-  "chars": 1234, "files": [], "project": "", "rule": "r3", "secrets": ["npm token"], "timeoutSec": 90 }
+  "chars": 1234, "files": [], "project": "", "rule": "r3", "timeoutSec": 90 }
 ```
 
-- 连接一直挂着，直到有结果，回 `{ "action": "release" | "release_masked" | "block" | "timeout" }`。`timeout` 是到点没人理。同一非空 `band` 只有请求体一致时才共用原审批和截止时间（忽略 JSON 键顺序）。内容冲突时原审批不变，新请求回 `200` 和 `block`。最后一条等待连接断开即撤销，再问会生成新 ID。
+- 连接一直挂着，直到有结果，回 `{ "action": "release" | "block" | "timeout" }`。`timeout` 是到点没人理。同一非空 `band` 只有请求体一致时才共用原审批和截止时间（忽略 JSON 键顺序）。内容冲突时原审批不变，新请求回 `200` 和 `block`。最后一条等待连接断开即撤销，再问会生成新 ID。
 - 队列里的每一条比上一节多 `text`、`chars`、`files`、`project`，都只在内存里。
 - `text` 最多 100000 个 Unicode 码点，`chars` 取申报全长与收到的码点数中较大者。跨设备、转派和 Claude Code 写入的正文截断时只能拦下，放行回 `409`。插件也拒绝应用对超长正文的放行。
 - 暂停期间仍可审批消息，放行不解除暂停。网页和刘海只处理仍有效的对应审批 ID。刘海的“以后直接转”须先成功放行当前 `relay` 才会修改 `post.askRelay`。
@@ -829,7 +828,7 @@ Mac 和 Windows 都用 `POST /api/remote/device`。请求体按 [devicecmd.mjs](
 - **对话列表**：`lofts.json` 本机那台的 `sessions` 里加上它们最近的对话（`agent` 是 `deepseek` 或 `antigravity`）；有消息正在等它回的标 `state: "run"`。
 - **设置**：`agents.deepseek` 和 `agents.antigravity`，接入页那一行的“设置”里改。`sandbox`（只 DSH：`read-only`、`workspace-write`，空串是它自己的默认）是没在命令里写 `--sandbox` 时用的权限；`cwd`（只 DSH）是在 Pigeon 应用里派活、没说目录时的工作目录，空串是主目录（Claude Code 派的活用它当前的目录，带 `PIGEON_SEND_ID` 环境变量的才算应用派的）；`timeoutMin` 以分钟计。普通任务填 0 或省略时最多跟进 4 小时。Pigeon 终止超时的 DSH、agy 进程时记 `failed`，无法确认结果时记 `lost`。agy 的 `--print-timeout` 跟着它：0 传 `0`（agy 自己的默认也是不限），否则传剩下的分钟数。Antigravity 新开对话没写 `--model` 时，用 `devices.models["antigravity@local"].model`（接入页的“默认模型”）。
 - **应用派活**：`POST /api/send` 的 `to.agent` 现在可以是 `deepseek` 或 `antigravity`（本机为 `loft: "local"`，远端新任务见 [SSH 设备](#ssh-设备)），应用跑 `pigeon new --agent …` 或 `pigeon send`。`POST /api/open` 对它们是打开那个应用；Antigravity 命令行（`via: "cli"`）的对话在桌面应用里看不到（agy 和应用的对话分开存，官方还没打通），所以带上 `via: "cli"` 和 `cwd` 时，应用在“终端”里跑 `agy -r <id>`（先 cd 到那个目录，agy 的历史按目录分）。
-- **全文**：发出去的正文（打码以后的样子）存在数据目录的 `bodies/<编号>.md`，回信照旧（DSH、Antigravity 存在 `answers/<编号>.md`，Codex 从对话记录里读），都只有自己能读。`pigeon read <编号> --json` 输出 `{ ok, band, state, body, answer, error, progress }`；应用的 `GET /api/notes/<编号>` 额外带 `--passive`，不会记为原指挥取回，任务详情和频道里按 Markdown 显示全文。这个改动以前发的消息没有 `body`。
+- **全文**：发出去的正文存在数据目录的 `bodies/<编号>.md`，回信照旧（DSH、Antigravity 存在 `answers/<编号>.md`，Codex 从对话记录里读），都只有自己能读。`pigeon read <编号> --json` 输出 `{ ok, band, state, body, answer, error, progress }`；应用的 `GET /api/notes/<编号>` 额外带 `--passive`，不会记为原指挥取回，任务详情和频道里按 Markdown 显示全文。这个改动以前发的消息没有 `body`。
 - **过程**：接活的 agent 一步步做了什么。`pigeon trail <编号|run 的 id> --json` 输出 `{ ok, id, source, steps: [{ k: say|think|tool, text, s: run|ok|err, out? }], total, note?, state? }`，最多给最后 300 步；应用的 `GET /api/trail/<编号>` 就是跑它，频道里每件派活下面的“过程”和顶上的“现在”用它。从哪读：DSH、Antigravity 命令行由看护进程把输出另存在数据目录的 `trails/<编号>.jsonl`（只有自己能读，一件最多 4 MB，7 天后清掉）；本机 Codex 读它自己的对话记录里带着编号的那一轮；`pigeon run` 读 `runs/<id>.jsonl`。经 Antigravity 应用的、经中继站到别的电脑的读不到过程，`steps` 是空的，`note` 说为什么。这个改动以前派的 DSH、Antigravity 活没有过程。
 - **在做什么**：经 agy 跑时，看护进程读它输出里 `state: "ACTIVE"` 的 `step_update`，把这一步写成一句话（“写 sfx/hit.wav（第 12 步）”），存进纸条的 `progress` 并随 `PigeonNote` 事件发给应用，最多三秒一次；做完清空。任务详情里显示成“正在：…”。
 

@@ -56,18 +56,18 @@ export async function whyOf(reason, text, toKey, fromKey = '') {
 // 给 /api/dispatch/suggest 的 to：<agent>@<设备 id>
 export const toKeyOf = to => `${to.agent || 'codex'}@${to.loft}`;
 /* ---------- 问应用：等用户在 Pigeon 自己的面板里决定 ---------- */
-export const ASK_ACTIONS = ['release', 'release_masked', 'block', 'timeout'];
+export const ASK_ACTIONS = ['release', 'block', 'timeout'];
 // 交给应用确认时带上的正文上限。确认面板要能看到要发出去的全部内容：超过这个长度，面板只收到前面一截，只给“拦下”
 export const ASK_MAX_CHARS = 100000;
 const chars = (s, n) => Array.from(String(s || '')).slice(0, n).join('');
 // 连接一直挂着，直到用户决定。客户端的等待上限是 timeoutSec + 15 秒。
-// 返回 'release' | 'release_masked' | 'block' | 'timeout'；应用没开、请求失败、连接断了、回的东西看不懂，都返回 null（调用方退回系统对话框）。
-export async function askApp({ kind = 'cross', band, from, to, preview, text, files, project, rule, secrets, timeoutSec }) {
+// 返回 'release' | 'block' | 'timeout'；应用没开、请求失败、连接断了、回的东西看不懂，都返回 null（调用方退回系统对话框）。
+export async function askApp({ kind = 'cross', band, from, to, preview, text, files, project, rule, timeoutSec }) {
     const body = {
         kind, band, from,
         to: { loft: to.loft, loft_name: to.loft_name, agent: to.agent || 'codex', session: to.session || '', title: to.title || '' },
         preview, text: chars(text, ASK_MAX_CHARS), chars: Array.from(String(text || '')).length,
-        files: files || [], project: project || '', rule: rule || '', secrets: secrets || [], timeoutSec,
+        files: files || [], project: project || '', rule: rule || '', timeoutSec,
     };
     // 应用自己派的活（POST /api/send）给子进程带了这个号：应用认出来后先回界面“已排进等你的一队”，不用等到你点确认
     if (process.env.PIGEON_SEND_ID)
@@ -75,5 +75,8 @@ export async function askApp({ kind = 'cross', band, from, to, preview, text, fi
     const r = await request('POST', '/api/ask', body, (timeoutSec + 15) * 1000);
     if (!r || r.status !== 200 || !r.json || typeof r.json !== 'object')
         return null;
-    return ASK_ACTIONS.includes(r.json.action) ? r.json.action : null;
+    // 旧应用要求改写后发送时，不能按原文放行，也不再退回系统确认框。
+    if (r.json.action === 'release_masked' || r.json.action === 'mask')
+        return 'block';
+    return ASK_ACTIONS.find(action => action === r.json?.action) ?? null;
 }

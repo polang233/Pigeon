@@ -147,7 +147,7 @@ export function makeEnv({ mode = 'reply', settings = {}, threads, confirm = 'ok'
 }
 
 // 记录事件的假应用。settings 为 null 时 /api/settings 回 404（当作应用没开设置接口）
-// ask：POST /api/ask 怎么回——'release' | 'release_masked' | 'block' | 'timeout'，'drop' 是直接掐断连接，'garbage' 是回看不懂的东西，
+// ask：POST /api/ask 怎么回——'release' | 'block' | 'timeout'，'drop' 是直接掐断连接，'garbage' 是回看不懂的东西，
 //      不给就回 404（老的假应用没有这个接口）；也可以是 (body) => 动作。delayMs 是回之前挂多久。
 // suggest：POST /api/dispatch/suggest 的回复（对象），不给就回 404
 // origins：{ 发送号: 频道的对话 }，应用自己派活时插件凭发送号来取，取一次就没有了

@@ -81,15 +81,15 @@ function worker(e, count) {
   return { PIGEON_TASK_ID: id, CODEX_THREAD_ID: '上游对话', PIGEON_FROM_CWD: e.root, PIGEON_FROM_TITLE: '接活方' };
 }
 
-test('转派到往返上限仍需放行，保留真实来源、上游链和打码后的正文，子进程只继承本次任务身份', async t => {
-  const e = await setup(t, { ask: 'release_masked', settings: { post: { maxHops: 2 } } });
+test('转派到往返上限仍需放行，保留真实来源、上游链和正文，子进程只继承本次任务身份', async t => {
+  const e = await setup(t, { ask: 'release', settings: { post: { maxHops: 2 } } });
   const bin = path.join(e.root, 'check-codex');
   fs.writeFileSync(bin, `#!/bin/sh
     test "$PIGEON_WORKER_AGENT" = codex && test -n "$PIGEON_TASK_ID" || exit 10
     test -z "$CODEX_THREAD_ID$CLAUDE_CODE_SESSION_ID$PIGEON_FROM_TITLE$PIGEON_FROM_CWD" || exit 11
     exec "$FAKE_EXEC" "$@"
   `, { mode: 0o700 });
-  const sample = 'npm_' + 'x'.repeat(24);
+  const sample = 'npm_' + 'x'.repeat(20);
   const r = await e.run('检查 ' + sample, { ...worker(e, 1), PIGEON_CODEX_BIN: bin, FAKE_EXEC: e.env.PIGEON_CODEX_BIN }, ['--kind=review']);
   assert.equal(r.code, 0);
   const { id } = JSON.parse(r.stdout);
@@ -103,17 +103,17 @@ test('转派到往返上限仍需放行，保留真实来源、上游链和打�
     assert.equal(row.chain, 'pg-chain001');
     assert.equal(row.parent_id, 'pg-parent01');
     assert.equal(row.count, 2);
-    assert.ok(row.title.includes('已打码') && row.prompt.includes('已打码'));
+    assert.ok(row.title.includes(sample) && row.prompt.includes(sample));
   }
   const call = e.calls().find(c => c.argv[0] === 'exec');
   assert.equal(call.env.PIGEON_TASK_ID, id);
   assert.equal(call.argv[call.argv.indexOf('-s') + 1], 'read-only');
-  assert.ok(call.argv.at(-1).includes('已打码'));
+  assert.ok(call.argv.at(-1).includes(sample));
   for (const suffix of ['meta.json', 'order.json', 'brief.md']) {
     const text = fs.readFileSync(e.file(id, suffix), 'utf8');
-    assert.ok(text.includes('已打码') && !text.includes(sample));
+    assert.ok(text.includes(sample));
   }
-  assert.ok(!JSON.stringify([e.events(id), e.app.suggests, call]).includes(sample));
+  assert.ok(!JSON.stringify(e.app.suggests).includes(sample));
 });
 
 test('超过往返上限不请求放行，拒绝后重发也要重新授权', async t => {

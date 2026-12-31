@@ -89,7 +89,7 @@ struct QueueRow: View {
                     AgentLogo(agent: item.to.agent, size: 16)
                 }
             }
-            Text(Secrets.masked(item.preview)).foregroundStyle(Theme.mut).lineLimit(1).truncationMode(.tail)
+            Text(item.preview).foregroundStyle(Theme.mut).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 4)
             TimelineView(.periodic(from: .now, by: 1)) { c in
                 if let d = item.deadline {
@@ -125,7 +125,6 @@ struct QueueDetail: View {
     var focus: FocusState<QueueButton?>.Binding
 
     var body: some View {
-        let mode = vm.model.settings.secrets
         VStack(alignment: .leading, spacing: 0) {
             switch item.kind {
             case .cross:
@@ -135,21 +134,16 @@ struct QueueDetail: View {
                         .font(.system(size: 11.5)).foregroundStyle(Theme.soft).padding(.top, 4)
                 }
                 projectLabel
-                fullText(mode)
-                if let note = Secrets.note(kinds: item.secrets, found: Secrets.find(in: item.text).count, mode: mode) {
-                    Label(note, systemImage: "key.fill")
-                        .font(.system(size: 11.5)).foregroundStyle(mode == .mask ? Theme.maskedFg : Theme.red)
-                        .padding(.bottom, 6)
-                }
+                fullText()
             case .relay:
                 Text(whoLine("notch.queue.relay", item))
                     .font(.system(size: 12.5)).foregroundStyle(Theme.soft).padding(.top, 2)
-                fullText(mode)
+                fullText()
             case .edit:
                 Text(whoLine("notch.queue.edit", item))
                     .font(.system(size: 12.5)).foregroundStyle(Theme.soft).padding(.top, 2)
                 projectLabel
-                fullText(mode)
+                fullText()
             case .split:
                 Text(tr("notch.queue.split", ["title": item.from.sessionTitle.isEmpty ? item.preview : item.from.sessionTitle, "n": item.parts.count]))
                     .font(.system(size: 12.5)).foregroundStyle(Theme.soft).padding(.top, 2)
@@ -169,7 +163,7 @@ struct QueueDetail: View {
                 }
                 .padding(.vertical, 8)
             }
-            buttons(mode)
+            buttons()
         }
     }
 
@@ -181,10 +175,10 @@ struct QueueDetail: View {
         }
     }
 
-    @ViewBuilder private func fullText(_ mode: SecretsMode) -> some View {
+    @ViewBuilder private func fullText() -> some View {
         let body = item.text.isEmpty ? item.preview : item.text
         ScrollView {
-            SecretText.render(body, mode: mode)
+            Text(verbatim: body)
                 .font(.system(size: 12.5)).foregroundStyle(Theme.soft)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,7 +188,7 @@ struct QueueDetail: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.well))
         .padding(.top, 7).padding(.bottom, 8)
-        .accessibilityLabel(tr("notch.queue.textAria", ["text": mode == .off ? body : Secrets.masked(body)]))
+        .accessibilityLabel(tr("notch.queue.textAria", ["text": body]))
         if QueueLogic.isCut(item) {
             Label(tr("notch.queue.cut", ["total": item.chars, "got": item.text.unicodeScalars.count]), systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.red)
@@ -202,11 +196,11 @@ struct QueueDetail: View {
         }
     }
 
-    @ViewBuilder private func buttons(_ mode: SecretsMode) -> some View {
-        let set = QueueLogic.buttons(for: item, mode: mode, now: Date())
+    @ViewBuilder private func buttons() -> some View {
+        let set = QueueLogic.buttons(for: item, now: Date())
         let leading = ForEach(set.leading, id: \.self) { b in button(b) }
         let trailing = ForEach(set.trailing, id: \.self) { b in button(b) }
-        // 放不下时把跳转和放行分两行，保留“原样”和“打码”的完整区别。
+        // 放不下时把跳转和放行分两行。
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
                 leading
@@ -225,8 +219,7 @@ struct QueueDetail: View {
         let style: HudButtonStyle.Kind = switch b {
         case .jump, .autoRelay: .link
         case .block: .no
-        case .release, .releaseMasked: .go
-        case .releaseRaw: .plain
+        case .release: .go
         }
         return Button {
             if let e = NSApp.currentEvent, e.type == .leftMouseUp, e.clickCount > 1 { return }
@@ -261,7 +254,7 @@ enum QueueA11y {
         if item.kind == .cross || item.kind == .edit, !item.project.isEmpty { to += " · " + item.project }
         let when = item.kind == .cross ? item.deadline.map { TimeText.countdownShort($0, now: now) } : nil
         let from = item.from.isLocal ? item.from.displayName : item.from.displayName + " · " + item.from.deviceName
-        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": from, "to": to, "preview": Secrets.masked(item.preview), "when": when ?? TimeText.ago(item.created, now: now)])
+        let s = tr("notch.queue.rowAria", ["kind": item.kind.label, "from": from, "to": to, "preview": item.preview, "when": when ?? TimeText.ago(item.created, now: now)])
         return s
     }
 

@@ -28,12 +28,12 @@ import { METHOD as REMOTE, VIA as SSH, deviceOf, remoteCfg, safeLabel, MAX_TEXT 
 import { challenge, CHECK_LIMIT, canLaunchDispatchCheck } from './verification.mjs';
 import { makeOut, footer, messageHead, report, saveBody, overHops, routeOf, makeNote, refuseNew, keepOrder, extrasOf, bodyOf, } from './post/message.mjs';
 import { OPEN_MAX_MIN, deadlineOf, move } from './post/state.mjs';
-import { EFFORTS, codexSandbox, screenText, askUser, askKindOf, queueDispatch, blockedMessage, disabledMessage, snoozeApproval, snoozeBlock, stoppedDispatch, agentCfg, } from './post/policy.mjs';
+import { EFFORTS, codexSandbox, newTitle, askUser, askKindOf, queueDispatch, blockedMessage, disabledMessage, snoozeApproval, snoozeBlock, stoppedDispatch, agentCfg, } from './post/policy.mjs';
 import { PIGEON_SCRIPT, HINT_APP, relayStatus, launch } from './post/delivery.mjs';
 import { modelLabel, waitCmd } from './post/read.mjs';
 export { footer, eventOf, answersDir, saveAnswer, readAnswer, bodiesDir, saveBody, readBody, chainFor, overHops, makeNote, } from './post/message.mjs';
 export { OPEN_MAX_MIN, deadlineOf } from './post/state.mjs';
-export { EFFORTS, codexSandbox, sandboxFor, launchSandbox, codexOptions, screenText, snoozeApproval, snoozeBlock, authorizeRun, } from './post/policy.mjs';
+export { EFFORTS, codexSandbox, sandboxFor, launchSandbox, codexOptions, snoozeApproval, snoozeBlock, authorizeRun, } from './post/policy.mjs';
 export { PIGEON_SCRIPT, wakeThread, codexQueue, relayStatus } from './post/delivery.mjs';
 export { progressOf, applyProgress, reapOrphan, reapAll, step, reapCmd } from './post/progress.mjs';
 export { modelsCmd } from './post/agy.mjs';
@@ -54,7 +54,7 @@ export async function sendCmd(args) {
         return o.usage(64, '消息是空的：pigeon send --to <对话> "要说的话"（或 --file <文件>、--stdin）');
     if (args.model || args.effort)
         return o.usage(64, '已有对话换不了模型和思考强度。要指定，请用 pigeon new 新开一条对话。');
-    const { post, secrets, raw } = await loadSettings();
+    const { post, raw } = await loadSettings();
     const from = await originOf(sender(), { retryOf: args['retry-of'] });
     const { chain, count, warn, parent_id, error } = routeOf(args, from);
     if (error)
@@ -91,11 +91,9 @@ export async function sendCmd(args) {
     // 标题：--title 写了就用；这条对话是 Pigeon 开的就沿用开的时候给的（pigeon new、pigeon run 的 --title；Codex 那边的标题是说明的第一行，几条都一样）
     const title = typeof args.title === 'string' ? args.title.trim() : '';
     const via = to.loft === LOCAL ? 'queue' : 'relay';
-    // 重发时沿用已经打码的会话名，避免从设备缓存重新读出原名。
+    // 重发旧任务时沿用当时存下的会话名。
     const savedTitle = via === 'relay' && typeof args.sessionTitle === 'string' && args.sessionTitle;
-    const heading = title || savedTitle || (res.ok && pigeonTitleOf(to.session)) || to.title;
-    const sc = screenText(text, via === 'relay' && secrets.mode, 'send', heading);
-    to.title = sc.safe?.title ?? sc.title;
+    to.title = title || savedTitle || (res.ok && pigeonTitleOf(to.session)) || to.title;
     const extra = extrasOf(args, text);
     if (parent_id)
         extra.parent_id = parent_id;
@@ -106,10 +104,10 @@ export async function sendCmd(args) {
     // 原文先存下：没发出（没人理、连不上）的，用户也能点重发。收件人写成解析好的“对话@设备”
     const retry = { to: to.agent === 'opencode' || to.agent === CLAUDE ? to.session : res.ok && to.session ? `${to.session}@${to.loft}` : String(args.to || '') };
     if (title)
-        retry.title = sc.title;
-    else if (savedTitle || sc.title !== heading)
-        retry.sessionTitle = sc.title;
-    keepOrder(band, 'send', sc.text, args, retry);
+        retry.title = title;
+    else if (savedTitle)
+        retry.sessionTitle = savedTitle;
+    keepOrder(band, 'send', text, args, retry);
     if (dispatchPermission(from, raw) === 'no')
         return o.notReady(note, blockedMessage, 1, 'blocked');
     if (!res.ok) {
@@ -124,7 +122,7 @@ export async function sendCmd(args) {
         return o.notReady(note, resting, 1, 'snoozed');
     if (overHops(count, post.maxHops)) {
         const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，为防止 agent 互相无限传话，不再发送。`;
-        await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80));
+        await refuseNew(note, err, 'max_hops', messageHead(text, 80));
         return o.refused(note, err, 'max_hops');
     }
     if (to.agent === CLAUDE) {
@@ -175,23 +173,22 @@ export async function sendCmd(args) {
     if (via === 'relay')
         Object.assign(note.track, { host: to.loft });
     const askKind = askKindOf(via, from, raw, post, note.why);
-    const approved = await queueDispatch(note, post, sc, askKind, '', o);
+    const approved = await queueDispatch(note, post, text, askKind, '', o);
     if (!approved.ok)
         return o.refused(note, approved.error, approved.reason);
-    const sendText = approved.text;
-    const message = sendText.trimEnd() + footer(band, from);
+    const message = text.trimEnd() + footer(band, from);
     const d = resume ? { type: 'resume', session: to.session, message, ...resume }
         : via === 'queue'
             ? { type: 'local', session: to.session, message }
             : { type: 'relay', instr: sendInstruction({ band, threadId: to.session, hostId: to.loft, title: note.to.title, loftName: to.loft_name, body: message, waitMin: post.waitTimeoutMin }) };
     const r = await launch(note, { ...d, snoozeApproval: snoozeOK }, post, askKind);
     if (r.uncertain) {
-        saveBody(note.band, sendText);
+        saveBody(note.band, text);
         return o.unconfirmed(note, r.error);
     } // 可能已送达，留着原文供核对和重发
     if (!r.ok)
         return o.refused(note, r.error, r.reason);
-    saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
+    saveBody(note.band, text); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子；拦下、没人理、没送出的不留
     if (r.paused) {
         o.say(...pausedText(band, post));
         return o.done(0, { ok: true, band, state: 'queued', paused: true });
@@ -237,7 +234,7 @@ export async function newCmd(args, verification = null, inbound = null) {
         return o.usage(64, tr('cli.acp.model'));
     if (agent === MMX && (effort || (model && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/.test(model))))
         return o.usage(64, 'MiniMax 文本任务只支持模型名，不接受 --effort。');
-    const { post, secrets, raw } = await loadSettings();
+    const { post, raw } = await loadSettings();
     const from = inbound ? inbound.from : await originOf(sender(), { retryOf: args['retry-of'] });
     const { chain, count, warn, parent_id, error } = inbound ? { chain: '', count: inbound.count } : routeOf(args, from);
     if (error)
@@ -293,8 +290,7 @@ export async function newCmd(args, verification = null, inbound = null) {
         return o.usage(64, `${AGENT_NAME[agent]} 只能在这台 Mac 上新开对话。`);
     const via = loft.id === LOCAL ? 'queue' : 'relay';
     const supplied = typeof args.title === 'string' ? args.title.trim() : '';
-    const sc = screenText(text, via === 'relay' && secrets.mode, 'new', supplied);
-    const title = sc.safe?.title ?? sc.title;
+    const title = newTitle(text, supplied);
     const to = { loft: loft.id, loft_name: loft.name, session: '', title, agent };
     const extra = extrasOf(args, text);
     if (parent_id)
@@ -320,9 +316,8 @@ export async function newCmd(args, verification = null, inbound = null) {
     else if (!inbound) {
         // 重发绑定实际解析出的目录或设备项目 id。设置、项目别名和最近会话之后都可能改变。
         const destination = via === 'relay' ? { project: pr.project.id, projectPinned: true } : { cwd: to.cwd };
-        // 原样发送时保留完整显式标题，重发若改选打码，不能只检查截断后的片段。
-        const retryTitle = via === 'relay' && secrets.mode !== 'mask' && supplied ? supplied : sc.title;
-        keepOrder(band, 'new', sc.text, args, {
+        const retryTitle = via === 'relay' && supplied ? supplied : title;
+        keepOrder(band, 'new', text, args, {
             loft: loft.id, title: retryTitle, ...(agent !== 'codex' ? { agent } : {}), ...destination,
             ...(model ? { model } : {}), ...(effort ? { effort } : {}),
         });
@@ -337,7 +332,7 @@ export async function newCmd(args, verification = null, inbound = null) {
         return o.notReady(note, resting, 1, 'snoozed');
     if (overHops(count, post.maxHops)) {
         const err = `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，不再发送。`;
-        await refuseNew(note, err, 'max_hops', messageHead(sc.safe?.text ?? sc.text, 80));
+        await refuseNew(note, err, 'max_hops', messageHead(text, 80));
         return o.refused(note, err, 'max_hops');
     }
     if (agent === CLAUDE)
@@ -374,11 +369,10 @@ export async function newCmd(args, verification = null, inbound = null) {
         Object.assign(note.track, { host: loft.id, project: pr.project.id });
     note.track.deadline = verification ? note.created + CHECK_LIMIT : deadlineOf(note, post);
     const askKind = askKindOf(via, from, raw, post, note.why);
-    const approved = await queueDispatch(note, post, sc, askKind, pr.project ? pr.project.name : path.basename(cwd), o);
+    const approved = await queueDispatch(note, post, text, askKind, pr.project ? pr.project.name : path.basename(cwd), o);
     if (!approved.ok)
         return o.refused(note, approved.error, approved.reason);
-    const sendText = approved.text;
-    const message = note.verification ? sendText : sendText.trimEnd() + footer(band, from);
+    const message = note.verification ? text : text.trimEnd() + footer(band, from);
     const d = via === 'queue'
         ? { type: 'exec', message, cwd, model, effort, ...(sandbox ? { sandbox } : {}) }
         : { type: 'relay', instr: newInstruction({ band, projectId: pr.project.id, projectName: pr.project.name, loftName: loft.name, title: note.to.title, body: message, waitMin: post.waitTimeoutMin, model, effort }) };
@@ -392,12 +386,12 @@ export async function newCmd(args, verification = null, inbound = null) {
     }
     const r = await launch(note, { ...d, snoozeApproval: snoozeOK }, post, askKind);
     if (r.uncertain) {
-        saveBody(note.band, sendText);
+        saveBody(note.band, text);
         return o.unconfirmed(note, r.error);
     } // 可能已送达，留着原文供核对和重发
     if (!r.ok)
         return o.refused(note, r.error, r.reason);
-    saveBody(note.band, sendText); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子（选了打码就是打码后的）；拦下、没人理、没送出的不留
+    saveBody(note.band, text); // 送出去（或排进暂停）以后才存，存的是真正发出去的样子；拦下、没人理、没送出的不留
     if (r.paused) {
         o.say(...pausedText(band, post));
         return o.done(0, { ok: true, band, state: 'queued', paused: true });
@@ -557,12 +551,11 @@ async function launchOther(o, note, d, post, args, text) {
         return o.refused(note, stoppedDispatch.error, stoppedDispatch.reason);
     await report(note, { preview: messageHead(text, 80) });
     if (askKind) {
-        const a = await askUser(note, post, { text, kinds: [], masked: [] }, askKind === 'edit' ? d.cwd : d.cwd ? path.basename(d.cwd) : '', o, askKind);
+        const a = await askUser(note, post, text, askKind === 'edit' ? d.cwd : d.cwd ? path.basename(d.cwd) : '', o, askKind);
         if (!a.ok) {
             await move(band, { state: 'refused', reason: a.reason, error: a.error });
             return o.refused(note, a.error, a.reason);
         }
-        text = a.text;
         await move(band, { state: 'queued' });
     }
     const message = note.verification || d.agent === CLAUDE || d.agent === MMX || isAcp(d.agent) ? text : text.trimEnd() + footer(band, note.from);
@@ -588,18 +581,17 @@ async function newRemote(o, args, { band, agent, loft, text, model, effort, from
     const device = deviceOf(raw, loft.id);
     const project = agent !== CLAUDE && typeof args.project === 'string' ? args.project.trim() : '';
     const supplied = typeof args.title === 'string' ? args.title.trim() : '';
-    const sc = screenText(text, 'mask', 'new', supplied);
-    const extra = extrasOf({ ...args, reason: safeLabel(args.reason, 200) }, sc.text);
+    const extra = extrasOf({ ...args, reason: safeLabel(args.reason, 200) }, text);
     if (parent_id)
         extra.parent_id = parent_id;
-    const to = { loft: loft.id, loft_name: device?.name || loft.name, session: '', title: sc.safe?.title ?? sc.title, agent };
+    const to = { loft: loft.id, loft_name: device?.name || loft.name, session: '', title: newTitle(text, supplied), agent };
     if (agent !== CLAUDE && args.sandbox)
         return o.usage(64, tr('cli.remote.sandbox'));
-    if (Buffer.byteLength(sc.text) > MAX_TEXT)
+    if (Buffer.byteLength(text) > MAX_TEXT)
         return o.usage(64, tr('cli.remote.in.text'));
     if (project.length > 1000 || /[\x00-\x1f]/.test(project) || maskSecrets(project).kinds.length || maskSecrets(model).kinds.length)
         return o.usage(64, tr('cli.remote.in.bad'));
-    const note = makeNote({ band, kind: 'new', replyTo: args['reply-to'], chain, count, from, to, via: SSH, text: sc.text, model, effort, extra, track: { asker: process.pid, method: REMOTE } });
+    const note = makeNote({ band, kind: 'new', replyTo: args['reply-to'], chain, count, from, to, via: SSH, text, model, effort, extra, track: { asker: process.pid, method: REMOTE } });
     if (dispatchPermission(from, raw) === 'no')
         return o.notReady(note, blockedMessage, 1, 'blocked');
     if (!device || disabledAgent(raw, agent, loft.id))
@@ -610,16 +602,16 @@ async function newRemote(o, args, { band, agent, loft, text, model, effort, from
         return o.notReady(note, resting, 1, 'snoozed');
     if (overHops(count, post.maxHops))
         return o.notReady(note, `这条链已经传了 ${count - 1} 次，超过往返上限 ${post.maxHops}，不再发送。`, 1, 'max_hops');
-    note.why = await whyOf(safeLabel(args.reason, 200), sc.text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
+    note.why = await whyOf(safeLabel(args.reason, 200), text, toKeyOf(to), from.agent === 'you' ? 'you' : toKeyOf(from));
     const askKind = askKindOf(SSH, from, raw, post, note.why);
-    const approved = await queueDispatch(note, post, sc, askKind, project, o);
+    const approved = await queueDispatch(note, post, text, askKind, project, o);
     if (!approved.ok)
         return o.refused(note, approved.error, approved.reason);
     await patchNote(band, { track: { deadline: deadlineOf(note, post, Date.now()) } });
-    const r = await launch(note, { type: REMOTE, message: approved.text, project, snoozeApproval: snoozeOK }, post, askKind);
+    const r = await launch(note, { type: REMOTE, message: text, project, snoozeApproval: snoozeOK }, post, askKind);
     if (!r.ok)
         return o.refused(note, r.error, r.reason);
-    saveBody(band, approved.text);
+    saveBody(band, text);
     if (r.paused) {
         o.say(...pausedText(band, post));
         return o.done(0, { ok: true, band, state: 'queued', paused: true });

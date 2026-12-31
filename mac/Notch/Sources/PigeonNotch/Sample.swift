@@ -64,7 +64,7 @@ extension NotchModel {
                 QueueItem(id: "q1", kind: .cross, band: "t-3a07", from: lead, to: far(.claude, "s8", tr("sample.s.s8.title")),
                           preview: tr("sample.t.t3a07.title"), text: crossText, files: ["tests/README.md"],
                           project: "pigeon", contextTokens: 2400, ruleLabel: tr("sample.notch.7"), created: ago(25),
-                          deadline: ago(25).addingTimeInterval(90), secrets: ["npm token"]),
+                          deadline: ago(25).addingTimeInterval(90)),
             ],
             prompts: [
                 WaitingPrompt(id: "p1", who: local(.claude, "s1", tr("sample.s.s1.title")), title: tr("sample.notch.8"),
@@ -109,7 +109,7 @@ extension NotchModel {
                     ProjectRef(name: "notes", path: "/Users/demo/Projects/notes"),
                 ],
                 defaultTarget: TargetKey(agent: .codex, device: "local")),
-            settings: NotchSettings(secrets: .warn, crossTimeoutSec: 90)
+            settings: NotchSettings(crossTimeoutSec: 90)
         )
     }
 

@@ -41,7 +41,7 @@ import type { OutputResult } from './outputs.mjs';
 
 export type RunArgs = { _: string[]; kind?: string; cwd?: string; 'brief-file'?: string; [key: string]: unknown };
 type RunRequest = Extract<RunAuthorization, { brief: string }> & { reason?: unknown };
-type Preflight = { bin: string; text: string; why: DispatchReason; approval: string; approved: boolean;
+type Preflight = { bin: string; why: DispatchReason; approval: string; approved: boolean;
   error?: never; reason?: never; code?: never } |
   { code: number; error: string; reason?: 'snoozed'; bin?: never; why?: never; approved?: never; approval?: never };
 export type RunStep = NonNullable<RunMeta['last_steps']>[number];
@@ -326,7 +326,7 @@ async function checkRun(request: RunRequest, count?: number): Promise<Preflight>
   const why = await whyOf(reason, brief, 'codex@local', from.agent === 'you' ? 'you' : toKeyOf(from));
   const auth = await authorizeRun({ ...request, why });
   if (!auth.ok) return { code: 1, error: auth.error };
-  return { bin, text: auth.text!, why, approval, approved: !!auth.approved };
+  return { bin, why, approval, approved: !!auth.approved };
 }
 
 const startupError: (e: unknown) => string = e => 'codex 没起来：' + oneLine((e as NodeJS.ErrnoException).code || (e as Error).message, 160);
@@ -374,11 +374,9 @@ export async function run(args: RunArgs, { imageTrial = false } = {}) {
     if (child && child.pid) killGroup(child.pid).catch(() => {});
   });
 
-  const preflight: Preflight = await checkRun({ taskId, from, brief, cwd, title: titleOf(brief), reason: args.reason, post, raw }, origin.count)
-    .catch(e => ({ code: 1, error: startupError(e) }));
-  // 放行时可能选了打码。标题、预览和重发原文都从最终正文生成，避免重发恢复打码前的内容。
-  if (preflight.bin) brief = preflight.text;
   const title = titleOf(brief);
+  const preflight: Preflight = await checkRun({ taskId, from, brief, cwd, title, reason: args.reason, post, raw }, origin.count)
+    .catch(e => ({ code: 1, error: startupError(e) }));
   // 派活原文：pigeon resend 和应用里的“重发”从这里读（只有自己能读，跟着 runs 目录清）
   const savedOrder = !imageTrial && saveOrder(taskId, {
     cmd: 'run', text: brief, cwdStamp:binding,

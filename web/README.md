@@ -42,7 +42,7 @@ python3 tools/serve.py 5189      # 打开 http://127.0.0.1:5189
 node tools/fake-hub.mjs 47421    # 打开 http://127.0.0.1:47421
 ```
 
-`tools/fake-hub.mjs` 是一个假的应用服务（不依赖别的包），在内存中模拟部分接口和 SSE，数据是编的（一台远程设备、几种状态的任务、一件带倒计时和密钥的等你确认……）。它还有几个调试地址：`/__fake/fail?path=/api/pause` 让下一次请求回错（看错误提示），`/__fake/magpie?on=0` 让 magpie 回 502，`/__fake/drop` 断开 SSE（看重连），`/__fake/usage?on=0` 让用量回空（看接入页用量的空状态），`/__fake/setup?plugin=none|installed|ok&node=ok|missing|old&codex=ok|login|missing` 改连接检查里各步的状态（`/__fake/setup?fresh=1` 模拟全新安装：三项都没好；点“重新检查”或刷新后看），`/__fake/hook` 推一条 Claude Code 的 hook（插件装好后第一次连上，清单那一步自己变好），`/__fake/ask` 来一件跨设备的事，`/__fake/run` 来一件 pigeon run，`/__fake/state` 看存下的设置和最近一次 `PUT /api/dispatch`。不要用 47321 端口，那是真应用的。
+`tools/fake-hub.mjs` 是一个假的应用服务（不依赖别的包），在内存中模拟部分接口和 SSE，数据是编的（一台远程设备、几种状态的任务、一件带倒计时的待确认任务……）。它还有几个调试地址：`/__fake/fail?path=/api/pause` 让下一次请求回错（看错误提示），`/__fake/magpie?on=0` 让 magpie 回 502，`/__fake/drop` 断开 SSE（看重连），`/__fake/usage?on=0` 让用量回空（看接入页用量的空状态），`/__fake/setup?plugin=none|installed|ok&node=ok|missing|old&codex=ok|login|missing` 改连接检查里各步的状态（`/__fake/setup?fresh=1` 模拟全新安装：三项都没好；点“重新检查”或刷新后看），`/__fake/hook` 推一条 Claude Code 的 hook（插件装好后第一次连上，清单那一步自己变好），`/__fake/ask` 来一件跨设备的事，`/__fake/run` 来一件 pigeon run，`/__fake/state` 看存下的设置和最近一次 `PUT /api/dispatch`。不要用 47321 端口，那是真应用的。
 
 页面用的是 ES 模块，要经 HTTP 打开，双击 `index.html`（file://）打不开。
 
@@ -52,7 +52,7 @@ node tools/fake-hub.mjs 47421    # 打开 http://127.0.0.1:47421
 node --test web/test
 ```
 
-纯逻辑的测试：三份词表的键和占位一致、代码里写的键都在词表里、选语言（`tests/fixtures/lang-cases.json`）、取词和换语言；接入页用量的占比和数字写法、规则匹配和共用用例（`tests/fixtures/` 里分派、查密钥两份，应用和插件跑同样的）、额度改派、排布、形象动作、额度卡映射、转义；store 里的等你的一队、暂停、重发、派活、换指挥、移除设备；应用模式的适配（接口的数据 → 界面的状态）、规则命中次数、设置的读改写（不认识的字段原样留着）；刘海的外形、两侧、灯效和横条 `perch.bars`（数和规矩跟原生 `mac/Notch` 的测试对得上）。打包进应用时不带 `test/`。
+纯逻辑的测试：三份词表的键和占位一致、代码里写的键都在词表里、选语言（`tests/fixtures/lang-cases.json`）、取词和换语言；接入页用量的占比和数字写法、规则匹配和共用用例（`tests/fixtures/` 里分派、诊断脱敏两份，应用和插件跑同样的）、额度改派、排布、形象动作、额度卡映射、转义；store 里的等你的一队、暂停、重发、派活、换指挥、移除设备；应用模式的适配（接口的数据 → 界面的状态）、规则命中次数、设置的读改写（不认识的字段原样留着）；刘海的外形、两侧、灯效和横条 `perch.bars`（数和规矩跟原生 `mac/Notch` 的测试对得上）。打包进应用时不带 `test/`。
 
 ## 文件
 
@@ -75,8 +75,8 @@ node --test web/test
 | `src/icons.js` | 线条小图标 `IC`、`svg()`、`icon()`，各家像素标志 `brand()` |
 | `src/data/` | `mock.js` 的 `createMock()` 生成演示数据，`agents-demo.js` 和 `ssh-demo.js` 模拟接入和 SSH 设备 |
 | `src/data/magpie.js` | 根据开关读取本机服务代转的 Magpie 状态、模型和额度，反重力由用户打开接入页读一次，也可手动刷新。演示只读样例 |
-| `src/core/` | 纯函数，不碰 DOM：`labels.js` 固定说法，`names.js` 查找和起名，`route.js` 分派规则怎么判（含契约里 `suggest` 的样子）和写进提示的原文（没有一条开着、能交出去的规则时原文是空串，应用不往指挥的提示里写；指挥是你自己时没有提示可写），`pages.js` 指挥台一页有哪些节点，`layout.js` 排布和连线形状，`notch.js` 刘海收起时的外形、两侧多宽、灯效怎么亮、横条（`perch.bars`）的规整、排序和颜色（和原生刘海同一套规矩，改一边要改另一边），`quota.js` 额度卡对上 agent，`usage.js` 接入页用量的占比，`time.js` 时间说法，`secrets.js` 查密钥和打码，`setup.js` 连接检查（哪几步必须、哪几步可选、还差几步，打开时先到哪一页） |
-| `src/views/` | 各块界面：`stage.js` 指挥台，`faces.js` 头像，`channels.js` 频道、`channel-composer.js` 输入框、`timeline.js` 时间线、`tasks.js` 全部任务、`guide.js` 首次引导、`assistant.js` 配置助手，`route.js` 分派规则，`conn.js` 接入（最上面的连接检查、指挥、每个 agent 的接入方式和设置、设备、添加设备、用量），`hud.js` 网页画的刘海（只在演示模式），`notchparts.js` 刘海收起时那一排的标记（假刘海和设置页的预览共用），`settings.js` 设置页（左边分类：外观、快捷方式、通知、安全、数据、关于，右边卡片；外观最上面切“界面”和“刘海”，切到哪记在 `ui.set.cat`、`ui.set.tab`；刘海那一半带预览和“横条”一组；关于里是版本、仓库、反馈、许可），`datapanel.js` 设置页“数据”一类的内容（导出 `dataHTML()`、`initData(store)`），`shared.js` 几页共用的动作和倒计时，`nav.js` 侧栏，`tooltip.js`、`toast.js`（含 `after()`）、`rename.js`、`parts.js` |
+| `src/core/` | 纯函数，不碰 DOM：`labels.js` 固定说法，`names.js` 查找和起名，`route.js` 分派规则怎么判（含契约里 `suggest` 的样子）和写进提示的原文（没有一条开着、能交出去的规则时原文是空串，应用不往指挥的提示里写；指挥是你自己时没有提示可写），`pages.js` 指挥台一页有哪些节点，`layout.js` 排布和连线形状，`notch.js` 刘海收起时的外形、两侧多宽、灯效怎么亮、横条（`perch.bars`）的规整、排序和颜色（和原生刘海同一套规矩，改一边要改另一边），`quota.js` 额度卡对上 agent，`usage.js` 接入页用量的占比，`time.js` 时间说法，`secrets.js` 用于诊断和预览脱敏，`release-notes.js` 提取更新内容，`setup.js` 连接检查（哪几步必须、哪几步可选、还差几步，打开时先到哪一页） |
+| `src/views/` | 各块界面：`stage.js` 指挥台，`faces.js` 头像，`channels.js` 频道、`channel-composer.js` 输入框、`timeline.js` 时间线、`tasks.js` 全部任务、`guide.js` 首次引导、`assistant.js` 配置助手，`route.js` 分派规则，`conn.js` 接入（最上面的连接检查、指挥、每个 agent 的接入方式和设置、设备、添加设备、用量），`hud.js` 网页画的刘海（只在演示模式），`notchparts.js` 刘海收起时那一排的标记（假刘海和设置页的预览共用），`settings.js` 设置页（左边分类：外观、快捷方式、通知、Magpie、数据、关于，右边卡片；外观最上面切“界面”和“刘海”，切到哪记在 `ui.set.cat`、`ui.set.tab`；刘海那一半带预览和“横条”一组；关于里是版本、更新内容、仓库、反馈、许可），`datapanel.js` 设置页“数据”一类的内容（导出 `dataHTML()`、`initData(store)`），`shared.js` 几页共用的动作和倒计时，`nav.js` 侧栏，`tooltip.js`、`toast.js`（含 `after()`）、`rename.js`、`parts.js` |
 | `src/skins/` | 指挥台的三种实验样式：`manor.js` 洋馆、`office.js` 办公室、`loft.js` 屋顶，`common.js` 它们共用的。选了才按需加载 |
 | `test/` | `node --test` 的测试，`helpers.mjs` 是测试用的状态；`index.js` 只是让 `node --test web/test` 能找到它们 |
 | `art/brand.js` | 各家 agent 真实标志的像素版和送信的鸽子：`pigeon(颜色, 样子)` 返回一张自己会动的 SVG |
@@ -92,7 +92,7 @@ node --test web/test
 ## 约定
 
 - **本机 id。** 本机是哪台一律读 `store.state.home`（core 里的函数读 `st.home`），不写死。示例数据里本机叫 `mac`，应用里叫 `local`；`IC.mac`、`os: 'mac'` 是系统图标，跟设备 id 无关。
-- **叫法。** 接口里的 `loft`（设备）在界面里叫 `dev`，`deepseek` 叫 `dsh`，只在 `src/backend/adapt.js` 里换（`fromWire`、`toWire`、`keyFromWire`、`keyToWire`）。界面上的字用设备、消息、任务、对话、编号；队列和任务页里的按钮叫“放行”“拦下”“打码后放行”“原样放行”（不叫“放飞”）；状态见[消息状态表](../docs/CONTRACT.md#消息的状态)。
+- **叫法。** 接口里的 `loft`（设备）在界面里叫 `dev`，`deepseek` 叫 `dsh`，只在 `src/backend/adapt.js` 里换（`fromWire`、`toWire`、`keyFromWire`、`keyToWire`）。界面上的字用设备、消息、任务、对话、编号；队列和任务页里的按钮叫“放行”“拦下”（不叫“放飞”）；状态见[消息状态表](../docs/CONTRACT.md#消息的状态)。
 - **界面上的字。** 不写死在代码里，一律 `t('键')`（加载时就建好的表用 `tk` + `lazy`），句子里要嵌标记用 `html.js` 的 `fill()`，不要把一句话拆开取词。`index.html` 里的字写 `data-i18n`。用户的内容（对话标题、消息、规则里用户写的字）、写进给模型看的提示的文字不翻。见 [`docs/i18n.md`](../docs/i18n.md)。
 - **转义。** 拼页面一律用 `` html`` ``，数据里来的字符串（标题、回信、设备名、用户输入、规则文字）直接插，包括写在 `data-tip`、`value` 这些属性里的，都会转义。图标、嵌套的 `` html`` `` 结果原样放；别的可信标记用 `raw()` 包。不要把数据拼进字符串再交给 `innerHTML`。
 - **动作注册。** 能点、能输入的元素写 `data-action="名字"`，参数放在别的 `data-*` 上；处理函数在各页的 `init*()` 里用 `registerAll` 注册，调 store 的方法改数据，不直接改 state。后端的方法可能马上返回、也可能返回 Promise，一律用 `toast.js` 的 `after(结果, 拿到以后做什么)`，失败时它把错误说出来。

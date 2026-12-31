@@ -5,10 +5,10 @@ import { maskSecrets } from './secrets.mjs';
 import type { NoteSender, NoteTarget, NoteContext, DispatchReason } from './journal.mjs';
 import type { AskKind } from './confirm.mjs';
 
-export type AskAction = 'release' | 'release_masked' | 'block' | 'timeout';
+export type AskAction = 'release' | 'block' | 'timeout';
 export type AskRequest = {
   kind?: AskKind; band: string; from: NoteSender; to: Partial<NoteTarget>; preview: string;
-  text: string; files?: string[]; project?: string; rule?: string; secrets?: string[]; timeoutSec: number;
+  text: string; files?: string[]; project?: string; rule?: string; timeoutSec: number;
 };
 type Suggestion = { kind?: DispatchReason['kind']; rule?: unknown; ask?: boolean; suggested?: unknown; snoozed?: unknown };
 
@@ -58,23 +58,25 @@ export async function whyOf(reason: unknown, text: string, toKey: string, fromKe
 export const toKeyOf: (to: Partial<NoteTarget>) => string = to => `${to.agent || 'codex'}@${to.loft}`;
 
 /* ---------- 问应用：等用户在 Pigeon 自己的面板里决定 ---------- */
-export const ASK_ACTIONS: AskAction[] = ['release', 'release_masked', 'block', 'timeout'];
+export const ASK_ACTIONS: AskAction[] = ['release', 'block', 'timeout'];
 // 交给应用确认时带上的正文上限。确认面板要能看到要发出去的全部内容：超过这个长度，面板只收到前面一截，只给“拦下”
 export const ASK_MAX_CHARS = 100000;
 const chars = (s: unknown, n: number) => Array.from(String(s || '')).slice(0, n).join('');
 
 // 连接一直挂着，直到用户决定。客户端的等待上限是 timeoutSec + 15 秒。
-// 返回 'release' | 'release_masked' | 'block' | 'timeout'；应用没开、请求失败、连接断了、回的东西看不懂，都返回 null（调用方退回系统对话框）。
-export async function askApp({ kind = 'cross', band, from, to, preview, text, files, project, rule, secrets, timeoutSec }: AskRequest): Promise<AskAction | null> {
+// 返回 'release' | 'block' | 'timeout'；应用没开、请求失败、连接断了、回的东西看不懂，都返回 null（调用方退回系统对话框）。
+export async function askApp({ kind = 'cross', band, from, to, preview, text, files, project, rule, timeoutSec }: AskRequest): Promise<AskAction | null> {
   const body: AskRequest & { chars: number; send_id?: string } = {
     kind, band, from,
     to: { loft: to.loft, loft_name: to.loft_name, agent: to.agent || 'codex', session: to.session || '', title: to.title || '' },
     preview, text: chars(text, ASK_MAX_CHARS), chars: Array.from(String(text || '')).length,
-    files: files || [], project: project || '', rule: rule || '', secrets: secrets || [], timeoutSec,
+    files: files || [], project: project || '', rule: rule || '', timeoutSec,
   };
   // 应用自己派的活（POST /api/send）给子进程带了这个号：应用认出来后先回界面“已排进等你的一队”，不用等到你点确认
   if (process.env.PIGEON_SEND_ID) body.send_id = process.env.PIGEON_SEND_ID;
-  const r = await request<{ action?: AskAction }>('POST', '/api/ask', body, (timeoutSec + 15) * 1000);
+  const r = await request<{ action?: string }>('POST', '/api/ask', body, (timeoutSec + 15) * 1000);
   if (!r || r.status !== 200 || !r.json || typeof r.json !== 'object') return null;
-  return ASK_ACTIONS.includes(r.json.action!) ? r.json.action! : null;
+  // 旧应用要求改写后发送时，不能按原文放行，也不再退回系统确认框。
+  if (r.json.action === 'release_masked' || r.json.action === 'mask') return 'block';
+  return ASK_ACTIONS.find(action => action === r.json?.action) ?? null;
 }

@@ -105,18 +105,18 @@ test('等你的一队：from、to 换成界面的样子；你发的 session 是�
   const st = mapLive(raw(), NOW), [q] = st.Q;
   assert.deepEqual(q.from, { dev: 'local', agent: 'you', session: '' });
   assert.deepEqual(q.to, { dev: R, agent: 'codex', session: '' });
-  assert.deepEqual(q.secrets, ['npm token']);
+  assert.ok(!('secrets' in q));
   assert.equal(q.deadline, NOW + 80e3);
 });
 
-test('设置：指挥、暂停、阈值、额度显示、查密钥、刘海、协作的规矩、模型、magpie 路由组', () => {
+test('设置：指挥、暂停、阈值、额度显示、忽略旧设置、刘海、协作的规矩、模型、magpie 路由组', () => {
   const st = mapLive(raw(), NOW);
   assert.deepEqual(st.lead, { kind: 'agent', agent: 'claude', dev: 'local' });
   assert.deepEqual(st.paused, { all: false, dev: { [R]: true } });
   assert.equal(st.LOW, 30);
   // 刘海的灯效、两侧、外形没写过：用默认
   const { bars, ...rest } = st.settings;
-  assert.deepEqual(rest, { lang: 'system', notch: 'off', quota: 'always', secrets: 'mask', crossTimeoutSec: 120, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto' });
+  assert.deepEqual(rest, { lang: 'system', notch: 'off', quota: 'always', crossTimeoutSec: 120, light: 'bars', lightWhen: 'always', ears: 'full', shape: 'auto' });
   // 横条没写过：五个 agent 默认顺序、全开、默认色
   assert.deepEqual(bars.map(x => [x.a, x.on, x.c]), [['claude', true, undefined], ['codex', true, undefined], ['cursor', true, undefined], ['dsh', true, undefined], ['antigravity', true, undefined]]);
   // 写过：deepseek 换成 dsh，坏的颜色当没写，没写到的接在后面

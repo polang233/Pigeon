@@ -9,7 +9,7 @@ import { icon } from '../icons.js';
 import { part, patch } from '../dom.js';
 import { AG, REASON, tsOf, LIVE, STOPPABLE } from '../core/labels.js';
 import { by, cross, keyOf, keyOfEnd, nameOf, jumpLabel, tById, ruleById, taskError } from '../core/names.js';
-import { g, taskSt, secretBody, secretNote, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
+import { g, taskSt, accessTag, decideHTML, leftHTML, cutHTML } from './parts.js';
 import { registerAll, guard } from '../actions.js';
 import { toast, after } from './toast.js';
 import { durZh } from '../core/time.js';
@@ -243,7 +243,7 @@ function drawerHTML(task) {
   return html`<div class="panel drawer" data-part="drawer"><h3>${mdPreview(task.title)}</h3><p class="meta">${task.via === 'ssh' ? '' : html`<span class="mono">${task.id}</span> · `}${from}${task.fromDevice ? html` (${task.fromDevice})` : ''} → ${to}${x ? html` · ${t('tasks.meta.cross', { device: st.DEV[b.dev].name })}` : ''}${task.via === 'run' ? html` · ${t('tasks.meta.run')}` : ''}${task.access ? html` · ${accessTag(task)}` : ''}${task.retry_of ? html` · ${fill(t('tasks.meta.retryOf'), { link: html`<button class="linkbtn mono" type="button" data-action="open-task" data-id="${task.retry_of}">${task.retry_of}</button>` })}` : ''}</p>
     ${stepsHTML(task, x)}
     ${q && leftHTML(q, store.clock(), true) ? html`<p class="note">${leftHTML(q, store.clock(), true)}</p>` : ''}
-    ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${secretBody(st, body)}</div>${secretNote(st, body)}${cutHTML(q)}` : task.state === 'asking' && q?.secrets?.length ? html`<p class="snote">${icon('key')}<span>${t('tasks.secretsFound', { kinds: q.secrets.join(t('common.listSeparator')) })}</span></p>` : ''}
+    ${body && task.state === 'asking' ? html`<h4>${t('tasks.full.toSend')}</h4><div class="reply">${body}</div>${cutHTML(q)}` : ''}
     ${task.failure ? html`<p class="note">${failureLine(task)}${failureDetail(task) ? html` <span class="mut">${failureDetail(task)}</span>` : ''}</p>` : taskError(task) && ['refused', 'lost', 'failed', 'stopped'].includes(task.state) ? html`<p class="note">${taskError(task)}</p>` : task.stale ? html`<p class="note">${t('tasks.stale')}</p>` : ''}
     ${LIVE.includes(task.state) && task.error ? html`<p class="note warn">${task.error}</p>` : ''}${LIVE.includes(task.state) && task.doing ? html`<p class="note">${t('tasks.progress', { doing: mdPreview(task.doing) })}</p>` : ''}
     ${task.state === 'asking' ? (task.reply ? html`<h4>${t('notch.over.reply')}</h4>${mdPreview(task.reply)}` : '') : fullHTML(task)}
@@ -268,7 +268,7 @@ export function mountTasks(main) {
   };
   patch(main, html`<div data-part="head"></div><div class="body"><div data-part="list"></div><div data-part="drawer"></div></div>`);
   draw();
-  const off = store.on(['T', 'S', 'Q', 'DEV', 'RULES', 'SUB', 'lead', 'settings.secrets', 'ui.tasks', 'FULL', 'OUTS'], draw);
+  const off = store.on(['T', 'S', 'Q', 'DEV', 'RULES', 'SUB', 'lead', 'ui.tasks', 'FULL', 'OUTS'], draw);
   return () => off();
 }
 

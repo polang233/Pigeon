@@ -13,11 +13,11 @@ export type { HubResponse } from './common/hub-client.mjs';
 
 export {
   settingsFiles, CODEX_DEFAULTS, TIMEOUT_BY_KIND, timeoutMinFor, POST_DEFAULTS, STORAGE_DEFAULTS,
-  OUTPUTS_DEFAULTS, SECRETS_MODES, clampKeepDays, storageConfig, outputsConfig, readSettingsFile,
+  OUTPUTS_DEFAULTS, clampKeepDays, storageConfig, outputsConfig, readSettingsFile,
   isPaused, loadSettings, diffObj,
 } from './common/settings.mjs';
 export type {
-  CodexSettings, PostSettings, StorageSettings, OutputSettings, SecretMode, AgentAddition, AgentSettings,
+  CodexSettings, PostSettings, StorageSettings, OutputSettings, AgentAddition, AgentSettings,
   DeviceSettings, PauseSettings, SnoozeEntry, RemoteDevice, RemoteSettings, RawLead, Lead, DispatchRule,
   RawSettings, SettingsFile, LoadedSettings, SettingsPatchOptions, SettingsPatchResult, RunKind,
 } from './common/settings.mjs';

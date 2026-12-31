@@ -214,10 +214,10 @@ export function createStore(data, saved = {}, { clock = () => Date.now(), backen
       Object.assign(ui.guide, patch);
       emit('ui.guide');
     },
-    // 改一项设置：界面马上换；应用模式下非外观的那几项（刘海、额度显示、查密钥）由后端存进应用的设置，返回它的 Promise
+    // 改一项设置：界面马上换；应用模式下非外观的那几项（刘海、额度显示）由后端存进应用的设置，返回它的 Promise
     setSetting(k, v) {
       st.settings[k] = v; emit('settings.' + k);
-      if (k === 'notch' || k === 'secrets') methods.hud('idle');
+      if (k === 'notch') methods.hud('idle');
       return be.persistSetting?.(k, v);
     },
     // 数据整份换过之后（应用推来的新数据）：选中的东西没了就退回默认

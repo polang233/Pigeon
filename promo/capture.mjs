@@ -12,7 +12,7 @@ const patch = (src, x, step, q) => { const i = src.indexOf('function exportExamp
   const mk=(id,time,to,title,done,reply,doing,dur)=>({id,chain:id,time,from:'l1',to,kind:t('common.assign'),title,body:title,dur,...(done?{state:'home',reply}:{state:'flying',doing})});
   const T=[mk('n3','10:40','l4',x.page,step>1,x.rPage,x.dPage,'2:36'),mk('n2','10:39','l3',x.copy,step>0,x.rCopy,x.dCopy,'0:48'),mk('n1','10:38','l2',x.img,step>0,x.rImg,x.dImg,'1:52')];
   let Q=[],DEV={mac:all.DEV.mac},CONN={mac:all.CONN.mac.filter(c=>S.some(s=>s.agent===c.a))};
-  if(${q}){DEV=all.DEV;CONN={...all.CONN,mac:CONN.mac};S.push(...all.S.filter(s=>s.dev==='win'));const b=all.T.find(t=>t.id==='t-3a07');T.push({...b,from:'l1',title:x.win,body:x.win,ctx:undefined});Q=[{...all.Q.find(q=>q.id==='q1'),from:{dev:'mac',agent:'claude',session:'l1'},preview:x.win,secrets:[]}];}
+  if(${q}){DEV=all.DEV;CONN={...all.CONN,mac:CONN.mac};S.push(...all.S.filter(s=>s.dev==='win'));const b=all.T.find(t=>t.id==='t-3a07');T.push({...b,from:'l1',title:x.win,body:x.win,ctx:undefined});Q=[{...all.Q.find(q=>q.id==='q1'),from:{dev:'mac',agent:'claude',session:'l1'},preview:x.win}];}
   return {...all,DEV,CONN,S,T,Q,NOTES:{},settings:{palette:'classic',theme:'light',lang:'zh-Hans',stageLayout:'top',stageIcon:80}};
 }
 ` + src.slice(j); };
