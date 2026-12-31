@@ -15,7 +15,6 @@ actor ReleaseUpdate {
         let activity: @Sendable () -> Int
         let prepare: @Sendable (ReleaseCheck.Candidate, @escaping @Sendable (Int, Int?) async -> Void,
                                 @escaping @Sendable () async -> Void) async throws -> ReleaseTransaction
-        var assess: @Sendable (URL) async throws -> Void = { try ReleasePackage().assess($0) }
         // 最后在主线程、Hub 队列上确认还有几件活。零件时才把暂存包交给重启进程。
         let restart: @Sendable (ReleaseTransaction) async throws -> Int
         var pause: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(500)) }
@@ -93,7 +92,6 @@ actor ReleaseUpdate {
                     count = ops.activity()
                 }
                 installing()
-                try await ops.assess(staged.staged)
                 state = State(phase: "restarting", version: target.version)
                 count = try await ops.restart(staged)
                 if count == 0 {

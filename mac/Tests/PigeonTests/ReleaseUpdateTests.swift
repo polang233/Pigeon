@@ -98,7 +98,7 @@ struct ReleaseUpdateTests {
         #expect(!package.location(tx.staged))
     }
 
-    @Test func preparationMountsReadOnlyAndRechecksStagedCopy() throws {
+    @Test(arguments: [true, false]) func preparationMountsReadOnlyAndRechecksStagedCopy(stagedSigned: Bool) throws {
         let root = try temp()
         defer { try? fm.removeItem(at: root) }
         let tx = try transaction(root)
@@ -124,10 +124,11 @@ struct ReleaseUpdateTests {
                     detached.withLock { $0 = true }
                 case ("/usr/bin/codesign", "--verify"):
                     signed.withLock { $0.append(args.last ?? "") }
-                    result.status = args.last == tx.staged.path ? 1 : 0
+                    result.status = args.last == tx.staged.path && !stagedSigned ? 1 : 0
                 case ("/usr/bin/codesign", "-d"):
                     result.stderr = Data("TeamIdentifier=not set\n".utf8)
-                case ("/usr/bin/ditto", "--qtn"):
+                case ("/usr/bin/ditto", volumeApp.path):
+                    #expect(args == [volumeApp.path, tx.staged.path])
                     try FileManager.default.copyItem(at: volumeApp, to: tx.staged)
                 default:
                     Issue.record("意外的命令")
@@ -139,7 +140,15 @@ struct ReleaseUpdateTests {
             }
             return result
         }
-        #expect(throws: ReleaseUpdateError.signature) { try package.prepare(image, transaction: tx) }
+        if stagedSigned {
+            try package.prepare(image, transaction: tx)
+        } else {
+            #expect(throws: ReleaseUpdateError.signature) { try package.prepare(image, transaction: tx) }
+        }
+        // 加了隔离标记，没公证的新版会被系统拦下
+        for path in [image.path, tx.staged.path] {
+            #expect(getxattr(path, "com.apple.quarantine", nil, 0, 0, 0) < 0)
+        }
         #expect(signed.withLock { $0 } == [volumeApp.path, tx.staged.path])
         #expect(detached.withLock { $0 })
         #expect(ReleasePackage.identity(tx.app) == "1.1.3")
@@ -200,7 +209,6 @@ struct ReleaseUpdateTests {
                 await installing()
                 return tx
             },
-            assess: { _ in },
             restart: { _ in
                 let n = calls.withLock { history in history.append("restart"); return history.count }
                 return n == 2 ? 1 : 0
@@ -219,35 +227,6 @@ struct ReleaseUpdateTests {
         #expect(calls.withLock { $0 } == ["download", "restart"])
         #expect(await until { calls.withLock { $0.count } == 3 })
         #expect(await updater.status().phase == "restarting")
-    }
-
-    @Test func gatekeeperDenialKeepsOldAppAndNeverStartsWorker() async throws {
-        let root = try temp()
-        defer { try? fm.removeItem(at: root) }
-        let tx = try transaction(root)
-        let candidate = try target()
-        try Self.bundle(tx.staged, version: "1.1.4")
-        let rejection = ReleasePackage { tool, args, timeout in
-            #expect(tool == "/usr/sbin/spctl" && timeout > 0)
-            #expect(args == ["--assess", "--type", "execute", "--ignore-cache", "--no-cache", tx.staged.path])
-            return .init(status: 3, stdout: Data(), stderr: Data(), timedOut: false)
-        }
-        let updater = ReleaseUpdate(operations: .init(candidate: { candidate }, activity: { 0 },
-            prepare: { _, _, _ in tx },
-            assess: { try rejection.assess($0) },
-            restart: { _ in Issue.record("预检拒绝后不能启动 worker"); return 0 }))
-        _ = await updater.start()
-        #expect(await until { await updater.status().code == "gatekeeper" })
-        #expect(ReleasePackage.identity(tx.app) == "1.1.3")
-        #expect(!fm.fileExists(atPath: tx.directory.path))
-        for (status, timedOut) in [(Int32(1), false), (Int32(0), true)] {
-            let unavailable = ReleasePackage { _, _, _ in
-                .init(status: status, stdout: Data(), stderr: Data(), timedOut: timedOut)
-            }
-            #expect(throws: ReleaseUpdateError.gatekeeperUnavailable) { try unavailable.assess(tx.staged) }
-        }
-        let accepted = ReleasePackage { _, _, _ in .init(status: 0, stdout: Data(), stderr: Data(), timedOut: false) }
-        try accepted.assess(tx.staged)
     }
 
     @Test func releaseWaitCountsQuietNotesWithLiveWatcher() {

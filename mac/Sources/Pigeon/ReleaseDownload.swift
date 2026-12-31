@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum ReleaseUpdateError: String, Error, Sendable {
-    case check, asset, location, download, checksum, image, bundle, signature, gatekeeper, gatekeeperUnavailable, copy, restart, rollback, restore, plugin
+    case check, asset, location, download, checksum, image, bundle, signature, copy, restart, rollback, restore, plugin
 }
 
 enum ReleaseDownload {
