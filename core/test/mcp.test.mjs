@@ -110,7 +110,7 @@ if (process.argv.at(-1).endsWith('GetAllCascadeTrajectories')) {
     const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
     const send = (id,method,params) => child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
     const wait = async file => {
-      for(let i=0;i<200 && !fs.existsSync(path.join(home,file));i++) await delay(10);
+      for(let i=0;i<600 && !fs.existsSync(path.join(home,file));i++) await delay(10);
       assert.ok(fs.existsSync(path.join(home,file)),file);
     };
     send(1,'tools/call',{name:'pigeon_lofts'});

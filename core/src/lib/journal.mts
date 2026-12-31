@@ -55,7 +55,7 @@ export type DispatchReason = {
 };
 type NoteDetails = {
   ended?: number; parent_id?: string; progress?: string; retry_of?: string; reason?: Refusal | '';
-  paused?: boolean; access?: 'read' | 'edit'; stop_unconfirmed?: boolean; failure?: Failure;
+  paused?: boolean; access?: 'read' | 'edit'; stop_unconfirmed?: boolean; wait_error?: string; failure?: Failure;
   verification?: NoteVerification; changes?: TaskChanges; why?: DispatchReason; ctx?: NoteContext;
 };
 export type NewNote = NoteDetails & {
@@ -68,7 +68,8 @@ export type DiskNote = Partial<Omit<NewNote, 'from' | 'to' | 'track' | 'verifica
   verification?: Partial<NoteVerification>; failure?: Partial<Failure>; why?: Partial<DispatchReason>;
   ctx?: Partial<NoteContext>; changes?: Partial<TaskChanges>; review?: unknown;
 };
-export type NotePatch = Omit<Partial<NewNote>, 'to' | 'track'> & { to?: Partial<NoteTarget>; track?: Partial<NoteTrack> };
+// waiting：这次的 error 只是在说“还没等到回信”，回信到了要一起清掉
+export type NotePatch = Omit<Partial<NewNote>, 'to' | 'track' | 'wait_error'> & { to?: Partial<NoteTarget>; track?: Partial<NoteTrack>; waiting?: boolean };
 export type NoteEvent = NoteDetails & {
   band: string; chain: string; count: number; kind: NoteKind; via: Delivery; state: NoteState;
   from: NoteSender; to: NoteTarget; reply_to?: string; created: number; updated: number;
@@ -114,7 +115,9 @@ function cleanNote(note: DiskNote): DiskNote {
   if (!note || typeof note !== 'object') return note;
   if (note.state === 'failed') note.failure = cleanFailure(note.failure) || { code: 'unknown' };
   else delete note.failure;
-  if (note.state !== 'lost') delete note.stop_unconfirmed;
+  if (note.state !== 'lost') { delete note.stop_unconfirmed; delete note.wait_error; }
+  if (!note.from || typeof note.from !== 'object') note.from = {};
+  if (!note.to || typeof note.to !== 'object') note.to = {};
   return note;
 }
 
@@ -289,15 +292,17 @@ export function patchNote(band: string, patch: NotePatch, file?: string, onlyIf?
       if (!canMove(n.state, patch.state, n)) return null;
       moved = true;
     }
-    const { to, track, ...rest } = patch;
+    const { to, track, waiting, ...rest } = patch;
     // 用锁内最新的记录判断。等待说明只占一行，其他警告和这次存盘的错误仍要保留。
+    // 说明按界面语言写，所以认 wait_error 里记下的原文。1.2.0 和更早没有这一项，那时只写简体中文。
     if (n.state === 'lost' && patch.state === 'home' && typeof n.error === 'string' && n.error) {
       const [first, ...warnings] = n.error.split('\n');
-      if (n.stop_unconfirmed || n.track?.handoff ||
+      if (n.stop_unconfirmed || n.track?.handoff || first === n.wait_error ||
           /^(等了.*还没|后台跟进的进程不在了|消息已经送到，但|补取超时|正在补取回信)/.test(first))
         rest.error = [...warnings, rest.error].filter(Boolean).join('\n');
     }
     Object.assign(n, rest);
+    if (waiting && rest.error) n.wait_error = rest.error;
     cleanNote(n);
     if (to) n.to = { ...n.to, ...to };
     if (track) n.track = { ...(n.track || {}), ...track };

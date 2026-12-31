@@ -88,7 +88,7 @@ export function answerOf(note) {
 }
 const WHO_NAME = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', deepseek: 'DeepSeek Harness', antigravity: 'Antigravity', you: '你' };
 const who = p => WHO_NAME[p.agent] || p.agent || '?';
-const where = to => `${to.title || to.session || '（新对话）'}${to.agent && to.agent !== 'codex' ? `（${AGENT_NAME[to.agent] || to.agent}）` : ''}${to.loft === LOCAL ? '' : '@' + (to.loft_name || to.loft)}`;
+const where = to => `${to.title || to.session || '（新对话）'}${to.agent && to.agent !== 'codex' ? `（${AGENT_NAME[to.agent] || to.agent}）` : ''}${!to.loft || to.loft === LOCAL ? '' : '@' + (to.loft_name || to.loft)}`;
 const elapsed = n => ago((TERMINAL.has(n.state) ? n.ended || n.updated : Date.now()) - n.created);
 // 只写了思考强度时不能叫“模型 low”：模型用对方的默认，单说思考强度
 export const modelLabel = n => n.model ? [n.model, n.effort].filter(Boolean).join(' · ') : n.effort ? `默认模型 · 思考 ${n.effort}` : '';
@@ -194,7 +194,7 @@ export async function waitCmd(args) {
             return readCmd({ _: [band], json: !!args.json });
         const dl = (note.track && note.track.deadline) || 0;
         if (!TERMINAL.has(note.state) && dl && Date.now() > dl + 5000 && !pidAlive(note.track.watcher)) {
-            await move(band, { state: 'lost', error: `等了 ${fmtDur(Date.now() - note.created)} 还没有结果，没有自动重发。` });
+            await move(band, { state: 'lost', waiting: true, error: `等了 ${fmtDur(Date.now() - note.created)} 还没有结果，没有自动重发。` });
             continue;
         }
         if (Date.now() - t0 > limit) {
@@ -267,7 +267,7 @@ export async function fetchCmd(args) {
         say(q.error);
         return 1;
     }
-    await patchNote(band, { state: 'lost', error: q.error || `正在补取回信（${fetchBand}）…`,
+    await patchNote(band, { state: 'lost', waiting: !q.error, error: q.error || `正在补取回信（${fetchBand}）…`,
         track: { fetch_band: fetchBand, relay_thread: rs.thread.id, relay_rollout: file, relay_offset: offset, ...(q.uncertain && { handoff: 'relay' }) } });
     if (q.uncertain) {
         say(q.error);
@@ -286,10 +286,10 @@ export async function fetchCmd(args) {
             return readCmd({ _: [band] });
         }
         // 中继站这一轮结束了但没拿到回信：还是没回音，换上这次的说明
-        await patchNote(band, { error: p.error || '补取也没拿到回信' });
+        await patchNote(band, { waiting: p.state === 'lost' && 'waiting' in p && !!p.waiting, error: p.error || '补取也没拿到回信' });
         return readCmd({ _: [band] });
     }
-    await patchNote(band, { error: `补取超时：中继站 ${waitMin + 3} 分钟内没回来。稍后可以再 pigeon fetch ${band}。` });
+    await patchNote(band, { waiting: true, error: `补取超时：中继站 ${waitMin + 3} 分钟内没回来。稍后可以再 pigeon fetch ${band}。` });
     return readCmd({ _: [band] });
 }
 export async function logCmd(args) {

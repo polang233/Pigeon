@@ -27,7 +27,7 @@ export type ToolFacts = { sent: boolean | null; threadId: string; hostId: string
 export type RelayProgress = { state: '' } | ({ relayTurn: string; threadId: string; hostId: string } & (
   | { state: 'flying' | 'delivered' }
   | { state: 'refused'; reason: 'offline' | 'no_target'; error: string }
-  | { state: 'lost'; error: string }
+  | { state: 'lost'; error: string; waiting?: boolean }
   | { state: 'home'; answer: string }
 ));
 export type DirectoryProgress = { state: '' | 'flying' } | { state: 'lost'; error: string }
@@ -248,7 +248,7 @@ export function relayProgress(events: TurnInput, band: string, { fetched = false
   if (sent == null) return { ...base, state: 'lost', error: tr('cli.post.relayUnknown') };
   const timedOut = f.timedOut ?? !!j.timed_out;
   if (timedOut || !answer) {
-    return { ...base, threadId, hostId, state: 'lost', error: timedOut ? tr('cli.post.relayTimeout') : tr('cli.post.relayEmpty') };
+    return { ...base, threadId, hostId, state: 'lost', waiting: true, error: timedOut ? tr('cli.post.relayTimeout') : tr('cli.post.relayEmpty') };
   }
   return { ...base, threadId, hostId, state: 'home', answer };
 }

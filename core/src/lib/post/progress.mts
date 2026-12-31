@@ -14,7 +14,7 @@ import type { DiskNote, NotePatch, NoteState, NoteTarget, NoteTrack, Refusal } f
 export type Progress = {
   turn?: string; relayTurn?: string; threadId?: string; hostId?: string; rollout?: string; error?: string; detail?: unknown;
 } & ({ state: '' | 'delivered' | 'flying' } | { state: 'home'; answer: string } |
-  { state: 'refused'; reason?: Refusal } | { state: 'lost'; error: string });
+  { state: 'refused'; reason?: Refusal } | { state: 'lost'; error: string; waiting?: boolean });
 export type ReadProgress = Progress | { state?: NoteState; answer?: never; error?: never; detail?: never; turn?: never;
   relayTurn?: never; threadId?: never; rollout?: never; reason?: never };
 
@@ -56,6 +56,7 @@ export async function applyProgress(note: DiskNote, p: ReadProgress): Promise<Di
   if (p.state === 'lost' && note.kind === 'new' && note.track?.method === 'exec')
     return failExecution(note, p.detail, { error: p.error });
   if (p.error) patch.error = p.error;
+  if (p.state === 'lost' && 'waiting' in p && p.waiting) patch.waiting = true;
   if (p.state === 'refused') patch.reason = p.reason || 'offline'; // 中继站说没发出去：对方不在了（no_target），或那台连不上、不收（offline）
   const to: Partial<NoteTarget> = {};
   if (note.via === 'relay' && p.threadId && !note.to!.session) to.session = p.threadId;
@@ -122,7 +123,7 @@ export async function reapOrphan(note: DiskNote, now = Date.now()): Promise<Disk
   let n = note;
   try { n = await applyProgress(note, progressOf(note)) || note; } catch {}
   if (TERMINAL.has(n.state)) return n;
-  return finish({ state: 'lost', error: tr('cli.post.watchGone') }, n);
+  return finish({ state: 'lost', waiting: true, error: tr('cli.post.watchGone') }, n);
 }
 // 把整本任务记录里没人管了的消息都收一遍（命令行每次读记录前、应用定时都会跑）
 export async function reapAll(now = Date.now()) {
@@ -149,7 +150,7 @@ export async function followQueued(band: string, deadline: number) {
     const note = await step(band);
     if (!note || TERMINAL.has(note.state)) return 0;
     if (Date.now() > deadline) {
-      await move(band, { state: 'lost', error: tr('cli.post.wait', { time: elapsed(note), id: band }) });
+      await move(band, { state: 'lost', waiting: true, error: tr('cli.post.wait', { time: elapsed(note), id: band }) });
       return 0;
     }
     await sleep(pollMs());

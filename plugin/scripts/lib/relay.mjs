@@ -235,7 +235,7 @@ export function relayProgress(events, band, { fetched = false, threadId: target 
         return { ...base, state: 'lost', error: tr('cli.post.relayUnknown') };
     const timedOut = f.timedOut ?? !!j.timed_out;
     if (timedOut || !answer) {
-        return { ...base, threadId, hostId, state: 'lost', error: timedOut ? tr('cli.post.relayTimeout') : tr('cli.post.relayEmpty') };
+        return { ...base, threadId, hostId, state: 'lost', waiting: true, error: timedOut ? tr('cli.post.relayTimeout') : tr('cli.post.relayEmpty') };
     }
     return { ...base, threadId, hostId, state: 'home', answer };
 }

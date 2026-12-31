@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fakeApp, makeEnv, pigeon, T, until } from './helpers.mjs';
-import { addNote, getNote } from '../scripts/lib/journal.mjs';
+import { addNote, getNote, patchNote, updateJournal } from '../scripts/lib/journal.mjs';
 import { makeNote, step, reapOrphan } from '../scripts/lib/post.mjs';
 import { readReceipt } from '../scripts/lib/receipt.mjs';
 
@@ -141,6 +141,42 @@ test('迟到回信只移除旧说明，保留同一记录里的另一条警告',
   const { band, app, cli } = await delivered(t, '等了 10 分 0 秒 还没有结果，没有自动重发。\n附件副本未保存');
   assert.equal((await cli('read', band)).error, '附件副本未保存');
   assert.equal(app.events.find(ev => ev.state === 'home').error, '附件副本未保存');
+});
+
+for (const lang of ['zh-Hans', 'zh-Hant', 'en']) test(`迟到回信清掉等待说明：${lang}`, async t => {
+  const i18n = await import('../scripts/lib/i18n.mjs'), old = i18n.lang();
+  t.after(() => i18n.setLang(old));
+  i18n.setLang(lang);
+  const { applyProgress } = await import('../scripts/lib/post.mjs');
+  const texts = [i18n.t('cli.post.wait', { time: '10', id: 'b-1' }), i18n.t('cli.post.watchGone'), i18n.t('cli.post.relayTimeout')];
+  const { band } = await delivered(t);
+  const reset = () => updateJournal(notes => { notes.find(n => n.band === band).state = 'delivered'; });
+  for (const error of texts) {
+    await reset();
+    await patchNote(band, { state: 'lost', waiting: true, error });
+    assert.equal((await applyProgress(getNote(band), { state: 'home', turn: 't1', answer })).error, '');
+    assert.equal(getNote(band).wait_error, undefined);
+    // 后来换成别的错误，就不再算等待说明
+    await reset();
+    await patchNote(band, { state: 'lost', waiting: true, error });
+    await patchNote(band, { error: 'other' });
+    assert.equal((await applyProgress(getNote(band), { state: 'home', turn: 't1', answer })).error, 'other');
+  }
+  // 真正走一遍看护退出的路径
+  await reset();
+  const n = await reapOrphan(getNote(band), Date.now() + 16000);
+  assert.deepEqual([n.state, n.error, n.wait_error], ['lost', texts[1], texts[1]]);
+  assert.equal((await applyProgress(n, { state: 'home', turn: 't1', answer })).error, '');
+});
+
+test('旧记录缺 from 和 to 时，log 和 read 不报错', async t => {
+  const { band, env } = await delivered(t);
+  await updateJournal(notes => { const n = notes.find(x => x.band === band); delete n.from; delete n.to; n.state = 'lost'; });
+  for (const args of [['log'], ['read', band]]) {
+    const r = await pigeon(args, env);
+    assert.doesNotMatch(r.stderr, /TypeError/);
+    assert.match(r.stdout, new RegExp(band));
+  }
 });
 
 test('进度相同：中继已送达轮询不改时间', async t => {

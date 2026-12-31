@@ -56,6 +56,8 @@ export async function applyProgress(note, p) {
         return failExecution(note, p.detail, { error: p.error });
     if (p.error)
         patch.error = p.error;
+    if (p.state === 'lost' && 'waiting' in p && p.waiting)
+        patch.waiting = true;
     if (p.state === 'refused')
         patch.reason = p.reason || 'offline'; // 中继站说没发出去：对方不在了（no_target），或那台连不上、不收（offline）
     const to = {};
@@ -144,7 +146,7 @@ export async function reapOrphan(note, now = Date.now()) {
     catch { }
     if (TERMINAL.has(n.state))
         return n;
-    return finish({ state: 'lost', error: tr('cli.post.watchGone') }, n);
+    return finish({ state: 'lost', waiting: true, error: tr('cli.post.watchGone') }, n);
 }
 // 把整本任务记录里没人管了的消息都收一遍（命令行每次读记录前、应用定时都会跑）
 export async function reapAll(now = Date.now()) {
@@ -174,7 +176,7 @@ export async function followQueued(band, deadline) {
         if (!note || TERMINAL.has(note.state))
             return 0;
         if (Date.now() > deadline) {
-            await move(band, { state: 'lost', error: tr('cli.post.wait', { time: elapsed(note), id: band }) });
+            await move(band, { state: 'lost', waiting: true, error: tr('cli.post.wait', { time: elapsed(note), id: band }) });
             return 0;
         }
         await sleep(pollMs());
