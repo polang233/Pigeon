@@ -7,6 +7,7 @@ import path from 'node:path'
 import { existsSync } from 'node:fs'
 import sharp from 'sharp'
 import subsetFont from 'subset-font'
+import { LOGOS } from '../../../web/src/agent-logos.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...p) => path.join(root, ...p)
@@ -60,6 +61,12 @@ for (const [k, c] of Object.entries(flock)) {
 }
 for (const k of ['claude', 'codex', 'antigravity', 'dsh'])
   await writeFile(out(`icon-${k}.svg`), SPR.icons[k].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '))
+
+// 下载页的名单用各家实际标志，和应用里同一份
+for (const [k, [viewBox, attrs, inner]] of Object.entries(LOGOS))
+  if (k !== 'magpie') await writeFile(out(`logo-${k}.svg`), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}"${attrs}>${inner}</svg>`.replaceAll('currentColor', '#1c1d21'))
+const lobe = (await readFile(at('../../web/src/agent-logos.js'), 'utf8')).match(/\/\* (@lobehub[\s\S]*?SOFTWARE\.)\n/)[1]
+await writeFile(at('public/licenses/lobe-icons-MIT.txt'), lobe + '\n')
 
 // 首页的指挥：各家自己的形象，站在 16×18 的格子里；工帽单独一张，换人时会跳
 // 工帽和小人的身子来自 clawd-tank（MIT，许可放在 public/licenses）
