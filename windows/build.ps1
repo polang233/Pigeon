@@ -44,12 +44,29 @@ $iconFile = [IO.File]::Create("$build\pigeon.ico")
 $icon.Save($iconFile)
 $iconFile.Close()
 $bitmap.Dispose()
+# 三个程序写入同一个产品名和版本号，版本只认 plugin.json。签名机构会核对这两项是否一致。
+$release = ([IO.File]::ReadAllText("$root\plugin\.claude-plugin\plugin.json") | ConvertFrom-Json).version
+if ($release -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$') { throw "Version $release" }
+function Write-Info([string]$Title) {
+  $file = "$build\$($Title.Replace(' ','')).cs"
+  [IO.File]::WriteAllText($file, @"
+using System.Reflection;
+[assembly: AssemblyTitle("$Title")]
+[assembly: AssemblyProduct("Pigeon")]
+[assembly: AssemblyCompany("polang233")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 polang233. MIT License.")]
+[assembly: AssemblyVersion("$release.0")]
+[assembly: AssemblyFileVersion("$release.0")]
+[assembly: AssemblyInformationalVersion("$release")]
+"@)
+  $file
+}
 function Compile-Pigeon {
   & $csc /nologo /optimize+ /codepage:65001 /platform:x64 @args
   if ($LASTEXITCODE -ne 0) { throw "C# build failed" }
 }
-Compile-Pigeon /target:exe "/out:$app\Pigeon.Job.exe" "$PSScriptRoot\Job.cs" "$PSScriptRoot\ProcessTree.cs"
-Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$app\Pigeon.exe" "/r:$app\$core" "/r:$app\$forms" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "$PSScriptRoot\Language.cs" "$PSScriptRoot\Pigeon.cs"
+Compile-Pigeon /target:exe "/out:$app\Pigeon.Job.exe" "$PSScriptRoot\Job.cs" "$PSScriptRoot\ProcessTree.cs" (Write-Info 'Pigeon Job Host')
+Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$app\Pigeon.exe" "/r:$app\$core" "/r:$app\$forms" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "$PSScriptRoot\Language.cs" "$PSScriptRoot\Pigeon.cs" (Write-Info 'Pigeon')
 [IO.Compression.ZipFile]::CreateFromDirectory($app, "$build\app.zip")
-Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$build\PigeonSetup.exe" "/resource:$build\app.zip,app.zip" /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll "$PSScriptRoot\Language.cs" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\ProcessTree.cs"
+Compile-Pigeon /target:winexe "/win32icon:$build\pigeon.ico" "/win32manifest:$PSScriptRoot\Pigeon.manifest" "/out:$build\PigeonSetup.exe" "/resource:$build\app.zip,app.zip" /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll "$PSScriptRoot\Language.cs" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\ProcessTree.cs" (Write-Info 'Pigeon Setup')
 Write-Output "$build\PigeonSetup.exe"

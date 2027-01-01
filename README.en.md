@@ -146,6 +146,10 @@ The docs are in Chinese for now: [Guide](docs/GUIDE.md) · [Changelog](CHANGELOG
 
 Questions or ideas? [Open an issue](https://github.com/polang233/Pigeon/issues).
 
+## Code signing policy
+
+Windows installers are not signed yet. We're preparing an application for free code signing from SignPath Foundation. See [Code signing policy and privacy](docs/CODE-SIGNING.md#code-signing-policy) for what will be signed, who approves it and how Pigeon handles data.
+
 ## License and credits
 
 [MIT](LICENSE). Claude Code's pixel animations come from [clawd-tank](https://github.com/marciogranzotto/clawd-tank) (MIT), and the DeepSeek whale is redrawn from the same animations. Claude theme artwork comes from [BackdropKit](https://github.com/winchxyz/backdropkit). Other third-party artwork is credited in the app under Settings → About and in [docs/TODO.md](docs/TODO.md).
