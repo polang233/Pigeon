@@ -398,17 +398,17 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
     & a { display: flex; align-items: center; gap: 8px; min-height: 44px; text-underline-offset: 6px; text-decoration-thickness: 2px; } }
   & .need { margin-top: 8px; }
 }
-/* 一整条没撕开的邮票，每家一枚：图标在上，名字在下，中间是齿孔 */
-.roost { --edge: calc(var(--u) * 1.5); position: absolute; inset: auto 0 0; list-style: none; display: flex; height: calc(var(--u) * 7 + 44px); padding: var(--edge) calc(var(--m) - 20px) 0; color: var(--ink); font-size: 15px; line-height: 1.3;
+/* 两排没撕开的邮票，每家一枚：图标挨着名字，中间是齿孔；鸽子站在上沿 */
+.roost { --edge: calc(var(--u) * 1.5); --hole: #0000 0 6px, #d9cbb0 6px 10px; position: absolute; inset: auto 0 0; list-style: none; display: grid; grid-template-columns: repeat(10, auto); grid-auto-rows: 1fr; height: calc(var(--u) * 7 + 52px); padding: var(--edge) calc(var(--m) - 20px) 0; color: var(--ink); font-size: 15px; line-height: 1.3;
   background: repeating-linear-gradient(90deg, #d3282b 0 18px, #fffaf0 18px 36px, #2a5fb4 36px 54px, #fffaf0 54px 72px) 0 0 / 100% var(--edge) no-repeat, #fffaf0;
-  & li { flex: 1 1 0; position: relative; display: grid; place-items: center; align-content: center; gap: 8px; white-space: nowrap;
-    & + li::before { content: ''; position: absolute; left: -2px; top: 0; bottom: 0; width: 4px; background: repeating-linear-gradient(#0000 0 6px, #d9cbb0 6px 10px); }
+  & li { position: relative; display: flex; justify-content: center; align-items: center; gap: 7px; white-space: nowrap;
+    &:not(:nth-child(10n + 1))::before { content: ''; position: absolute; left: -2px; top: 0; bottom: 0; width: 4px; background: repeating-linear-gradient(var(--hole)); }
+    &:nth-child(n + 11)::after { content: ''; position: absolute; inset: -2px 0 auto; height: 4px; background: repeating-linear-gradient(90deg, var(--hole)); }
   }
-  & .who { width: calc(var(--u) * 4.5); height: calc(var(--u) * 4.5); object-fit: contain; }
+  & .who { width: 24px; height: 24px; object-fit: contain; }
   & .perch { --p: calc(var(--u) * .5); position: absolute; left: calc(50% - var(--p) * 11.5); bottom: calc(100% + var(--edge)); & .fly { opacity: 0; } }
   & li:nth-child(3n) .rest { scale: -1 1; }
-  & .more { color: #5e6067; & .fly { opacity: 1; translate: 0 calc(var(--u) * -3); } }
-  & li:not(.more):hover { & .rest { opacity: 0; } & .fly { opacity: 1; translate: 0 calc(var(--u) * -2); } & .who { animation: hop .4s steps(4); } }
+  & li:hover { & .rest { opacity: 0; } & .fly { opacity: 1; translate: 0 calc(var(--u) * -2); } & .who { animation: hop .4s steps(4); } }
 }
 
 /* 入场：默认样式就是终态，只有允许动效时才从别处来 */
@@ -428,7 +428,6 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
     & .caller .shout { animation: pop .25s steps(3) .1s backwards; transform-origin: 0 100%; }
     & .far { animation: from-far 1.5s var(--land) backwards; }
     & .f1 { animation-delay: .4s; } & .f2 { animation-delay: .5s; } & .f3 { animation-delay: .6s; } & .f4 { animation-delay: .7s; } & .f5 { animation-delay: .8s; } & .f6 { animation-delay: .9s; } & .f7 { animation-delay: 1s; }
-    & .roost .more .fly { animation: none; }
     /* 时间线从上往下长出来，每一行跟着线头出现 */
     & .tree > svg { animation: grow 1.2s linear .9s backwards; }
     & .tree :is(li, .wait) { animation: show .2s steps(3) backwards; }
@@ -468,6 +467,14 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
   .source { width: 36px; padding: 0; & > span { display: none; } }
 }
 @media (width <= 1240px) { .roost { font-size: 13px; padding-inline: 8px; } }
+/* 一排放不下十家时改成多排，鸽子不跟着格子走，仍在信封边上站一排 */
+@media (width <= 1040px) {
+  .roost { --edge: 8px; height: 140px; padding: 14px 24px 8px; grid-template-columns: repeat(5, auto); justify-content: space-between;
+    & li { position: static; justify-content: start; gap: 6px; &::before, &::after { display: none; } }
+    & .who { width: 20px; height: 20px; }
+    & .perch { left: calc(24px + var(--i) * (100vw - 48px) / 10); bottom: 100%; }
+  }
+}
 @media (width <= 760px) {
   body { font-size: 16px; }
   .logo { left: 12px; & span { display: none; } }
@@ -549,20 +556,21 @@ html:has(.dragging), html:has(.dragging) * { cursor: grabbing; }
   .j-a { bottom: calc(100% - var(--mid) + var(--lane) + 6px); } .j-c, .j-d { top: calc(var(--mid) + var(--lane) + 8px); }
   .head-bird { --p: calc(var(--u) * .5); & time { font-size: 13px; } }
 
-  .p5 { grid-template-columns: 100%; align-content: space-evenly; justify-items: center; gap: 0; padding-block: 60px 148px; & .tube { margin-top: 18px; height: 50px; } }
+  .p5 { grid-template-columns: 100%; align-content: space-evenly; justify-items: center; gap: 0; padding-block: 60px 192px; & .tube { margin-top: 18px; height: 50px; } }
   .stamp { --t: calc(var(--u) * 2.2); }
-  /* 三排：每家图标挨着名字；鸽子仍在信封边上站一排 */
-  .roost { --edge: 6px; height: 116px; padding: 12px 12px 6px; display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; align-items: center; font-size: 12px;
-    & li { position: static; display: flex; gap: 4px; &::before { display: none; } }
+  /* 五排四列 */
+  .roost { --edge: 6px; height: 160px; padding: 12px 12px 6px; grid-template-columns: repeat(4, auto); font-size: 12px;
+    & li { gap: 5px; }
     & .who { width: 18px; height: 18px; }
-    & .more { grid-column: span 2; }
-    & .perch { --p: calc((100vw - 16px) / 275); left: calc(8px + var(--i) * (100vw - 16px) / 11); bottom: 100%; }
+    & .perch { --p: calc((100vw - 16px) / 250); left: calc(8px + var(--i) * (100vw - 16px) / 10); }
   }
   .mark { width: calc(var(--u) * 40); right: calc(var(--u) * -15); top: calc(var(--u) * -1); }
   .take { width: 100%; & h2 { font-size: calc(var(--u) * 12); } & .links { font-size: 17px; gap: 26px; } & .need { margin-top: 4px; } }
 }
 
-@media (width <= 380px) { .notch { --w: 26px; } .roost { font-size: 11px; } }
+@media (width <= 400px) { .roost { padding-inline: 10px; font-size: 11px; & li { gap: 4px; } & .who { width: 16px; height: 16px; } } }
+@media (width <= 380px) { .notch { --w: 26px; } }
+@media (width <= 345px) { .roost { height: 124px; padding-inline: 6px; font-size: 10px; & li { gap: 3px; } & .who { width: 14px; height: 14px; } } }
 
 /* 矮屏手机：输入框只留一行，鸽子小一号 */
 @media (width <= 760px) and (height <= 740px) {

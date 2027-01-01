@@ -3,7 +3,8 @@
 > Free, open-source (MIT) desktop app for coordinating multiple coding agents while keeping each agent in its own app.
 
 ## Overview
-- Lead from Claude Code, Codex, Antigravity, DeepSeek Harness, Cursor, Gemini CLI, GitHub Copilot, Cline CLI, Qwen Code, or Kilo Code CLI, and delegate tasks to other local or remote agents via MCP / ACP.
+- Lead from Claude Code, Codex, Antigravity, DeepSeek Harness, Cursor, Gemini CLI, GitHub Copilot, Cline CLI, Qwen Code, Kilo Code CLI, Kimi Code, Qoder CLI, CodeBuddy Code, Windsurf, Kiro CLI, or Factory Droid, and delegate tasks to other local or remote agents via MCP / ACP.
+- OpenCode, Goose, Mistral Vibe, and MiniMax can receive tasks but not lead.
 - Results return to the original conversation with a shared task timeline, notch/menu-bar progress monitor, and human-in-the-loop approval before cross-device or forwarded dispatches.
 - Requirements: macOS 14+ (universal Apple silicon / Intel build) and Node.js 22.15+. Windows x64 preview is also available.
 - License: MIT (free and open source).
