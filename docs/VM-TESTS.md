@@ -13,7 +13,8 @@
 - **2026-12-25 在 Grok Build 云机上测了未发布的改动**：macOS 26.6.2（arm64）一台，Windows Server 2022 一台，都没有登录账号。源码打包上传，不经过 GitHub。发现的问题当天改完并复测。
 - **2026-12-27 在 Grok Build 云机上从零走了一遍**（未发布的改动，macOS 和 Windows 各一台，用假命令行，没登录账号）：全新安装、使用引导、第一单、连派 20 件、换一家重派、退出重开、断网、杀掉接活进程、从 1.1.2 升级、卸载。主流程两边都通，没有重复派发，升级后设置、规则和记录都在。
   - 发现并已改：Windows 缺 WebView2 时只报“启动失败”；指挥没装好，重开却跳到第二步；没给 Claude Code 的安装命令；接收方确认不了时第一单页没有说明；打开时空白没有提示；Claude Code 的额度错误只写在错误输出里时认不出来。
-  - 还没改：Windows 的应用列表里没有 Pigeon 的卸载入口，只能运行 `PigeonSetup.exe --remove`；macOS 直接把应用拖进废纸篓时，agent 配置里的 Pigeon 项会留下并报找不到文件，要先用“设置 → 数据 → 清理并退出”。
+  - Windows 的应用列表里当时没有 Pigeon 的卸载入口，现已补上。2027-01-02 在 GitHub Actions 的 Windows Server 2022 上通过登记、升级和卸载验收，还没在真实 Win11 的设置界面里点过。
+  - 还没改：macOS 直接把应用拖进废纸篓时，agent 配置里的 Pigeon 项会留下并报找不到文件，要先用“设置 → 数据 → 清理并退出”。
   - Windows 改后复测：打包和 `verify.ps1` 通过；缺 WebView2 的提示、微软下载链接、装好后启动都通过；没装 Claude Code 时的安装命令和重开停在第一步通过。
   - Windows 上用 Claude Code 当指挥：改好后用真的 Claude Code 2.1.358（没登录）复测，两条插件命令都能装上，不写入安装目录，保留插件时卸载会停下。没登录时 Claude Code 不触发 hook，“自动连上”是手动运行 SessionStart 那条命令验证的，PowerShell 和 Git Bash 都行。登录后的真实会话还没测。
   - 官方 npm 命令装的 Claude Code 原来找不到（真正的程序在包里的 `bin/claude.exe`），已修，云机复测能直接识别。

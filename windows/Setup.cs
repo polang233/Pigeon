@@ -5,13 +5,72 @@ using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 class Setup {
     static readonly string Local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
     static readonly string Target = Path.Combine(Local, "Programs", "Pigeon");
     static readonly string Shortcut = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"),
         @"Microsoft\Windows\Start Menu\Programs\Pigeon.lnk");
+
+    // 系统“已安装的应用”里的卸载按钮要有程序可运行。安装目录会被整个移走，所以副本放在目录外。
+    static readonly string Self = Assembly.GetExecutingAssembly().Location;
+    static readonly string Keeper = Path.Combine(Local, "Pigeon", "PigeonSetup.exe");
+    const string UninstallRoot = @"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    // 注册表不随 LOCALAPPDATA 隔离。验收脚本用单独的键名，避免改到本机真正安装的那一份。
+    static string UninstallKey() {
+        string lab = Environment.GetEnvironmentVariable("PIGEON_UNINSTALL_KEY") ?? "";
+        return UninstallRoot + "\\" + (Regex.IsMatch(lab, "^Pigeon-lab-[a-f0-9]{8}$") ? lab : "Pigeon");
+    }
+
+    static void Register() {
+        if (!String.Equals(Self, Keeper, StringComparison.OrdinalIgnoreCase)) {
+            Directory.CreateDirectory(Path.GetDirectoryName(Keeper));
+            // 先写完整再换上，中途断掉也不会留下半个卸载程序。
+            string part = Keeper + ".new";
+            File.WriteAllBytes(part, File.ReadAllBytes(Self));
+            File.Delete(Keeper);
+            File.Move(part, Keeper);
+        }
+        long bytes = new DirectoryInfo(Target).GetFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+        using (var key = Registry.CurrentUser.CreateSubKey(UninstallKey())) {
+            key.SetValue("DisplayName", "Pigeon");
+            key.SetValue("DisplayVersion", FileVersionInfo.GetVersionInfo(Self).ProductVersion);
+            key.SetValue("Publisher", "polang233");
+            key.SetValue("DisplayIcon", Path.Combine(Target, "Pigeon.exe"));
+            key.SetValue("InstallLocation", Target);
+            key.SetValue("URLInfoAbout", "https://github.com/polang233/Pigeon");
+            key.SetValue("UninstallString", "\"" + Keeper + "\" --remove");
+            key.SetValue("QuietUninstallString", "\"" + Keeper + "\" --remove --silent");
+            key.SetValue("EstimatedSize", (int)(bytes / 1024), RegistryValueKind.DWord);
+            key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        }
+    }
+
+    static void Unregister() {
+        Registry.CurrentUser.DeleteSubKeyTree(UninstallKey(), false);
+        if (!File.Exists(Keeper)) return;
+        // 正在运行的程序不能删除自己，但可以改名。移到临时目录，由系统清理。
+        if (String.Equals(Self, Keeper, StringComparison.OrdinalIgnoreCase))
+            File.Move(Keeper, Path.Combine(Path.GetTempPath(), "PigeonSetup-" + Guid.NewGuid().ToString("N") + ".exe"));
+        else File.Delete(Keeper);
+    }
+
+    // 程序文件此时已经装好或移除。这一步失败不回滚，也不改退出码，只告诉用户还差什么。
+    static void UpdateAppList(string action, bool silent) {
+        try {
+            if (action == "install") Register();
+            else if (action == "remove") Unregister();
+        } catch (Exception) {
+            Message(1, action == "install" ?
+                L("信鸽已装好，但没能加入系统的应用列表。卸载时请用安装包加 --remove。", "信鴿已裝好，但無法加入系統的應用程式清單。移除時請用安裝程式加上 --remove。", "Pigeon is installed but could not be added to the Windows app list. To uninstall, run the installer with --remove.") :
+                L("信鸽已卸载，但系统的应用列表或卸载程序没有清理干净。", "信鴿已移除，但系統的應用程式清單或移除程式未清理完成。", "Pigeon is uninstalled, but its app list entry or uninstaller could not be fully removed."), silent);
+        }
+    }
 
     static string L(string simplified, string traditional, string english) {
         return Language.Pick(Language.SystemLanguage, simplified, traditional, english);
@@ -126,6 +185,7 @@ class Setup {
             using (var guard = new FileStream(Target + ".maintenance", FileMode.CreateNew, FileAccess.ReadWrite,
                 FileShare.None, 1, FileOptions.DeleteOnClose)) {
                 code = Maintain(action, silent);
+                if (code == 0) UpdateAppList(action, silent);
             }
             if (code == 0 && !silent) {
                 if (recovery) MessageBox.Show(L("检查完成。要升级或卸载，请重新运行安装包。", "檢查完成。要升級或移除，請重新執行安裝程式。", "Check complete. Run the installer again to update or uninstall."), "Pigeon");

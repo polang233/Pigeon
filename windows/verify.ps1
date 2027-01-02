@@ -79,6 +79,14 @@ function Assert-Package([hashtable]$Package) {
   foreach ($name in $Package.Files.Keys) { if ($actual[$name] -ne $Package.Files[$name]) { throw "Installed $name" } }
   $manifest
 }
+# 应用列表里的名称、版本和卸载命令。卸载程序必须与这次运行的安装包逐字节一致，签名才会保留。
+function Assert-Listing([string]$Version) {
+  $entry = Get-ItemProperty -LiteralPath $listing
+  if ($entry.DisplayName -ne 'Pigeon' -or $entry.DisplayVersion -ne $Version -or $entry.Publisher -ne 'polang233' -or
+      $entry.InstallLocation -ne $app -or $entry.DisplayIcon -ne "$app\Pigeon.exe" -or $entry.EstimatedSize -le 0) { throw 'App list entry' }
+  if ($entry.UninstallString -ne "`"$keeper`" --remove" -or $entry.QuietUninstallString -ne "`"$keeper`" --remove --silent") { throw 'App list command' }
+  if ((Get-FileHash -LiteralPath $keeper).Hash -ne (Get-FileHash -LiteralPath $setup).Hash) { throw 'Uninstaller copy' }
+}
 function Start-Host {
   $p = Start-Process "$app\Pigeon.exe" -PassThru
   for ($n = 0; $n -lt 80; $n++) {
@@ -122,11 +130,15 @@ try {
   $env:PIGEON_BIN_DIRS = "$lab\bin"
   $env:PIGEON_APPS_DIRS = "$lab\bin"
   $env:PIGEON_NO_WAKE = '1'
+  # HKCU 不随上面的目录隔离，用单独的键名，不碰本机真正安装的 Pigeon
+  $env:PIGEON_UNINSTALL_KEY = 'Pigeon-lab-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+  $listing = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$env:PIGEON_UNINSTALL_KEY"
   $env:MAGPIE_PORT = Get-TestPort
   $env:PIGEON_PORT = Get-TestPort
   $env:PATH = (Split-Path $node) + ";" + $env:SystemRoot + "\System32;" + $env:SystemRoot
   New-Item -ItemType Directory -Path $env:HOME,$env:APPDATA,$env:LOCALAPPDATA,$env:TMP,$env:PIGEON_BIN_DIRS | Out-Null
   $app = "$env:LOCALAPPDATA\Programs\Pigeon"
+  $keeper = "$env:LOCALAPPDATA\Pigeon\PigeonSetup.exe"
   $history = "$env:XDG_CONFIG_HOME\pigeon\keep.txt"
   [IO.Directory]::CreateDirectory((Split-Path $history)) | Out-Null
   [IO.File]::WriteAllText($history, 'keep')
@@ -183,6 +195,12 @@ try {
   $manifest = Assert-Package $package
   if ((Test-Path "$app.pending") -or (Test-Path "$app.maintenance") -or (Test-Path "$app.work-*")) { throw 'Maintenance leftovers' }
   Write-Host 'INSTALL PASS'
+  foreach ($file in $setup,"$app\Pigeon.exe","$app\Pigeon.Job.exe") {
+    $info = (Get-Item -LiteralPath $file).VersionInfo
+    if ($info.ProductName -ne 'Pigeon' -or $info.ProductVersion -ne $package.Version -or $info.FileVersion -ne "$($package.Version).0") { throw "Version info $file" }
+  }
+  Assert-Listing $package.Version
+  Write-Host 'VERSION INFO + APP LIST PASS'
   if ($PreviousSetupPath) {
     if ((Get-FileHash "$app\Pigeon.exe").Hash -eq $oldHost -or [IO.File]::ReadAllText("$app\.pigeon-install") -eq $oldManifest) { throw 'Old host retained' }
     Write-Host 'PREVIOUS PACKAGE UPGRADE PASS'
@@ -234,6 +252,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'MCP setup' }
   $before = (Get-FileHash $config).Hash
   Invoke-Setup '--silent --remove' 12
+  Assert-Listing $package.Version
   Invoke-Setup '--silent'
   if ((Get-FileHash $config).Hash -ne $before) { throw 'MCP overwritten' }
   & $node $cli agents remove codex --places config --json | Out-Null
@@ -290,7 +309,13 @@ try {
   if ($hostProcess -and !$hostProcess.HasExited) { $hostProcess.Kill(); $hostProcess.WaitForExit() }
   try {
     if ($installed) {
-      Invoke-Setup '--silent --remove'
+      # 从应用列表登记的命令卸载，与用户在系统设置里点“卸载”走同一条路
+      $command = (Get-ItemProperty -LiteralPath $listing).QuietUninstallString
+      if ($command -notmatch '^"([^"]+)" (--remove --silent)$') { throw 'Uninstall command' }
+      $setup = $Matches[1]
+      Invoke-Setup $Matches[2]
+      $setup = $next
+      if ((Test-Path -LiteralPath $listing) -or (Test-Path -LiteralPath $keeper)) { throw 'App list leftovers' }
       if ((Test-Path "$app\Pigeon.exe") -or (Test-Path -LiteralPath $shortcut)) { throw 'Uninstall failed' }
       Write-Host 'UNINSTALL PASS'
       if ($foreign -and ((Get-FileHash $config).Hash -ne $foreign -or [IO.File]::ReadAllText($history) -ne 'keep')) { throw 'User data lost' }
@@ -307,6 +332,8 @@ try {
     if (!$failure) { throw }
     Write-Host "CLEANUP ALSO FAILED: $($_.Exception.Message)"
   } finally {
+    # 中途失败时也不在真实注册表里留下测试项。只删这次随机命名的键
+    if ($listing -match '\\Pigeon-lab-[a-f0-9]{8}$' -and (Test-Path -LiteralPath $listing)) { Remove-Item -LiteralPath $listing -Recurse -Force }
     foreach ($k in [Environment]::GetEnvironmentVariables().Keys) {
       if (!$original.ContainsKey($k)) { [Environment]::SetEnvironmentVariable($k,$null) }
     }

@@ -2,6 +2,11 @@
 
 只记每个版本对用户来说有什么不同。没做完的见 [docs/TODO.md](docs/TODO.md)。
 
+## 未发布
+
+- Windows 版可以在系统的“已安装的应用”里卸载。从旧版升级后也会出现。
+- Windows 版的程序文件带上了产品名和版本号，可在文件属性里查看。
+
 ## 1.2.3（2027-01-01）
 
 - 新接入七家 agent。Kimi Code、Qoder CLI、CodeBuddy Code 能派活，也能接单轮分析。Goose 和 Mistral Vibe 只接单轮分析，Kiro CLI 和 Factory Droid 只派活。接活默认关闭，需要批准的操作一律拒绝，都还没用真实账号派过活。

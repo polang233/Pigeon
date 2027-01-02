@@ -146,6 +146,10 @@ node /Applications/Pigeon.app/Contents/Resources/plugin/scripts/pigeon.mjs docto
 
 有问题或想法，欢迎[提 issue](https://github.com/polang233/Pigeon/issues)。
 
+## 代码签名政策
+
+Windows 安装包目前没有数字签名，正准备申请 SignPath Foundation 的免费签名。签名范围、审批人和隐私说明见[代码签名与隐私](docs/CODE-SIGNING.md)。
+
 ## 许可和致谢
 
 [MIT](LICENSE)。Claude Code 的像素动画来自 [clawd-tank](https://github.com/marciogranzotto/clawd-tank)（MIT），DeepSeek 的鲸鱼照它的动作重画。Claude 主题的画面来自 [BackdropKit](https://github.com/winchxyz/backdropkit)。其他第三方素材见应用里的“设置 → 关于”和 [docs/TODO.md](docs/TODO.md)。
